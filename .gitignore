@@ -1,0 +1,10 @@
+/target/
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec_overrides.yaml
+.idea/
+*.iml
+.vscode/
+.DS_Store

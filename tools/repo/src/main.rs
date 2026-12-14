@@ -1,0 +1,83 @@
+mod checks;
+mod config;
+mod error;
+mod repo;
+mod violation;
+
+use std::error::Error;
+use std::process::ExitCode;
+
+use crate::error::RepoError;
+use crate::repo::Repo;
+use crate::violation::Violation;
+
+type Check = fn(&Repo) -> Result<Vec<Violation>, RepoError>;
+
+const CHECKS: &[(&str, Check)] = &[
+    ("rules", |repo| Ok(checks::rules::run(repo))),
+    ("boundaries", |repo| Ok(checks::boundaries::run(repo))),
+    ("manifests", checks::manifests::run),
+    ("comments", checks::comments::run),
+    ("errors", checks::errors::run),
+    ("dart", checks::dart::run),
+    ("apps", checks::apps::run),
+];
+
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|dart|apps]";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.as_slice() {
+        [command] if command == "check" => check(None),
+        [command, only] if command == "check" => check(Some(only)),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn check(only: Option<&str>) -> ExitCode {
+    let selected: Vec<&(&str, Check)> = CHECKS
+        .iter()
+        .filter(|(name, _)| only.is_none_or(|wanted| wanted == *name))
+        .collect();
+    if selected.is_empty() {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+
+    let repo = match Repo::load() {
+        Ok(repo) => repo,
+        Err(error) => return report_error(&error),
+    };
+
+    let mut violations = Vec::new();
+    for (_, run) in selected {
+        match run(&repo) {
+            Ok(found) => violations.extend(found),
+            Err(error) => return report_error(&error),
+        }
+    }
+
+    for violation in &violations {
+        println!("{violation}");
+    }
+    if violations.is_empty() {
+        println!("repo check: ok");
+        ExitCode::SUCCESS
+    } else {
+        println!("repo check: {} violation(s)", violations.len());
+        ExitCode::FAILURE
+    }
+}
+
+fn report_error(error: &RepoError) -> ExitCode {
+    eprintln!("repo check could not run: {error}");
+    let mut source = error.source();
+    while let Some(cause) = source {
+        eprintln!("  caused by: {cause}");
+        source = cause.source();
+    }
+    ExitCode::from(2)
+}

@@ -1,0 +1,10 @@
+check:
+    cargo clippy -p plumage-server --all-targets --locked -- -D warnings
+
+test:
+    cargo nextest run -p plumage-server --locked --no-tests=pass
+
+run *args:
+    cargo run -p plumage-server --locked -- {{args}}
+
+verify: test

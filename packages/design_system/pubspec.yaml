@@ -1,0 +1,11 @@
+name: design_system
+publish_to: none
+version: 0.0.0
+resolution: workspace
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
