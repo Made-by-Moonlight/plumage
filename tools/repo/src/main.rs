@@ -1,6 +1,7 @@
 mod checks;
 mod config;
 mod error;
+mod guarded;
 mod repo;
 mod violation;
 
@@ -24,14 +25,14 @@ const CHECKS: &[(&str, Check)] = &[
     ("markdown", checks::markdown::run),
 ];
 
-const USAGE: &str =
-    "usage: repo check [rules|boundaries|manifests|comments|errors|dart|apps|markdown]";
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|dart|apps|markdown]\n       repo guarded-diff <base-ref>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [command] if command == "check" => check(None),
         [command, only] if command == "check" => check(Some(only)),
+        [command, base] if command == "guarded-diff" => guarded_diff(base),
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -71,6 +72,18 @@ fn check(only: Option<&str>) -> ExitCode {
     } else {
         println!("repo check: {} violation(s)", violations.len());
         ExitCode::FAILURE
+    }
+}
+
+fn guarded_diff(base: &str) -> ExitCode {
+    let report = Repo::load().and_then(|repo| guarded::report(&repo, base));
+    match report {
+        Ok(Some(markdown)) => {
+            print!("{markdown}");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => ExitCode::SUCCESS,
+        Err(error) => report_error(&error),
     }
 }
 

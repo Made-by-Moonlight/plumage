@@ -145,6 +145,26 @@ pure_template = "tools/clippy/pure.toml"
 [apps]
 required_recipes = ["check", "test", "run", "verify"]
 
+[guarded]
+notify = ["slievr"]
+paths = [
+  "tools/",
+  ".github/",
+  ".claude/",
+  "Cargo.toml",
+  "**/clippy.toml",
+  "deny.toml",
+  "rust-toolchain.toml",
+  "mise.toml",
+  "analysis_options.yaml",
+  "buf.yaml",
+  "**/justfile",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "apps/*/AGENTS.md",
+  "docs/repo-design.md",
+]
+
 [markdown]
 extensions = ["md", "mdc", "mdx", "markdown"]
 allowed = [

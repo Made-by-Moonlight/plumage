@@ -57,3 +57,6 @@ verify app:
     just {{app}} verify
 
 ci: check test
+
+guarded-diff base="origin/main":
+    cargo run --quiet --locked -p plumage-repo -- guarded-diff {{base}}
