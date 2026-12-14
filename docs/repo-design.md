@@ -328,6 +328,13 @@ So prose is fixed and small, and enforced by `just check`:
   branch protection requires code-owner review.
 - `AGENTS.md` carries the rule "if you're corrected, propose a check, not a
   doc line".
+- **Guarded-file alerts.** The `guarded` workflow runs `repo guarded-diff`
+  against the base commit. If any path under `[guarded]` in
+  `tools/rules.toml` changed (the checker, its rules, lint and toolchain
+  config, CI, agent settings, the allowed prose), it mentions the owners and
+  shows the diff: as one updated comment on a pull request, or as a new issue
+  for a direct push to `main`. It doesn't block anything; it makes sure a
+  loosened rule can't land unnoticed. `just guarded-diff` previews it locally.
 
 ## 11. Open questions
 

@@ -159,7 +159,7 @@ fn read(path: &Path) -> Result<String, RepoError> {
     })
 }
 
-fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Result<String, RepoError> {
+pub fn run(program: &str, args: &[&str], dir: Option<&Path>) -> Result<String, RepoError> {
     let command = format!("{program} {}", args.join(" "));
     let mut process = Command::new(program);
     process.args(args);
