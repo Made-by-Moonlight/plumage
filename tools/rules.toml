@@ -145,6 +145,16 @@ pure_template = "tools/clippy/pure.toml"
 [apps]
 required_recipes = ["check", "test", "run", "verify"]
 
+[markdown]
+extensions = ["md", "mdc", "mdx", "markdown"]
+allowed = [
+  { path = "AGENTS.md", max_lines = 60 },
+  { path = "CLAUDE.md", max_lines = 5 },
+  { path = "apps/*/AGENTS.md", max_lines = 30 },
+  { path = "docs/repo-design.md" },
+  { path = "docs/feature-map.md" },
+]
+
 [[dart_package]]
 path = "apps/gui"
 banned_dependencies = [
