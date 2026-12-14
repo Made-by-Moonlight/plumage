@@ -1,0 +1,10 @@
+check:
+    cargo clippy -p plumage-tui --all-targets --locked -- -D warnings
+
+test:
+    cargo nextest run -p plumage-tui --locked --no-tests=pass
+
+run *args:
+    cargo run -p plumage-tui --locked -- {{args}}
+
+verify: test

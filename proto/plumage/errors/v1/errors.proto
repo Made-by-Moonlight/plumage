@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package plumage.errors.v1;
+
+// Machine-readable reason attached to every non-OK status as google.rpc.ErrorInfo.reason.
+// Clients branch on these values, never on status messages.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+}

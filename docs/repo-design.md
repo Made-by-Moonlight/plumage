@@ -1,0 +1,337 @@
+# Plumage repo design
+
+Status: skeleton in place, 2026-12-14. No product code yet; §12 lists what is not built.
+Home: `github.com/made-by-moonlight-org/plumage`
+
+Based on Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
+Agents copy whatever the repo already does, so the repo itself must make the
+right thing the default. Prose is the last resort.
+
+## 1. Principles
+
+1. **Trust layers, in order of preference:**
+   1. Code: architecture, API design, types, lint, tests.
+   2. Verification: agents run the code themselves; property tests; formal
+      methods where it pays.
+   3. Prose (AGENTS.md, skills): only for judgment calls.
+2. **Every correction becomes a check.** When an agent gets something wrong,
+   the fix is a lint, type, boundary rule or template change, not a new line
+   of prose. Error messages tell the agent how to fix the root cause.
+3. **Structure is context.** A directory's name says what may live there and
+   what it may import, and CI enforces it.
+4. **Keep the garden clean.** No deprecated code, workarounds or dead
+   patterns left lying around for the next agent to copy.
+5. **~99% of comments are banned.** They go stale, can't be enforced, and
+   agents use them to justify workarounds.
+6. **Fix the inner loop before automating the outer loop.**
+
+## 2. Stack
+
+| Piece | Tech | Targets |
+|---|---|---|
+| server | Rust, tonic (gRPC) | Linux |
+| worker | Rust | Linux |
+| tui | Rust, ratatui | Linux, macOS |
+| gui | Flutter, using Rust through `flutter_rust_bridge` | Linux, macOS desktop |
+| API contract | Protobuf + gRPC; `buf` for lint and breaking-change checks | |
+| Toolchain | `rust-toolchain.toml` pins Rust; `mise.toml` pins Flutter, just, buf, protoc, cargo-deny, cargo-nextest, cargo-insta | |
+| Repo commands | `just` (thin recipes) calling `tools/repo` (Rust, tested) | |
+| Hosting / CI | GitHub (`made-by-moonlight-org`), GitHub Actions | |
+
+Web is out of scope for now. It can be added later as another client on top of
+the client hexagon.
+
+Persistence, queue and storage choices are deferred until the product is
+defined.
+
+## 3. Architecture: two hexagons
+
+Hexagonal (ports and adapters). Dependencies always point inward: adapters
+depend on ports, never the reverse.
+
+### Backend hexagon
+
+```
+        driving adapters                        driven adapters
+   ┌──────────────────────┐              ┌──────────────────────────┐
+   │ apps/server (gRPC)   │──┐        ┌──│ backend/adapters/<db>    │
+   │ apps/worker (jobs)   │──┤        ├──│ backend/adapters/<queue> │
+   └──────────────────────┘  ▼        │  └──────────────────────────┘
+                     ┌─────────────────┴┐
+                     │ backend/app      │  use cases + port traits
+                     │  ┌────────────┐  │
+                     │  │ backend/   │  │  entities, invariants
+                     │  │ domain     │  │  pure, no I/O
+                     │  └────────────┘  │
+                     └──────────────────┘
+```
+
+### Client hexagon
+
+```
+   driving adapters                               driven adapters
+   apps/tui ───────────────┐                ┌── client/adapters/api (gRPC → server)
+   client/bridge ← apps/gui┤                ├── client/adapters/<store>
+                           ▼                │
+                     client/app  (use cases, view state, port traits)
+                     client/domain (pure client rules)
+```
+
+The TUI and GUI are both thin driving adapters over the same `client/app`, so
+they can't diverge on behaviour. Flutter only renders.
+
+### Shared kernel
+
+`crates/kernel` holds what both hexagons must agree on: IDs, validated value
+types and their validation errors. It follows "parse, don't validate": a
+`Handle` can only exist if it's valid, so the client, the GUI (through the
+bridge) and the server all reject the same inputs.
+
+Limits on the kernel:
+- It follows the same dependency allowlist as `domain`: pure code only.
+- Only value types. No behaviour that only the server can decide
+  (authorization, uniqueness, quotas). That stays in `backend/domain`.
+- It's small on purpose, because every change to it affects both sides. If a
+  type is used by only one side, it moves out.
+
+### Wire format
+
+- `proto/plumage/<service>/v1/*.proto` is the source of truth for the API.
+- `crates/protocol` generates the Rust code from it with `tonic-build` in
+  `build.rs`; nothing is committed. Dart never sees protobuf, because the GUI
+  goes through the Rust client.
+- **Only two crates may depend on `protocol`**: `apps/server` (its gRPC
+  handlers) and `client/adapters/api`. Domain and app code never see wire
+  types. Adapters parse protobuf into kernel and domain types at the edge.
+- `buf lint` and `buf breaking` (against `main`) run in `just check`.
+
+## 4. Layout
+
+```
+plumage/
+├── AGENTS.md                      # short map + "run `just check`"; no style prose
+├── CLAUDE.md                      # points at AGENTS.md
+├── justfile                       # the only entry point for repo commands
+├── mise.toml                      # pinned toolchain
+├── proto/plumage/<svc>/v1/        # API source of truth
+├── apps/                          # deployables = composition roots
+│   ├── server/                    # gRPC handlers + wiring
+│   ├── worker/                    # job runner + wiring
+│   ├── tui/                       # ratatui views + wiring
+│   └── gui/                       # Flutter; talks only to packages/core_bridge
+├── crates/
+│   ├── kernel/                    # shared value types + validation errors
+│   ├── protocol/                  # generated from proto/
+│   ├── backend/
+│   │   ├── domain/
+│   │   ├── app/                   # use cases, driven-port traits, error enums
+│   │   ├── adapters/<name>/       # one crate per external system
+│   │   └── testing/               # in-memory fakes + port contract suites
+│   ├── client/
+│   │   ├── domain/
+│   │   ├── app/
+│   │   ├── adapters/<name>/
+│   │   ├── bridge/                # FRB facade: wires client/app for the GUI
+│   │   └── testing/
+├── packages/                      # Dart
+│   ├── core_bridge/               # generated FFI bindings, drift-checked in CI
+│   └── design_system/             # tokens + widgets
+├── tools/
+│   ├── repo/                      # Rust CLI behind `just`: checks, scaffolding
+│   ├── rules.toml                 # kinds, allowed edges, banned crates, comment/error rules
+│   ├── clippy/pure.toml           # clippy config every pure crate copies
+│   └── templates/                 # scaffolds for `just new <kind>`
+├── .github/workflows/             # runs `just ci`
+└── docs/
+    ├── repo-design.md
+    └── feature-map.md             # names for every user-facing feature
+```
+
+## 5. Dependency rules
+
+Enforced by `just check`. `tools/repo` reads `cargo metadata`, every
+`pubspec.yaml` and `tools/rules.toml`, and fails on any edge not on the
+allowlist. Every crate must belong to exactly one kind. Kinds carry tags:
+`pure` (no I/O; must carry `tools/clippy/pure.toml`), `error-enums-tested`,
+`from-attr-banned`, `generated` (may use its own lint table instead of the
+workspace one; only `protocol`, because prost output can't meet pedantic).
+
+| Crate kind | May depend on |
+|---|---|
+| `kernel`, `*/domain` | std, `thiserror`, small pure crates on an allowlist. No async runtime, no I/O, no serde, no protobuf. `*/domain` may also use `kernel`. |
+| `*/app` | its own `domain`, `kernel` |
+| `*/adapters/*` | its own `app` + `domain`, `kernel`, external SDKs. `protocol` only in `client/adapters/api`. |
+| `*/testing` | its own `app` + `domain`, `kernel` |
+| `client/bridge` | `client/app`, `client/adapters/*`, `kernel`, `flutter_rust_bridge` |
+| `apps/server`, `apps/worker` | `backend/*`, `kernel`; `protocol` (server only) |
+| `apps/tui` | `client/app`, `client/adapters/*`, `kernel`, ratatui |
+| `apps/gui` | `core_bridge`, `design_system`, Flutter. **No** network, DB or file-I/O packages |
+| backend ↔ client | **never**, in either direction |
+| adapter ↔ adapter | **never** |
+
+Ports exist only at real I/O boundaries (DB, network, filesystem, clock,
+randomness, queue), never for internal abstractions. `just new port` generates
+the trait, its error enum, an in-memory fake with fault injection, and a
+contract suite (in that side's `testing` crate) together.
+
+## 6. Code rules (deterministic)
+
+- **No ambient I/O in kernel, domain and app crates.** A per-crate
+  `clippy.toml` uses `disallowed_methods` and `disallowed_types` to ban
+  `SystemTime::now`, `Instant::now`, `std::fs`, `std::net`,
+  `tokio::time::sleep`, `rand::thread_rng` and similar. Time and randomness
+  come in through ports.
+- **Rust:** clippy `all` + `pedantic` as errors plus the error lints in §7,
+  workspace-wide through `[workspace.lints]`. Every crate must inherit them.
+- **No lint suppressions.** `#[allow]` and `#[expect]` are rejected by
+  `tools/repo`; lint levels change only in the root `Cargo.toml`.
+- **Dart:** strict analyzer (`strict-casts`, `strict-inference`,
+  `strict-raw-types`) and custom analyzer-plugin rules as they come up.
+- **Comment ban:** `just check` rejects comments in Rust and Dart outside a
+  small allowlist (`// SPDX-License-Identifier:`, `// SAFETY:` on `unsafe`,
+  `// UPSTREAM: https://…` linking an upstream bug we're forced to work
+  around). Doc comments are allowed in `.proto` files, `kernel` and `*/app`.
+  Dart `// ignore:` directives are comments too, so they're rejected.
+- **No hand-written code in generated dirs.** CI regenerates `core_bridge`
+  and fails on any diff.
+- **Error messages fix the root cause.** Every custom check says *what to do
+  instead*, not just what's wrong.
+
+## 7. Error handling
+
+Goal: every error that can happen is a named, typed variant, and every
+boundary decides on purpose what each variant becomes. Nothing gets bubbled
+up anonymously.
+
+### Shape, layer by layer
+
+| Layer | Error type | Rule |
+|---|---|---|
+| `kernel`, `*/domain` | One `thiserror` enum per type or operation (`HandleError::{Empty, TooLong { max }, InvalidChar(char)}`) | Variants describe what went wrong in domain terms. |
+| Port traits (`*/app`) | One enum per port (`NestRepoError::{NotFound, Conflict, Unavailable(Fault)}`) | Describes outcomes the caller can act on, never vendor details. |
+| Use cases (`*/app`) | One enum **per use case** (`CreateNestError`) | Lists exactly what that operation can return, so callers match on precisely those cases. |
+| Driven adapters | Map vendor errors (sqlx, tonic, io) **into the port enum inside the adapter** | Vendor error types never cross a port. |
+| Driving adapters | Exhaustive `match` from use-case errors to the outside world | Server: gRPC `Status`. TUI: message. Bridge: Dart sealed class. |
+
+**`Fault`** (in `kernel`) is the one opaque error type: an infrastructure
+failure kept for logging and tracing, which callers can't inspect or match
+on. Only adapters may construct one. It covers "the database is down", not
+"the user doesn't exist".
+
+### Across the wire, typed end to end
+
+```
+backend use-case enum
+  → exhaustive match in apps/server → tonic::Status + google.rpc.ErrorInfo
+       (reason = a value of a proto `ErrorReason` enum, never free text)
+  → client/adapters/api parses `reason` back into a typed client error
+  → client/app use-case enum
+  → bridge → Dart sealed class → exhaustive `switch` in the GUI
+```
+
+Validation failures map to `INVALID_ARGUMENT` with `google.rpc.BadRequest`
+field violations, built from the kernel's validation enums. No code anywhere
+reads the error message string to decide what to do.
+
+### What's banned, and how
+
+| Ban | Enforced by |
+|---|---|
+| `anyhow`, `eyre`, `color-eyre`, `failure` | `tools/repo` rejects them as a direct dependency of any workspace crate, including `apps/` and `tools/`. Third-party crates may still use them internally. |
+| `Box<dyn Error>`, `Result<_, String>`, `Result<_, &str>`, `Result<_, ()>` | `tools/repo` check, which tells the agent to define a variant instead. `Box<dyn Error>` is allowed only inside `kernel/src/fault.rs`. |
+| Wildcard arms on error enums (`_ =>`) | clippy `wildcard_enum_match_arm`, `match_wildcard_for_single_variants`. Adding a variant breaks the build at every boundary until someone decides how to handle it. |
+| Discarded errors | clippy `let_underscore_must_use`, `map_err_ignore`; `tools/repo` flags `.ok()` on a `Result` in non-test code |
+| Panics as error handling | clippy `unwrap_used`, `expect_used`, `panic`, `todo`, `unimplemented`, `indexing_slicing` (allowed in tests). Server has a catch-panic layer as a last resort: log it, return `INTERNAL`. |
+| `#[from]` in adapters, bridge and apps | `tools/repo` check: mapping has to be an explicit `.map_err` in the adapter. Pure crates can't depend on vendor crates, so `#[from]` there only wraps the repo's own errors. |
+| Dart: untyped catches | `avoid_catches_without_on_clauses`, `avoid_catching_errors`, `only_throw_errors` |
+
+### Proving it works
+
+- **Each variant is tested.** `tools/repo` parses every error enum in
+  `kernel`, `*/domain` and `*/app` (with `syn`) and fails if no test refers
+  to it as `Enum::Variant`, inside assertion macros included. Every error path has at least one
+  test that triggers it.
+- **Port failures are in the contracts.** Contract suites include the
+  failure cases (`NotFound`, `Conflict`, …), and the fake and the real
+  adapter must both produce them under the same conditions. Fakes can inject
+  faults on demand.
+- **Mapping tables are snapshot-tested.** For each driving adapter, an `insta`
+  snapshot lists every use-case error variant and what it becomes (gRPC code
+  + reason, TUI message, Dart class). Any change to a mapping shows up as a
+  reviewable diff.
+- **Round-trip tests.** Every `ErrorReason` value survives the full trip
+  server enum → `Status` → client enum. A property test checks this, so
+  client and server can't drift.
+- **Fault simulation.** In-process client↔server flows inject faults
+  (timeouts, conflicts, unavailable) through the fakes and assert what the
+  user sees.
+
+## 8. Verification
+
+| Layer | How |
+|---|---|
+| kernel / domain / app | Unit tests + `proptest` against in-memory fakes. This is the bulk of the tests: fast and deterministic. |
+| Ports | Contract suites in `*/testing`, run against fake **and** real adapter, success and failure cases. |
+| Simulation | Full client↔server flows in one process, using a controlled clock and fault injection. |
+| server / worker | Integration tests against real dependencies (containers); property tests for job idempotency and retries. |
+| tui | ratatui `TestBackend` + `insta` snapshots; the agent reads the rendered screen as text. |
+| gui | Golden tests, `integration_test`, and the Dart MCP server so agents can drive the running app and take screenshots. |
+| API | `buf breaking` against `main`. |
+| Formal (later) | TLA+ for critical multi-step flows such as sync and job pipelines. Kani for small, critical Rust algorithms. |
+
+Review happens mainly through **evidence** produced by `just verify`
+(snapshots, screenshots, logs), not by reading diffs line by line.
+
+## 9. Commands (`just`)
+
+`just` is the only entry point, and CI runs the same recipes agents run.
+Recipes stay one-liners; real logic lives in `tools/repo`, which has its own
+tests.
+
+```
+just check [target]      # fmt, clippy/analyzer, boundaries, deny, comment ban,
+                         # error rules, buf lint/breaking, codegen drift
+just test  [target]      # unit + property + contract + snapshot tests
+just gen                 # regenerate core_bridge (and anything else generated)
+just run   <app>         # run an app locally
+just up                  # server + worker + deps for end-to-end work
+just verify <app>        # drive the app, write evidence to target/verify/<app>/
+just new <kind> <name>   # app | adapter | port | crate | package, from templates
+just ci                  # exactly what GitHub Actions runs
+```
+
+Every app must provide `check`, `test`, `run` and `verify`. A meta-check fails
+if one is missing.
+
+CI (GitHub Actions): `jdx/mise-action` installs the pinned toolchain, then
+`just ci` runs on `ubuntu-latest` and `macos-latest` (TUI and GUI build on
+both; server and worker on Linux only). Branch protection on `main` requires
+it to pass.
+
+## 10. Prose policy
+
+- `AGENTS.md` (root) is under ~60 lines: repo map, `just` commands, and the
+  rule "if you're corrected, propose a check, not a doc line".
+- Per-app `AGENTS.md` only where real judgment calls exist.
+- No justification text for workarounds in docs or comments; fix the code or
+  open an issue.
+
+## 11. Open questions
+
+- Persistence, queue and client storage: deferred until the product is
+  defined.
+- Real-time needs: gRPC server streaming is enough for most sync. Revisit
+  once features are known.
+
+## 12. Not built yet
+
+- The first vertical slice (kernel type → domain → port + fake + contract →
+  use case → gRPC → client adapter → TUI and GUI). It waits for the first
+  real feature, so agents copy real code instead of placeholders.
+- `flutter_rust_bridge` wiring and `packages/core_bridge`, plus the
+  generated-code drift check. Comes with the slice.
+- `just new` templates, `just up`, `just gen`. Each lands when there is
+  something real to scaffold, start or generate.
+- The error-mapping snapshot tests and the round-trip property test (§7)
+  need the slice's first errors to exist.
+- The GitHub repo `made-by-moonlight-org/plumage` and branch protection.

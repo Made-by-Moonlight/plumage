@@ -1,0 +1,10 @@
+check:
+    dart analyze --fatal-infos .
+
+test:
+    flutter test
+
+run:
+    flutter run -d {{os()}}
+
+verify: test

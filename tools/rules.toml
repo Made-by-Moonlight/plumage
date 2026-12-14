@@ -1,0 +1,164 @@
+[[banned_crate]]
+name = "anyhow"
+fix = "Define a thiserror enum with one variant per failure the caller can act on, and map at each boundary."
+
+[[banned_crate]]
+name = "eyre"
+fix = "Define a thiserror enum with one variant per failure the caller can act on, and map at each boundary."
+
+[[banned_crate]]
+name = "color-eyre"
+fix = "Define a thiserror enum with one variant per failure the caller can act on, and map at each boundary."
+
+[[banned_crate]]
+name = "failure"
+fix = "Define a thiserror enum with one variant per failure the caller can act on, and map at each boundary."
+
+[[kind]]
+name = "kernel"
+paths = ["crates/kernel"]
+may_use = []
+external = ["thiserror"]
+tags = ["pure", "error-enums-tested"]
+
+[[kind]]
+name = "protocol"
+paths = ["crates/protocol"]
+may_use = []
+external = ["prost", "tonic", "tonic-prost"]
+tags = ["generated"]
+
+[[kind]]
+name = "backend-domain"
+paths = ["crates/backend/domain"]
+may_use = ["kernel"]
+external = ["thiserror"]
+tags = ["pure", "error-enums-tested"]
+
+[[kind]]
+name = "backend-app"
+paths = ["crates/backend/app"]
+may_use = ["kernel", "backend-domain"]
+external = ["thiserror"]
+tags = ["pure", "error-enums-tested"]
+
+[[kind]]
+name = "backend-testing"
+paths = ["crates/backend/testing"]
+may_use = ["kernel", "backend-domain", "backend-app"]
+external = ["thiserror"]
+tags = ["pure"]
+
+[[kind]]
+name = "backend-adapter"
+paths = ["crates/backend/adapters/*"]
+may_use = ["kernel", "backend-domain", "backend-app"]
+dev_may_use = ["backend-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "client-domain"
+paths = ["crates/client/domain"]
+may_use = ["kernel"]
+external = ["thiserror"]
+tags = ["pure", "error-enums-tested"]
+
+[[kind]]
+name = "client-app"
+paths = ["crates/client/app"]
+may_use = ["kernel", "client-domain"]
+external = ["thiserror"]
+tags = ["pure", "error-enums-tested"]
+
+[[kind]]
+name = "client-testing"
+paths = ["crates/client/testing"]
+may_use = ["kernel", "client-domain", "client-app"]
+external = ["thiserror"]
+tags = ["pure"]
+
+[[kind]]
+name = "client-api-adapter"
+paths = ["crates/client/adapters/api"]
+may_use = ["kernel", "client-domain", "client-app", "protocol"]
+dev_may_use = ["client-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "client-adapter"
+paths = ["crates/client/adapters/*"]
+may_use = ["kernel", "client-domain", "client-app"]
+dev_may_use = ["client-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "client-bridge"
+paths = ["crates/client/bridge"]
+may_use = ["kernel", "client-app", "client-adapter", "client-api-adapter"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "server"
+paths = ["apps/server"]
+may_use = ["kernel", "protocol", "backend-domain", "backend-app", "backend-adapter"]
+dev_may_use = ["backend-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "worker"
+paths = ["apps/worker"]
+may_use = ["kernel", "backend-domain", "backend-app", "backend-adapter"]
+dev_may_use = ["backend-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "tui"
+paths = ["apps/tui"]
+may_use = ["kernel", "client-app", "client-adapter", "client-api-adapter"]
+dev_may_use = ["client-testing"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
+name = "tools"
+paths = ["tools/*"]
+may_use = []
+external = ["*"]
+
+[comments]
+allowed_prefixes = ["SAFETY:", "SPDX-License-Identifier:", "UPSTREAM: https://"]
+doc_comments_allowed_in = ["crates/kernel/", "crates/backend/app/", "crates/client/app/"]
+skip = ["packages/core_bridge/lib/src/generated/"]
+
+[errors]
+box_dyn_error_allowed_in = ["crates/kernel/src/fault.rs"]
+
+[clippy]
+pure_template = "tools/clippy/pure.toml"
+
+[apps]
+required_recipes = ["check", "test", "run", "verify"]
+
+[[dart_package]]
+path = "apps/gui"
+banned_dependencies = [
+  "http",
+  "dio",
+  "grpc",
+  "protobuf",
+  "sqflite",
+  "drift",
+  "hive",
+  "isar",
+  "shared_preferences",
+  "path_provider",
+  "web_socket_channel",
+]
+banned_imports = ["dart:io", "dart:ffi"]
+fix = "The GUI only renders. Put the behaviour in crates/client/app and call it through packages/core_bridge."

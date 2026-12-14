@@ -1,0 +1,36 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-dbg-in-tests = true
+
+disallowed-methods = [
+  { path = "std::time::SystemTime::now", reason = "Pure crates take time from a Clock port so tests control it." },
+  { path = "std::time::Instant::now", reason = "Pure crates take time from a Clock port so tests control it." },
+  { path = "std::thread::sleep", reason = "Pure crates never block; model waiting as a port or state." },
+  { path = "std::thread::spawn", reason = "Concurrency belongs in adapters and apps, not pure crates." },
+  { path = "std::env::var", reason = "Configuration is passed in by the composition root in apps/." },
+  { path = "std::env::vars", reason = "Configuration is passed in by the composition root in apps/." },
+  { path = "std::fs::read", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::read_to_string", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::write", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::create_dir_all", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::remove_file", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::read_dir", reason = "File I/O belongs behind a port, implemented in an adapter." },
+]
+
+disallowed-types = [
+  { path = "std::fs::File", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::fs::OpenOptions", reason = "File I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::net::TcpStream", reason = "Network I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::net::TcpListener", reason = "Network I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::net::UdpSocket", reason = "Network I/O belongs behind a port, implemented in an adapter." },
+  { path = "std::process::Command", reason = "Process spawning belongs in adapters or apps." },
+]
+
+disallowed-macros = [
+  { path = "std::println", reason = "Pure crates return values; output happens in driving adapters." },
+  { path = "std::eprintln", reason = "Pure crates return values; output happens in driving adapters." },
+  { path = "std::print", reason = "Pure crates return values; output happens in driving adapters." },
+  { path = "std::eprint", reason = "Pure crates return values; output happens in driving adapters." },
+]

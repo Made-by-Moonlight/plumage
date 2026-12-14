@@ -1,0 +1,11 @@
+[tools]
+flutter = "3.50.3"
+just = "1.59.0"
+buf = "1.76.0"
+protoc = "37.0"
+cargo-deny = "0.22.3"
+cargo-nextest = "0.9.152"
+cargo-insta = "latest"
+
+[settings]
+experimental = true
