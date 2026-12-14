@@ -13,6 +13,7 @@ pub struct Rules {
     pub errors: ErrorRules,
     pub clippy: ClippyRules,
     pub apps: AppRules,
+    pub markdown: MarkdownRules,
     #[serde(rename = "dart_package", default)]
     pub dart_packages: Vec<DartPackage>,
 }
@@ -86,6 +87,20 @@ pub struct ClippyRules {
 #[serde(deny_unknown_fields)]
 pub struct AppRules {
     pub required_recipes: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarkdownRules {
+    pub extensions: Vec<String>,
+    pub allowed: Vec<MarkdownFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarkdownFile {
+    pub path: String,
+    pub max_lines: Option<usize>,
 }
 
 #[derive(Debug, Deserialize)]

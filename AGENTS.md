@@ -37,6 +37,8 @@ Two hexagons. Dependencies point inward; `just rules` enforces every edge in `to
 - Every error variant in `kernel`, `*/domain` and `*/app` is referenced by a test as `Enum::Variant`.
 - No `#[allow]` / `#[expect]`. Lint levels live only in the root `Cargo.toml`.
 - No wildcard `_ =>` arms on enums.
+- No new markdown. Only the files listed in `tools/rules.toml` may exist, with line limits;
+  that includes `.claude/`, `.cursor/` and other agent rule or skill folders.
 
 ## When you are corrected
 

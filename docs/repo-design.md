@@ -1,7 +1,7 @@
 # Plumage repo design
 
 Status: skeleton in place, 2026-12-14. No product code yet; §12 lists what is not built.
-Home: `github.com/made-by-moonlight-org/plumage`
+Home: `github.com/Made-by-Moonlight/plumage` (private)
 
 Based on Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
 Agents copy whatever the repo already does, so the repo itself must make the
@@ -36,7 +36,7 @@ right thing the default. Prose is the last resort.
 | API contract | Protobuf + gRPC; `buf` for lint and breaking-change checks | |
 | Toolchain | `rust-toolchain.toml` pins Rust; `mise.toml` pins Flutter, just, buf, protoc, cargo-deny, cargo-nextest, cargo-insta | |
 | Repo commands | `just` (thin recipes) calling `tools/repo` (Rust, tested) | |
-| Hosting / CI | GitHub (`made-by-moonlight-org`), GitHub Actions | |
+| Hosting / CI | GitHub (`Made-by-Moonlight`), GitHub Actions | |
 
 Web is out of scope for now. It can be added later as another client on top of
 the client hexagon.
@@ -310,11 +310,24 @@ it to pass.
 
 ## 10. Prose policy
 
-- `AGENTS.md` (root) is under ~60 lines: repo map, `just` commands, and the
-  rule "if you're corrected, propose a check, not a doc line".
-- Per-app `AGENTS.md` only where real judgment calls exist.
-- No justification text for workarounds in docs or comments; fix the code or
-  open an issue.
+Agents use markdown (docs, comments, rules, skills) to write down
+justifications for not doing something, and over-generalise one small
+correction into a rule that can never be broken. Nothing enforces any of it.
+So prose is fixed and small, and enforced by `just check`:
+
+- **Markdown allowlist.** Only the `.md`/`.mdc`/`.mdx` files listed under
+  `[markdown]` in `tools/rules.toml` may exist, anywhere in the repo,
+  including hidden agent folders such as `.claude/skills/` or
+  `.cursor/rules/`. Everything else fails with a message pointing at a check,
+  type, test or GitHub issue instead.
+- **Line limits.** Root `AGENTS.md` ≤ 60 lines, `apps/*/AGENTS.md` ≤ 30,
+  `CLAUDE.md` ≤ 5. Adding a rule means removing or automating another.
+- **Ownership.** `.github/CODEOWNERS` assigns `tools/`, the allowed prose
+  files, root `Cargo.toml` and `.github/` to a human reviewer, so changing
+  the rules or the allowlist is never silent. This blocks merges only once
+  branch protection requires code-owner review.
+- `AGENTS.md` carries the rule "if you're corrected, propose a check, not a
+  doc line".
 
 ## 11. Open questions
 
@@ -334,4 +347,4 @@ it to pass.
   something real to scaffold, start or generate.
 - The error-mapping snapshot tests and the round-trip property test (§7)
   need the slice's first errors to exist.
-- The GitHub repo `made-by-moonlight-org/plumage` and branch protection.
+- Branch protection on `main` requiring `ci` and code-owner review.

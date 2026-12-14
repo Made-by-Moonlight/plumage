@@ -1,0 +1,7 @@
+/tools/ @slievr
+/AGENTS.md @slievr
+/CLAUDE.md @slievr
+/apps/*/AGENTS.md @slievr
+/docs/repo-design.md @slievr
+/Cargo.toml @slievr
+/.github/ @slievr
