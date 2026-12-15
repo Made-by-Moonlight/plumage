@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 28 28" role="img" aria-label="Plumage">
+  <g transform="rotate(-30 14 26)">
+    <path d="M14 3C19.5 7 20.5 15.5 14 26C7.5 15.5 8.5 7 14 3Z" fill="#5CC8E0"/>
+    <path d="M14 7V26M14 13l3-2.5M14 17.5l-3.2-2.6" fill="none" stroke="#1B1829" stroke-width="0.9" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(30 14 26)">
+    <path d="M14 3C19.5 7 20.5 15.5 14 26C7.5 15.5 8.5 7 14 3Z" fill="#E5B06A"/>
+    <path d="M14 7V26M14 13l3-2.5M14 17.5l-3.2-2.6" fill="none" stroke="#1B1829" stroke-width="0.9" stroke-linecap="round"/>
+  </g>
+  <g transform="rotate(0 14 26)">
+    <path d="M14 3C19.5 7 20.5 15.5 14 26C7.5 15.5 8.5 7 14 3Z" fill="#A08CFF"/>
+    <path d="M14 7V26M14 13l3-2.5M14 17.5l-3.2-2.6" fill="none" stroke="#1B1829" stroke-width="0.9" stroke-linecap="round"/>
+  </g>
+</svg>
