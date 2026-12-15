@@ -1,11 +1,17 @@
 //! What a person or plume can do with the board, whatever screen or command line drives it, and
 //! what running an agent needs from its harness and its workspace.
 
+mod agent;
 mod board;
 mod harness;
 mod port;
 mod workspace;
 
+pub use agent::{
+    AgentAnswer, AgentCall, AgentSession, Assignment, Beginning, FilesKept, Finished,
+    GiveBackError, Handoff, Job, OpenSessionError, Parent, SaveHandoffError, Seat, Standing,
+    SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+};
 pub use board::{
     ActOnClaimError, AddItemError, AssignItemError, BoardActions, ClaimItemError, LoadBoardError,
     SaveProgressError, ShowItemError, SubmitItemError,
