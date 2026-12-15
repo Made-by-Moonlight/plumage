@@ -1,0 +1,219 @@
+use std::sync::Arc;
+
+use plumage_client_app::{AgentCall, Handoff};
+use plumage_kernel::{Prose, TextError};
+use rmcp::model::Tool;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+const WHOAMI: &str = "whoami";
+const SAVE_HANDOFF: &str = "save_handoff";
+const SUBMIT: &str = "submit";
+const RELEASE: &str = "release";
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum CallProblem {
+    #[error(
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit` and `release`"
+    )]
+    UnknownTool(String),
+    #[error("the arguments are wrong: {0}")]
+    Arguments(#[source] serde_json::Error),
+    #[error("`{field}` is wrong: {problem}")]
+    Text {
+        field: &'static str,
+        problem: TextError,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffArguments {
+    done: String,
+    learned: Option<String>,
+    left: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubmitArguments {
+    summary: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleaseArguments {
+    why: String,
+}
+
+pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    match tool {
+        WHOAMI => Ok(AgentCall::Whoami),
+        SAVE_HANDOFF => {
+            let HandoffArguments {
+                done,
+                learned,
+                left,
+            } = read(arguments)?;
+            Ok(AgentCall::SaveHandoff(Handoff {
+                done: prose("done", &done)?,
+                learned: optional("learned", learned)?,
+                left: optional("left", left)?,
+            }))
+        }
+        SUBMIT => {
+            let SubmitArguments { summary } = read(arguments)?;
+            Ok(AgentCall::Submit {
+                summary: prose("summary", &summary)?,
+            })
+        }
+        RELEASE => {
+            let ReleaseArguments { why } = read(arguments)?;
+            Ok(AgentCall::Release {
+                why: prose("why", &why)?,
+            })
+        }
+        unknown => Err(CallProblem::UnknownTool(unknown.to_owned())),
+    }
+}
+
+fn read<T: DeserializeOwned>(arguments: Map<String, Value>) -> Result<T, CallProblem> {
+    serde_json::from_value(Value::Object(arguments)).map_err(CallProblem::Arguments)
+}
+
+fn prose(field: &'static str, raw: &str) -> Result<Prose, CallProblem> {
+    Prose::parse(raw).map_err(|problem| CallProblem::Text { field, problem })
+}
+
+fn optional(field: &'static str, raw: Option<String>) -> Result<Option<Prose>, CallProblem> {
+    raw.filter(|raw| !raw.trim().is_empty())
+        .map(|raw| prose(field, &raw))
+        .transpose()
+}
+
+pub(crate) fn definitions() -> Vec<Tool> {
+    vec![
+        tool(
+            WHOAMI,
+            "Call this first. Returns who you are, the one item you work on in this session, the \
+             folder with its files, and what to do. Safe to call again: you get the same item.",
+            &[],
+            &[],
+        ),
+        tool(
+            SAVE_HANDOFF,
+            "Save notes and your files for whoever works on the item next. Use it before you stop \
+             with the item unfinished, and after each large step. You keep the item.",
+            &[("done", "What is finished.")],
+            &[
+                (
+                    "learned",
+                    "What the next one should know and could not see from the files.",
+                ),
+                ("left", "What still has to be done."),
+            ],
+        ),
+        tool(
+            SUBMIT,
+            "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
+             This ends your work: end your turn afterwards.",
+            &[(
+                "summary",
+                "Builder: what is now true, and how you know. Verifier: PASS or FAIL, then the \
+                 reason for each point.",
+            )],
+            &[],
+        ),
+        tool(
+            RELEASE,
+            "Give the item back because you cannot do it. Your files are saved for whoever takes \
+             it next. This ends your work: end your turn afterwards.",
+            &[(
+                "why",
+                "Why you cannot do it, and what would have to change.",
+            )],
+            &[],
+        ),
+    ]
+}
+
+fn tool(
+    name: &'static str,
+    description: &'static str,
+    required: &[(&str, &str)],
+    optional: &[(&str, &str)],
+) -> Tool {
+    let properties: Map<String, Value> = required
+        .iter()
+        .chain(optional)
+        .map(|(field, meaning)| {
+            let schema = json!({"type": "string", "description": meaning});
+            ((*field).to_owned(), schema)
+        })
+        .collect();
+    let needed: Vec<&str> = required.iter().map(|(field, _)| *field).collect();
+    let schema = Map::from_iter([
+        ("type".to_owned(), json!("object")),
+        ("properties".to_owned(), Value::Object(properties)),
+        ("required".to_owned(), json!(needed)),
+        ("additionalProperties".to_owned(), json!(false)),
+    ]);
+    Tool::new(name, description, Arc::new(schema))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CallProblem, definitions, parse};
+    use plumage_client_app::AgentCall;
+    use serde_json::{Map, Value, json};
+
+    fn object(value: Value) -> Map<String, Value> {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn every_tool_accepts_its_required_fields() {
+        for tool in definitions() {
+            let needed = tool.input_schema["required"].as_array().unwrap();
+            let arguments = needed
+                .iter()
+                .map(|field| (field.as_str().unwrap().to_owned(), json!("text")))
+                .collect();
+            parse(&tool.name, arguments).unwrap();
+            if !needed.is_empty() {
+                assert!(matches!(
+                    parse(&tool.name, Map::new()),
+                    Err(CallProblem::Arguments(_))
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn a_wrong_call_says_what_is_wrong() {
+        for (tool, arguments, part) in [
+            ("submit", json!({}), "missing field `summary`"),
+            ("submit", json!({"summary": 7}), "expected a string"),
+            ("submit", json!({"summary": " "}), "`summary` is wrong"),
+            (
+                "save_handoff",
+                json!({"done": "x", "lft": "y"}),
+                "unknown field `lft`",
+            ),
+            ("finish", json!({}), "no tool called `finish`"),
+        ] {
+            let problem = parse(tool, object(arguments)).unwrap_err().to_string();
+            assert!(problem.contains(part), "{problem}");
+        }
+    }
+
+    #[test]
+    fn empty_optional_notes_are_left_out() {
+        let arguments = object(json!({"done": "x", "learned": "", "left": null}));
+        let AgentCall::SaveHandoff(handoff) = parse("save_handoff", arguments).unwrap() else {
+            panic!("expected a handoff");
+        };
+        assert_eq!((handoff.learned, handoff.left), (None, None));
+    }
+}
