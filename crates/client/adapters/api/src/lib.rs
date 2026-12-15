@@ -1,6 +1,8 @@
 mod status;
 mod wire;
 
+use std::time::Duration;
+
 use plumage_client_app::{
     Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
 };
@@ -12,6 +14,9 @@ use tonic::transport::{Channel, Endpoint};
 
 pub use status::into_api_error as status_to_api_error;
 pub use wire::WireError;
+
+const TO_CONNECT: Duration = Duration::from_secs(5);
+const TO_ANSWER: Duration = Duration::from_secs(10);
 
 #[derive(Debug, thiserror::Error)]
 #[error("{url:?} is not a server address")]
@@ -28,10 +33,13 @@ pub struct GrpcBoardApi {
 
 impl GrpcBoardApi {
     pub fn new(server: &str) -> Result<Self, BadServerUrl> {
-        let endpoint = Endpoint::from_shared(server.to_owned()).map_err(|source| BadServerUrl {
-            url: server.to_owned(),
-            source,
-        })?;
+        let endpoint = Endpoint::from_shared(server.to_owned())
+            .map_err(|source| BadServerUrl {
+                url: server.to_owned(),
+                source,
+            })?
+            .connect_timeout(TO_CONNECT)
+            .timeout(TO_ANSWER);
         Ok(Self {
             client: BoardServiceClient::new(endpoint.connect_lazy()),
         })
@@ -196,5 +204,28 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map(|_recorded| ())
             .map_err(status::into_api_error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use plumage_client_app::{BoardApi, BoardApiError};
+    use tokio::net::TcpListener;
+
+    use super::GrpcBoardApi;
+
+    #[tokio::test]
+    async fn a_server_that_never_answers_is_given_up_on() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let before = Instant::now();
+        let answer = GrpcBoardApi::new(&url).unwrap().snapshot().await;
+        assert!(
+            matches!(answer, Err(BoardApiError::Unreachable(_))),
+            "{answer:?}"
+        );
+        assert!(before.elapsed() < Duration::from_secs(20));
     }
 }

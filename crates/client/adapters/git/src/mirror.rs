@@ -82,7 +82,8 @@ impl<'a> Mirror<'a> {
         let nowhere = Path::new("/dev/null");
         let heads = Call::new(&self.lock, ["ls-remote", "--symref", REMOTE, "HEAD"])
             .in_repo(nowhere)
-            .reaching(remote);
+            .reaching(remote)
+            .briefly();
         let heads = self.git.ask(heads).await?;
         if !heads.success {
             return Err(Trouble::Remote(heads.errors));

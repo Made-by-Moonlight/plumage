@@ -87,7 +87,7 @@ async fn a_remote_that_never_answers_is_given_up_on() {
         &bench.folder.path().join("impatient"),
         Identity::default(),
         Limits {
-            network: Duration::from_millis(300),
+            first_answer: Duration::from_millis(300),
             ..LIMITS
         },
     )
