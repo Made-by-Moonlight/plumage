@@ -162,6 +162,24 @@ paths = [
 [errors]
 box_dyn_error_allowed_in = ["crates/kernel/src/fault.rs"]
 
+[harness_specific]
+banned_in = ["crates/", "apps/"]
+names = [
+  "PreToolUse",
+  "PostToolUse",
+  "UserPromptSubmit",
+  "SubagentStop",
+  ".claude/settings",
+  ".claude/hooks",
+  ".codex/config",
+  ".codex/hooks",
+  ".opencode/",
+  "opencode.json",
+  ".antigravity/",
+  ".gemini/",
+]
+fix = "Plumage must work with any harness, so it uses only the Agent Client Protocol. Go through the Harnesses port in crates/client/app, or describe the difference as data in crates/client/adapters/acp/harnesses.toml."
+
 [clippy]
 pure_template = "tools/clippy/pure.toml"
 
