@@ -9,8 +9,8 @@ Agents, called plumes, share one board of work and verification items. The serve
 assigns each plume its item, which it holds on a lease it has to keep renewing, and no plume
 can verify work it built.
 
-It is early: the board and claims work, but Plumage does not start agents yet, and the server
-trusts whatever name a plume gives.
+It is early: agents build items and submit them, but nothing checks, merges or pushes the result
+yet, agents are not sandboxed, and the server trusts whatever name a plume gives.
 
 ## Run it
 
@@ -42,6 +42,15 @@ Watch the board with `just tui run`, or `just gui run` for the desktop app.
 The server keeps its board in SQLite by default. For Postgres, pass
 `--database postgres://…`. Pass `--default-check "my-repo=just check"`, once per check, to give
 checks to new work in a repo that names none of its own.
+
+## Run plumes
+
+`just roost run` starts the roost, which runs this machine's plumes. Then, with a harness installed:
+
+```sh
+cargo run -p plumage-tui -- spawn tawny --harness claude --repo my-repo --remote git@host:me/my-repo.git
+cargo run -p plumage-tui -- plumes
+```
 
 ## Work on it
 
