@@ -1,0 +1,84 @@
+use std::path::PathBuf;
+
+use plumage_client_domain::{CardState, ItemDetail};
+use plumage_kernel::{BranchName, CommitId, ItemName, Outcome, PlumeName, Prose};
+
+/// Everything one agent is told about the one item it works on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Assignment {
+    pub plume: PlumeName,
+    /// The folder the session was started in, now holding the item's files.
+    pub workspace: PathBuf,
+    pub item: ItemDetail,
+    pub parent: Option<Parent>,
+    /// The item's prerequisites that are done.
+    pub finished: Vec<Finished>,
+    pub job: Job,
+}
+
+/// What the role asks for. It comes from the item, not from the plume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Job {
+    /// Make a work item's outcome true.
+    Build {
+        branch: BranchName,
+        beginning: Beginning,
+        /// Files to resolve in a merge with the default branch that was left open.
+        conflicts: Vec<PathBuf>,
+    },
+    /// Judge finished work, in a checkout nothing is kept from.
+    Verify {
+        commit: CommitId,
+        work: Box<ItemDetail>,
+    },
+}
+
+/// What a builder's files started as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Beginning {
+    Fresh,
+    /// The plume already held the item, and its files are as it left them.
+    Resumed,
+    /// Work saved on this branch, brought up to date with the default branch.
+    Continued(BranchName),
+    /// The progress log names this branch, but this machine does not have it, so the files are the
+    /// default branch's.
+    WithoutSavedWork(BranchName),
+}
+
+/// The larger item this one is part of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parent {
+    pub name: ItemName,
+    pub outcome: Option<Outcome>,
+}
+
+/// A prerequisite that is done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished {
+    pub name: ItemName,
+    pub outcome: Option<Outcome>,
+    pub summary: Option<Prose>,
+}
+
+impl Parent {
+    pub(super) fn of(item: ItemDetail) -> Self {
+        Self {
+            name: item.card.name,
+            outcome: item.brief.outcome,
+        }
+    }
+}
+
+impl Finished {
+    pub(super) fn of(item: ItemDetail) -> Option<Self> {
+        match item.card.state {
+            CardState::Done { .. } => Some(Self {
+                name: item.card.name,
+                outcome: item.brief.outcome,
+                summary: item.result.map(|result| result.summary),
+            }),
+            CardState::Open | CardState::Claimed { .. } => None,
+        }
+    }
+}
