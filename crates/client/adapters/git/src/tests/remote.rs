@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use plumage_client_app::{
-    DeleteBranchError, PrepareError, PublishError, RemoteAddress, SaveError, Workspaces,
+    DeleteBranchError, PrepareError, PublishError, RemoteAddress, SaveError, Saved, Workspaces,
 };
 use plumage_client_testing::workspace_contract::Hands;
 
@@ -63,7 +63,16 @@ async fn a_lost_remote_changes_nothing() {
     };
     assert!(!why.contains(bench.remote().to_str().unwrap()), "{why}");
     let saved = Workspaces::save(&bench.workspaces, &bench.place()).await;
-    assert!(matches!(saved, Ok(Some(_))), "{saved:?}");
+    assert!(
+        matches!(
+            saved,
+            Ok(Saved {
+                leftovers: Some(_),
+                ..
+            })
+        ),
+        "{saved:?}"
+    );
     assert_eq!(bench.read(&path, "draft").as_deref(), Some("x"));
     Workspaces::resume(&bench.workspaces, &bench.place(), &item("first"))
         .await

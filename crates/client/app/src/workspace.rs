@@ -57,6 +57,25 @@ pub struct WorkOrder {
     pub start: StartFrom,
 }
 
+/// The folder to have ready before a session starts, when nobody knows yet which item it will get.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opening {
+    pub plume: PlumeName,
+    pub repo: RepoSource,
+    /// The item the plume holds, if it holds one. Its work is left as it is.
+    pub holding: Option<ItemName>,
+}
+
+/// A commit for a verifier to check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewOrder {
+    pub plume: PlumeName,
+    pub repo: RepoSource,
+    /// The verification, not the work it checks.
+    pub item: ItemName,
+    pub commit: CommitId,
+}
+
 /// What a saved branch holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SavedKind {
@@ -117,6 +136,24 @@ pub struct Resumed {
     pub leftovers: Vec<Leftovers>,
     /// Git lock files left by a process that is gone, now removed.
     pub removed_locks: Vec<PathBuf>,
+}
+
+/// A checkout for a verifier to look at and run. Nothing done in it is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    pub path: PathBuf,
+    /// As in [`Prepared::leftovers`].
+    pub leftovers: Vec<Leftovers>,
+}
+
+/// A copy of the work in a workspace, taken without changing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// Everything that was checked out, uncommitted files included, as one commit that can be
+    /// reviewed. `None` if the workspace holds no item, or holds a review.
+    pub commit: Option<CommitId>,
+    /// What existed only in the workspace. `None` if that was nothing.
+    pub leftovers: Option<Leftovers>,
 }
 
 /// A branch that is now on the remote.
@@ -215,18 +252,19 @@ pub enum DeleteBranchError {
     Unavailable(#[source] Fault),
 }
 
-/// A checkout for a verifier could not be opened or thrown away.
+/// A checkout for a verifier could not be opened.
 #[derive(Debug, thiserror::Error)]
 pub enum ReviewError {
+    /// What was there could not be saved, so it was not cleaned.
+    #[error("the work already in the workspace could not be saved")]
+    NotSaved(#[source] SaveError),
     #[error("the repo has no commit {0}")]
     UnknownCommit(CommitId),
     #[error("the remote could not be reached: {0}")]
     RemoteUnreachable(String),
-    #[error("git is still running in the checkout, as processes {0:?}")]
-    InUse(Vec<u32>),
-    #[error("another operation is still using the checkout or repo")]
+    #[error("another operation is still using the workspace or repo")]
     Busy,
-    #[error("the checkout could not be opened or thrown away")]
+    #[error("the checkout could not be opened")]
     Unavailable(#[source] Fault),
 }
 
@@ -234,9 +272,22 @@ pub enum ReviewError {
 /// `client/adapters/git`.
 ///
 /// Every call can be repeated, and finishes what an earlier call was stopped in the middle of.
-/// Stop the plume's session before calling anything but [`publish`](Self::publish) and
-/// [`publish_saved`](Self::publish_saved).
+///
+/// A harness is started in a plume's folder before anyone knows which item it will get, and cannot
+/// move afterwards. So everything a plume does in one repo happens in one folder: it has the same
+/// path for every call, and is never replaced by another folder at that path, only its contents
+/// are. That makes it safe to call [`prepare`](Self::prepare), [`resume`](Self::resume) and
+/// [`open_review`](Self::open_review) while the session that is waiting for the answer runs in it.
+/// A git command that is still running there is given a moment to finish. Stop any other session
+/// first: what it writes during the call could be lost.
 pub trait Workspaces: Send + Sync {
+    /// Makes the folder ready for a session to start in, and returns its path. Unless the plume
+    /// still holds the item in it, what is there is saved, to be reported by the next
+    /// [`prepare`](Self::prepare) or [`open_review`](Self::open_review), and the folder then holds
+    /// the latest default branch. What a session writes before it is given an item is not kept.
+    fn open(&self, opening: &Opening)
+    -> impl Future<Output = Result<PathBuf, PrepareError>> + Send;
+
     /// Saves whatever the workspace holds, then makes it clean on a new branch for the item. Files
     /// the new branch ignores stay. To go back to an item and keep its changes, use
     /// [`resume`](Self::resume).
@@ -246,7 +297,7 @@ pub trait Workspaces: Send + Sync {
     ) -> impl Future<Output = Result<Prepared, PrepareError>> + Send;
 
     /// Hands back the workspace as the item left it, half-finished merges included, after removing
-    /// what would stop git from working.
+    /// what would stop git from working. A review cannot be resumed.
     fn resume(
         &self,
         place: &Place,
@@ -254,11 +305,8 @@ pub trait Workspaces: Send + Sync {
     ) -> impl Future<Output = Result<Resumed, ResumeError>> + Send;
 
     /// Saves everything that exists only in the workspace and leaves the workspace as it is. Works
-    /// without the remote. `None` if there was nothing to save.
-    fn save(
-        &self,
-        place: &Place,
-    ) -> impl Future<Output = Result<Option<Leftovers>, SaveError>> + Send;
+    /// without the remote, and while a session runs: it takes what is there at that moment.
+    fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send;
 
     /// Puts the commits on the item's branch on the remote. Uncommitted changes are not included.
     fn publish(
@@ -284,17 +332,12 @@ pub trait Workspaces: Send + Sync {
         merged: &CommitId,
     ) -> impl Future<Output = Result<(), DeleteBranchError>> + Send;
 
-    /// Opens a checkout of exactly this commit for a verifier and returns its path. It shares
-    /// nothing with any workspace. One opened earlier for the same plume and repo is thrown away.
+    /// Saves whatever the workspace holds, then replaces all of it, ignored files included, with a
+    /// checkout of exactly this commit. Whatever comes next throws the checkout away.
     fn open_review(
         &self,
-        plume: &PlumeName,
-        repo: &RepoSource,
-        commit: &CommitId,
-    ) -> impl Future<Output = Result<PathBuf, ReviewError>> + Send;
-
-    /// Throws the checkout away with everything in it.
-    fn close_review(&self, place: &Place) -> impl Future<Output = Result<(), ReviewError>> + Send;
+        order: &ReviewOrder,
+    ) -> impl Future<Output = Result<Review, ReviewError>> + Send;
 }
 
 #[cfg(test)]

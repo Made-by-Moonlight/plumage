@@ -18,6 +18,8 @@ pub struct Record {
     pub held: Option<Held>,
     pub leftovers: Vec<Leftovers>,
     pub hidden: Vec<PathBuf>,
+    pub moving_to: Option<PathBuf>,
+    pub disposable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -25,6 +27,10 @@ struct Stored {
     held: Option<StoredHeld>,
     leftovers: Vec<StoredLeftovers>,
     hidden: Vec<String>,
+    #[serde(default)]
+    moving_to: Option<String>,
+    #[serde(default)]
+    disposable: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,6 +98,8 @@ impl Record {
             held,
             leftovers,
             hidden: stored.hidden.into_iter().map(PathBuf::from).collect(),
+            moving_to: stored.moving_to.map(PathBuf::from),
+            disposable: stored.disposable,
         }))
     }
 
@@ -103,6 +111,8 @@ impl Record {
             }),
             leftovers: self.leftovers.iter().map(to_stored).collect(),
             hidden: self.hidden.iter().map(|path| text(path)).collect(),
+            moving_to: self.moving_to.as_deref().map(text),
+            disposable: self.disposable,
         };
         let raw = serde_json::to_vec_pretty(&stored).map_err(|source| {
             Trouble::Broken(Broken::Record {
@@ -209,6 +219,8 @@ mod tests {
                 dropped: vec![PathBuf::from("notes")],
             }],
             hidden: vec![PathBuf::from("build")],
+            moving_to: Some(PathBuf::from("/kept")),
+            disposable: true,
         };
         record.store(&path).unwrap();
         assert_eq!(Record::load(&path).unwrap(), Some(record));

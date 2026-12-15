@@ -23,7 +23,7 @@ pub use port::{
     Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
 };
 pub use workspace::{
-    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, Published,
-    RemoteAddress, RepoSource, ResumeError, Resumed, ReviewError, SaveError, SavedKind, SavedWork,
-    StartFrom, WorkOrder, Workspaces,
+    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
+    RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
 };

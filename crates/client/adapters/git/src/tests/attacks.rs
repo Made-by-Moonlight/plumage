@@ -123,14 +123,7 @@ async fn planted_programs_never_run() {
     trap.assert_untouched();
     Workspaces::save(&bench.workspaces, &place).await.unwrap();
     trap.assert_untouched();
-    Workspaces::open_review(
-        &bench.workspaces,
-        &plume("snowy"),
-        &bench.repo(),
-        &published.commit,
-    )
-    .await
-    .unwrap();
+    bench.review("snowy", &published.commit).await;
     trap.assert_untouched();
 
     let next = bench.prepare("second").await;
@@ -308,10 +301,7 @@ async fn a_review_holds_no_way_back_to_the_builder() {
     )
     .await
     .unwrap();
-    let review =
-        Workspaces::open_review(&bench.workspaces, &plume("snowy"), &bench.repo(), &commit)
-            .await
-            .unwrap();
+    let review = bench.review("snowy", &commit).await.path;
     assert_eq!(status(&review), "");
     assert_eq!(git(&review, &["rev-parse", "HEAD"]), commit.as_str());
     assert_eq!(git(&review, &["remote"]), "");

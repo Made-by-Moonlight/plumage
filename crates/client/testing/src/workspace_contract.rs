@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, RepoSource,
-    ResumeError, ReviewError, SavedKind, StartFrom, WorkOrder, Workspaces,
+    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, RepoSource,
+    ResumeError, Review, ReviewError, ReviewOrder, SavedKind, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -80,7 +80,8 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.publishing_never_overwrites().await?;
     scene.merged_branches_are_deleted().await?;
     scene.a_start_must_exist().await?;
-    scene.a_review_is_exact_and_separate().await
+    scene.a_review_is_exact_and_separate().await?;
+    scene.a_session_stays_in_one_folder().await
 }
 
 impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
@@ -237,7 +238,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "a clean workspace can be saved",
         )?;
         ensure(
-            nothing.is_none(),
+            nothing.leftovers.is_none() && nothing.commit.as_ref() == Some(&held.commit),
             "a clean workspace has no leftovers",
             &nothing,
         )?;
@@ -246,9 +247,10 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             self.workspaces.save(&self.place()).await,
             "changes can be saved",
         )?;
-        let (branch, commit) = work_of(saved.as_slice())?;
+        let (branch, commit) = work_of(saved.leftovers.as_slice())?;
         ensure(
-            self.hands.read(&held.path, "draft").as_deref() == Some("kept"),
+            saved.commit.as_ref() == Some(&commit)
+                && self.hands.read(&held.path, "draft").as_deref() == Some("kept"),
             "saving keeps the workspace as it is",
             &saved,
         )?;
@@ -399,10 +401,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         let held = self.prepare("reviewed", StartFrom::DefaultBranch).await?;
         self.hands.write(&held.path, "feature", "reviewed");
         let commit = self.commit(&held.path)?;
-        let unseen = self
-            .workspaces
-            .open_review(&self.other, self.repo, &commit)
-            .await;
+        let unseen = self.review(&self.other, &commit).await;
         ensure(
             matches!(&unseen, Err(ReviewError::UnknownCommit(missing)) if *missing == commit),
             "only saved or published commits can be reviewed",
@@ -416,12 +415,11 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         )?;
         self.hands.write(&held.path, "feature", "changed since");
         for _ in 0..2 {
-            let path = must(
-                self.workspaces
-                    .open_review(&self.other, self.repo, &commit)
-                    .await,
+            let review = must(
+                self.review(&self.other, &commit).await,
                 "a review is opened",
             )?;
+            let path = review.path;
             ensure(
                 path != held.path
                     && self.hands.read(&path, "feature").as_deref() == Some("reviewed")
@@ -431,20 +429,109 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             )?;
             self.hands.write(&path, "scribble", "x");
         }
-        let place = Place {
-            plume: self.other.clone(),
-            repo: self.repo.name.clone(),
-        };
-        for _ in 0..2 {
-            must(
-                self.workspaces.close_review(&place).await,
-                "a review is thrown away",
-            )?;
-        }
         ensure(
             self.hands.read(&held.path, "feature").as_deref() == Some("changed since"),
             "a review does not touch the builder's work",
             &held,
+        )
+    }
+
+    async fn review(&self, plume: &PlumeName, commit: &CommitId) -> Result<Review, ReviewError> {
+        let name = item("verify").map_err(|_breach| ReviewError::Busy)?;
+        let order = ReviewOrder {
+            plume: plume.clone(),
+            repo: self.repo.clone(),
+            item: name,
+            commit: commit.clone(),
+        };
+        self.workspaces.open_review(&order).await
+    }
+
+    async fn open(&self, holding: Option<&str>) -> Result<PathBuf, Breach> {
+        let opening = Opening {
+            plume: self.plume.clone(),
+            repo: self.repo.clone(),
+            holding: holding.map(item).transpose()?,
+        };
+        must(
+            self.workspaces.open(&opening).await,
+            "a folder is opened for a session",
+        )
+    }
+
+    async fn a_session_stays_in_one_folder(&self) -> Result<(), Breach> {
+        let held = self.prepare("kept", StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, "draft", "unfinished");
+        let opened = self.open(Some("kept")).await?;
+        ensure(
+            opened == held.path
+                && self.hands.read(&opened, "draft").as_deref() == Some("unfinished"),
+            "work on an item the plume still holds is left alone",
+            &opened,
+        )?;
+
+        let tip = self.land("fresh", "news")?;
+        for _ in 0..2 {
+            let opened = self.open(None).await?;
+            ensure(
+                opened == held.path
+                    && self.hands.read(&opened, "draft").is_none()
+                    && self.hands.read(&opened, "fresh").as_deref() == Some("news"),
+                "a session starts on the latest default branch",
+                &opened,
+            )?;
+        }
+        let gone = self.workspaces.resume(&self.place(), &item("kept")?).await;
+        ensure(
+            matches!(gone, Err(ResumeError::NotHeld { holds: None })),
+            "a cleaned workspace holds nothing",
+            &gone,
+        )?;
+
+        self.hands.write(&held.path, "early", "before the item");
+        let review = must(
+            self.review(&self.plume, &tip).await,
+            "a review is opened in the plume's folder",
+        )?;
+        let (_, commit) = work_of(&review.leftovers)?;
+        ensure(
+            review.path == held.path
+                && review
+                    .leftovers
+                    .iter()
+                    .all(|left| left.item.as_str() == "kept")
+                && self.hands.read(&review.path, "early").is_none(),
+            "what was cleaned before the session is reported when it gets an item",
+            &review,
+        )?;
+        self.hands.write(&review.path, "scribble", "x");
+        let saved = must(
+            self.workspaces.save(&self.place()).await,
+            "saving during a review is fine",
+        )?;
+        ensure(
+            saved.commit.is_none() && saved.leftovers.is_none(),
+            "nothing in a review is saved",
+            &saved,
+        )?;
+        let refused = self
+            .workspaces
+            .resume(&self.place(), &item("verify")?)
+            .await;
+        ensure(
+            matches!(refused, Err(ResumeError::NotHeld { .. })),
+            "a review is not resumed",
+            &refused,
+        )?;
+
+        let next = self.prepare("after", StartFrom::Commit(commit)).await?;
+        ensure(
+            next.path == held.path
+                && next.leftovers.is_empty()
+                && self.hands.read(&next.path, "scribble").is_none()
+                && self.hands.read(&next.path, "draft").as_deref() == Some("unfinished"),
+            "nothing carries over from a review",
+            &next,
         )
     }
 }
