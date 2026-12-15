@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_client_domain::Card;
+use plumage_client_domain::{Brief, Card, ItemDetail, Links};
 use plumage_kernel::{Fault, ItemName, PlumeName, Tag, Title, UnixMillis};
 
 /// The board as the server last saw it, with the server's own clock.
@@ -18,6 +18,9 @@ pub struct Draft {
     /// The work item this checks; `None` makes it a work item.
     pub verifies: Option<ItemName>,
     pub tags: Vec<Tag>,
+    /// The server refuses work whose brief has no outcome.
+    pub brief: Brief,
+    pub links: Links,
 }
 
 /// What a plume does with an item it holds.
@@ -39,6 +42,10 @@ pub enum BoardApiError {
     UnknownVerifiedItem,
     #[error("a verification can only verify work")]
     VerifiesAVerification,
+    #[error("a work item needs an outcome: one sentence saying what is true once it is done")]
+    MissingOutcome,
+    #[error("there is no item named {0} to link to")]
+    UnknownLinkedItem(ItemName),
     #[error("{by} holds this item")]
     ClaimedByOther { by: PlumeName },
     #[error("this item is done")]
@@ -64,6 +71,11 @@ pub enum BoardApiError {
 /// The board server. Implemented over gRPC in `client/adapters/api`.
 pub trait BoardApi: Send + Sync {
     fn snapshot(&self) -> impl Future<Output = Result<Snapshot, BoardApiError>> + Send;
+
+    fn detail(
+        &self,
+        name: &ItemName,
+    ) -> impl Future<Output = Result<ItemDetail, BoardApiError>> + Send;
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 

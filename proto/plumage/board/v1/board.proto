@@ -7,6 +7,8 @@ package plumage.board.v1;
 service BoardService {
   // Every item, with lapsed claims shown as open.
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  // One item in full, so a plume can pick it up cold.
+  rpc GetItem(GetItemRequest) returns (GetItemResponse);
   rpc AddItem(AddItemRequest) returns (AddItemResponse);
   // Takes an open item, or renews the caller's own claim on it.
   rpc ClaimItem(ClaimItemRequest) returns (ClaimItemResponse);
@@ -16,6 +18,7 @@ service BoardService {
   rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
 }
 
+// An item as the board lists it. GetItem returns the rest.
 message Item {
   string name = 1;
   string title = 2;
@@ -44,6 +47,50 @@ message Done {
   int64 done_at_ms = 2;
 }
 
+// What whoever added the item wrote about it. Empty strings mean not given.
+message Brief {
+  // One sentence saying what is true once the item is done. Work needs one; a verification is
+  // judged against the outcome of the work it verifies. Items from before outcomes have none.
+  string outcome = 1;
+  string why = 2;
+  string repo = 3;
+  // A full git commit id.
+  string base_commit = 4;
+  repeated string paths = 5;
+  repeated string out_of_scope = 6;
+  // Commands that pass once the item is done. Work that names a repo but no checks is given the
+  // server's default checks for that repo when it is added.
+  repeated string checks = 7;
+  // Points for the verifier to judge.
+  repeated string judge = 8;
+}
+
+// Other items are named, and must exist when this one is added.
+message Links {
+  string parent = 1;
+  repeated string needs = 2;
+  // The item whose failed verification this one puts right.
+  string reworks = 3;
+  // Where the decision behind this item is written down.
+  string decision = 4;
+}
+
+message ProgressEntry {
+  string plume = 1;
+  int64 at_ms = 2;
+  string done = 3;
+  string learned = 4;
+  string left = 5;
+  string branch = 6;
+  string commit = 7;
+}
+
+message WorkResult {
+  string summary = 1;
+  string final_commit = 2;
+  string check_output = 3;
+}
+
 message ListItemsRequest {}
 
 message ListItemsResponse {
@@ -52,11 +99,29 @@ message ListItemsResponse {
   repeated Item items = 2;
 }
 
+message GetItemRequest {
+  string name = 1;
+}
+
+message GetItemResponse {
+  // The server's clock when it read the item.
+  int64 now_ms = 1;
+  Item item = 2;
+  Brief brief = 3;
+  Links links = 4;
+  // Oldest first.
+  repeated ProgressEntry progress = 5;
+  // Not set until a result is recorded.
+  WorkResult result = 6;
+}
+
 message AddItemRequest {
   string name = 1;
   string title = 2;
   string verifies = 3;
   repeated string tags = 4;
+  Brief brief = 5;
+  Links links = 6;
 }
 
 message AddItemResponse {

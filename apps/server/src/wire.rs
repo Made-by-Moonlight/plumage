@@ -1,5 +1,10 @@
-use plumage_backend_domain::{Item, ItemState, Task};
-use plumage_kernel::{ItemName, NameError, PlumeName, Tag};
+use std::fmt::Display;
+
+use plumage_backend_app::ItemView;
+use plumage_backend_domain::{Brief, Item, ItemState, Links, ProgressEntry, Task, WorkResult};
+use plumage_kernel::{
+    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Tag,
+};
 use plumage_protocol::board::v1 as pb;
 
 pub fn item(item: &Item) -> pb::Item {
@@ -29,10 +34,79 @@ pub fn item(item: &Item) -> pb::Item {
     }
 }
 
+fn text<T: Display>(value: Option<&T>) -> String {
+    value.map(ToString::to_string).unwrap_or_default()
+}
+
+fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
+    values.into_iter().map(ToString::to_string).collect()
+}
+
+fn brief(brief: &Brief) -> pb::Brief {
+    pb::Brief {
+        outcome: text(brief.outcome.as_ref()),
+        why: text(brief.why.as_ref()),
+        repo: text(brief.repo.as_ref()),
+        base_commit: text(brief.base_commit.as_ref()),
+        paths: texts(&brief.paths),
+        out_of_scope: texts(&brief.out_of_scope),
+        checks: texts(&brief.checks),
+        judge: texts(&brief.judge),
+    }
+}
+
+fn links(links: &Links) -> pb::Links {
+    pb::Links {
+        parent: text(links.parent.as_ref()),
+        needs: texts(&links.needs),
+        reworks: text(links.reworks.as_ref()),
+        decision: text(links.decision.as_ref()),
+    }
+}
+
+fn progress(entry: &ProgressEntry) -> pb::ProgressEntry {
+    pb::ProgressEntry {
+        plume: entry.by.to_string(),
+        at_ms: entry.at.get(),
+        done: entry.note.done.to_string(),
+        learned: text(entry.note.learned.as_ref()),
+        left: text(entry.note.left.as_ref()),
+        branch: text(entry.note.branch.as_ref()),
+        commit: text(entry.note.commit.as_ref()),
+    }
+}
+
+fn result(result: &WorkResult) -> pb::WorkResult {
+    pb::WorkResult {
+        summary: result.summary.to_string(),
+        final_commit: text(result.final_commit.as_ref()),
+        check_output: text(result.check_output.as_ref()),
+    }
+}
+
+pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
+    let detail = &view.detail;
+    pb::GetItemResponse {
+        now_ms: view.now.get(),
+        item: Some(item(&detail.item)),
+        brief: Some(brief(&detail.item.brief)),
+        links: Some(links(&detail.item.links)),
+        progress: detail.progress.iter().map(progress).collect(),
+        result: detail.result.as_ref().map(result),
+    }
+}
+
 #[derive(Debug)]
 pub struct FieldViolation {
     pub field: &'static str,
     pub problem: String,
+}
+
+fn violation(field: &'static str, error: &impl Display) -> FieldViolation {
+    FieldViolation {
+        field,
+        problem: error.to_string(),
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, FieldViolation> {
@@ -43,20 +117,71 @@ pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, FieldViolation
     PlumeName::parse(raw).map_err(|error| violation(field, &error))
 }
 
-pub fn tag(field: &'static str, raw: &str) -> Result<Tag, FieldViolation> {
-    Tag::parse(raw).map_err(|error| violation(field, &error))
+#[derive(Debug, Default)]
+pub struct Reader {
+    pub violations: Vec<FieldViolation>,
 }
 
-pub fn title(field: &'static str, raw: &str) -> Result<plumage_kernel::Title, FieldViolation> {
-    plumage_kernel::Title::parse(raw).map_err(|error: plumage_kernel::TitleError| FieldViolation {
-        field,
-        problem: error.to_string(),
-    })
-}
+impl Reader {
+    pub fn one<T, E: Display>(&mut self, field: &'static str, parsed: Result<T, E>) -> Option<T> {
+        match parsed {
+            Ok(value) => Some(value),
+            Err(error) => {
+                self.violations.push(violation(field, &error));
+                None
+            }
+        }
+    }
 
-fn violation(field: &'static str, error: &NameError) -> FieldViolation {
-    FieldViolation {
-        field,
-        problem: error.to_string(),
+    pub fn optional<T, E: Display>(
+        &mut self,
+        field: &'static str,
+        raw: &str,
+        parse: impl Fn(&str) -> Result<T, E>,
+    ) -> Option<T> {
+        if raw.trim().is_empty() {
+            None
+        } else {
+            self.one(field, parse(raw))
+        }
+    }
+
+    pub fn many<T, E: Display, C: FromIterator<T>>(
+        &mut self,
+        field: &'static str,
+        raw: &[String],
+        parse: impl Fn(&str) -> Result<T, E>,
+    ) -> C {
+        raw.iter()
+            .filter_map(|one| self.one(field, parse(one)))
+            .collect()
+    }
+
+    pub fn brief(&mut self, brief: Option<&pb::Brief>) -> Brief {
+        let Some(brief) = brief else {
+            return Brief::default();
+        };
+        Brief {
+            outcome: self.optional("outcome", &brief.outcome, Outcome::parse),
+            why: self.optional("why", &brief.why, Prose::parse),
+            repo: self.optional("repo", &brief.repo, RepoName::parse),
+            base_commit: self.optional("base_commit", &brief.base_commit, CommitId::parse),
+            paths: self.many("paths", &brief.paths, Line::parse),
+            out_of_scope: self.many("out_of_scope", &brief.out_of_scope, Line::parse),
+            checks: self.many("checks", &brief.checks, CheckCommand::parse),
+            judge: self.many("judge", &brief.judge, Line::parse),
+        }
+    }
+
+    pub fn links(&mut self, links: Option<&pb::Links>) -> Links {
+        let Some(links) = links else {
+            return Links::default();
+        };
+        Links {
+            parent: self.optional("parent", &links.parent, ItemName::parse),
+            needs: self.many("needs", &links.needs, ItemName::parse),
+            reworks: self.optional("reworks", &links.reworks, ItemName::parse),
+            decision: self.optional("decision", &links.decision, Line::parse),
+        }
     }
 }

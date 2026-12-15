@@ -1,4 +1,4 @@
-use plumage_client_domain::{BoardView, Card};
+use plumage_client_domain::{BoardView, Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
 use crate::{BoardApi, BoardApiError, ClaimAction, Draft};
@@ -16,8 +16,27 @@ pub enum LoadBoardError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
+/// Reading one item in full failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ShowItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AddItemError {
+    #[error("a work item needs an outcome: one sentence saying what is true once it is done")]
+    MissingOutcome,
+    #[error("there is no item named {0} to link to")]
+    UnknownLinkedItem(ItemName),
     #[error("an item with this name exists")]
     AlreadyExists,
     #[error("the item to verify does not exist")]
@@ -95,6 +114,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::AlreadyExists
             | BoardApiError::UnknownVerifiedItem
             | BoardApiError::VerifiesAVerification
+            | BoardApiError::MissingOutcome
+            | BoardApiError::UnknownLinkedItem(_)
             | BoardApiError::ClaimedByOther { .. }
             | BoardApiError::ItemDone
             | BoardApiError::OwnWork
@@ -106,10 +127,33 @@ impl<A: BoardApi> BoardActions<'_, A> {
         Ok(BoardView::arrange(snapshot.now, snapshot.cards))
     }
 
+    pub async fn show(&self, name: &ItemName) -> Result<ItemDetail, ShowItemError> {
+        self.api.detail(name).await.map_err(|error| match error {
+            BoardApiError::NotFound => ShowItemError::NotFound,
+            BoardApiError::InvalidFields(fields) => ShowItemError::InvalidFields(fields),
+            BoardApiError::Unreachable(fault) => ShowItemError::ServerUnreachable(fault),
+            BoardApiError::BoardUnavailable => ShowItemError::BoardUnavailable,
+            BoardApiError::BadResponse(fault) => ShowItemError::ServerMisbehaved(Some(fault)),
+            BoardApiError::AlreadyExists
+            | BoardApiError::UnknownVerifiedItem
+            | BoardApiError::VerifiesAVerification
+            | BoardApiError::MissingOutcome
+            | BoardApiError::UnknownLinkedItem(_)
+            | BoardApiError::ClaimedByOther { .. }
+            | BoardApiError::ItemDone
+            | BoardApiError::OwnWork
+            | BoardApiError::NotClaimed
+            | BoardApiError::LeaseExpired
+            | BoardApiError::Contended => ShowItemError::ServerMisbehaved(None),
+        })
+    }
+
     pub async fn add(&self, draft: &Draft) -> Result<Card, AddItemError> {
         self.api.add(draft).await.map_err(|error| match error {
             BoardApiError::AlreadyExists => AddItemError::AlreadyExists,
             BoardApiError::UnknownVerifiedItem => AddItemError::UnknownVerifiedItem,
+            BoardApiError::MissingOutcome => AddItemError::MissingOutcome,
+            BoardApiError::UnknownLinkedItem(item) => AddItemError::UnknownLinkedItem(item),
             BoardApiError::VerifiesAVerification => AddItemError::VerifiesAVerification,
             BoardApiError::InvalidFields(fields) => AddItemError::InvalidFields(fields),
             BoardApiError::Unreachable(fault) => AddItemError::ServerUnreachable(fault),
@@ -142,6 +186,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::AlreadyExists
                 | BoardApiError::UnknownVerifiedItem
                 | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::NotClaimed
                 | BoardApiError::LeaseExpired => ClaimItemError::ServerMisbehaved(None),
             })
@@ -170,6 +216,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::AlreadyExists
                 | BoardApiError::UnknownVerifiedItem
                 | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::OwnWork => ActOnClaimError::ServerMisbehaved(None),
             })
     }

@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_backend_domain::Item;
+use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
 use plumage_kernel::{Fault, ItemName, UnixMillis};
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -26,6 +26,15 @@ impl Revision {
 pub struct Stored {
     pub item: Item,
     pub revision: Revision,
+}
+
+/// An item with everything plumes have recorded about it since it was added.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Detail {
+    pub item: Item,
+    /// Oldest first.
+    pub progress: Vec<ProgressEntry>,
+    pub result: Option<WorkResult>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +67,12 @@ pub trait ItemStore: Send + Sync {
         name: &ItemName,
     ) -> impl Future<Output = Result<Option<Stored>, ItemStoreError>> + Send;
 
+    /// One item with its progress log and result, which `get` and `list` leave out.
+    fn detail(
+        &self,
+        name: &ItemName,
+    ) -> impl Future<Output = Result<Option<Detail>, ItemStoreError>> + Send;
+
     /// Every item, ordered by name.
     fn list(&self) -> impl Future<Output = Result<Vec<Stored>, ItemStoreError>> + Send;
 
@@ -68,6 +83,24 @@ pub trait ItemStore: Send + Sync {
     fn update(
         &self,
         item: &Item,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Adds to the end of the item's progress log only if the item is still at `expected`, and
+    /// moves it to the next revision. Nothing changes or removes an entry.
+    fn append_progress(
+        &self,
+        name: &ItemName,
+        entry: &ProgressEntry,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Replaces the item's result only if the item is still at `expected`, and moves it to the
+    /// next revision.
+    fn record_result(
+        &self,
+        name: &ItemName,
+        result: &WorkResult,
         expected: Revision,
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }

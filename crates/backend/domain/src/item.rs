@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, UnixMillis};
+use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
 
-use plumage_kernel::Title;
+use crate::{Brief, Links, ProgressEntry, ProgressNote};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
@@ -58,8 +58,16 @@ pub struct Item {
     pub title: Title,
     pub task: Task,
     pub tags: BTreeSet<Tag>,
+    pub brief: Brief,
+    pub links: Links,
     pub added_at: UnixMillis,
     pub state: ItemState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NewItemError {
+    #[error("a work item needs an outcome: one sentence saying what is true once it is done")]
+    MissingOutcome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -90,16 +98,24 @@ impl Item {
         title: Title,
         task: Task,
         tags: BTreeSet<Tag>,
+        brief: Brief,
+        links: Links,
         added_at: UnixMillis,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, NewItemError> {
+        match &task {
+            Task::Work if brief.outcome.is_none() => return Err(NewItemError::MissingOutcome),
+            Task::Work | Task::Verify(_) => {}
+        }
+        Ok(Self {
             name,
             title,
             task,
             tags,
+            brief,
+            links,
             added_at,
             state: ItemState::Open,
-        }
+        })
     }
 
     pub fn state_at(&self, now: UnixMillis) -> ItemState {
@@ -170,6 +186,20 @@ impl Item {
         })))
     }
 
+    pub fn log(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        note: ProgressNote,
+    ) -> Result<ProgressEntry, HoldError> {
+        self.held_by(plume, now)?;
+        Ok(ProgressEntry {
+            by: plume.clone(),
+            at: now,
+            note,
+        })
+    }
+
     fn held_by(&self, plume: &PlumeName, now: UnixMillis) -> Result<&Claim, HoldError> {
         match &self.state {
             ItemState::Open => Err(HoldError::NotClaimed),
@@ -201,10 +231,10 @@ mod tests {
     use std::collections::BTreeSet;
     use std::time::Duration;
 
-    use plumage_kernel::{ItemKind, ItemName, PlumeName, UnixMillis};
+    use plumage_kernel::{ItemKind, ItemName, Outcome, PlumeName, Prose, Title, UnixMillis};
 
-    use super::{ClaimError, HoldError, Item, ItemState, Lease, Task};
-    use plumage_kernel::Title;
+    use super::{ClaimError, HoldError, Item, ItemState, Lease, NewItemError, Task};
+    use crate::{Brief, Links, ProgressNote};
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
@@ -218,14 +248,53 @@ mod tests {
         PlumeName::parse(name).unwrap()
     }
 
-    fn work() -> Item {
+    fn new(task: Task, outcome: Option<&str>) -> Result<Item, NewItemError> {
         Item::new(
             ItemName::parse("token-rotation").unwrap(),
             Title::parse("Rotate plume tokens daily").unwrap(),
-            Task::Work,
+            task,
             BTreeSet::new(),
+            Brief {
+                outcome: outcome.map(|raw| Outcome::parse(raw).unwrap()),
+                ..Brief::default()
+            },
+            Links::default(),
             at(0),
         )
+    }
+
+    fn work() -> Item {
+        new(Task::Work, Some("No token lives longer than a day.")).unwrap()
+    }
+
+    #[test]
+    fn work_needs_an_outcome_but_a_verification_has_its_works() {
+        assert_eq!(new(Task::Work, None), Err(NewItemError::MissingOutcome));
+        assert!(new(Task::Verify(ItemName::parse("x").unwrap()), None).is_ok());
+    }
+
+    #[test]
+    fn only_the_holder_logs_progress() {
+        let note = ProgressNote {
+            done: Prose::parse("Wrote the rotation job.").unwrap(),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE, None).unwrap();
+
+        let entry = claimed.log(&plume("tawny"), at(20), note.clone()).unwrap();
+        assert_eq!((entry.by, entry.at), (plume("tawny"), at(20)));
+        assert_eq!(entry.note, note);
+        assert_eq!(
+            claimed.log(&plume("snowy"), at(20), note.clone()),
+            Err(HoldError::ClaimedByOther { by: plume("tawny") })
+        );
+        assert_eq!(
+            claimed.log(&plume("tawny"), at(70), note),
+            Err(HoldError::LeaseExpired)
+        );
     }
 
     #[test]

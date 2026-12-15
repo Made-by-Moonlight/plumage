@@ -1,27 +1,29 @@
-use std::collections::BTreeSet;
-
 use plumage_backend_app::{
-    ActOnClaim, AddItem, ClaimAction, ClaimItem, Clock, ItemStore, ListBoard, NewItem,
+    ActOnClaim, AddItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard, NewItem,
 };
-use plumage_backend_domain::{Item, Lease, Task};
+use plumage_backend_domain::{DefaultChecks, Item, Lease, Task};
+use plumage_kernel::{ItemName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
 use tonic::{Request, Response, Status};
 
+use crate::wire::Reader;
 use crate::{status, wire};
 
 pub struct BoardHandler<S, C> {
     store: S,
     clock: C,
     lease: Lease,
+    default_checks: DefaultChecks,
 }
 
 impl<S, C> BoardHandler<S, C> {
-    pub fn new(store: S, clock: C, lease: Lease) -> Self {
+    pub fn new(store: S, clock: C, lease: Lease, default_checks: DefaultChecks) -> Self {
         Self {
             store,
             clock,
             lease,
+            default_checks,
         }
     }
 }
@@ -42,33 +44,25 @@ fn holder(
 }
 
 fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
-    let mut violations = Vec::new();
-    let name = wire::name("name", &request.name).map_err(|v| violations.push(v));
-    let title = wire::title("title", &request.title).map_err(|v| violations.push(v));
-    let task = if request.verifies.is_empty() {
-        Ok(Task::Work)
-    } else {
-        wire::name("verifies", &request.verifies)
-            .map(Task::Verify)
-            .map_err(|v| violations.push(v))
-    };
-    let mut tags = BTreeSet::new();
-    for raw in &request.tags {
-        match wire::tag("tags", raw) {
-            Ok(tag) => {
-                tags.insert(tag);
-            }
-            Err(violation) => violations.push(violation),
-        }
-    }
-    match (name, title, task) {
-        (Ok(name), Ok(title), Ok(task)) if violations.is_empty() => Ok(NewItem {
+    let mut reader = Reader::default();
+    let name = reader.one("name", ItemName::parse(&request.name));
+    let title = reader.one("title", Title::parse(&request.title));
+    let task = reader
+        .optional("verifies", &request.verifies, ItemName::parse)
+        .map_or(Task::Work, Task::Verify);
+    let tags = reader.many("tags", &request.tags, Tag::parse);
+    let brief = reader.brief(request.brief.as_ref());
+    let links = reader.links(request.links.as_ref());
+    match (name, title) {
+        (Some(name), Some(title)) if reader.violations.is_empty() => Ok(NewItem {
             name,
             title,
             task,
             tags,
+            brief,
+            links,
         }),
-        _ => Err(status::invalid(&violations)),
+        _ => Err(status::invalid(&reader.violations)),
     }
 }
 
@@ -113,6 +107,22 @@ where
         }))
     }
 
+    async fn get_item(
+        &self,
+        request: Request<pb::GetItemRequest>,
+    ) -> Result<Response<pb::GetItemResponse>, Status> {
+        let name = wire::name("name", &request.get_ref().name)
+            .map_err(|violation| status::invalid(&[violation]))?;
+        let view = GetItem {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&name)
+        .await
+        .map_err(|error| status::get(&error))?;
+        Ok(Response::new(wire::item_view(&view)))
+    }
+
     async fn add_item(
         &self,
         request: Request<pb::AddItemRequest>,
@@ -121,6 +131,7 @@ where
         let item = AddItem {
             store: &self.store,
             clock: &self.clock,
+            default_checks: &self.default_checks,
         }
         .run(new)
         .await

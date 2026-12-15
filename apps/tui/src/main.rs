@@ -1,13 +1,16 @@
 mod commands;
+mod detail;
 mod interactive;
 mod theme;
 mod view;
 
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Args as ClapArgs, Parser, Subcommand};
 use plumage_client_api::GrpcBoardApi;
-use plumage_kernel::{ItemName, PlumeName, Tag};
+use plumage_kernel::{
+    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Tag,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -26,20 +29,58 @@ struct Args {
     command: Option<Command>,
 }
 
+#[derive(Debug, ClapArgs)]
+struct AddArgs {
+    name: ItemName,
+    #[arg(long)]
+    title: String,
+    #[arg(
+        long,
+        help = "One sentence saying what is true once this is done; work needs one"
+    )]
+    outcome: Option<Outcome>,
+    #[arg(long, help = "Why it matters")]
+    why: Option<Prose>,
+    #[arg(
+        long,
+        help = "The repo it is about, named as the server's default checks name it"
+    )]
+    repo: Option<RepoName>,
+    #[arg(long = "base", help = "The full id of the commit to start from")]
+    base_commit: Option<CommitId>,
+    #[arg(long = "tag")]
+    tags: Vec<Tag>,
+    #[arg(long = "path", help = "A path worth reading first")]
+    paths: Vec<Line>,
+    #[arg(long = "out-of-scope", help = "Something to leave alone")]
+    out_of_scope: Vec<Line>,
+    #[arg(
+        long = "check",
+        help = "A command that passes once this is done; left out, the repo's defaults apply"
+    )]
+    checks: Vec<CheckCommand>,
+    #[arg(long = "judge", help = "A point for the verifier to judge")]
+    judge: Vec<Line>,
+    #[arg(long, help = "Makes this a verification of the named work item")]
+    verifies: Option<ItemName>,
+    #[arg(long, help = "The item this is part of")]
+    parent: Option<ItemName>,
+    #[arg(long = "needs", help = "An item to finish before this one")]
+    needs: Vec<ItemName>,
+    #[arg(long, help = "The item whose failed verification this puts right")]
+    reworks: Option<ItemName>,
+    #[arg(long, help = "Where the decision behind this is written down")]
+    decision: Option<Line>,
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     #[command(about = "Print the board once and exit.")]
     Board,
     #[command(about = "Put a new item on the board.")]
-    Add {
-        name: ItemName,
-        #[arg(long)]
-        title: String,
-        #[arg(long, help = "Makes this a verification of the named work item")]
-        verifies: Option<ItemName>,
-        #[arg(long = "tag")]
-        tags: Vec<Tag>,
-    },
+    Add(Box<AddArgs>),
+    #[command(about = "Print everything known about one item.")]
+    Show { name: ItemName },
     #[command(about = "Take an open item, or renew your claim on it.")]
     Claim {
         name: ItemName,

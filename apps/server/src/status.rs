@@ -1,4 +1,6 @@
-use plumage_backend_app::{ActOnClaimError, AddItemError, ClaimItemError, ListBoardError};
+use plumage_backend_app::{
+    ActOnClaimError, AddItemError, ClaimItemError, GetItemError, ListBoardError,
+};
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -69,9 +71,27 @@ pub fn list(error: &ListBoardError) -> Status {
     }
 }
 
+pub fn get(error: &GetItemError) -> Status {
+    match error {
+        GetItemError::NotFound => {
+            status(Code::NotFound, ErrorReason::ItemNotFound, error.to_string())
+        }
+        GetItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn add(error: &AddItemError) -> Status {
     let message = error.to_string();
     match error {
+        AddItemError::MissingOutcome => {
+            status(Code::InvalidArgument, ErrorReason::MissingOutcome, message)
+        }
+        AddItemError::UnknownLinkedItem(item) => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::UnknownLinkedItem,
+            message,
+            vec![("item".to_owned(), item.to_string())],
+        ),
         AddItemError::AlreadyExists => {
             status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
         }
@@ -126,7 +146,9 @@ pub fn act(error: &ActOnClaimError) -> Status {
 mod tests {
     use std::fmt::Write;
 
-    use plumage_backend_app::{ActOnClaimError, AddItemError, ClaimItemError, ListBoardError};
+    use plumage_backend_app::{
+        ActOnClaimError, AddItemError, ClaimItemError, GetItemError, ListBoardError,
+    };
     use plumage_kernel::{Fault, ItemName, PlumeName};
     use tonic::Status;
     use tonic_types::StatusExt;
@@ -177,8 +199,32 @@ mod tests {
     }
 
     #[test]
+    fn maps_get_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "GetItemError::NotFound",
+                super::get(&GetItemError::NotFound)
+            ),
+            (
+                "GetItemError::Unavailable",
+                super::get(&GetItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
     fn maps_add_item_errors() {
         insta::assert_snapshot!(table(&[
+            (
+                "AddItemError::MissingOutcome",
+                super::add(&AddItemError::MissingOutcome)
+            ),
+            (
+                "AddItemError::UnknownLinkedItem",
+                super::add(&AddItemError::UnknownLinkedItem(
+                    ItemName::parse("x").unwrap()
+                )),
+            ),
             (
                 "AddItemError::AlreadyExists",
                 super::add(&AddItemError::AlreadyExists)
