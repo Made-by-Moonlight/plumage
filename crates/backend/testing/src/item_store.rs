@@ -4,10 +4,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
 };
-use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
-use plumage_kernel::{Fault, ItemName};
+use plumage_backend_domain::{Item, ItemState, ProgressEntry, WorkResult};
+use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -131,6 +131,36 @@ impl InMemoryItemStore {
             Some(_) | None => Err(UpdateError::Stale),
         }
     }
+
+    fn take_now(
+        &self,
+        item: &Item,
+        plume: &PlumeName,
+        now: UnixMillis,
+        expected: Revision,
+    ) -> Result<(), TakeError> {
+        if let Some(fault) = self.fault() {
+            return Err(TakeError::Unavailable(fault));
+        }
+        if self.take_stale() {
+            return Err(TakeError::Stale);
+        }
+        let mut items = self.items();
+        let holding = items.values().any(|entry| {
+            matches!(entry.detail.item.state_at(now), ItemState::Claimed(claim) if &claim.plume == plume)
+        });
+        if holding {
+            return Err(TakeError::AlreadyHolding);
+        }
+        match items.get_mut(&item.name) {
+            Some(entry) if entry.revision == expected => {
+                entry.detail.item = item.clone();
+                entry.revision = expected.next();
+                Ok(())
+            }
+            Some(_) | None => Err(TakeError::Stale),
+        }
+    }
 }
 
 impl ItemStore for InMemoryItemStore {
@@ -161,6 +191,16 @@ impl ItemStore for InMemoryItemStore {
         ready(self.change(&item.name, expected, |detail| {
             detail.item = item.clone();
         }))
+    }
+
+    fn take(
+        &self,
+        item: &Item,
+        plume: &PlumeName,
+        now: UnixMillis,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), TakeError>> {
+        ready(self.take_now(item, plume, now, expected))
     }
 
     fn append_progress(

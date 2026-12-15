@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Seeker, Snapshot};
 use plumage_client_domain::{Card, CardState, ItemDetail};
 use plumage_kernel::{ItemKind, ItemName, PlumeName, UnixMillis};
 
@@ -113,6 +113,32 @@ impl FakeBoardApi {
         card.state = to(now);
         Ok(card.clone())
     }
+
+    fn claim_next_now(&self, seeker: &Seeker) -> Result<Option<Card>, BoardApiError> {
+        let mut state = self.state();
+        if let Some(error) = state.failures.pop_front() {
+            return Err(error);
+        }
+        let now = UnixMillis::new(state.now);
+        let items = &mut state.items;
+        if let Some(held) = items.iter().find(|item| {
+            matches!(&item.card.state, CardState::Claimed { plume, .. } if plume == &seeker.plume)
+        }) {
+            return Ok(Some(held.card.clone()));
+        }
+        Ok(items
+            .iter_mut()
+            .find(|item| {
+                item.card.state == CardState::Open && item.brief.repo.as_ref() == Some(&seeker.repo)
+            })
+            .map(|item| {
+                item.card.state = CardState::Claimed {
+                    plume: seeker.plume.clone(),
+                    renewed_at: now,
+                };
+                item.card.clone()
+            }))
+    }
 }
 
 impl BoardApi for FakeBoardApi {
@@ -139,6 +165,13 @@ impl BoardApi for FakeBoardApi {
         }))
     }
 
+    fn claim_next(
+        &self,
+        seeker: &Seeker,
+    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> {
+        ready(self.claim_next_now(seeker))
+    }
+
     fn act(
         &self,
         name: &ItemName,
@@ -150,7 +183,7 @@ impl BoardApi for FakeBoardApi {
                 plume: plume.clone(),
                 renewed_at: now,
             },
-            ClaimAction::Release => CardState::Open,
+            ClaimAction::Release(_) => CardState::Open,
             ClaimAction::Complete => CardState::Done {
                 plume: plume.clone(),
                 at: now,

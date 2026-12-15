@@ -3,7 +3,8 @@ use std::fmt::Display;
 use plumage_client_domain::{Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult};
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
-    NameError, Outcome, PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
+    NameError, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag, TextError, Title,
+    TitleError, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -183,6 +184,15 @@ fn sent<T: Display>(value: Option<&T>) -> String {
 
 fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()
+}
+
+pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
+    match reason {
+        ReleaseReason::GaveUp => pb::ReleaseReason::GaveUp,
+        ReleaseReason::WorkspaceFailed => pb::ReleaseReason::WorkspaceFailed,
+        ReleaseReason::Split => pb::ReleaseReason::Split,
+        ReleaseReason::AskedQuestion => pb::ReleaseReason::AskedQuestion,
+    }
 }
 
 pub fn brief_request(brief: &Brief) -> pb::Brief {

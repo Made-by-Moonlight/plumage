@@ -6,12 +6,16 @@ mod board {
     use futures_executor::block_on;
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, ClaimAction, ClaimItem, ClaimItemError,
-        GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        NewItem, Revision, UpdateError,
+        ClaimNext, ClaimNextError, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError,
+        ListBoard, ListBoardError, NewItem, Revision, TakeError, UpdateError,
     };
-    use plumage_backend_domain::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
+    use plumage_backend_domain::{
+        Brief, DefaultChecks, Item, ItemState, Lease, Links, Seeker, Task,
+    };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
-    use plumage_kernel::{CheckCommand, ItemName, Outcome, PlumeName, RepoName, Title, UnixMillis};
+    use plumage_kernel::{
+        CheckCommand, ItemName, Outcome, PlumeName, ReleaseReason, RepoName, Title, UnixMillis,
+    };
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
@@ -101,6 +105,32 @@ mod board {
             block_on(claim.run(&name(raw), &plume(who))).map(|_| ())
         }
 
+        fn add_here(&self, raw: &str, task: Task) {
+            let brief = Brief {
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..brief()
+            };
+            self.add_new(NewItem {
+                brief,
+                ..new_item(raw, task)
+            })
+            .unwrap();
+        }
+
+        fn next(&self, who: &str) -> Result<Option<String>, ClaimNextError> {
+            let next = ClaimNext {
+                store: &self.store,
+                clock: &self.clock,
+                lease: LEASE,
+            };
+            let seeker = Seeker {
+                plume: plume(who),
+                repo: RepoName::parse("plumage").unwrap(),
+                tags: BTreeSet::new(),
+            };
+            block_on(next.run(&seeker)).map(|item| item.map(|item| item.name.to_string()))
+        }
+
         fn act(&self, raw: &str, who: &str, action: ClaimAction) -> Result<(), ActOnClaimError> {
             let act = ActOnClaim {
                 store: &self.store,
@@ -154,6 +184,10 @@ mod board {
             block_on(store.update(&item, Revision::FIRST)),
             Err(UpdateError::Unavailable(_))
         ));
+        assert!(matches!(
+            block_on(store.take(&item, &plume("tawny"), UnixMillis::new(0), Revision::FIRST)),
+            Err(TakeError::Unavailable(_))
+        ));
     }
 
     #[test]
@@ -170,6 +204,17 @@ mod board {
         assert!(matches!(
             block_on(store.update(&item, Revision::FIRST)),
             Err(UpdateError::Stale)
+        ));
+
+        let (tawny, now) = (plume("tawny"), UnixMillis::new(0));
+        let claimed = item.claim(&tawny, now, LEASE, None).unwrap();
+        let take = |revision| block_on(store.take(&claimed, &tawny, now, revision));
+        assert!(matches!(take(Revision::FIRST), Err(TakeError::Stale)));
+        let current = Revision::FIRST.next();
+        take(current).unwrap();
+        assert!(matches!(
+            take(current.next()),
+            Err(TakeError::AlreadyHolding)
         ));
     }
 
@@ -426,6 +471,71 @@ mod board {
     }
 
     #[test]
+    fn asking_for_the_next_item_again_returns_the_same_one() {
+        let world = World::new();
+        world.add_here("a", Task::Work);
+        world.add_here("b", Task::Work);
+
+        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("a"));
+        let claimed = world.get("a").unwrap();
+        world.clock.advance(Duration::from_secs(30));
+        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("a"));
+        assert_eq!(world.get("a").unwrap(), claimed);
+        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.next("barn").unwrap(), None);
+    }
+
+    #[test]
+    fn a_plume_moves_on_once_it_finishes_or_gives_up() {
+        let world = World::new();
+        world.add_here("a", Task::Work);
+        world.add_here("b", Task::Work);
+        world.add_here("verify-a", Task::Verify(name("a")));
+
+        world.next("tawny").unwrap();
+        world.act("a", "tawny", ClaimAction::Complete).unwrap();
+        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("verify-a"));
+
+        let split = ClaimAction::Release(ReleaseReason::Split);
+        world.act("b", "tawny", split).unwrap();
+        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
+
+        let give_up = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.act("b", "tawny", give_up).unwrap();
+        assert_eq!(world.next("tawny").unwrap(), None);
+        world.claim("b", "tawny").unwrap();
+    }
+
+    #[test]
+    fn losing_an_item_to_another_plume_moves_on_to_the_next() {
+        let world = World::new();
+        world.add_here("a", Task::Work);
+        world.add_here("b", Task::Work);
+
+        world.store.lose_next_updates(1);
+        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
+        world.store.lose_next_updates(2);
+        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn asking_for_the_next_item_reports_contention_and_an_unavailable_store() {
+        let world = World::new();
+        world.add_here("a", Task::Work);
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.next("tawny"),
+            Err(ClaimNextError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.next("tawny"),
+            Err(ClaimNextError::Unavailable(_))
+        ));
+    }
+
+    #[test]
     fn renew_release_and_complete() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
@@ -434,7 +544,9 @@ mod board {
         world.clock.advance(Duration::from_secs(50));
         world.act("x", "tawny", ClaimAction::Renew).unwrap();
         world.clock.advance(Duration::from_secs(50));
-        world.act("x", "tawny", ClaimAction::Release).unwrap();
+        world
+            .act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
         assert_eq!(
             world.board().unwrap(),
             vec![("x".to_owned(), ItemState::Open)]
@@ -472,7 +584,7 @@ mod board {
         world.claim("x", "tawny").unwrap();
         world.act("x", "tawny", ClaimAction::Complete).unwrap();
         assert!(matches!(
-            world.act("x", "tawny", ClaimAction::Release),
+            world.act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp)),
             Err(ActOnClaimError::AlreadyDone)
         ));
     }

@@ -1,0 +1,1 @@
+ALTER TABLE items ADD COLUMN given_up_by TEXT NOT NULL DEFAULT '';

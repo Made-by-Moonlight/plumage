@@ -3,11 +3,11 @@ mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AddItemError, BoardActions, BoardApiError, ClaimAction, ClaimItemError,
-        Draft, LoadBoardError, ShowItemError,
+        ClaimNextError, Draft, LoadBoardError, Seeker, ShowItemError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Title, UnixMillis};
+    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, RepoName, Title, UnixMillis};
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -98,6 +98,60 @@ mod board_actions {
         let done = block_on(actions.act(&name("x"), &tawny(), ClaimAction::Complete)).unwrap();
 
         assert!(matches!(done.state, CardState::Done { .. }));
+    }
+
+    fn seeker() -> Seeker {
+        Seeker {
+            plume: tawny(),
+            repo: RepoName::parse("plumage").unwrap(),
+            tags: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn claims_the_next_item_or_finds_there_is_none() {
+        let api = FakeBoardApi::new(UnixMillis::new(1000));
+        let actions = BoardActions { api: &api };
+        block_on(actions.add(&draft("elsewhere"))).unwrap();
+        assert_eq!(block_on(actions.claim_next(&seeker())).unwrap(), None);
+
+        let mut here = draft("here");
+        here.brief.repo = Some(seeker().repo);
+        block_on(actions.add(&here)).unwrap();
+        let card = block_on(actions.claim_next(&seeker())).unwrap().unwrap();
+
+        assert_eq!(card.name, here.name);
+        assert_eq!(card.holder(), Some(&tawny()));
+        assert_eq!(block_on(actions.claim_next(&seeker())).unwrap(), Some(card));
+    }
+
+    #[test]
+    fn claiming_the_next_item_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.claim_next(&seeker())) {
+                Err(ClaimNextError::Contended) => placed.push("contended"),
+                Err(ClaimNextError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ClaimNextError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ClaimNextError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ClaimNextError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ClaimNextError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
     }
 
     #[test]

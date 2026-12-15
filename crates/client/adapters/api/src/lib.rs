@@ -1,7 +1,7 @@
 mod status;
 mod wire;
 
-use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Seeker, Snapshot};
 use plumage_client_domain::{Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 use plumage_protocol::board::v1 as pb;
@@ -113,6 +113,25 @@ impl BoardApi for GrpcBoardApi {
         card(response.into_inner().item)
     }
 
+    async fn claim_next(&self, seeker: &Seeker) -> Result<Option<Card>, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .claim_next(pb::ClaimNextRequest {
+                plume: seeker.plume.to_string(),
+                repo: seeker.repo.to_string(),
+                tags: seeker.tags.iter().map(ToString::to_string).collect(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        response
+            .into_inner()
+            .item
+            .map(wire::card)
+            .transpose()
+            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+    }
+
     async fn act(
         &self,
         name: &ItemName,
@@ -126,8 +145,12 @@ impl BoardApi for GrpcBoardApi {
                 .renew_claim(pb::RenewClaimRequest { name, plume })
                 .await
                 .map(|response| response.into_inner().item),
-            ClaimAction::Release => client
-                .release_claim(pb::ReleaseClaimRequest { name, plume })
+            ClaimAction::Release(reason) => client
+                .release_claim(pb::ReleaseClaimRequest {
+                    name,
+                    plume,
+                    reason: wire::release_reason(reason).into(),
+                })
                 .await
                 .map(|response| response.into_inner().item),
             ClaimAction::Complete => client

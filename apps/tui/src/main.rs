@@ -6,10 +6,10 @@ mod view;
 
 use std::process::ExitCode;
 
-use clap::{Args as ClapArgs, Parser, Subcommand};
+use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
 use plumage_kernel::{
-    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Tag,
+    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
 };
 
 #[derive(Debug, Parser)]
@@ -73,6 +73,29 @@ struct AddArgs {
     decision: Option<Line>,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Reason {
+    #[value(help = "You could not do it; it is not offered to you again")]
+    GaveUp,
+    #[value(help = "The workspace for it could not be prepared")]
+    WorkspaceFailed,
+    #[value(help = "It waits for smaller items split from it")]
+    Split,
+    #[value(help = "It waits for a person to answer a question")]
+    AskedQuestion,
+}
+
+impl From<Reason> for ReleaseReason {
+    fn from(reason: Reason) -> Self {
+        match reason {
+            Reason::GaveUp => ReleaseReason::GaveUp,
+            Reason::WorkspaceFailed => ReleaseReason::WorkspaceFailed,
+            Reason::Split => ReleaseReason::Split,
+            Reason::AskedQuestion => ReleaseReason::AskedQuestion,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     #[command(about = "Print the board once and exit.")]
@@ -81,6 +104,18 @@ enum Command {
     Add(Box<AddArgs>),
     #[command(about = "Print everything known about one item.")]
     Show { name: ItemName },
+    #[command(about = "Take the item the server picks for you, or get back the one you hold.")]
+    Next {
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+        #[arg(long, help = "The repo you work in; only its items are offered")]
+        repo: RepoName,
+        #[arg(
+            long = "tag",
+            help = "An area you work on; items sharing one come first"
+        )]
+        tags: Vec<Tag>,
+    },
     #[command(about = "Take an open item, or renew your claim on it.")]
     Claim {
         name: ItemName,
@@ -98,6 +133,8 @@ enum Command {
         name: ItemName,
         #[arg(long = "as", env = "PLUMAGE_PLUME")]
         plume: PlumeName,
+        #[arg(long, value_enum, default_value = "gave-up")]
+        reason: Reason,
     },
     #[command(about = "Mark an item you hold as done.")]
     Done {
