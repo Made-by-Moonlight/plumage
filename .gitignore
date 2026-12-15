@@ -8,3 +8,6 @@ pubspec_overrides.yaml
 *.iml
 .vscode/
 .DS_Store
+*.db
+*.db-shm
+*.db-wal

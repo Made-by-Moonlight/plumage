@@ -6,4 +6,22 @@ package plumage.errors.v1;
 // Clients branch on these values, never on status messages.
 enum ErrorReason {
   ERROR_REASON_UNSPECIFIED = 0;
+  // A request field failed validation; google.rpc.BadRequest names the fields.
+  ERROR_REASON_INVALID_FIELD = 1;
+  ERROR_REASON_ITEM_NOT_FOUND = 2;
+  ERROR_REASON_ITEM_ALREADY_EXISTS = 3;
+  // The item a verification names does not exist.
+  ERROR_REASON_UNKNOWN_VERIFIED_ITEM = 4;
+  // A verification can only verify work, not another verification.
+  ERROR_REASON_VERIFIES_A_VERIFICATION = 5;
+  // Another plume holds the item. ErrorInfo.metadata["plume"] names it.
+  ERROR_REASON_CLAIMED_BY_OTHER = 6;
+  ERROR_REASON_ITEM_DONE = 7;
+  // A plume tried to verify work it built.
+  ERROR_REASON_OWN_WORK = 8;
+  ERROR_REASON_NOT_CLAIMED = 9;
+  ERROR_REASON_LEASE_EXPIRED = 10;
+  // Other plumes kept changing the item; retrying may succeed.
+  ERROR_REASON_CONTENDED = 11;
+  ERROR_REASON_BOARD_UNAVAILABLE = 12;
 }

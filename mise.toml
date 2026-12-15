@@ -5,7 +5,10 @@ buf = "1.76.0"
 protoc = "37.0"
 cargo-deny = "0.22.3"
 cargo-nextest = "0.9.152"
-cargo-insta = "latest"
+cargo-insta = "1.49.0"
+postgres = "17.12"
+"cargo:flutter_rust_bridge_codegen" = "2.13.0"
+"cargo:cargo-expand" = "1.0.130"
 
 [settings]
 experimental = true

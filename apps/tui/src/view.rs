@@ -1,0 +1,221 @@
+use plumage_client_app::{BoardView, Card, Column};
+use plumage_kernel::ItemKind;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
+
+use crate::theme;
+
+pub enum Status {
+    Loading,
+    Loaded,
+    Failed(String),
+}
+
+pub struct Screen<'a> {
+    pub server: &'a str,
+    pub board: Option<&'a BoardView>,
+    pub status: Status,
+}
+
+pub fn draw(frame: &mut Frame, screen: &Screen) {
+    let area = frame.area();
+    frame.render_widget(Block::new().style(Style::new().bg(theme::BG)), area);
+    let [header, body, footer] = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Min(0),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+    draw_header(frame, header, screen);
+    if let Some(board) = screen.board {
+        let columns: [Rect; 3] = Layout::horizontal([Constraint::Ratio(1, 3); 3])
+            .spacing(1)
+            .areas(body);
+        for (column, area) in board.columns.iter().zip(columns) {
+            draw_column(frame, area, column, board);
+        }
+    }
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![
+            Span::styled("q", Style::new().fg(theme::ACCENT)),
+            Span::styled(" quit  ", Style::new().fg(theme::TEXT_MUTED)),
+            Span::styled("r", Style::new().fg(theme::ACCENT)),
+            Span::styled(" refresh", Style::new().fg(theme::TEXT_MUTED)),
+        ])),
+        footer,
+    );
+}
+
+fn draw_header(frame: &mut Frame, area: Rect, screen: &Screen) {
+    let status = match &screen.status {
+        Status::Loading => Span::styled("loading…", Style::new().fg(theme::TEXT_MUTED)),
+        Status::Loaded => Span::styled(
+            format!("{} items", screen.board.map_or(0, BoardView::card_count)),
+            Style::new().fg(theme::TEXT_MUTED),
+        ),
+        Status::Failed(message) => Span::styled(message.clone(), Style::new().fg(theme::ATTENTION)),
+    };
+    let lines = vec![
+        Line::from(vec![
+            Span::styled(
+                "Board",
+                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!("  {}", screen.server),
+                Style::new().fg(theme::TEXT_MUTED),
+            ),
+        ]),
+        Line::from(status),
+    ];
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_column(frame: &mut Frame, area: Rect, column: &Column, board: &BoardView) {
+    let block = Block::new()
+        .borders(Borders::TOP)
+        .border_style(Style::new().fg(theme::LINE))
+        .title(Line::from(vec![
+            Span::styled(
+                column.kind.heading(),
+                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!(" {}", column.cards.len()),
+                Style::new().fg(theme::TEXT_MUTED),
+            ),
+        ]));
+    let lines: Vec<Line> = column
+        .cards
+        .iter()
+        .flat_map(|card| card_lines(card, board))
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines)
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
+    let (mark, colour) = match card.kind {
+        ItemKind::Work => ("■", theme::WORK),
+        ItemKind::Verification => ("□", theme::VERIFICATION),
+    };
+    let holder = card
+        .holder()
+        .map_or_else(|| "unclaimed".to_owned(), ToString::to_string);
+    let tags = card
+        .tags
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(" ");
+    [
+        Line::from(vec![
+            Span::styled(format!("{mark} "), Style::new().fg(colour)),
+            Span::styled(
+                card.name.to_string(),
+                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(Span::styled(
+            format!("  {}", card.subtitle()),
+            Style::new().fg(theme::TEXT_2),
+        )),
+        Line::from(vec![
+            Span::styled(format!("  {holder}"), Style::new().fg(theme::TEXT_2)),
+            Span::styled(
+                format!("  {}", card.when(board.now)),
+                Style::new().fg(theme::TEXT_MUTED),
+            ),
+        ]),
+        Line::from(Span::styled(
+            format!("  {tags}"),
+            Style::new().fg(theme::TEXT_MUTED),
+        )),
+        Line::from(""),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::{BoardView, Card, CardState};
+    use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    use super::{Screen, Status, draw};
+
+    fn card(name: &str, kind: ItemKind, state: CardState) -> Card {
+        Card {
+            name: ItemName::parse(name).unwrap(),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            kind,
+            verifies: match kind {
+                ItemKind::Work => None,
+                ItemKind::Verification => Some(ItemName::parse("token-rotation").unwrap()),
+            },
+            tags: vec![Tag::parse("auth").unwrap()],
+            added_at: UnixMillis::new(0),
+            state,
+        }
+    }
+
+    fn render(screen: &Screen) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(96, 18)).unwrap();
+        terminal.draw(|frame| draw(frame, screen)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn renders_the_board() {
+        let now = UnixMillis::new(120_000);
+        let tawny = PlumeName::parse("ethan-tawny").unwrap();
+        let board = BoardView::arrange(
+            now,
+            vec![
+                card(
+                    "token-rotation",
+                    ItemKind::Work,
+                    CardState::Claimed {
+                        plume: tawny.clone(),
+                        renewed_at: UnixMillis::new(100_000),
+                    },
+                ),
+                card(
+                    "verify-token-rotation",
+                    ItemKind::Verification,
+                    CardState::Open,
+                ),
+                card(
+                    "atomic-claims",
+                    ItemKind::Work,
+                    CardState::Done {
+                        plume: tawny,
+                        at: UnixMillis::new(60_000),
+                    },
+                ),
+            ],
+        );
+
+        insta::assert_snapshot!(render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: Some(&board),
+            status: Status::Loaded,
+        }));
+    }
+
+    #[test]
+    fn shows_why_the_board_could_not_load() {
+        insta::assert_snapshot!(render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: None,
+            status: Status::Failed("could not reach the server".to_owned()),
+        }));
+    }
+}

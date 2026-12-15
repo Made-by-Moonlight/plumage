@@ -1,0 +1,10 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ClaimItemError::NotFound\", super::claim(&ClaimItemError::NotFound)),\n(\"ClaimItemError::ClaimedByOther\",\nsuper::claim(&ClaimItemError::ClaimedByOther { by: tawny() }),),\n(\"ClaimItemError::AlreadyDone\", super::claim(&ClaimItemError::AlreadyDone)),\n(\"ClaimItemError::OwnWork\", super::claim(&ClaimItemError::OwnWork)),\n(\"ClaimItemError::Contended\", super::claim(&ClaimItemError::Contended)),\n(\"ClaimItemError::Unavailable\",\nsuper::claim(&ClaimItemError::Unavailable(fault()))),])"
+---
+ClaimItemError::NotFound               NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ClaimItemError::ClaimedByOther         FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+ClaimItemError::AlreadyDone            FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+ClaimItemError::OwnWork                PermissionDenied     ERROR_REASON_OWN_WORK                  []
+ClaimItemError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+ClaimItemError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

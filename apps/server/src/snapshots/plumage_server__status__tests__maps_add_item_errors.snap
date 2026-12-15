@@ -1,0 +1,8 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"AddItemError::AlreadyExists\",\nsuper::add(&AddItemError::AlreadyExists)),\n(\"AddItemError::UnknownVerifiedItem\",\nsuper::add(&AddItemError::UnknownVerifiedItem(ItemName::parse(\"x\").unwrap())),),\n(\"AddItemError::VerifiesAVerification\",\nsuper::add(&AddItemError::VerifiesAVerification),),\n(\"AddItemError::Unavailable\",\nsuper::add(&AddItemError::Unavailable(fault()))),])"
+---
+AddItemError::AlreadyExists            AlreadyExists        ERROR_REASON_ITEM_ALREADY_EXISTS       []
+AddItemError::UnknownVerifiedItem      FailedPrecondition   ERROR_REASON_UNKNOWN_VERIFIED_ITEM     []
+AddItemError::VerifiesAVerification    InvalidArgument      ERROR_REASON_VERIFIES_A_VERIFICATION   []
+AddItemError::Unavailable              Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
