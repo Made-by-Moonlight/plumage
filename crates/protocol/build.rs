@@ -1,4 +1,5 @@
 fn main() -> std::io::Result<()> {
+    println!("cargo::rerun-if-changed=../../proto");
     tonic_prost_build::configure().compile_protos(
         &[
             "../../proto/plumage/errors/v1/errors.proto",
