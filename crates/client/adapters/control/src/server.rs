@@ -1,0 +1,74 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use plumage_client_app::{RoostControl, RoostControlError};
+use plumage_kernel::Fault;
+use tokio::io::BufReader;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::time::{sleep, timeout};
+
+use crate::wire::{self, Plume, Refusal, Reply, Request, WireError};
+
+const TO_ASK: Duration = Duration::from_secs(5);
+const AFTER_A_FAILED_ACCEPT: Duration = Duration::from_millis(100);
+
+pub async fn serve(listener: UnixListener, roost: Arc<impl RoostControl + 'static>) {
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let roost = Arc::clone(&roost);
+                tokio::spawn(async move { answer(stream, &*roost).await });
+            }
+            Err(_) => sleep(AFTER_A_FAILED_ACCEPT).await,
+        }
+    }
+}
+
+async fn answer(stream: UnixStream, roost: &impl RoostControl) {
+    let (from, mut to) = stream.into_split();
+    let asked = timeout(TO_ASK, wire::receive::<Request>(&mut BufReader::new(from))).await;
+    let reply = match asked {
+        Ok(Ok(request)) => act(request, roost).await,
+        Ok(Err(error @ (WireError::Malformed(_) | WireError::Field { .. }))) => Err(misread(error)),
+        Ok(Err(WireError::Closed | WireError::Broken(_))) | Err(_) => return,
+    };
+    let reply = reply.unwrap_or_else(|error| Reply::Refused {
+        refusal: Refusal::of(error),
+    });
+    drop(timeout(TO_ASK, wire::send(&mut to, &reply)).await);
+}
+
+fn misread(error: WireError) -> RoostControlError {
+    RoostControlError::Unavailable(Fault::new(error))
+}
+
+async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, RoostControlError> {
+    match request {
+        Request::Spawn {
+            plume,
+            harness,
+            model,
+            repo,
+            remote,
+            tags,
+        } => {
+            let setup = wire::setup(&plume, harness, model, (&repo, remote), &tags);
+            roost.spawn(&setup.map_err(misread)?).await?;
+        }
+        Request::Plumes => {
+            let plumes = roost.plumes().await?;
+            return Ok(Reply::Plumes {
+                plumes: plumes.into_iter().map(Plume::of).collect(),
+            });
+        }
+        Request::Retry { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.retry(&plume).await?;
+        }
+        Request::Remove { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            roost.remove(&plume).await?;
+        }
+    }
+    Ok(Reply::Done)
+}

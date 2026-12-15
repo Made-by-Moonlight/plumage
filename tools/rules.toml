@@ -126,6 +126,13 @@ external = ["*"]
 tags = ["from-attr-banned"]
 
 [[kind]]
+name = "roost"
+paths = ["apps/roost"]
+may_use = ["kernel", "client-app", "client-adapter", "client-api-adapter"]
+external = ["*"]
+tags = ["from-attr-banned"]
+
+[[kind]]
 name = "simulation"
 paths = ["crates/simulation"]
 may_use = []
@@ -140,6 +147,7 @@ dev_may_use = [
   "client-app",
   "client-adapter",
   "client-api-adapter",
+  "roost",
 ]
 external = []
 

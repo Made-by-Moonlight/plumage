@@ -1,0 +1,187 @@
+#[cfg(test)]
+mod socket {
+    use std::future::{Future, ready};
+    use std::sync::{Arc, Mutex};
+
+    use plumage_client_app::{
+        Doing, PlumeSetup, PlumeStatus, RemoteAddress, RepoSource, RoostControl, RoostControlError,
+        full_reason,
+    };
+    use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
+    use plumage_client_testing::InjectedFault;
+    use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+    use tempfile::TempDir;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{UnixListener, UnixStream};
+
+    #[derive(Default)]
+    struct Scripted {
+        asked: Mutex<Vec<String>>,
+        refusal: Mutex<Option<RoostControlError>>,
+    }
+
+    impl Scripted {
+        fn answer<T>(&self, asked: String, answer: T) -> Result<T, RoostControlError> {
+            self.asked.lock().unwrap().push(asked);
+            match self.refusal.lock().unwrap().take() {
+                Some(refusal) => Err(refusal),
+                None => Ok(answer),
+            }
+        }
+    }
+
+    fn statuses() -> Vec<PlumeStatus> {
+        let item = || ItemName::parse("a").unwrap();
+        [
+            Doing::ClearingUp,
+            Doing::LookingForWork,
+            Doing::Idle,
+            Doing::Starting { item: item() },
+            Doing::Working { item: item() },
+            Doing::AwaitingCheck { item: item() },
+            Doing::Held {
+                why: "two\nlines".to_owned(),
+                until: UnixMillis::new(7),
+            },
+            Doing::Faulty {
+                why: "x".to_owned(),
+            },
+            Doing::Stopped,
+        ]
+        .into_iter()
+        .map(|doing| PlumeStatus {
+            plume: "tawny".parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: "plumage".parse().unwrap(),
+            doing,
+            notices: vec!["look".to_owned()],
+        })
+        .collect()
+    }
+
+    impl RoostControl for Scripted {
+        fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
+            let remote = setup.repo.remote.as_str();
+            ready(self.answer(format!("{setup:?} {remote}"), ()))
+        }
+
+        fn plumes(&self) -> impl Future<Output = Result<Vec<PlumeStatus>, RoostControlError>> {
+            ready(self.answer("plumes".to_owned(), statuses()))
+        }
+
+        fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("retry {plume}"), ()))
+        }
+
+        fn remove(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("remove {plume}"), ()))
+        }
+    }
+
+    fn start() -> (TempDir, Arc<Scripted>, RoostSocket) {
+        let home = TempDir::new().unwrap();
+        std::fs::create_dir(run_folder(home.path())).unwrap();
+        let listener = UnixListener::bind(run_folder(home.path()).join(SOCKET)).unwrap();
+        let roost = Arc::new(Scripted::default());
+        tokio::spawn(serve(listener, Arc::clone(&roost)));
+        let socket = RoostSocket::of(home.path());
+        (home, roost, socket)
+    }
+
+    #[tokio::test]
+    async fn every_question_and_answer_survives_the_trip() {
+        let (_home, roost, socket) = start();
+        let tawny: PlumeName = "tawny".parse().unwrap();
+        let setup = PlumeSetup {
+            plume: tawny.clone(),
+            harness: "claude".to_owned(),
+            model: Some("small".to_owned()),
+            repo: RepoSource {
+                name: "plumage".parse().unwrap(),
+                remote: RemoteAddress::new("git@example.com:a/b"),
+            },
+            tags: vec!["rust".parse().unwrap()],
+        };
+        socket.spawn(&setup).await.unwrap();
+        assert_eq!(socket.plumes().await.unwrap(), statuses());
+        socket.retry(&tawny).await.unwrap();
+        socket.remove(&tawny).await.unwrap();
+        assert_eq!(
+            *roost.asked.lock().unwrap(),
+            [
+                format!("{setup:?} git@example.com:a/b"),
+                "plumes".to_owned(),
+                "retry tawny".to_owned(),
+                "remove tawny".to_owned()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn every_refusal_survives_the_trip() {
+        let (_home, roost, socket) = start();
+        for refusal in [
+            || RoostControlError::AlreadyHere,
+            || RoostControlError::UnknownPlume,
+            || RoostControlError::UnknownHarness {
+                known: vec!["a".to_owned(), "b".to_owned()],
+            },
+            || RoostControlError::OtherAddress,
+            || RoostControlError::NotRecorded("disk full".to_owned()),
+            || RoostControlError::NotEnded("[7]".to_owned()),
+            || RoostControlError::Stopping,
+        ] as [fn() -> RoostControlError; 7]
+        {
+            *roost.refusal.lock().unwrap() = Some(refusal());
+            let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();
+            assert_eq!(error.to_string(), refusal().to_string());
+        }
+        let fault = RoostControlError::Unavailable(Fault::new(InjectedFault));
+        *roost.refusal.lock().unwrap() = Some(fault);
+        let error = socket.plumes().await.unwrap_err();
+        assert!(full_reason(&error).contains("fault injected"), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn no_roost_is_told_from_a_broken_one() {
+        let home = TempDir::new().unwrap();
+        let socket = RoostSocket::of(home.path());
+        assert!(matches!(
+            socket.plumes().await,
+            Err(RoostControlError::NotRunning)
+        ));
+        std::fs::create_dir(run_folder(home.path())).unwrap();
+        let path = run_folder(home.path()).join(SOCKET);
+        drop(UnixListener::bind(&path).unwrap());
+        assert!(matches!(
+            socket.plumes().await,
+            Err(RoostControlError::NotRunning)
+        ));
+        std::fs::remove_file(&path).unwrap();
+        let deaf = UnixListener::bind(&path).unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = deaf.accept().await {
+                drop(stream);
+            }
+        });
+        assert!(matches!(
+            socket.plumes().await,
+            Err(RoostControlError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn nonsense_is_refused_and_the_next_caller_is_served() {
+        let (home, _roost, socket) = start();
+        let path = run_folder(home.path()).join(SOCKET);
+        for nonsense in ["hello\n", "{\"ask\":\"retry\",\"plume\":\"T w\"}\n"] {
+            let mut stream = UnixStream::connect(&path).await.unwrap();
+            stream.write_all(nonsense.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.contains("makes no sense"), "{answer}");
+        }
+        drop(UnixStream::connect(&path).await.unwrap());
+        assert_eq!(socket.plumes().await.unwrap().len(), 9);
+    }
+}

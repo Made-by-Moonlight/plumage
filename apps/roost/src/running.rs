@@ -1,0 +1,89 @@
+use std::future::ready;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use plumage_client_app::{
+    Clock, Keeper, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError,
+};
+use plumage_kernel::PlumeName;
+use tokio::task::JoinSet;
+
+use crate::ports::{Outside, SystemClock};
+
+pub struct Running {
+    roost: Roost<Outside>,
+    keepers: Mutex<Option<JoinSet<()>>>,
+}
+
+impl Running {
+    pub fn start(roost: Roost<Outside>, keepers: Vec<Keeper<Outside>>) -> Self {
+        let mut running = JoinSet::new();
+        for keeper in keepers {
+            running.spawn(keeper.run());
+        }
+        Self {
+            roost,
+            keepers: Mutex::new(Some(running)),
+        }
+    }
+
+    fn keepers(&self) -> MutexGuard<'_, Option<JoinSet<()>>> {
+        self.keepers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, setup: &PlumeSetup) -> Result<(), RoostControlError> {
+        let mut keepers = self.keepers();
+        let running = keepers.as_mut().ok_or(RoostControlError::Stopping)?;
+        running.spawn(self.roost.add(setup)?.run());
+        Ok(())
+    }
+
+    pub async fn stop(&self) {
+        let keepers = self.keepers().take();
+        self.roost.stop();
+        if let Some(mut keepers) = keepers {
+            while let Some(ended) = keepers.join_next().await {
+                if let Err(error) = ended {
+                    eprintln!("plumage-roost: a plume's keeper failed: {error}");
+                }
+            }
+        }
+    }
+
+    pub async fn report_changes(&self, every: Duration) {
+        let mut last: Vec<PlumeStatus> = Vec::new();
+        loop {
+            let now = self.roost.statuses();
+            for status in now.iter().filter(|status| !last.contains(status)) {
+                let doing = status.doing.words(SystemClock.now());
+                eprintln!("plumage-roost: {}: {doing}", status.plume);
+                let known = last.iter().find(|before| before.plume == status.plume);
+                for notice in &status.notices {
+                    if known.is_none_or(|before| !before.notices.contains(notice)) {
+                        eprintln!("plumage-roost: {}: {notice}", status.plume);
+                    }
+                }
+            }
+            last = now;
+            SystemClock.sleep(every).await;
+        }
+    }
+}
+
+impl RoostControl for Running {
+    fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.add(setup))
+    }
+
+    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumeStatus>, RoostControlError>> {
+        ready(Ok(self.roost.statuses()))
+    }
+
+    fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.retry(plume))
+    }
+
+    async fn remove(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+        self.roost.remove(plume).await
+    }
+}
