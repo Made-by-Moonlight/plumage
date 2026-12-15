@@ -1,0 +1,577 @@
+#[cfg(test)]
+mod sessions {
+    use std::fs::{read_dir, read_to_string};
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use nix::sys::signal::kill;
+    use nix::unistd::Pid;
+    use plumage_client_acp::{AcpHarnesses, AcpSession, Limits, shipped_definitions};
+    use plumage_client_app::{
+        EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
+        McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
+        StartSessionError, ToolKind, TurnEnd,
+    };
+    use plumage_client_testing::harness_contract::{self, WAIT, WORK};
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+    use tokio::time::timeout;
+
+    const LIMITS: Limits = Limits {
+        start_up_call: Duration::from_secs(5),
+        close: Duration::from_secs(1),
+        before_kill: Duration::from_millis(200),
+    };
+    const SOON: Duration = Duration::from_secs(10);
+
+    fn launch(workspace: &TempDir, behaviour: &[&str]) -> SessionLaunch {
+        SessionLaunch {
+            harness: HarnessDefinition {
+                name: "fake".to_owned(),
+                command: env!("CARGO_BIN_EXE_fake-harness").to_owned(),
+                args: behaviour.iter().map(|arg| (*arg).to_owned()).collect(),
+                instructions: InstructionChannel::SystemPrompt,
+                mode: None,
+                mcp_tools: vec![McpToolMark {
+                    at: "/name".to_owned(),
+                    is: "mcp__{server}__{tool}".to_owned(),
+                }],
+                tested: true,
+            },
+            workspace: workspace.path().to_owned(),
+            mcp_servers: vec![McpServer {
+                name: "plumage".to_owned(),
+                command: "plumage-mcp".to_owned(),
+                args: vec!["--stdio".to_owned()],
+                env: vec![EnvVar {
+                    name: "PLUMAGE_TOKEN".to_owned(),
+                    value: "t0ken".to_owned(),
+                }],
+                always_allowed: true,
+            }],
+            instructions: String::new(),
+            model: None,
+            mode: None,
+            permissions: PermissionPolicy::AllowOnly(Vec::new()),
+            resume: None,
+        }
+    }
+
+    async fn start(launch: &SessionLaunch) -> Result<AcpSession, StartSessionError> {
+        timeout(SOON, AcpHarnesses::new(LIMITS).start(launch))
+            .await
+            .unwrap()
+    }
+
+    async fn failure(launch: &SessionLaunch) -> StartSessionError {
+        start(launch)
+            .await
+            .map(|session| session.id().clone())
+            .unwrap_err()
+    }
+
+    fn received(workspace: &Path, method: &str) -> Vec<Value> {
+        read_to_string(workspace.join("received.jsonl"))
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|message| message["method"] == method)
+            .map(|message| message["params"].clone())
+            .collect()
+    }
+
+    fn stubborn_children(workspace: &TempDir) -> Vec<Pid> {
+        read_dir(workspace.path().join("pids"))
+            .unwrap()
+            .map(|file| {
+                let pid = read_to_string(file.unwrap().path()).unwrap();
+                Pid::from_raw(pid.parse().unwrap())
+            })
+            .collect()
+    }
+
+    fn assert_gone(pids: &[Pid]) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while pids.iter().any(|pid| kill(*pid, None).is_ok()) {
+            assert!(Instant::now() < deadline, "{pids:?} are still running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_harness_contract() {
+        let workspace = TempDir::new().unwrap();
+        let launch = launch(&workspace, &[]);
+        assert_eq!(
+            harness_contract::run(&AcpHarnesses::new(LIMITS), &launch).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn keeps_the_contract_through_garbage_and_unknown_messages() {
+        let workspace = TempDir::new().unwrap();
+        let launch = launch(&workspace, &["clutter"]);
+        assert_eq!(
+            harness_contract::run(&AcpHarnesses::new(LIMITS), &launch).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn opens_the_session_in_the_workspace_with_its_servers_model_and_mode() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&SessionLaunch {
+            instructions: "You are a builder.".to_owned(),
+            model: Some("large".to_owned()),
+            mode: Some("auto".to_owned()),
+            ..launch(&workspace, &[])
+        })
+        .await
+        .unwrap();
+
+        let opened = received(workspace.path(), "session/new");
+        assert_eq!(
+            opened,
+            [json!({
+                "cwd": workspace.path(),
+                "mcpServers": [{
+                    "name": "plumage",
+                    "command": "plumage-mcp",
+                    "args": ["--stdio"],
+                    "env": [{ "name": "PLUMAGE_TOKEN", "value": "t0ken" }],
+                }],
+                "systemPrompt": {
+                    "mode": "append",
+                    "content": [{ "type": "text", "text": "You are a builder." }],
+                },
+            })]
+        );
+        let id = session.id().as_str();
+        assert_eq!(
+            received(workspace.path(), "session/set_config_option"),
+            [
+                json!({ "sessionId": id, "configId": "llm", "value": "large" }),
+                json!({ "sessionId": id, "configId": "mode", "value": "auto" }),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn uses_the_definition_s_mode_and_the_older_way_to_set_it() {
+        let workspace = TempDir::new().unwrap();
+        let mut launch = launch(&workspace, &["modes-only"]);
+        launch.harness.mode = Some("auto".to_owned());
+        let session = start(&launch).await.unwrap();
+        assert_eq!(
+            received(workspace.path(), "session/set_mode"),
+            [json!({ "sessionId": session.id().as_str(), "modeId": "auto" })]
+        );
+    }
+
+    #[tokio::test]
+    async fn puts_instructions_in_front_of_the_first_prompt_when_there_is_no_other_way() {
+        for (behaviour, channel) in [
+            ("bare", InstructionChannel::SystemPrompt),
+            ("", InstructionChannel::FirstPrompt),
+        ] {
+            let workspace = TempDir::new().unwrap();
+            let mut launch = launch(&workspace, &[behaviour]);
+            launch.harness.instructions = channel;
+            launch.instructions = "You are a builder.".to_owned();
+            let session = start(&launch).await.unwrap();
+            session.prompt("one").await.unwrap();
+            session.prompt("two").await.unwrap();
+
+            let opened = received(workspace.path(), "session/new");
+            assert_eq!(opened[0].get("systemPrompt"), None);
+            let prompts: Vec<Value> = received(workspace.path(), "session/prompt")
+                .iter()
+                .map(|params| params["prompt"][0]["text"].clone())
+                .collect();
+            assert_eq!(prompts, ["You are a builder.\n\none", "two"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn sends_instructions_through_a_vendor_extension() {
+        let workspace = TempDir::new().unwrap();
+        let mut launch = launch(&workspace, &[]);
+        launch.harness.instructions = InstructionChannel::MetaExtension {
+            vendor: "antigravity".to_owned(),
+        };
+        launch.instructions = "You are a builder.".to_owned();
+        start(&launch).await.unwrap();
+        assert_eq!(
+            received(workspace.path(), "session/new")[0]["_meta"],
+            json!({ "antigravity": { "systemPrompt": { "append": "You are a builder." } } })
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_a_workspace_that_is_not_an_absolute_directory() {
+        let workspace = TempDir::new().unwrap();
+        for bad in [workspace.path().join("missing"), "relative".into()] {
+            let launch = SessionLaunch {
+                workspace: bad.clone(),
+                ..launch(&workspace, &[])
+            };
+            assert!(matches!(
+                failure(&launch).await,
+                StartSessionError::BadWorkspace(path) if path == bad
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn says_when_the_command_does_not_exist() {
+        let workspace = TempDir::new().unwrap();
+        let mut launch = launch(&workspace, &[]);
+        launch.harness.command = "no-such-harness".to_owned();
+        assert!(matches!(
+            failure(&launch).await,
+            StartSessionError::CannotLaunch { command, .. } if command == "no-such-harness"
+        ));
+    }
+
+    #[tokio::test]
+    async fn reports_the_last_words_of_a_harness_that_exits_while_starting() {
+        let workspace = TempDir::new().unwrap();
+        assert!(matches!(
+            failure(&launch(&workspace, &["exits-at-start"])).await,
+            StartSessionError::Exited { last_words } if last_words == "no licence found"
+        ));
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_a_harness_that_is_silent_and_leaves_nothing_behind() {
+        let quick = AcpHarnesses::new(Limits {
+            start_up_call: Duration::from_millis(500),
+            ..LIMITS
+        });
+        let workspace = TempDir::new().unwrap();
+        let silent = quick.start(&launch(&workspace, &["silent-at-start"])).await;
+        assert!(matches!(silent, Err(StartSessionError::TimedOut)));
+
+        let halfway = quick
+            .start(&launch(&workspace, &["silent-when-opening"]))
+            .await;
+        assert!(matches!(halfway, Err(StartSessionError::TimedOut)));
+        assert_gone(&stubborn_children(&workspace));
+    }
+
+    #[tokio::test]
+    async fn leaves_nothing_behind_when_starting_is_abandoned() {
+        let workspace = TempDir::new().unwrap();
+        let launch = launch(&workspace, &["silent-when-opening"]);
+        let harnesses = AcpHarnesses::new(LIMITS);
+        let pid_file = workspace.path().join("pids/orphan");
+        tokio::select! {
+            started = harnesses.start(&launch) => panic!("{:?}", started.map(|_| ())),
+            () = async {
+                while !pid_file.is_file() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            } => {}
+        }
+        assert_gone(&stubborn_children(&workspace));
+    }
+
+    #[tokio::test]
+    async fn names_each_reason_a_harness_refuses_to_start() {
+        let workspace = TempDir::new().unwrap();
+        assert!(matches!(
+            failure(&launch(&workspace, &["logged-out"])).await,
+            StartSessionError::LoginRequired
+        ));
+        assert!(matches!(
+            failure(&launch(&workspace, &["old-protocol"])).await,
+            StartSessionError::Misbehaved(_)
+        ));
+        assert!(matches!(
+            failure(&launch(&workspace, &["forgets-session-id"])).await,
+            StartSessionError::Misbehaved(_)
+        ));
+        let resuming = SessionLaunch {
+            resume: Some(SessionId::new("session-1")),
+            ..launch(&workspace, &["bare"])
+        };
+        assert!(matches!(
+            failure(&resuming).await,
+            StartSessionError::CannotResume
+        ));
+        let forgotten = SessionLaunch {
+            harness: launch(&workspace, &[]).harness,
+            ..resuming
+        };
+        assert!(matches!(
+            failure(&forgotten).await,
+            StartSessionError::Refused(reason) if reason == "Resource not found"
+        ));
+    }
+
+    #[tokio::test]
+    async fn names_the_model_or_mode_a_harness_refuses() {
+        let workspace = TempDir::new().unwrap();
+        for behaviour in ["", "bare"] {
+            let model = SessionLaunch {
+                model: Some("impossible".to_owned()),
+                ..launch(&workspace, &[behaviour])
+            };
+            assert!(matches!(
+                failure(&model).await,
+                StartSessionError::ModelRefused { model, .. } if model == "impossible"
+            ));
+            let mode = SessionLaunch {
+                mode: Some("impossible".to_owned()),
+                ..launch(&workspace, &[behaviour])
+            };
+            assert!(matches!(
+                failure(&mode).await,
+                StartSessionError::ModeRefused { mode, .. } if mode == "impossible"
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn reports_how_each_turn_ended() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        for (reason, expected) in [
+            ("end_turn", TurnEnd::Finished),
+            ("max_tokens", TurnEnd::OutOfTokens),
+            ("max_turn_requests", TurnEnd::OutOfRequests),
+            ("refusal", TurnEnd::Refused),
+            ("cancelled", TurnEnd::Cancelled),
+        ] {
+            assert!(matches!(
+                session.prompt(&format!("end {reason}")).await,
+                Ok(end) if end == expected
+            ));
+        }
+        assert!(matches!(
+            session.prompt("end wandered_off").await,
+            Err(PromptError::Misbehaved(_))
+        ));
+        assert!(matches!(
+            session.prompt("fail quota exceeded").await,
+            Err(PromptError::Failed(reason)) if reason == "quota exceeded"
+        ));
+        assert!(matches!(session.prompt(WORK).await, Ok(TurnEnd::Finished)));
+    }
+
+    #[tokio::test]
+    async fn a_silent_turn_stays_open_until_the_caller_stops_it() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        let before = session.last_activity();
+        let silent = timeout(
+            Duration::from_millis(300),
+            session.prompt("ignore-everything"),
+        );
+        assert!(silent.await.is_err());
+        assert!(matches!(
+            session.prompt(WORK).await,
+            Err(PromptError::TurnInProgress)
+        ));
+        let prompted = session.last_activity();
+        assert!(prompted >= before);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(session.last_activity(), prompted);
+        session.stop().await.unwrap();
+        assert!(matches!(
+            session.prompt(WORK).await,
+            Err(PromptError::HarnessGone)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_harness_that_closes_its_output_ends_the_turn() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        let end = timeout(SOON, session.prompt("close-output")).await.unwrap();
+        assert!(matches!(end, Err(PromptError::HarnessGone)));
+    }
+
+    #[tokio::test]
+    async fn a_child_holding_the_output_open_does_not_hide_that_the_harness_exited() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        let end = timeout(SOON, session.prompt("leave-child own-group"))
+            .await
+            .unwrap();
+        assert!(matches!(end, Err(PromptError::HarnessGone)));
+        drop(session);
+        assert_gone(&stubborn_children(&workspace));
+    }
+
+    #[tokio::test]
+    async fn activity_moves_on_with_updates_that_are_not_events() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &["clutter"])).await.unwrap();
+        let before = session.last_activity();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        session.prompt("anything").await.unwrap();
+        assert!(session.last_activity() > before);
+    }
+
+    const OPTIONS: &str = r#"[{"optionId":"always","kind":"allow_always"},{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]"#;
+
+    async fn asked(session: &AcpSession, earlier: &Value, call: &Value) -> String {
+        let request =
+            format!("ask {{\"earlier\":{earlier},\"toolCall\":{call},\"options\":{OPTIONS}}}");
+        session.prompt(&request).await.unwrap();
+        let answer = loop {
+            if let HarnessEvent::Text(answer) = session.next_event().await.unwrap() {
+                break answer;
+            }
+        };
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        answer["outcome"]["optionId"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn answers_permission_requests_by_policy_except_for_plumage_tools() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&SessionLaunch {
+            permissions: PermissionPolicy::AllowOnly(vec![ToolKind::Read]),
+            ..launch(&workspace, &[])
+        })
+        .await
+        .unwrap();
+
+        let whoami = json!({ "toolCallId": "1", "name": "mcp__plumage__whoami", "kind": "other" });
+        assert_eq!(asked(&session, &Value::Null, &whoami).await, "yes");
+        let read = json!({ "toolCallId": "2", "title": "Read a.rs", "kind": "read" });
+        assert_eq!(asked(&session, &Value::Null, &read).await, "yes");
+        let submit = json!({ "toolCallId": "4", "name": "mcp__plumage__submit", "title": "plumage: submit" });
+        assert_eq!(
+            asked(&session, &submit, &json!({ "toolCallId": "4" })).await,
+            "yes"
+        );
+        assert_eq!(
+            asked(&session, &submit, &json!({ "toolCallId": "5" })).await,
+            "no"
+        );
+        let shell = json!({ "toolCallId": "3", "name": "Bash", "title": "mcp__plumage__whoami", "kind": "execute", "rawInput": { "command": "mcp__plumage__whoami" } });
+        assert_eq!(asked(&session, &Value::Null, &shell).await, "no");
+    }
+
+    #[tokio::test]
+    async fn refuses_permission_once_a_turn_is_being_cancelled() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        let request = format!("ask {{\"toolCall\":{{}},\"options\":{OPTIONS}}}");
+        let (end, ()) = tokio::join!(session.prompt(&request), async {
+            session.cancel();
+        });
+        assert!(matches!(end, Ok(TurnEnd::Finished)));
+        assert!(matches!(
+            session.next_event().await,
+            Some(HarnessEvent::Text(answer)) if answer == r#"{"outcome":{"outcome":"cancelled"}}"#
+        ));
+    }
+
+    #[tokio::test]
+    async fn answers_requests_it_does_not_know_with_an_error() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        session.prompt("request fs/read_text_file").await.unwrap();
+        assert!(matches!(
+            session.next_event().await,
+            Some(HarnessEvent::Text(answer)) if answer.contains("-32601")
+        ));
+    }
+
+    const EVERY_KIND: &str = "spawn child own-group orphan scrubbed";
+
+    #[tokio::test]
+    async fn stopping_ends_children_that_ignore_signals_or_left_their_group() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        session.prompt(EVERY_KIND).await.unwrap();
+        let children = stubborn_children(&workspace);
+        assert_eq!(children.len(), 4);
+        assert!(children.iter().all(|pid| kill(*pid, None).is_ok()));
+
+        session.stop_now().await.unwrap();
+        assert_gone(&children);
+    }
+
+    #[tokio::test]
+    async fn dropping_a_session_ends_every_process() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        session.prompt(EVERY_KIND).await.unwrap();
+        let children = stubborn_children(&workspace);
+        assert_eq!(children.len(), 4);
+        drop(session);
+        assert_gone(&children);
+    }
+
+    #[tokio::test]
+    async fn children_outliving_a_crashed_harness_are_still_ended() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        session
+            .prompt("spawn child own-group orphan")
+            .await
+            .unwrap();
+        let end = session.prompt(harness_contract::CRASH).await;
+        assert!(matches!(end, Err(PromptError::HarnessGone)));
+        let children = stubborn_children(&workspace);
+        session.stop_now().await.unwrap();
+        assert_gone(&children);
+    }
+
+    #[tokio::test]
+    async fn stopping_one_session_leaves_others_alone() {
+        let (here, there) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let stopped = start(&launch(&here, &[])).await.unwrap();
+        let kept = start(&launch(&there, &[])).await.unwrap();
+        kept.prompt("spawn orphan").await.unwrap();
+        stopped.stop_now().await.unwrap();
+        assert!(
+            stubborn_children(&there)
+                .iter()
+                .all(|pid| kill(*pid, None).is_ok())
+        );
+        assert!(matches!(kept.prompt(WORK).await, Ok(TurnEnd::Finished)));
+        kept.stop_now().await.unwrap();
+        assert_gone(&stubborn_children(&there));
+    }
+
+    #[tokio::test]
+    async fn the_caller_can_watch_and_cancel_from_another_task() {
+        let workspace = TempDir::new().unwrap();
+        let session = std::sync::Arc::new(start(&launch(&workspace, &[])).await.unwrap());
+        let watching = tokio::spawn({
+            let session = std::sync::Arc::clone(&session);
+            async move {
+                let event = session.next_event().await;
+                session.cancel();
+                event
+            }
+        });
+        let end = timeout(SOON, session.prompt(WAIT)).await.unwrap();
+        assert!(matches!(end, Ok(TurnEnd::Cancelled)));
+        assert_eq!(
+            watching.await.unwrap(),
+            Some(HarnessEvent::Text("waiting".to_owned()))
+        );
+    }
+
+    #[test]
+    fn every_shipped_definition_names_its_mcp_tools_by_server() {
+        for harness in shipped_definitions().unwrap() {
+            assert!(
+                harness
+                    .mcp_tools
+                    .iter()
+                    .all(|mark| mark.is.contains("{server}")),
+                "{}",
+                harness.name
+            );
+        }
+    }
+}

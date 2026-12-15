@@ -11,6 +11,7 @@ members = [
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
+  "crates/client/adapters/acp",
   "crates/client/adapters/api",
   "crates/client/bridge",
   "crates/simulation",
@@ -36,6 +37,7 @@ plumage-client-domain = { path = "crates/client/domain" }
 plumage-client-app = { path = "crates/client/app" }
 plumage-client-testing = { path = "crates/client/testing" }
 plumage-server = { path = "apps/server" }
+plumage-client-acp = { path = "crates/client/adapters/acp" }
 plumage-client-api = { path = "crates/client/adapters/api" }
 plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }
 plumage-backend-postgres = { path = "crates/backend/adapters/postgres" }
