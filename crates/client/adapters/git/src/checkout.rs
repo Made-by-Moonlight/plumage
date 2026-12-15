@@ -101,6 +101,17 @@ impl<'a> Checkout<'a> {
         disk::move_to(&repo, &current)
     }
 
+    pub async fn overwrites(&self) -> Result<Vec<PathBuf>, Trouble> {
+        let listed = self.call(&["ls-tree", "-r", "--name-only", "-z", "HEAD"]);
+        let mut present = Vec::new();
+        for path in paths(&self.git.run(listed).await?.output) {
+            if disk::exists(&self.tree.join(&path))? {
+                present.push(path);
+            }
+        }
+        Ok(present)
+    }
+
     pub async fn match_files(&self) -> Result<(), Trouble> {
         self.git.run(self.call(&["read-tree", "HEAD"])).await?;
         let refresh = self.call(&["update-index", "-q", "--refresh"]);

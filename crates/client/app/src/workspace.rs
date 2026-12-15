@@ -89,7 +89,8 @@ pub struct Leftovers {
     /// workspace is here: still in place after [`Workspaces::save`], or moved out of the way by
     /// [`Workspaces::prepare`] for a person to look at and delete.
     pub kept: Option<PathBuf>,
-    /// Files this item's ignore rules hid and the next item's do not. They were deleted.
+    /// Files this item's ignore rules hid that the next item does not ignore. They were deleted,
+    /// or overwritten by the next item's own.
     pub dropped: Vec<PathBuf>,
 }
 

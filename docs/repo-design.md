@@ -75,7 +75,7 @@ depend on ports, never the reverse.
    apps/tui ───────────────┐                ┌── client/adapters/api (gRPC → server)
    client/bridge ← apps/gui┤                ├── client/adapters/<store>
                            ▼                ├── client/adapters/acp (agent harnesses)
-                           │                │
+                           │                ├── client/adapters/git (plumes' workspaces)
                      client/app  (use cases, view state, port traits)
                      client/domain (pure client rules)
 ```
@@ -353,7 +353,8 @@ So prose is fixed and small, and enforced by `just check`:
   with `--as`, and the server trusts it.
 - `needs` counts an item as finished once it is done, not once its verification
   passes, and nothing waits for approval or is flagged for a person yet.
-- The roost, which will start harness sessions through `client/adapters/acp` and
+- The roost, which will start harness sessions through `client/adapters/acp`,
+  prepare workspaces through `client/adapters/git` and
   call `AssignItem` when a fresh one asks `whoami`. Until then plumes are
   launched by hand. One session works on one item, and the roost will enforce
   that; the server knows nothing of sessions.
@@ -423,3 +424,29 @@ So prose is fixed and small, and enforced by `just check`:
   in one step: an advisory lock per plume in Postgres, a write transaction in
   SQLite. The contract suite races it in both.
 - `ReleaseReason` in `kernel`. An item remembers which plumes gave it up.
+
+### Built in the workspaces slice
+
+- The `Workspaces` port in `client/app`, its fake and `workspace_contract` in
+  `client/testing`, and `client/adapters/git`, which runs the `git` command. The
+  port returns facts, such as the branch leftovers were saved on; writing them to
+  an item is the roost's job.
+- One bare mirror per repo is the only thing that talks to the remote, with the
+  user's own git login. A plume's clone has the mirror as its origin, and the
+  mirror refuses pushes. To publish, the plume's commits are fetched into the
+  mirror and pushed from there, never with force.
+- The roost never runs git on a clone's own `.git`, which the agent controls. It
+  reads the refs itself, then links the objects and copies the index into a
+  repository of its own with known config. A new item gets a new `.git`, so no
+  config, hook or object carries over. Every other file in the clone is data.
+- Before cleaning, changed, staged and untracked files, unpublished commits,
+  stashes and the other side of a half-finished merge are saved on
+  `plumage-saved/<item>/<plume>-<commit>` branches in the mirror. If that fails,
+  nothing is cleaned. A workspace holding other repositories, initialised
+  submodules included, is moved aside whole for a person to delete.
+- Files that the new item's committed `.gitignore` files ignore stay, to keep
+  builds fast, so what an agent plants in build output can reach that plume's
+  next item.
+- A record beside each clone says which item it holds, and is written before and
+  after each change. Locks are held by the git processes too, so a killed
+  roost's git is waited for.
