@@ -24,4 +24,9 @@ enum ErrorReason {
   // Other plumes kept changing the item; retrying may succeed.
   ERROR_REASON_CONTENDED = 11;
   ERROR_REASON_BOARD_UNAVAILABLE = 12;
+  // A work item was added without an outcome.
+  ERROR_REASON_MISSING_OUTCOME = 13;
+  // A new item's parent, prerequisite or reworked item does not exist.
+  // ErrorInfo.metadata["item"] names it.
+  ERROR_REASON_UNKNOWN_LINKED_ITEM = 14;
 }

@@ -2,7 +2,7 @@ mod status;
 mod wire;
 
 use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
-use plumage_client_domain::Card;
+use plumage_client_domain::{Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -67,6 +67,19 @@ impl BoardApi for GrpcBoardApi {
         })
     }
 
+    async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .get_item(pb::GetItemRequest {
+                name: name.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::detail(response.into_inner())
+            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+    }
+
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         let request = pb::AddItemRequest {
             name: draft.name.to_string(),
@@ -77,6 +90,8 @@ impl BoardApi for GrpcBoardApi {
                 .map(ToString::to_string)
                 .unwrap_or_default(),
             tags: draft.tags.iter().map(ToString::to_string).collect(),
+            brief: Some(wire::brief_request(&draft.brief)),
+            links: Some(wire::links_request(&draft.links)),
         };
         let response = self
             .client

@@ -3,13 +3,13 @@ use std::future::{Future, ready};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
-use plumage_client_domain::{Card, CardState};
+use plumage_client_domain::{Card, CardState, ItemDetail};
 use plumage_kernel::{ItemKind, ItemName, PlumeName, UnixMillis};
 
 #[derive(Debug, Default)]
 struct State {
     now: i64,
-    cards: Vec<Card>,
+    items: Vec<ItemDetail>,
     failures: VecDeque<BoardApiError>,
 }
 
@@ -38,8 +38,25 @@ impl FakeBoardApi {
         }
         Ok(Snapshot {
             now: UnixMillis::new(state.now),
-            cards: state.cards.clone(),
+            cards: state.items.iter().map(|item| item.card.clone()).collect(),
         })
+    }
+
+    fn detail_now(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
+        let mut state = self.state();
+        if let Some(error) = state.failures.pop_front() {
+            return Err(error);
+        }
+        let now = UnixMillis::new(state.now);
+        state
+            .items
+            .iter()
+            .find(|item| &item.card.name == name)
+            .map(|item| ItemDetail {
+                now,
+                ..item.clone()
+            })
+            .ok_or(BoardApiError::NotFound)
     }
 
     fn add_now(&self, draft: &Draft) -> Result<Card, BoardApiError> {
@@ -47,7 +64,10 @@ impl FakeBoardApi {
         if let Some(error) = state.failures.pop_front() {
             return Err(error);
         }
-        if state.cards.iter().any(|card| card.name == draft.name) {
+        if draft.verifies.is_none() && draft.brief.outcome.is_none() {
+            return Err(BoardApiError::MissingOutcome);
+        }
+        if state.items.iter().any(|item| item.card.name == draft.name) {
             return Err(BoardApiError::AlreadyExists);
         }
         let card = Card {
@@ -62,7 +82,15 @@ impl FakeBoardApi {
             added_at: UnixMillis::new(state.now),
             state: CardState::Open,
         };
-        state.cards.push(card.clone());
+        let now = UnixMillis::new(state.now);
+        state.items.push(ItemDetail {
+            now,
+            card: card.clone(),
+            brief: draft.brief.clone(),
+            links: draft.links.clone(),
+            progress: Vec::new(),
+            result: None,
+        });
         Ok(card)
     }
 
@@ -77,8 +105,9 @@ impl FakeBoardApi {
         }
         let now = UnixMillis::new(state.now);
         let card = state
-            .cards
+            .items
             .iter_mut()
+            .map(|item| &mut item.card)
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
         card.state = to(now);
@@ -89,6 +118,10 @@ impl FakeBoardApi {
 impl BoardApi for FakeBoardApi {
     fn snapshot(&self) -> impl Future<Output = Result<Snapshot, BoardApiError>> {
         ready(self.snapshot_now())
+    }
+
+    fn detail(&self, name: &ItemName) -> impl Future<Output = Result<ItemDetail, BoardApiError>> {
+        ready(self.detail_now(name))
     }
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> {

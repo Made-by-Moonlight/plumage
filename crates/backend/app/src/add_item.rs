@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_domain::{Item, Task};
+use plumage_backend_domain::{Brief, DefaultChecks, Item, Links, NewItemError, Task};
 use plumage_kernel::{Fault, ItemName, Tag, Title};
 
 use crate::{Clock, InsertError, ItemStore, ItemStoreError};
@@ -12,29 +12,56 @@ pub struct NewItem {
     pub title: Title,
     pub task: Task,
     pub tags: BTreeSet<Tag>,
+    pub brief: Brief,
+    pub links: Links,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum AddItemError {
+    #[error("a work item needs an outcome: one sentence saying what is true once it is done")]
+    MissingOutcome,
     #[error("an item with this name exists")]
     AlreadyExists,
     #[error("there is no item named {0} to verify")]
     UnknownVerifiedItem(ItemName),
     #[error("a verification item can only verify work, not another verification")]
     VerifiesAVerification,
+    /// The parent, a prerequisite or the reworked item does not exist.
+    #[error("there is no item named {0} to link to")]
+    UnknownLinkedItem(ItemName),
     #[error("the board is unavailable")]
     Unavailable(#[source] Fault),
 }
 
 /// Puts a new open item on the board.
+///
+/// Work that names a repo but no checks gets that repo's default checks, copied onto the item so
+/// later changes to the defaults leave it alone.
 pub struct AddItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
+    pub default_checks: &'a DefaultChecks,
 }
 
 impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
     pub async fn run(&self, new: NewItem) -> Result<Item, AddItemError> {
-        if let Task::Verify(verified) = &new.task {
+        let brief = match &new.task {
+            Task::Work => self.default_checks.fill(new.brief),
+            Task::Verify(_) => new.brief,
+        };
+        let item = Item::new(
+            new.name,
+            new.title,
+            new.task,
+            new.tags,
+            brief,
+            new.links,
+            self.clock.now(),
+        )
+        .map_err(|refusal| match refusal {
+            NewItemError::MissingOutcome => AddItemError::MissingOutcome,
+        })?;
+        if let Task::Verify(verified) = &item.task {
             let target = self.store.get(verified).await.map_err(unavailable)?;
             match target.map(|stored| stored.item.task) {
                 None => return Err(AddItemError::UnknownVerifiedItem(verified.clone())),
@@ -42,7 +69,11 @@ impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
                 Some(Task::Work) => {}
             }
         }
-        let item = Item::new(new.name, new.title, new.task, new.tags, self.clock.now());
+        for linked in item.links.items() {
+            if self.store.get(linked).await.map_err(unavailable)?.is_none() {
+                return Err(AddItemError::UnknownLinkedItem(linked.clone()));
+            }
+        }
         self.store
             .insert(&item)
             .await

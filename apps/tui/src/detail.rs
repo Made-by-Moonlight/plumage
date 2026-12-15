@@ -1,0 +1,200 @@
+use std::fmt::Display;
+
+use plumage_client_app::{Card, ItemDetail, ProgressEntry, WorkResult, age_label};
+use plumage_kernel::UnixMillis;
+
+fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
+    let body: String = rows.into_iter().flatten().collect();
+    if body.is_empty() {
+        body
+    } else {
+        format!("\n{heading}\n{body}")
+    }
+}
+
+fn row<T: Display>(label: &str, value: Option<&T>) -> Option<String> {
+    value.map(|value| {
+        let text = value.to_string().replace('\n', &format!("\n{:17}", ""));
+        format!("  {label:<14} {text}\n")
+    })
+}
+
+fn rows<T: Display>(label: &str, values: &[T]) -> Option<String> {
+    (!values.is_empty()).then(|| {
+        values
+            .iter()
+            .enumerate()
+            .filter_map(|(at, value)| row(if at == 0 { label } else { "" }, Some(value)))
+            .collect()
+    })
+}
+
+fn state(card: &Card, now: UnixMillis) -> String {
+    card.holder().map_or_else(
+        || format!("unclaimed, {}", card.when(now)),
+        |plume| format!("{plume}, {}", card.when(now)),
+    )
+}
+
+fn entry_text(entry: &ProgressEntry, now: UnixMillis) -> String {
+    [
+        Some(format!(
+            "  {}, {} ago\n",
+            entry.plume,
+            age_label(now, entry.at)
+        )),
+        row("  done", Some(&entry.done)),
+        row("  learned", entry.learned.as_ref()),
+        row("  left", entry.left.as_ref()),
+        row("  branch", entry.branch.as_ref()),
+        row("  commit", entry.commit.as_ref()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn result_text(result: &WorkResult) -> String {
+    section(
+        "Result",
+        [
+            row("summary", Some(&result.summary)),
+            row("commit", result.final_commit.as_ref()),
+            row("check output", result.check_output.as_ref()),
+        ],
+    )
+}
+
+pub fn item_text(item: &ItemDetail) -> String {
+    let ItemDetail {
+        now,
+        card,
+        brief,
+        links,
+        progress,
+        result,
+    } = item;
+    [
+        format!(
+            "{}: {}\n{}\n",
+            card.name,
+            card.title.as_str(),
+            state(card, *now)
+        ),
+        section(
+            "Goal",
+            [
+                row("outcome", brief.outcome.as_ref()),
+                row("why", brief.why.as_ref()),
+            ],
+        ),
+        section(
+            "Scope",
+            [
+                row("repo", brief.repo.as_ref()),
+                row("base commit", brief.base_commit.as_ref()),
+                rows("tags", &card.tags),
+                rows("paths", &brief.paths),
+                rows("out of scope", &brief.out_of_scope),
+            ],
+        ),
+        section(
+            "Done when",
+            [rows("checks", &brief.checks), rows("judge", &brief.judge)],
+        ),
+        section(
+            "Links",
+            [
+                row("parent", links.parent.as_ref()),
+                rows("needs", &links.needs),
+                row("verifies", card.verifies.as_ref()),
+                row("reworks", links.reworks.as_ref()),
+                row("decision", links.decision.as_ref()),
+            ],
+        ),
+        section(
+            "Progress",
+            progress.iter().map(|entry| Some(entry_text(entry, *now))),
+        ),
+        result.as_ref().map(result_text).unwrap_or_default(),
+    ]
+    .concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::{
+        Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult,
+    };
+    use plumage_kernel::{CommitId, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+
+    use super::item_text;
+
+    fn bare() -> ItemDetail {
+        ItemDetail {
+            now: UnixMillis::new(120_000),
+            card: Card {
+                name: ItemName::parse("token-rotation").unwrap(),
+                title: Title::parse("Rotate plume tokens daily").unwrap(),
+                kind: ItemKind::Work,
+                verifies: None,
+                tags: Vec::new(),
+                added_at: UnixMillis::new(0),
+                state: CardState::Open,
+            },
+            brief: Brief::default(),
+            links: Links::default(),
+            progress: Vec::new(),
+            result: None,
+        }
+    }
+
+    #[test]
+    fn prints_an_item_from_before_briefs() {
+        insta::assert_snapshot!(item_text(&bare()));
+    }
+
+    #[test]
+    fn prints_everything_known_about_an_item() {
+        let mut item = bare();
+        let tawny = PlumeName::parse("tawny").unwrap();
+        let commit = CommitId::parse(&"a1".repeat(20)).unwrap();
+        item.card.tags = vec![Tag::parse("auth").unwrap()];
+        item.card.state = CardState::Done {
+            plume: tawny.clone(),
+            at: UnixMillis::new(100_000),
+        };
+        item.brief = Brief {
+            outcome: Some("No token lives longer than a day.".parse().unwrap()),
+            why: Some("Tokens leak.\nShort lives limit it.".parse().unwrap()),
+            repo: Some("made-by-moonlight/plumage".parse().unwrap()),
+            base_commit: Some(commit.clone()),
+            paths: vec!["crates/auth".parse().unwrap()],
+            out_of_scope: vec!["The login page".parse().unwrap()],
+            checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
+            judge: vec!["Old tokens stop working".parse().unwrap()],
+        };
+        item.links = Links {
+            parent: Some("auth-overhaul".parse().unwrap()),
+            needs: vec!["clock-port".parse().unwrap()],
+            reworks: Some("old-rotation".parse().unwrap()),
+            decision: Some("docs/repo-design.md".parse().unwrap()),
+        };
+        item.progress = vec![ProgressEntry {
+            plume: tawny,
+            at: UnixMillis::new(60_000),
+            done: "Wrote the job.".parse().unwrap(),
+            learned: Some("The clock is injected.".parse().unwrap()),
+            left: Some("Wire it up.".parse().unwrap()),
+            branch: Some("plume/token-rotation".parse().unwrap()),
+            commit: Some(commit.clone()),
+        }];
+        item.result = Some(WorkResult {
+            summary: "Tokens now rotate.".parse().unwrap(),
+            final_commit: Some(commit),
+            check_output: Some("just check\nok".parse().unwrap()),
+        });
+
+        insta::assert_snapshot!(item_text(&item));
+    }
+}

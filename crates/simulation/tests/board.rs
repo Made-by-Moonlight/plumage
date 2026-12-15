@@ -4,14 +4,18 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Clock, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+        Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
     };
-    use plumage_backend_domain::{Item, Lease};
+    use plumage_backend_domain::{
+        DefaultChecks, Item, Lease, ProgressEntry, ProgressNote, WorkResult,
+    };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{BoardActions, BoardApi, BoardApiError, ClaimAction, Draft};
-    use plumage_client_domain::{CardState, ColumnKind};
-    use plumage_kernel::{ItemName, PlumeName, Title, UnixMillis};
+    use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
+    use plumage_kernel::{
+        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis,
+    };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
     use plumage_protocol::errors::v1::ErrorReason;
@@ -23,6 +27,9 @@ mod board {
         async fn get(&self, name: &ItemName) -> Result<Option<Stored>, ItemStoreError> {
             self.0.get(name).await
         }
+        async fn detail(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
+            self.0.detail(name).await
+        }
         async fn list(&self) -> Result<Vec<Stored>, ItemStoreError> {
             self.0.list().await
         }
@@ -31,6 +38,22 @@ mod board {
         }
         async fn update(&self, item: &Item, expected: Revision) -> Result<(), UpdateError> {
             self.0.update(item, expected).await
+        }
+        async fn append_progress(
+            &self,
+            name: &ItemName,
+            entry: &ProgressEntry,
+            expected: Revision,
+        ) -> Result<(), UpdateError> {
+            self.0.append_progress(name, entry, expected).await
+        }
+        async fn record_result(
+            &self,
+            name: &ItemName,
+            result: &WorkResult,
+            expected: Revision,
+        ) -> Result<(), UpdateError> {
+            self.0.record_result(name, result, expected).await
         }
     }
 
@@ -47,12 +70,30 @@ mod board {
         url: String,
     }
 
+    fn draft(name: &str, verifies: Option<&str>) -> Draft {
+        Draft {
+            name: ItemName::parse(name).unwrap(),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            verifies: verifies.map(|work| ItemName::parse(work).unwrap()),
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        }
+    }
+
     impl World {
         fn start() -> Self {
             let store = Arc::new(InMemoryItemStore::new());
             let clock = Arc::new(FixedClock::at(UnixMillis::new(1_000_000)));
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
+            let mut default_checks = DefaultChecks::default();
+            for check in ["just check", "just test"] {
+                default_checks.add("plumage".parse().unwrap(), check.parse().unwrap());
+            }
             tokio::spawn(plumage_server::serve(
                 incoming,
                 Shared(Arc::clone(&store)),
@@ -60,6 +101,7 @@ mod board {
                 Lease {
                     ttl: Duration::from_secs(60),
                 },
+                default_checks,
             ));
             let api = GrpcBoardApi::new(&url).unwrap();
             Self {
@@ -71,15 +113,7 @@ mod board {
         }
 
         async fn add(&self, name: &str, verifies: Option<&str>) -> Result<(), BoardApiError> {
-            self.api
-                .add(&Draft {
-                    name: ItemName::parse(name).unwrap(),
-                    title: Title::parse("Rotate plume tokens daily").unwrap(),
-                    verifies: verifies.map(|work| ItemName::parse(work).unwrap()),
-                    tags: Vec::new(),
-                })
-                .await
-                .map(|_| ())
+            self.api.add(&draft(name, verifies)).await.map(|_| ())
         }
 
         async fn claim(&self, name: &str, plume: &str) -> Result<(), BoardApiError> {
@@ -150,6 +184,91 @@ mod board {
         );
     }
 
+    #[tokio::test]
+    async fn an_item_reads_back_in_full() {
+        let world = World::start();
+        world.add("auth", None).await.unwrap();
+        world.add("clock-port", None).await.unwrap();
+        let auth = || ItemName::parse("auth").unwrap();
+        let commit = CommitId::parse(&"a1".repeat(20)).unwrap();
+        let sent = Draft {
+            tags: vec!["sessions".parse().unwrap()],
+            brief: Brief {
+                why: Some("Tokens leak.\nShort lives limit it.".parse().unwrap()),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                base_commit: Some(commit.clone()),
+                paths: vec!["crates/auth".parse().unwrap()],
+                out_of_scope: vec!["The login page".parse().unwrap()],
+                checks: vec!["make, then = check".parse().unwrap()],
+                judge: vec!["Old tokens stop working".parse().unwrap()],
+                ..draft("token-rotation", None).brief
+            },
+            links: Links {
+                parent: Some(auth()),
+                needs: vec![auth(), ItemName::parse("clock-port").unwrap()],
+                reworks: Some(auth()),
+                decision: Some("docs/repo-design.md".parse().unwrap()),
+            },
+            ..draft("token-rotation", None)
+        };
+        world.api.add(&sent).await.unwrap();
+        let tawny = PlumeName::parse("tawny").unwrap();
+        world.claim("token-rotation", "tawny").await.unwrap();
+        let stored = world.store.get(&sent.name).await.unwrap().unwrap();
+        let note = ProgressNote {
+            done: Prose::parse("Wrote the job.").unwrap(),
+            learned: Some(Prose::parse("The clock is injected.").unwrap()),
+            left: None,
+            branch: Some("plume/token-rotation".parse().unwrap()),
+            commit: Some(commit.clone()),
+        };
+        let entry = stored.item.log(&tawny, world.clock.now(), note).unwrap();
+        world
+            .store
+            .append_progress(&sent.name, &entry, stored.revision)
+            .await
+            .unwrap();
+        let result = WorkResult {
+            summary: Prose::parse("Tokens now rotate.").unwrap(),
+            final_commit: Some(commit.clone()),
+            check_output: Some("ok".parse().unwrap()),
+        };
+        world
+            .store
+            .record_result(&sent.name, &result, stored.revision.next())
+            .await
+            .unwrap();
+
+        let actions = BoardActions { api: &world.api };
+        let read = actions.show(&sent.name).await.unwrap();
+
+        assert_eq!(read.brief, sent.brief);
+        assert_eq!(read.links, sent.links);
+        assert_eq!(read.card.tags, sent.tags);
+        assert_eq!(read.progress.len(), 1);
+        assert_eq!(read.progress[0].plume, tawny);
+        assert_eq!(read.progress[0].done.as_str(), "Wrote the job.");
+        assert_eq!(read.progress[0].left, None);
+        assert_eq!(read.progress[0].commit, Some(commit.clone()));
+        let read_result = read.result.unwrap();
+        assert_eq!(read_result.summary, result.summary);
+        assert_eq!(read_result.final_commit, Some(commit));
+        assert_eq!(read_result.check_output, result.check_output);
+    }
+
+    #[tokio::test]
+    async fn work_in_a_known_repo_gets_its_default_checks() {
+        let world = World::start();
+        let mut new = draft("token-rotation", None);
+        new.brief.repo = Some(RepoName::parse("plumage").unwrap());
+        world.api.add(&new).await.unwrap();
+
+        let read = world.api.detail(&new.name).await.unwrap();
+
+        let checks: Vec<&str> = read.brief.checks.iter().map(CheckCommand::as_str).collect();
+        assert_eq!(checks, ["just check", "just test"]);
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
         world.add("work", None).await.unwrap_or(());
         match reason {
@@ -170,6 +289,18 @@ mod board {
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
             ErrorReason::ItemAlreadyExists => world.add("work", None).await,
             ErrorReason::UnknownVerifiedItem => world.add("verify-missing", Some("missing")).await,
+            ErrorReason::MissingOutcome => {
+                let new = Draft {
+                    brief: Brief::default(),
+                    ..draft("vague", None)
+                };
+                world.api.add(&new).await.map(|_| ())
+            }
+            ErrorReason::UnknownLinkedItem => {
+                let mut new = draft("orphan", None);
+                new.links.parent = Some(ItemName::parse("missing").unwrap());
+                world.api.add(&new).await.map(|_| ())
+            }
             ErrorReason::VerifiesAVerification => {
                 world.add("verify-work", Some("work")).await.unwrap();
                 world.add("verify-verify-work", Some("verify-work")).await
@@ -222,6 +353,8 @@ mod board {
                 Err(BoardApiError::AlreadyExists) => "AlreadyExists".to_owned(),
                 Err(BoardApiError::UnknownVerifiedItem) => "UnknownVerifiedItem".to_owned(),
                 Err(BoardApiError::VerifiesAVerification) => "VerifiesAVerification".to_owned(),
+                Err(BoardApiError::MissingOutcome) => "MissingOutcome".to_owned(),
+                Err(BoardApiError::UnknownLinkedItem(item)) => format!("UnknownLinkedItem({item})"),
                 Err(BoardApiError::ClaimedByOther { by }) => format!("ClaimedByOther({by})"),
                 Err(BoardApiError::ItemDone) => "ItemDone".to_owned(),
                 Err(BoardApiError::OwnWork) => "OwnWork".to_owned(),
@@ -251,6 +384,8 @@ mod board {
                 "ERROR_REASON_LEASE_EXPIRED -> LeaseExpired",
                 "ERROR_REASON_CONTENDED -> Contended",
                 "ERROR_REASON_BOARD_UNAVAILABLE -> BoardUnavailable",
+                "ERROR_REASON_MISSING_OUTCOME -> MissingOutcome",
+                "ERROR_REASON_UNKNOWN_LINKED_ITEM -> UnknownLinkedItem(missing)",
             ]
         );
     }
