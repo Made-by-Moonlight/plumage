@@ -1,7 +1,7 @@
 use plumage_client_domain::{BoardView, Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
-use crate::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft};
+use crate::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Submission};
 
 /// Loading the board failed.
 #[derive(Debug, thiserror::Error)]
@@ -99,6 +99,56 @@ pub enum ActOnClaimError {
     #[error("{by} holds this item")]
     ClaimedByOther { by: PlumeName },
     #[error("the claim lapsed before it was renewed; claim it again")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Adding a note to an item failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveProgressError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Recording a submission failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SubmitItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
     LeaseExpired,
     #[error("this item is done")]
     AlreadyDone,
@@ -258,6 +308,66 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::OwnWork => ActOnClaimError::ServerMisbehaved(None),
+            })
+    }
+
+    pub async fn save_progress(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        note: &ProgressNote,
+    ) -> Result<(), SaveProgressError> {
+        self.api
+            .save_progress(name, plume, note)
+            .await
+            .map_err(|error| match error {
+                BoardApiError::NotFound => SaveProgressError::NotFound,
+                BoardApiError::NotClaimed => SaveProgressError::NotClaimed,
+                BoardApiError::ClaimedByOther { by } => SaveProgressError::ClaimedByOther { by },
+                BoardApiError::LeaseExpired => SaveProgressError::LeaseExpired,
+                BoardApiError::ItemDone => SaveProgressError::AlreadyDone,
+                BoardApiError::Contended => SaveProgressError::Contended,
+                BoardApiError::InvalidFields(fields) => SaveProgressError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => SaveProgressError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => SaveProgressError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => {
+                    SaveProgressError::ServerMisbehaved(Some(fault))
+                }
+                BoardApiError::AlreadyExists
+                | BoardApiError::UnknownVerifiedItem
+                | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
+                | BoardApiError::OwnWork => SaveProgressError::ServerMisbehaved(None),
+            })
+    }
+
+    pub async fn submit(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        submission: &Submission,
+    ) -> Result<(), SubmitItemError> {
+        self.api
+            .submit(name, plume, submission)
+            .await
+            .map_err(|error| match error {
+                BoardApiError::NotFound => SubmitItemError::NotFound,
+                BoardApiError::NotClaimed => SubmitItemError::NotClaimed,
+                BoardApiError::ClaimedByOther { by } => SubmitItemError::ClaimedByOther { by },
+                BoardApiError::LeaseExpired => SubmitItemError::LeaseExpired,
+                BoardApiError::ItemDone => SubmitItemError::AlreadyDone,
+                BoardApiError::Contended => SubmitItemError::Contended,
+                BoardApiError::InvalidFields(fields) => SubmitItemError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => SubmitItemError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => SubmitItemError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => SubmitItemError::ServerMisbehaved(Some(fault)),
+                BoardApiError::AlreadyExists
+                | BoardApiError::UnknownVerifiedItem
+                | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
+                | BoardApiError::OwnWork => SubmitItemError::ServerMisbehaved(None),
             })
     }
 }

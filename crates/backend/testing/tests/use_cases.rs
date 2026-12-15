@@ -7,14 +7,16 @@ mod board {
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, AssignItem, AssignItemError,
         ClaimAction, ClaimItem, ClaimItemError, GetItem, GetItemError, InsertError, ItemStore,
-        ItemStoreError, ListBoard, ListBoardError, NewItem, Revision, TakeError, UpdateError,
+        ItemStoreError, ListBoard, ListBoardError, NewItem, Revision, SaveProgress,
+        SaveProgressError, SubmitItem, SubmitItemError, TakeError, UpdateError,
     };
     use plumage_backend_domain::{
-        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, Task,
+        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, ProgressNote, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, ItemName, Outcome, PlumeName, ReleaseReason, RepoName, Title, UnixMillis,
+        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
+        Title, UnixMillis,
     };
 
     const LEASE: Lease = Lease {
@@ -138,6 +140,31 @@ mod board {
                 lease: LEASE,
             };
             block_on(act.run(&name(raw), &plume(who), action)).map(|_| ())
+        }
+
+        fn save_progress(&self, raw: &str, who: &str) -> Result<(), SaveProgressError> {
+            let save = SaveProgress {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let note = ProgressNote {
+                done: Prose::parse("Wrote the job.").unwrap(),
+                learned: None,
+                left: None,
+                branch: None,
+                commit: None,
+            };
+            block_on(save.run(&name(raw), &plume(who), &note))
+        }
+
+        fn submit(&self, raw: &str, who: &str, summary: &str) -> Result<(), SubmitItemError> {
+            let submit = SubmitItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let commit = CommitId::parse(&"a".repeat(40)).unwrap();
+            let summary = Prose::parse(summary).unwrap();
+            block_on(submit.run(&name(raw), &plume(who), &summary, Some(&commit)))
         }
 
         fn board(&self) -> Result<Vec<(String, ItemState)>, ListBoardError> {
@@ -614,5 +641,113 @@ mod board {
             Err(ActOnClaimError::Unavailable(_))
         ));
         assert!(matches!(world.board(), Err(ListBoardError::Unavailable(_))));
+    }
+
+    #[test]
+    fn a_holder_adds_notes_and_submits_without_changing_its_claim() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        let claimed = world.get("x").unwrap();
+        world.clock.advance(Duration::from_secs(10));
+
+        world.save_progress("x", "tawny").unwrap();
+        world.store.lose_next_updates(2);
+        world.save_progress("x", "tawny").unwrap();
+        world.submit("x", "tawny", "First try.").unwrap();
+        world.store.lose_next_updates(2);
+        world.submit("x", "tawny", "Tokens now rotate.").unwrap();
+
+        assert_eq!(world.get("x").unwrap(), claimed);
+        let detail = block_on(world.store.detail(&name("x"))).unwrap().unwrap();
+        assert_eq!(detail.progress.len(), 2);
+        assert_eq!(detail.progress[0].by, plume("tawny"));
+        assert_eq!(detail.progress[0].at, UnixMillis::new(10_000));
+        let result = detail.result.unwrap();
+        assert_eq!(result.summary.as_str(), "Tokens now rotate.");
+        assert!(result.final_commit.is_some());
+        assert_eq!(result.check_output, None);
+    }
+
+    #[test]
+    fn saving_progress_reports_every_refusal() {
+        let world = World::new();
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::NotClaimed)
+        ));
+        world.claim("x", "tawny").unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        world.clock.advance(Duration::from_secs(60));
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::LeaseExpired)
+        ));
+        world.claim("x", "snowy").unwrap();
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::ClaimedByOther { by }) if by == plume("snowy")
+        ));
+        world.act("x", "snowy", ClaimAction::Complete).unwrap();
+        assert!(matches!(
+            world.save_progress("x", "tawny"),
+            Err(SaveProgressError::AlreadyDone)
+        ));
+    }
+
+    #[test]
+    fn submitting_reports_every_refusal() {
+        let world = World::new();
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::NotClaimed)
+        ));
+        world.claim("x", "tawny").unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        world.clock.advance(Duration::from_secs(60));
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::LeaseExpired)
+        ));
+        world.claim("x", "snowy").unwrap();
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::ClaimedByOther { by }) if by == plume("snowy")
+        ));
+        world.act("x", "snowy", ClaimAction::Complete).unwrap();
+        assert!(matches!(
+            world.submit("x", "tawny", "Done."),
+            Err(SubmitItemError::AlreadyDone)
+        ));
     }
 }

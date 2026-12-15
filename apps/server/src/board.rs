@@ -1,9 +1,9 @@
 use plumage_backend_app::{
     ActOnClaim, AddItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard,
-    NewItem,
+    NewItem, SaveProgress, SubmitItem,
 };
-use plumage_backend_domain::{Assignee, DefaultChecks, Item, Lease, Task};
-use plumage_kernel::{ItemName, PlumeName, RepoName, Tag, Title};
+use plumage_backend_domain::{Assignee, DefaultChecks, Item, Lease, ProgressNote, Task};
+use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
 use tonic::{Request, Response, Status};
@@ -75,6 +75,63 @@ fn assignee(request: &pb::AssignItemRequest) -> Result<Assignee, Status> {
     match (plume, repo) {
         (Some(plume), Some(repo)) if reader.violations.is_empty() => {
             Ok(Assignee { plume, repo, tags })
+        }
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Progress {
+    item: ItemName,
+    plume: PlumeName,
+    note: ProgressNote,
+}
+
+fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let done = reader.one("done", Prose::parse(&request.done));
+    let learned = reader.optional("learned", &request.learned, Prose::parse);
+    let left = reader.optional("left", &request.left, Prose::parse);
+    let branch = reader.optional("branch", &request.branch, BranchName::parse);
+    let commit = reader.optional("commit", &request.commit, CommitId::parse);
+    match (item, plume, done) {
+        (Some(item), Some(plume), Some(done)) if reader.violations.is_empty() => Ok(Progress {
+            item,
+            plume,
+            note: ProgressNote {
+                done,
+                learned,
+                left,
+                branch,
+                commit,
+            },
+        }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Submission {
+    item: ItemName,
+    plume: PlumeName,
+    summary: Prose,
+    final_commit: Option<CommitId>,
+}
+
+fn submission(request: &pb::SubmitItemRequest) -> Result<Submission, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let summary = reader.one("summary", Prose::parse(&request.summary));
+    let final_commit = reader.optional("final_commit", &request.final_commit, CommitId::parse);
+    match (item, plume, summary) {
+        (Some(item), Some(plume), Some(summary)) if reader.violations.is_empty() => {
+            Ok(Submission {
+                item,
+                plume,
+                summary,
+                final_commit,
+            })
         }
         _ => Err(status::invalid(&reader.violations)),
     }
@@ -231,5 +288,40 @@ where
         Ok(Response::new(pb::CompleteItemResponse {
             item: Some(wire::item(&item)),
         }))
+    }
+
+    async fn save_progress(
+        &self,
+        request: Request<pb::SaveProgressRequest>,
+    ) -> Result<Response<pb::SaveProgressResponse>, Status> {
+        let Progress { item, plume, note } = progress(request.get_ref())?;
+        SaveProgress {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&item, &plume, &note)
+        .await
+        .map_err(|error| status::save_progress(&error))?;
+        Ok(Response::new(pb::SaveProgressResponse {}))
+    }
+
+    async fn submit_item(
+        &self,
+        request: Request<pb::SubmitItemRequest>,
+    ) -> Result<Response<pb::SubmitItemResponse>, Status> {
+        let submission = submission(request.get_ref())?;
+        SubmitItem {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(
+            &submission.item,
+            &submission.plume,
+            &submission.summary,
+            submission.final_commit.as_ref(),
+        )
+        .await
+        .map_err(|error| status::submit_item(&error))?;
+        Ok(Response::new(pb::SubmitItemResponse {}))
     }
 }
