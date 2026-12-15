@@ -9,6 +9,7 @@ analyzer:
     - "**/*.g.dart"
     - "**/build/**"
     - packages/core_bridge/lib/src/generated/**
+    - packages/core_bridge/cargokit/**
 
 linter:
   rules:

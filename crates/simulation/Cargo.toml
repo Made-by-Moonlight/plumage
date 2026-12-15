@@ -1,0 +1,22 @@
+[package]
+name = "plumage-simulation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+plumage-kernel.workspace = true
+plumage-protocol.workspace = true
+plumage-backend-domain.workspace = true
+plumage-backend-app.workspace = true
+plumage-backend-testing.workspace = true
+plumage-server.workspace = true
+plumage-client-domain.workspace = true
+plumage-client-app.workspace = true
+plumage-client-api.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+
+[lints]
+workspace = true

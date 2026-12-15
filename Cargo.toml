@@ -6,10 +6,14 @@ members = [
   "crates/backend/domain",
   "crates/backend/app",
   "crates/backend/testing",
+  "crates/backend/adapters/sqlite",
+  "crates/backend/adapters/postgres",
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
+  "crates/client/adapters/api",
   "crates/client/bridge",
+  "crates/simulation",
   "apps/server",
   "apps/worker",
   "apps/tui",
@@ -31,12 +35,23 @@ plumage-backend-testing = { path = "crates/backend/testing" }
 plumage-client-domain = { path = "crates/client/domain" }
 plumage-client-app = { path = "crates/client/app" }
 plumage-client-testing = { path = "crates/client/testing" }
+plumage-server = { path = "apps/server" }
+plumage-client-api = { path = "crates/client/adapters/api" }
+plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }
+plumage-backend-postgres = { path = "crates/backend/adapters/postgres" }
 
 thiserror = "2.0.21"
 prost = "0.14.6"
 tonic = "0.14.10"
 tonic-prost = "0.14.10"
 tonic-prost-build = "0.14.10"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "macros", "migrate"] }
+tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
+tempfile = "3.27.0"
+tonic-types = "0.14.10"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+insta = "1.49.0"
+ratatui = "0.30.2"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

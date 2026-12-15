@@ -1,1 +1,16 @@
+//! Board use cases and the ports they drive.
 
+mod act_on_claim;
+mod add_item;
+mod claim_item;
+mod list_board;
+mod ports;
+
+pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
+pub use add_item::{AddItem, AddItemError, NewItem};
+pub use claim_item::{ClaimItem, ClaimItemError};
+pub use list_board::{Board, ListBoard, ListBoardError};
+pub use ports::{Clock, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError};
+
+/// How many times a use case rereads an item after losing a race to update it.
+pub const MAX_ATTEMPTS: usize = 3;

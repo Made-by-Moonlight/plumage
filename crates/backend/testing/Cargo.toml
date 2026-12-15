@@ -6,9 +6,13 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+thiserror.workspace = true
 plumage-kernel.workspace = true
 plumage-backend-domain.workspace = true
 plumage-backend-app.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+futures-executor = "0.3.31"

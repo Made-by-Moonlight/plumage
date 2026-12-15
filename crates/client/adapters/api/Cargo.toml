@@ -1,0 +1,21 @@
+[package]
+name = "plumage-client-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+plumage-kernel.workspace = true
+plumage-protocol.workspace = true
+plumage-client-domain.workspace = true
+plumage-client-app.workspace = true
+thiserror.workspace = true
+tonic.workspace = true
+tonic-types.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

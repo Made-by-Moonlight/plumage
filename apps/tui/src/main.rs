@@ -1,1 +1,96 @@
-fn main() {}
+mod commands;
+mod interactive;
+mod theme;
+mod view;
+
+use std::process::ExitCode;
+
+use clap::{Parser, Subcommand};
+use plumage_client_api::GrpcBoardApi;
+use plumage_kernel::{ItemName, PlumeName, Tag};
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "plumage",
+    about = "Watch the swarm's board, or act on it as a plume"
+)]
+struct Args {
+    #[arg(
+        long,
+        env = "PLUMAGE_SERVER",
+        default_value = "http://127.0.0.1:7457",
+        global = true
+    )]
+    server: String,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    #[command(about = "Print the board once and exit.")]
+    Board,
+    #[command(about = "Put a new item on the board.")]
+    Add {
+        name: ItemName,
+        #[arg(long)]
+        title: String,
+        #[arg(long, help = "Makes this a verification of the named work item")]
+        verifies: Option<ItemName>,
+        #[arg(long = "tag")]
+        tags: Vec<Tag>,
+    },
+    #[command(about = "Take an open item, or renew your claim on it.")]
+    Claim {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+    },
+    #[command(about = "Extend your lease on an item you hold.")]
+    Renew {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+    },
+    #[command(about = "Give an item you hold back to the board, unfinished.")]
+    Release {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+    },
+    #[command(about = "Mark an item you hold as done.")]
+    Done {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+enum StartError {
+    #[error(transparent)]
+    Server(plumage_client_api::BadServerUrl),
+    #[error("could not start the async runtime")]
+    Runtime(#[source] std::io::Error),
+}
+
+fn main() -> ExitCode {
+    let args = Args::parse();
+    match start(args) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("plumage: {}", commands::report(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn start(args: Args) -> Result<ExitCode, StartError> {
+    let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
+    let _inside_runtime = runtime.enter();
+    let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
+    Ok(match args.command {
+        None => interactive::run(&runtime, &api, &args.server),
+        Some(command) => runtime.block_on(commands::run(&api, command)),
+    })
+}

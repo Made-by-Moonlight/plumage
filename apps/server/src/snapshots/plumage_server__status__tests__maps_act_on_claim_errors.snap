@@ -1,0 +1,11 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ActOnClaimError::NotFound\", super::act(&ActOnClaimError::NotFound)),\n(\"ActOnClaimError::NotClaimed\", super::act(&ActOnClaimError::NotClaimed)),\n(\"ActOnClaimError::ClaimedByOther\",\nsuper::act(&ActOnClaimError::ClaimedByOther { by: tawny() }),),\n(\"ActOnClaimError::LeaseExpired\", super::act(&ActOnClaimError::LeaseExpired)),\n(\"ActOnClaimError::AlreadyDone\", super::act(&ActOnClaimError::AlreadyDone)),\n(\"ActOnClaimError::Contended\", super::act(&ActOnClaimError::Contended)),\n(\"ActOnClaimError::Unavailable\",\nsuper::act(&ActOnClaimError::Unavailable(fault()))),])"
+---
+ActOnClaimError::NotFound              NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ActOnClaimError::NotClaimed            FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+ActOnClaimError::ClaimedByOther        FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+ActOnClaimError::LeaseExpired          FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+ActOnClaimError::AlreadyDone           FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+ActOnClaimError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
+ActOnClaimError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

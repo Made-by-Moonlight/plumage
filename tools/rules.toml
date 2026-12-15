@@ -99,7 +99,7 @@ name = "client-bridge"
 paths = ["crates/client/bridge"]
 may_use = ["kernel", "client-app", "client-adapter", "client-api-adapter"]
 external = ["*"]
-tags = ["from-attr-banned"]
+tags = ["from-attr-banned", "generated"]
 
 [[kind]]
 name = "server"
@@ -126,6 +126,23 @@ external = ["*"]
 tags = ["from-attr-banned"]
 
 [[kind]]
+name = "simulation"
+paths = ["crates/simulation"]
+may_use = []
+dev_may_use = [
+  "kernel",
+  "protocol",
+  "backend-domain",
+  "backend-app",
+  "backend-testing",
+  "server",
+  "client-domain",
+  "client-app",
+  "client-api-adapter",
+]
+external = []
+
+[[kind]]
 name = "tools"
 paths = ["tools/*"]
 may_use = []
@@ -134,7 +151,13 @@ external = ["*"]
 [comments]
 allowed_prefixes = ["SAFETY:", "SPDX-License-Identifier:", "UPSTREAM: https://"]
 doc_comments_allowed_in = ["crates/kernel/", "crates/backend/app/", "crates/client/app/"]
-skip = ["packages/core_bridge/lib/src/generated/"]
+
+[generated]
+paths = [
+  "packages/core_bridge/lib/src/generated/",
+  "packages/core_bridge/cargokit/",
+  "crates/client/bridge/src/frb_generated.rs",
+]
 
 [errors]
 box_dyn_error_allowed_in = ["crates/kernel/src/fault.rs"]

@@ -8,7 +8,19 @@ publish.workspace = true
 [dependencies]
 plumage-kernel.workspace = true
 plumage-protocol.workspace = true
+plumage-backend-domain.workspace = true
 plumage-backend-app.workspace = true
+plumage-backend-sqlite.workspace = true
+plumage-backend-postgres.workspace = true
+clap.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tonic-types.workspace = true
+
+[dev-dependencies]
+plumage-backend-testing.workspace = true
+insta.workspace = true
 
 [lints]
 workspace = true

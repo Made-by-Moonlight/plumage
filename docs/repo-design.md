@@ -1,6 +1,6 @@
 # Plumage repo design
 
-Status: skeleton in place, 2026-12-14. No product code yet; §12 lists what is not built.
+Status: first vertical slice (the board) built, 2026-12-14; §12 lists what is not built.
 Home: `github.com/Made-by-Moonlight/plumage` (private)
 
 Based on Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
@@ -41,8 +41,10 @@ right thing the default. Prose is the last resort.
 Web is out of scope for now. It can be added later as another client on top of
 the client hexagon.
 
-Persistence, queue and storage choices are deferred until the product is
-defined.
+The server stores the board in SQLite for a local server and Postgres for a
+shared remote one, picked by the `--database` URL. Both adapters pass the same
+contract suite; the Postgres one runs against a throwaway cluster started from
+the mise-pinned binaries, so no container runtime is needed.
 
 ## 3. Architecture: two hexagons
 
@@ -338,20 +340,37 @@ So prose is fixed and small, and enforced by `just check`:
 
 ## 11. Open questions
 
-- Persistence, queue and client storage: deferred until the product is
-  defined.
+- Queue and client storage: deferred until a feature needs them.
+- Postgres TLS: the adapter is built without TLS; add a rustls backend whose
+  licences pass `cargo deny` before pointing it at a database off the host.
+- Harness spawning: plumes are launched by hand today. The plan is one
+  driven port over the Agent Client Protocol (ACP, JSON-RPC over stdio), which
+  Claude Code, Codex, OpenCode and Antigravity all speak natively or through
+  an adapter, with a PTY-and-hooks fallback for harnesses that do not.
 - Real-time needs: gRPC server streaming is enough for most sync. Revisit
   once features are known.
 
 ## 12. Not built yet
 
-- The first vertical slice (kernel type → domain → port + fake + contract →
-  use case → gRPC → client adapter → TUI and GUI). It waits for the first
-  real feature, so agents copy real code instead of placeholders.
-- `flutter_rust_bridge` wiring and `packages/core_bridge`, plus the
-  generated-code drift check. Comes with the slice.
-- `just new` templates, `just up`, `just gen`. Each lands when there is
-  something real to scaffold, start or generate.
-- The error-mapping snapshot tests and the round-trip property test (§7)
-  need the slice's first errors to exist.
+- Plume identity: invitations, tokens and presence. Today a plume names itself
+  with `--as`, and the server trusts it.
+- Design threads, decisions, the atlas, brains and themes from the design
+  canvas.
+- `just new` templates and `just up`. Each lands when there is something real
+  to scaffold or start.
+- A live board: clients poll every two seconds; server streaming comes later.
 - Branch protection on `main` requiring `ci` and code-owner review.
+
+### Built in the board slice
+
+- kernel names, `Title` and `UnixMillis`; the claim/lease rules in
+  `backend/domain`; use cases and the `ItemStore`/`Clock` ports in
+  `backend/app`, with fakes and the `item_store_contract` suite in
+  `backend/testing`.
+- `backend/adapters/{sqlite,postgres}`, `apps/server` (gRPC), its error-mapping
+  snapshots, and `crates/simulation`, which runs the real server against the
+  real client adapter and checks every `ErrorReason` survives the trip.
+- `client/{domain,app}`, `client/adapters/api`, the `plumage` TUI and CLI in
+  `apps/tui`, and the GUI board through `client/bridge` (flutter_rust_bridge)
+  and `packages/core_bridge` (cargokit). `just gen` regenerates the bridge;
+  `just check` fails if the committed copy drifts.

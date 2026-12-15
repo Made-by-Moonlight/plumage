@@ -5,9 +5,22 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "plumage"
+path = "src/main.rs"
+
 [dependencies]
 plumage-kernel.workspace = true
 plumage-client-app.workspace = true
+plumage-client-api.workspace = true
+clap.workspace = true
+ratatui.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+plumage-client-testing.workspace = true
+insta.workspace = true
 
 [lints]
 workspace = true
