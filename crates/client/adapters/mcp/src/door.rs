@@ -3,7 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plumage_client_app::{AgentAnswer, AgentSession, BoardApi, EnvVar, McpServer, Workspaces};
+use plumage_client_app::{
+    AdmitError, AgentAnswer, AgentDoor, AgentSession, BoardApi, EnvVar, McpServer, Workspaces,
+};
 use plumage_kernel::Fault;
 use tokio::io::{AsyncWrite, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -11,13 +13,14 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::{interval, sleep, timeout};
 
-use crate::admission::{AdmitError, Admitted};
-use crate::folder::PrivateSocket;
+use crate::admission::Admitted;
+use crate::folder::{PrivateFolder, PrivateSocket};
 use crate::sessions::Sessions;
 use crate::token::{Fingerprint, Token};
 use crate::wire::{self, MAX_REQUEST, Reply, Request, WireError};
 use crate::{SOCKET_VARIABLE, TOKEN_VARIABLE, tools};
 
+const SOCKET: &str = "roost.sock";
 const CONNECTIONS: usize = 256;
 const TO_ASK: Duration = Duration::from_secs(5);
 const TO_TAKE_A_REPLY: Duration = Duration::from_secs(5);
@@ -52,7 +55,14 @@ pub struct Door {
 
 impl Door {
     pub fn open(folder: &Path, relay: impl Into<String>) -> Result<Self, OpenDoorError> {
-        let (socket, listener) = PrivateSocket::bind(folder)?;
+        Self::in_folder(&Arc::new(PrivateFolder::open(folder)?), relay)
+    }
+
+    pub fn in_folder(
+        folder: &Arc<PrivateFolder>,
+        relay: impl Into<String>,
+    ) -> Result<Self, OpenDoorError> {
+        let (socket, listener) = folder.listen(SOCKET)?;
         let address = socket
             .path()
             .to_str()
@@ -67,12 +77,16 @@ impl Door {
             sessions,
         })
     }
+}
 
-    pub fn admit<B, W>(&self, session: AgentSession<B, W>) -> Result<Admitted<B, W>, AdmitError>
-    where
-        B: BoardApi + 'static,
-        W: Workspaces + 'static,
-    {
+impl<B, W> AgentDoor<B, W> for Door
+where
+    B: BoardApi + 'static,
+    W: Workspaces + 'static,
+{
+    type Admitted = Admitted<B, W>;
+
+    fn admit(&self, session: AgentSession<B, W>) -> Result<Admitted<B, W>, AdmitError> {
         let token = Token::random().map_err(|error| AdmitError::NoToken(Fault::new(error)))?;
         let fingerprint = token.fingerprint();
         let server = McpServer {

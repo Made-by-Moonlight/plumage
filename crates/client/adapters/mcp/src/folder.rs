@@ -2,26 +2,26 @@ use std::fs::{DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use tokio::net::UnixListener;
 
 use crate::door::OpenDoorError;
 
-const SOCKET: &str = "roost.sock";
 const LOCK: &str = "roost.lock";
 const LONGEST_SOCKET_PATH: usize = 103;
+const LONGEST_SOCKET_NAME: usize = "/roost.sock".len();
 const OPEN_TO_OTHERS: u32 = 0o077;
 
 #[derive(Debug)]
-pub(crate) struct PrivateSocket {
+pub struct PrivateFolder {
     path: PathBuf,
     _lock: File,
 }
 
-impl PrivateSocket {
-    pub(crate) fn bind(folder: &Path) -> Result<(Self, UnixListener), OpenDoorError> {
-        let path = folder.join(SOCKET);
-        let length = path.as_os_str().len();
+impl PrivateFolder {
+    pub fn open(path: &Path) -> Result<Self, OpenDoorError> {
+        let length = path.as_os_str().len() + LONGEST_SOCKET_NAME;
         if length > LONGEST_SOCKET_PATH {
             return Err(OpenDoorError::PathTooLong {
                 length,
@@ -31,29 +31,59 @@ impl PrivateSocket {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(folder)
+            .create(path)
             .map_err(OpenDoorError::Unavailable)?;
-        check_private(folder)?;
+        check_private(path)?;
         let lock = OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
             .mode(0o600)
-            .open(folder.join(LOCK))
+            .open(path.join(LOCK))
             .map_err(OpenDoorError::Unavailable)?;
         match lock.try_lock() {
             Ok(()) => {}
             Err(TryLockError::WouldBlock) => return Err(OpenDoorError::InUse),
             Err(TryLockError::Error(error)) => return Err(OpenDoorError::Unavailable(error)),
         }
+        Ok(Self {
+            path: path.to_owned(),
+            _lock: lock,
+        })
+    }
+
+    pub fn listen(
+        self: &Arc<Self>,
+        name: &str,
+    ) -> Result<(PrivateSocket, UnixListener), OpenDoorError> {
+        let path = self.path.join(name);
+        let length = path.as_os_str().len();
+        if length > LONGEST_SOCKET_PATH {
+            return Err(OpenDoorError::PathTooLong {
+                length,
+                max: LONGEST_SOCKET_PATH,
+            });
+        }
         remove(&path).map_err(OpenDoorError::Unavailable)?;
         let listener = UnixListener::bind(&path).map_err(OpenDoorError::Unavailable)?;
         std::fs::set_permissions(&path, Permissions::from_mode(0o600))
             .map_err(OpenDoorError::Unavailable)?;
-        Ok((Self { path, _lock: lock }, listener))
+        let socket = PrivateSocket {
+            path,
+            _folder: Arc::clone(self),
+        };
+        Ok((socket, listener))
     }
+}
 
-    pub(crate) fn path(&self) -> &Path {
+#[derive(Debug)]
+pub struct PrivateSocket {
+    path: PathBuf,
+    _folder: Arc<PrivateFolder>,
+}
+
+impl PrivateSocket {
+    pub fn path(&self) -> &Path {
         &self.path
     }
 }
@@ -83,16 +113,23 @@ fn check_private(folder: &Path) -> Result<(), OpenDoorError> {
 
 #[cfg(test)]
 mod tests {
-    use super::PrivateSocket;
+    use super::{PrivateFolder, PrivateSocket};
     use crate::door::OpenDoorError;
     use std::fs::Permissions;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::path::Path;
+    use std::sync::Arc;
+    use tokio::net::UnixListener;
+
+    fn bind(folder: &Path) -> Result<(PrivateSocket, UnixListener), OpenDoorError> {
+        Arc::new(PrivateFolder::open(folder)?).listen("roost.sock")
+    }
 
     #[tokio::test]
     async fn only_the_user_can_reach_the_socket() {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("a/run");
-        let (socket, _listener) = PrivateSocket::bind(&folder).unwrap();
+        let (socket, _listener) = bind(&folder).unwrap();
         assert_eq!(folder.metadata().unwrap().mode() & 0o777, 0o700);
         assert_eq!(socket.path().metadata().unwrap().mode() & 0o777, 0o600);
         let path = socket.path().to_owned();
@@ -106,31 +143,22 @@ mod tests {
         let open = home.path().join("open");
         std::fs::create_dir(&open).unwrap();
         std::fs::set_permissions(&open, Permissions::from_mode(0o750)).unwrap();
-        assert!(matches!(
-            PrivateSocket::bind(&open),
-            Err(OpenDoorError::NotPrivate)
-        ));
+        assert!(matches!(bind(&open), Err(OpenDoorError::NotPrivate)));
         std::fs::set_permissions(&open, Permissions::from_mode(0o700)).unwrap();
         let link = home.path().join("link");
         symlink(&open, &link).unwrap();
-        assert!(matches!(
-            PrivateSocket::bind(&link),
-            Err(OpenDoorError::NotPrivate)
-        ));
+        assert!(matches!(bind(&link), Err(OpenDoorError::NotPrivate)));
     }
 
     #[tokio::test]
     async fn a_second_roost_is_refused_but_a_dead_ones_socket_is_replaced() {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("run");
-        let (first, listener) = PrivateSocket::bind(&folder).unwrap();
-        assert!(matches!(
-            PrivateSocket::bind(&folder),
-            Err(OpenDoorError::InUse)
-        ));
+        let (first, listener) = bind(&folder).unwrap();
+        assert!(matches!(bind(&folder), Err(OpenDoorError::InUse)));
         drop((first, listener));
         std::fs::write(folder.join("roost.sock"), "stale").unwrap();
-        PrivateSocket::bind(&folder).unwrap();
+        bind(&folder).unwrap();
     }
 
     #[tokio::test]
@@ -138,7 +166,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = home.path().join("x".repeat(100));
         assert!(matches!(
-            PrivateSocket::bind(&folder),
+            bind(&folder),
             Err(OpenDoorError::PathTooLong { max: 103, .. })
         ));
         assert!(!folder.exists());

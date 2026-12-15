@@ -5,6 +5,8 @@ mod agent;
 mod board;
 mod harness;
 mod port;
+mod reason;
+mod roost;
 mod workspace;
 
 pub use agent::{
@@ -18,8 +20,9 @@ pub use board::{
 };
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
-    McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
-    StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
+    KnownProcess, McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
+    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, ToolCall,
+    ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
     BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, ProgressEntry,
@@ -27,6 +30,12 @@ pub use plumage_client_domain::{
 };
 pub use port::{
     Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+};
+pub use reason::full_reason;
+pub use roost::{
+    AdmitError, Admittance, AgentDoor, Clock, Doing, Duty, Keeper, LoadRecordError, Pace,
+    PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError,
+    RoostPorts, SaveRecordError, Tally,
 };
 pub use workspace::{
     DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,

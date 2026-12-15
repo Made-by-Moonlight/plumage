@@ -1,22 +1,65 @@
 use std::collections::VecDeque;
 use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use plumage_client_app::{
-    Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+    Assignee, BoardApi, BoardApiError, ClaimAction, Clock as _, Draft, ProgressNote, Snapshot,
+    Submission,
 };
 use plumage_client_domain::{Card, CardState, ItemDetail, ProgressEntry, WorkResult};
-use plumage_kernel::{ItemKind, ItemName, PlumeName, UnixMillis};
+use plumage_kernel::{ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis};
+
+use crate::FakeClock;
 
 #[derive(Debug, Default)]
 struct State {
-    now: i64,
+    clock: FakeClock,
+    lease: Option<Duration>,
+    submissions: usize,
+    given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
     calls: Vec<&'static str>,
 }
 
 impl State {
+    fn has_lapsed(&self, card: &Card) -> bool {
+        match (&card.state, self.lease) {
+            (CardState::Claimed { renewed_at, .. }, Some(lease)) => {
+                renewed_at.plus(lease) <= self.clock.now()
+            }
+            (CardState::Claimed { .. } | CardState::Open | CardState::Done { .. }, _) => false,
+        }
+    }
+
+    fn as_seen(&self, card: &Card) -> Card {
+        let mut card = card.clone();
+        if self.has_lapsed(&card) {
+            card.state = CardState::Open;
+        }
+        card
+    }
+
+    fn check_hold(&self, name: &ItemName, plume: &PlumeName) -> Result<(), BoardApiError> {
+        let item = self.items.iter().find(|item| &item.card.name == name);
+        let card = &item.ok_or(BoardApiError::NotFound)?.card;
+        match &card.state {
+            CardState::Claimed { plume: by, .. } if by == plume => {
+                if self.has_lapsed(card) {
+                    Err(BoardApiError::LeaseExpired)
+                } else {
+                    Ok(())
+                }
+            }
+            CardState::Claimed { plume: by, .. } if !self.has_lapsed(card) => {
+                Err(BoardApiError::ClaimedByOther { by: by.clone() })
+            }
+            CardState::Claimed { .. } | CardState::Open => Err(BoardApiError::NotClaimed),
+            CardState::Done { .. } => Err(BoardApiError::ItemDone),
+        }
+    }
+
     fn called(&mut self, call: &'static str) -> Result<(), BoardApiError> {
         self.calls.push(call);
         match self.planned.pop_front().flatten() {
@@ -31,9 +74,32 @@ pub struct FakeBoardApi(Arc<Mutex<State>>);
 
 impl FakeBoardApi {
     pub fn new(now: UnixMillis) -> Self {
-        let api = Self::default();
-        api.state().now = now.get();
-        api
+        let state = State {
+            clock: FakeClock::at(now),
+            ..State::default()
+        };
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    pub fn leasing(clock: &FakeClock, lease: Duration) -> Self {
+        let state = State {
+            clock: clock.clone(),
+            lease: Some(lease),
+            ..State::default()
+        };
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    pub fn submissions(&self) -> usize {
+        self.state().submissions
+    }
+
+    pub fn is_lapsed(&self, name: &ItemName) -> bool {
+        let state = self.state();
+        state
+            .items
+            .iter()
+            .any(|item| &item.card.name == name && state.has_lapsed(&item.card))
     }
 
     pub fn fail_next(&self, error: BoardApiError) {
@@ -44,6 +110,10 @@ impl FakeBoardApi {
         let mut state = self.state();
         state.planned.extend((0..calls).map(|_| None));
         state.planned.push_back(Some(error));
+    }
+
+    pub fn recover(&self) {
+        self.state().planned.clear();
     }
 
     pub fn calls(&self) -> Vec<&'static str> {
@@ -58,21 +128,26 @@ impl FakeBoardApi {
         let mut state = self.state();
         state.called("snapshot")?;
         Ok(Snapshot {
-            now: UnixMillis::new(state.now),
-            cards: state.items.iter().map(|item| item.card.clone()).collect(),
+            now: state.clock.now(),
+            cards: state
+                .items
+                .iter()
+                .map(|item| state.as_seen(&item.card))
+                .collect(),
         })
     }
 
     fn detail_now(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
         let mut state = self.state();
         state.called("detail")?;
-        let now = UnixMillis::new(state.now);
+        let now = state.clock.now();
         state
             .items
             .iter()
             .find(|item| &item.card.name == name)
             .map(|item| ItemDetail {
                 now,
+                card: state.as_seen(&item.card),
                 ..item.clone()
             })
             .ok_or(BoardApiError::NotFound)
@@ -96,10 +171,10 @@ impl FakeBoardApi {
             },
             verifies: draft.verifies.clone(),
             tags: draft.tags.clone(),
-            added_at: UnixMillis::new(state.now),
+            added_at: state.clock.now(),
             state: CardState::Open,
         };
-        let now = UnixMillis::new(state.now);
+        let now = state.clock.now();
         state.items.push(ItemDetail {
             now,
             card: card.clone(),
@@ -115,11 +190,13 @@ impl FakeBoardApi {
         &self,
         call: &'static str,
         name: &ItemName,
+        check: impl FnOnce(&State) -> Result<(), BoardApiError>,
         to: impl FnOnce(UnixMillis) -> CardState,
     ) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called(call)?;
-        let now = UnixMillis::new(state.now);
+        check(&state)?;
+        let now = state.clock.now();
         let card = state
             .items
             .iter_mut()
@@ -139,48 +216,90 @@ impl FakeBoardApi {
     ) -> Result<(), BoardApiError> {
         let mut state = self.state();
         state.called(call)?;
-        let now = UnixMillis::new(state.now);
+        state.check_hold(name, plume)?;
+        let now = state.clock.now();
         let item = state
             .items
             .iter_mut()
             .find(|item| &item.card.name == name)
             .ok_or(BoardApiError::NotFound)?;
-        match &item.card.state {
-            CardState::Claimed { plume: by, .. } if by == plume => {
-                apply(item, now);
-                Ok(())
-            }
-            CardState::Claimed { plume: by, .. } => {
-                Err(BoardApiError::ClaimedByOther { by: by.clone() })
-            }
-            CardState::Open => Err(BoardApiError::NotClaimed),
-            CardState::Done { .. } => Err(BoardApiError::ItemDone),
-        }
+        apply(item, now);
+        Ok(())
+    }
+
+    fn claim_now(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {
+        let free = |state: &State| match state.check_hold(name, plume) {
+            Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
+            Err(error) => Err(error),
+        };
+        self.change("claim", name, free, |now| CardState::Claimed {
+            plume: plume.clone(),
+            renewed_at: now,
+        })
     }
 
     fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
         let mut state = self.state();
         state.called("assign_item")?;
-        let now = UnixMillis::new(state.now);
-        let items = &mut state.items;
-        if let Some(held) = items.iter().find(|item| {
-            matches!(&item.card.state, CardState::Claimed { plume, .. } if plume == &assignee.plume)
-        }) {
-            return Ok(Some(held.card.clone()));
+        let now = state.clock.now();
+        let plume = &assignee.plume;
+        let seen: Vec<Card> = state
+            .items
+            .iter()
+            .map(|item| state.as_seen(&item.card))
+            .collect();
+        if let Some(held) = seen
+            .iter()
+            .find(|card| matches!(&card.state, CardState::Claimed { plume: by, .. } if by == plume))
+        {
+            return Ok(Some(held.clone()));
         }
-        Ok(items
+        let given_up = state.given_up.clone();
+        Ok(state
+            .items
             .iter_mut()
-            .find(|item| {
-                item.card.state == CardState::Open
+            .zip(seen)
+            .find(|(item, seen)| {
+                seen.state == CardState::Open
                     && item.brief.repo.as_ref() == Some(&assignee.repo)
+                    && !given_up.contains(&(seen.name.clone(), plume.clone()))
             })
-            .map(|item| {
+            .map(|(item, _)| {
                 item.card.state = CardState::Claimed {
-                    plume: assignee.plume.clone(),
+                    plume: plume.clone(),
                     renewed_at: now,
                 };
                 item.card.clone()
             }))
+    }
+
+    fn act_now(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        action: ClaimAction,
+    ) -> Result<Card, BoardApiError> {
+        let call = match action {
+            ClaimAction::Renew => "renew",
+            ClaimAction::Release(_) => "release",
+            ClaimAction::Complete => "complete",
+        };
+        let held = |state: &State| state.check_hold(name, plume);
+        let card = self.change(call, name, held, |now| match action {
+            ClaimAction::Renew => CardState::Claimed {
+                plume: plume.clone(),
+                renewed_at: now,
+            },
+            ClaimAction::Release(_) => CardState::Open,
+            ClaimAction::Complete => CardState::Done {
+                plume: plume.clone(),
+                at: now,
+            },
+        })?;
+        if action == ClaimAction::Release(ReleaseReason::GaveUp) {
+            self.state().given_up.push((name.clone(), plume.clone()));
+        }
+        Ok(card)
     }
 }
 
@@ -202,10 +321,7 @@ impl BoardApi for FakeBoardApi {
         name: &ItemName,
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Card, BoardApiError>> {
-        ready(self.change("claim", name, |now| CardState::Claimed {
-            plume: plume.clone(),
-            renewed_at: now,
-        }))
+        ready(self.claim_now(name, plume))
     }
 
     fn assign_item(
@@ -221,22 +337,7 @@ impl BoardApi for FakeBoardApi {
         plume: &PlumeName,
         action: ClaimAction,
     ) -> impl Future<Output = Result<Card, BoardApiError>> {
-        let call = match action {
-            ClaimAction::Renew => "renew",
-            ClaimAction::Release(_) => "release",
-            ClaimAction::Complete => "complete",
-        };
-        ready(self.change(call, name, |now| match action {
-            ClaimAction::Renew => CardState::Claimed {
-                plume: plume.clone(),
-                renewed_at: now,
-            },
-            ClaimAction::Release(_) => CardState::Open,
-            ClaimAction::Complete => CardState::Done {
-                plume: plume.clone(),
-                at: now,
-            },
-        }))
+        ready(self.act_now(name, plume, action))
     }
 
     fn save_progress(
@@ -264,12 +365,16 @@ impl BoardApi for FakeBoardApi {
         plume: &PlumeName,
         submission: &Submission,
     ) -> impl Future<Output = Result<(), BoardApiError>> {
-        ready(self.record("submit", name, plume, |item, _now| {
+        let submitted = self.record("submit", name, plume, |item, _now| {
             item.result = Some(WorkResult {
                 summary: submission.summary.clone(),
                 final_commit: submission.final_commit.clone(),
                 check_output: None,
             });
-        }))
+        });
+        if submitted.is_ok() {
+            self.state().submissions += 1;
+        }
+        ready(submitted)
     }
 }

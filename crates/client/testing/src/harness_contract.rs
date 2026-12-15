@@ -1,15 +1,18 @@
 use std::future::{Future, poll_fn};
 use std::pin::pin;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
 use plumage_client_app::{
-    HarnessEvent, HarnessSession, Harnesses, PromptError, SessionId, SessionLaunch,
-    StartSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
+    HarnessEvent, HarnessSession, Harnesses, KnownProcess, PromptError, SaveRecordError, SessionId,
+    SessionLaunch, SessionMarker, SessionTrace, SessionWitness, StartSessionError, ToolCall,
+    ToolKind, ToolStatus, TurnEnd,
 };
+use plumage_kernel::Fault;
 
 pub use crate::contract::Breach;
 use crate::contract::{ensure, must};
-use crate::{FakeEnding, FakeTurn};
+use crate::{FakeEnding, FakeTurn, InjectedFault};
 
 pub const WORK: &str = "contract: use a tool, then say done";
 pub const WAIT: &str = "contract: say waiting, then wait to be cancelled";
@@ -62,14 +65,143 @@ pub async fn run<H: Harnesses>(harnesses: &H, launch: &SessionLaunch) -> Result<
     let id = turns_run_one_at_a_time(harnesses, launch).await?;
     sessions_can_be_resumed(harnesses, launch, id).await?;
     a_crash_ends_the_turn(harnesses, launch).await?;
-    stopping_ends_the_turn(harnesses, launch).await
+    stopping_ends_the_turn(harnesses, launch).await?;
+    a_trace_is_enough_to_end_a_session(harnesses, launch).await?;
+    a_session_that_cannot_be_written_down_does_not_run(harnesses, launch).await
+}
+
+#[derive(Debug, Default)]
+struct Notebook {
+    trace: Mutex<Option<SessionTrace>>,
+    full_after: Option<usize>,
+}
+
+impl Notebook {
+    fn trace(&self) -> Option<SessionTrace> {
+        self.trace
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn write(&self, trace: SessionTrace) {
+        *self.trace.lock().unwrap_or_else(PoisonError::into_inner) = Some(trace);
+    }
+
+    fn full(&self, writes: usize) -> Result<(), SaveRecordError> {
+        match self.full_after {
+            Some(limit) if writes >= limit => {
+                Err(SaveRecordError::Unavailable(Fault::new(InjectedFault)))
+            }
+            Some(_) | None => Ok(()),
+        }
+    }
+}
+
+impl SessionWitness for Notebook {
+    fn starting(&self, marker: &SessionMarker) -> Result<(), SaveRecordError> {
+        self.full(0)?;
+        self.write(SessionTrace {
+            marker: marker.clone(),
+            processes: Vec::new(),
+        });
+        Ok(())
+    }
+
+    fn running(&self, processes: &[KnownProcess]) -> Result<(), SaveRecordError> {
+        self.full(1)?;
+        if let Some(trace) = self.trace() {
+            self.write(SessionTrace {
+                processes: processes.to_vec(),
+                ..trace
+            });
+        }
+        Ok(())
+    }
+}
+
+async fn a_trace_is_enough_to_end_a_session<H: Harnesses>(
+    harnesses: &H,
+    launch: &SessionLaunch,
+) -> Result<(), Breach> {
+    let mut traces = Vec::new();
+    let mut sessions = Vec::new();
+    for _ in 0..4 {
+        let notebook = Arc::new(Notebook::default());
+        let started = harnesses
+            .start(launch, Arc::<Notebook>::clone(&notebook))
+            .await;
+        sessions.push(must(started, "a session starts")?);
+        let trace = notebook.trace().filter(|trace| !trace.processes.is_empty());
+        ensure(trace.is_some(), "a session is written down", &trace)?;
+        traces.extend(trace);
+    }
+    let ([by_mark, by_process, reused, _], [first, second, third, _]) =
+        (traces.as_mut_slice(), sessions.as_slice())
+    else {
+        return ensure(false, "four sessions were started", &traces);
+    };
+    by_mark.processes.clear();
+    by_process.marker = SessionMarker::new("PLUMAGE_SESSION_UNKNOWN");
+    reused.marker = SessionMarker::new("PLUMAGE_SESSION_UNKNOWN");
+    for process in &mut reused.processes {
+        process.started += 1;
+    }
+    for (trace, session) in [(&*by_mark, first), (&*by_process, second)] {
+        must(harnesses.end_traced(trace).await, "a traced session ends")?;
+        must(harnesses.end_traced(trace).await, "ending twice is fine")?;
+        while session.next_event().await.is_some() {}
+        let end = session.prompt(WORK).await;
+        ensure(
+            matches!(end, Err(PromptError::HarnessGone)),
+            "a traced session is gone",
+            &end,
+        )?;
+    }
+    must(
+        harnesses.end_traced(reused).await,
+        "a trace of nothing that runs is fine",
+    )?;
+    let end = third.prompt(WORK).await;
+    ensure(
+        matches!(end, Ok(TurnEnd::Finished)),
+        "a process with a reused number is left alone",
+        &end,
+    )?;
+    for session in sessions {
+        must(session.stop_now().await, "every session stops")?;
+    }
+    Ok(())
+}
+
+async fn a_session_that_cannot_be_written_down_does_not_run<H: Harnesses>(
+    harnesses: &H,
+    launch: &SessionLaunch,
+) -> Result<(), Breach> {
+    for writes in [0, 1] {
+        let notebook = Arc::new(Notebook {
+            full_after: Some(writes),
+            ..Notebook::default()
+        });
+        let started = harnesses.start(launch, notebook).await;
+        let started = started.map(|session| session.id().clone());
+        ensure(
+            matches!(started, Err(StartSessionError::NotRecorded(_))),
+            "an unrecorded session is refused",
+            &started,
+        )?;
+    }
+    Ok(())
 }
 
 async fn turns_run_one_at_a_time<H: Harnesses>(
     harnesses: &H,
     launch: &SessionLaunch,
 ) -> Result<SessionId, Breach> {
-    let session = must(harnesses.start(launch).await, "a session starts")?;
+    let session = must(
+        harnesses.start(launch, Arc::new(())).await,
+        "a session starts",
+    )?;
 
     let end = session.prompt(WORK).await;
     ensure(
@@ -134,7 +266,7 @@ async fn sessions_can_be_resumed<H: Harnesses>(
         ..launch.clone()
     };
     let session = must(
-        harnesses.start(&resuming(id.clone())).await,
+        harnesses.start(&resuming(id.clone()), Arc::new(())).await,
         "a stopped session resumes",
     )?;
     ensure(
@@ -145,7 +277,7 @@ async fn sessions_can_be_resumed<H: Harnesses>(
     must(session.stop_now().await, "a resumed session stops")?;
 
     let unknown = harnesses
-        .start(&resuming(SessionId::new("never-started")))
+        .start(&resuming(SessionId::new("never-started")), Arc::new(()))
         .await
         .map(|session| session.id().clone());
     ensure(
@@ -159,7 +291,10 @@ async fn a_crash_ends_the_turn<H: Harnesses>(
     harnesses: &H,
     launch: &SessionLaunch,
 ) -> Result<(), Breach> {
-    let session = must(harnesses.start(launch).await, "a session starts")?;
+    let session = must(
+        harnesses.start(launch, Arc::new(())).await,
+        "a session starts",
+    )?;
     let end = session.prompt(CRASH).await;
     ensure(
         matches!(end, Err(PromptError::HarnessGone)),
@@ -175,7 +310,10 @@ async fn stopping_ends_the_turn<H: Harnesses>(
     harnesses: &H,
     launch: &SessionLaunch,
 ) -> Result<(), Breach> {
-    let session = must(harnesses.start(launch).await, "a session starts")?;
+    let session = must(
+        harnesses.start(launch, Arc::new(())).await,
+        "a session starts",
+    )?;
     let (end, stopped) = both(session.prompt(WAIT), async {
         session.next_event().await;
         session.stop_now().await

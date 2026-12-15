@@ -1,12 +1,12 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    HarnessEvent, HarnessSession, Harnesses, PromptError, SessionId, SessionLaunch,
-    StartSessionError, StopSessionError, TurnEnd,
+    HarnessEvent, HarnessSession, Harnesses, KnownProcess, PromptError, SessionId, SessionLaunch,
+    SessionTrace, SessionWitness, StartSessionError, StopSessionError, TurnEnd,
 };
 use plumage_kernel::{Fault, UnixMillis};
 use serde_json::{Value, json};
@@ -102,12 +102,18 @@ impl Tail {
 struct IncompleteChild;
 
 impl Harness {
-    fn launch(launch: &SessionLaunch) -> Result<Self, StartSessionError> {
+    fn launch(
+        launch: &SessionLaunch,
+        witness: Arc<dyn SessionWitness>,
+    ) -> Result<Self, StartSessionError> {
         let cannot = |source| StartSessionError::CannotLaunch {
             command: launch.harness.command.clone(),
             source,
         };
         let marker = Marker::unique();
+        witness
+            .starting(marker.recorded())
+            .map_err(StartSessionError::NotRecorded)?;
         let mut child = Command::new(&launch.harness.command)
             .args(&launch.harness.args)
             .current_dir(&launch.workspace)
@@ -124,6 +130,10 @@ impl Harness {
             .ok_or_else(|| cannot(Fault::new(IncompleteChild)))?;
         let leash = Leash(Arc::new(ProcessTree::new(root, marker)));
         leash.0.look().map_err(|error| cannot(Fault::new(error)))?;
+        let known = leash.0.known();
+        witness
+            .running(&Vec::from_iter(known.iter().copied()))
+            .map_err(StartSessionError::NotRecorded)?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -140,7 +150,12 @@ impl Harness {
             async move { last_words.keep(errors).await }
         });
         tasks.spawn(close_on_exit(Arc::clone(&connection), child));
-        tasks.spawn(keep_looking(Arc::clone(&leash.0)));
+        tasks.spawn(keep_looking(
+            Arc::clone(&leash.0),
+            Arc::clone(&connection),
+            witness,
+            known,
+        ));
         Ok(Self {
             leash,
             connection,
@@ -206,12 +221,33 @@ async fn close_on_exit(connection: Arc<Connection>, mut child: Child) {
     connection.close();
 }
 
-async fn keep_looking(tree: Arc<ProcessTree>) {
+async fn keep_looking(
+    tree: Arc<ProcessTree>,
+    connection: Arc<Connection>,
+    witness: Arc<dyn SessionWitness>,
+    mut written: BTreeSet<KnownProcess>,
+) {
     let mut ticks = interval(LOOK_EVERY);
     loop {
         ticks.tick().await;
-        let tree = Arc::clone(&tree);
-        drop(tokio::task::spawn_blocking(move || tree.look_without_marks()).await);
+        let (tree, witness) = (Arc::clone(&tree), Arc::clone(&witness));
+        let before = std::mem::take(&mut written);
+        let looked = tokio::task::spawn_blocking(move || {
+            drop(tree.look_without_marks());
+            let known = tree.known();
+            let recorded = known == before
+                || witness
+                    .running(&Vec::from_iter(known.iter().copied()))
+                    .is_ok();
+            if !recorded {
+                drop(tree.kill());
+            }
+            recorded.then_some(known)
+        });
+        match looked.await {
+            Ok(Some(known)) => written = known,
+            Ok(None) | Err(_) => return connection.close(),
+        }
     }
 }
 
@@ -259,10 +295,14 @@ fn refused(error: wire::RpcError) -> StartSessionError {
 impl Harnesses for AcpHarnesses {
     type Session = AcpSession;
 
-    async fn start(&self, launch: &SessionLaunch) -> Result<AcpSession, StartSessionError> {
+    async fn start(
+        &self,
+        launch: &SessionLaunch,
+        witness: Arc<dyn SessionWitness>,
+    ) -> Result<AcpSession, StartSessionError> {
         let workspace = workspace_of(launch)?;
         let limit = self.limits.start_up_call;
-        let harness = Harness::launch(launch)?;
+        let harness = Harness::launch(launch, witness)?;
         let initialized = harness
             .start_up_call("initialize", &wire::initialize_params(), limit)
             .await?
@@ -310,6 +350,20 @@ impl Harnesses for AcpHarnesses {
             before_first_prompt: Mutex::new(opening.before_first_prompt),
             limits: self.limits,
         })
+    }
+
+    async fn end_traced(&self, trace: &SessionTrace) -> Result<(), StopSessionError> {
+        let (trace, grace) = (trace.clone(), self.limits.before_kill);
+        let ended = tokio::task::spawn_blocking(move || {
+            ProcessTree::traced(&trace)
+                .map_err(|blind| StopSessionError::CannotLook(Fault::new(blind)))?
+                .end(grace)
+                .map_err(|Survivors(pids)| StopSessionError::StillRunning(pids))
+        });
+        match ended.await {
+            Ok(ended) => ended,
+            Err(stopped) => Err(StopSessionError::CannotLook(Fault::new(stopped))),
+        }
     }
 }
 
