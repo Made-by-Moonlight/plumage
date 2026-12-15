@@ -1,0 +1,290 @@
+use std::fmt;
+use std::future::Future;
+use std::path::PathBuf;
+
+use plumage_kernel::{Fault, UnixMillis};
+
+/// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
+/// not code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessDefinition {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub instructions: InstructionChannel,
+    /// The mode a session starts in when the caller names none.
+    pub mode: Option<String>,
+    /// How this harness names tools that come from an attached MCP server. Any match will do.
+    pub mcp_tools: Vec<McpToolMark>,
+    /// Whether a person has seen this harness work with Plumage.
+    pub tested: bool,
+}
+
+/// How a harness takes role instructions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstructionChannel {
+    /// The standard `systemPrompt` field, if the harness says it has one; otherwise the first
+    /// prompt.
+    SystemPrompt,
+    /// `_meta.<vendor>.systemPrompt.append`.
+    MetaExtension { vendor: String },
+    /// Put in front of the first prompt.
+    FirstPrompt,
+}
+
+/// A place in a tool call that says which MCP server the tool belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpToolMark {
+    /// JSON pointer into the tool call. Point at something the harness fills in itself: a title
+    /// may be a shell command, whose text the agent chooses.
+    pub at: String,
+    /// What is found there. `{server}` stands for the server's name and `{tool}` for any tool
+    /// name; a mark without `{server}` matches nothing.
+    pub is: String,
+}
+
+/// An MCP server the harness starts for the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpServer {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<EnvVar>,
+    /// Set for Plumage's own server: its tools never need the caller's permission.
+    pub always_allowed: bool,
+}
+
+/// One environment variable. Its value is left out of debug output because it may be a token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EnvVar {
+    pub name: String,
+    pub value: String,
+}
+
+impl fmt::Debug for EnvVar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EnvVar")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The harness's own name for a session, needed to resume it later.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionId(String);
+
+impl SessionId {
+    pub fn new(raw: impl Into<String>) -> Self {
+        Self(raw.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What a session needs to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionLaunch {
+    pub harness: HarnessDefinition,
+    /// The absolute directory the harness runs and works in.
+    pub workspace: PathBuf,
+    pub mcp_servers: Vec<McpServer>,
+    /// Role instructions. Empty for none.
+    pub instructions: String,
+    pub model: Option<String>,
+    /// Takes the place of the harness's default mode.
+    pub mode: Option<String>,
+    pub permissions: PermissionPolicy,
+    /// Continue this session instead of starting a new one.
+    pub resume: Option<SessionId>,
+}
+
+/// What to answer when a harness asks before using a tool that is not always allowed.
+///
+/// The harness says what kind of tool it is, so this steers a harness that cooperates. It does
+/// not contain one that does not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PermissionPolicy {
+    AllowAll,
+    /// Allow only these kinds. An empty list refuses everything.
+    AllowOnly(Vec<ToolKind>),
+}
+
+impl PermissionPolicy {
+    pub fn allows(&self, kind: ToolKind) -> bool {
+        match self {
+            Self::AllowAll => true,
+            Self::AllowOnly(kinds) => kinds.contains(&kind),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+    /// Anything else, including a kind this version does not know.
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+/// A tool call as it stands now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    pub id: String,
+    /// The harness's own description, often the command itself. May contain secrets.
+    pub title: String,
+    pub kind: ToolKind,
+    pub status: ToolStatus,
+}
+
+/// Something the agent did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HarnessEvent {
+    ToolStarted(ToolCall),
+    ToolUpdated(ToolCall),
+    /// The next piece of what the agent is saying.
+    Text(String),
+}
+
+/// How a turn ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    Finished,
+    OutOfTokens,
+    OutOfRequests,
+    Refused,
+    Cancelled,
+}
+
+/// Starting a session failed. Nothing it started is left running.
+#[derive(Debug, thiserror::Error)]
+pub enum StartSessionError {
+    #[error("{} is not an absolute path to a directory", .0.display())]
+    BadWorkspace(PathBuf),
+    #[error("could not launch {command}")]
+    CannotLaunch {
+        command: String,
+        #[source]
+        source: Fault,
+    },
+    /// `last_words` is the end of its error output, which may contain secrets.
+    #[error("the harness exited while starting: {last_words}")]
+    Exited { last_words: String },
+    #[error("the harness did not answer in time while starting")]
+    TimedOut,
+    #[error("the harness is not logged in")]
+    LoginRequired,
+    #[error("this harness cannot resume a session")]
+    CannotResume,
+    #[error("the harness does not accept the model {model}: {reason}")]
+    ModelRefused { model: String, reason: String },
+    #[error("the harness does not accept the mode {mode}: {reason}")]
+    ModeRefused { mode: String, reason: String },
+    /// Also the answer to resuming a session the harness no longer has.
+    #[error("the harness refused to start a session: {0}")]
+    Refused(String),
+    #[error("the harness answered in a way Plumage does not understand")]
+    Misbehaved(#[source] Fault),
+}
+
+/// A turn did not run to an end.
+#[derive(Debug, thiserror::Error)]
+pub enum PromptError {
+    /// A turn that was cancelled is still running until the harness says it ended.
+    #[error("the session is still busy with an earlier prompt")]
+    TurnInProgress,
+    #[error("the harness is no longer running")]
+    HarnessGone,
+    #[error("the harness failed the prompt: {0}")]
+    Failed(String),
+    #[error("the harness answered in a way Plumage does not understand")]
+    Misbehaved(#[source] Fault),
+}
+
+/// Stopping a session failed.
+#[derive(Debug, thiserror::Error)]
+pub enum StopSessionError {
+    #[error("processes {0:?} are still running after being killed")]
+    StillRunning(Vec<u32>),
+}
+
+/// Runs agent harnesses. Implemented over the Agent Client Protocol in `client/adapters/acp`.
+pub trait Harnesses: Send + Sync {
+    type Session: HarnessSession;
+
+    /// Starts a new harness process for one session. If this fails or is dropped, everything it
+    /// started is killed.
+    fn start(
+        &self,
+        launch: &SessionLaunch,
+    ) -> impl Future<Output = Result<Self::Session, StartSessionError>> + Send;
+}
+
+/// One agent session in its own harness process. Dropping it kills the harness and everything the
+/// harness started, without warning them first.
+pub trait HarnessSession: Send + Sync {
+    fn id(&self) -> &SessionId;
+
+    /// Runs one turn. There is no time limit: use [`cancel`](Self::cancel) or
+    /// [`stop_now`](Self::stop_now) to cut it short. Dropping the future does not end the turn.
+    fn prompt(&self, text: &str) -> impl Future<Output = Result<TurnEnd, PromptError>> + Send;
+
+    /// The next event, in order, or `None` once the harness is gone. If nobody reads them, the
+    /// oldest events are dropped.
+    fn next_event(&self) -> impl Future<Output = Option<HarnessEvent>> + Send;
+
+    /// When the agent last did anything, or was last prompted. Being alive does not count.
+    fn last_activity(&self) -> UnixMillis;
+
+    /// Asks the harness to end the current turn, which then ends as [`TurnEnd::Cancelled`]. Does
+    /// nothing between turns.
+    fn cancel(&self);
+
+    /// Closes the session, then ends every process as [`stop_now`](Self::stop_now) does.
+    fn stop(&self) -> impl Future<Output = Result<(), StopSessionError>> + Send;
+
+    /// Ends the harness and everything it started: asks them to exit, then kills what is left
+    /// after a short wait.
+    fn stop_now(&self) -> impl Future<Output = Result<(), StopSessionError>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EnvVar, PermissionPolicy, ToolKind};
+
+    #[test]
+    fn a_policy_allows_only_the_kinds_it_names() {
+        let policy = PermissionPolicy::AllowOnly(vec![ToolKind::Read, ToolKind::Search]);
+        assert!(policy.allows(ToolKind::Read));
+        assert!(!policy.allows(ToolKind::Execute));
+        assert!(!PermissionPolicy::AllowOnly(Vec::new()).allows(ToolKind::Read));
+        assert!(PermissionPolicy::AllowAll.allows(ToolKind::Other));
+    }
+
+    #[test]
+    fn debug_output_hides_values_that_may_be_tokens() {
+        let token = EnvVar {
+            name: "PLUMAGE_TOKEN".to_owned(),
+            value: "s3cret".to_owned(),
+        };
+        let shown = format!("{token:?}");
+        assert!(shown.contains("PLUMAGE_TOKEN"));
+        assert!(!shown.contains("s3cret"));
+    }
+}

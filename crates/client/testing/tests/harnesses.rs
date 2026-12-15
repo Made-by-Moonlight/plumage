@@ -1,0 +1,93 @@
+#[cfg(test)]
+mod harnesses {
+    use std::path::PathBuf;
+
+    use futures_executor::block_on;
+    use plumage_client_app::{
+        HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, PermissionPolicy,
+        PromptError, SessionLaunch, StartSessionError, StopSessionError, TurnEnd,
+    };
+    use plumage_client_testing::{FakeEnding, FakeHarnesses, FakeTurn, harness_contract};
+    use plumage_kernel::UnixMillis;
+
+    fn launch() -> SessionLaunch {
+        SessionLaunch {
+            harness: HarnessDefinition {
+                name: "fake".to_owned(),
+                command: "fake".to_owned(),
+                args: Vec::new(),
+                instructions: InstructionChannel::FirstPrompt,
+                mode: None,
+                mcp_tools: Vec::new(),
+                tested: true,
+            },
+            workspace: PathBuf::from("/workspace"),
+            mcp_servers: Vec::new(),
+            instructions: String::new(),
+            model: None,
+            mode: None,
+            permissions: PermissionPolicy::AllowAll,
+            resume: None,
+        }
+    }
+
+    #[test]
+    fn the_fake_keeps_the_harness_contract() {
+        let harnesses = FakeHarnesses::new();
+        for (prompt, turn) in harness_contract::turns() {
+            harnesses.on_prompt(prompt, turn);
+        }
+        assert_eq!(
+            block_on(harness_contract::run(&harnesses, &launch())),
+            Ok(())
+        );
+        assert_eq!(harnesses.running(), 0);
+    }
+
+    #[test]
+    fn failures_can_be_injected() {
+        let harnesses = FakeHarnesses::new();
+        harnesses.fail_next_start(StartSessionError::LoginRequired);
+        assert!(matches!(
+            block_on(harnesses.start(&launch())),
+            Err(StartSessionError::LoginRequired)
+        ));
+
+        harnesses.on_prompt(
+            "go",
+            FakeTurn {
+                events: Vec::new(),
+                ending: FakeEnding::Fails("overloaded".to_owned()),
+            },
+        );
+        let session = block_on(harnesses.start(&launch())).unwrap();
+        assert!(matches!(
+            block_on(session.prompt("go")),
+            Err(PromptError::Failed(reason)) if reason == "overloaded"
+        ));
+
+        harnesses.fail_next_stop(StopSessionError::StillRunning(vec![7]));
+        assert!(matches!(
+            block_on(session.stop_now()),
+            Err(StopSessionError::StillRunning(pids)) if pids == [7]
+        ));
+        assert_eq!(harnesses.running(), 1);
+        drop(session);
+        assert_eq!(harnesses.running(), 0);
+    }
+
+    #[test]
+    fn records_what_the_caller_did_and_when() {
+        let harnesses = FakeHarnesses::new();
+        let session = block_on(harnesses.start(&launch())).unwrap();
+        harnesses.set_now(UnixMillis::new(5_000));
+        assert_eq!(session.last_activity(), UnixMillis::new(0));
+        assert!(matches!(
+            block_on(session.prompt("hello")),
+            Ok(TurnEnd::Finished)
+        ));
+        assert_eq!(session.last_activity(), UnixMillis::new(5_000));
+        assert_eq!(harnesses.prompts(), ["hello"]);
+        assert_eq!(harnesses.launches(), [launch()]);
+    }
+}
