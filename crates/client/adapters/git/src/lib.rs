@@ -190,22 +190,28 @@ impl GitWorkspaces {
         disk::move_to(&desk.tree, place)
     }
 
-    async fn clear_strangers(
+    async fn note_dropped(
         &self,
         desk: &Desk,
-        checkout: &Checkout<'_>,
         record: &mut Record,
+        doomed: &[PathBuf],
     ) -> Result<(), Trouble> {
-        let strangers = checkout.strangers().await?;
-        if let Some(last) = record.leftovers.last_mut() {
-            let dropped = dropped(&strangers, &record.hidden);
-            for path in dropped {
+        let hidden = dropped(doomed, &record.hidden);
+        if let Some(last) = record.leftovers.last_mut()
+            && !hidden.is_empty()
+        {
+            for path in hidden {
                 if !last.dropped.contains(&path) {
                     last.dropped.push(path);
                 }
             }
+            self.git.steps.next().await;
             record.store(&desk.record)?;
         }
+        Ok(())
+    }
+
+    async fn remove_strangers(&self, desk: &Desk, strangers: Vec<PathBuf>) -> Result<(), Trouble> {
         for path in strangers {
             self.git.steps.next().await;
             let doomed = desk.tree.join(path);
@@ -262,8 +268,14 @@ impl GitWorkspaces {
             .renew_repo(&mirror, &order.plume, &start, Purpose::Build(&branch))
             .await?;
         drop(mirror);
+        if !record.hidden.is_empty() {
+            let overwritten = checkout.overwrites().await?;
+            self.note_dropped(&desk, &mut record, &overwritten).await?;
+        }
         checkout.match_files().await?;
-        self.clear_strangers(&desk, &checkout, &mut record).await?;
+        let strangers = checkout.strangers().await?;
+        self.note_dropped(&desk, &mut record, &strangers).await?;
+        self.remove_strangers(&desk, strangers).await?;
         let conflicts = match order.start {
             StartFrom::Saved(_) => checkout.merge(&default).await?,
             StartFrom::DefaultBranch | StartFrom::Commit(_) => Vec::new(),
