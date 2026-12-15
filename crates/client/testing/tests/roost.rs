@@ -1,0 +1,959 @@
+#[cfg(test)]
+mod roost {
+    use std::future::{Future, poll_fn};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::pin::{Pin, pin};
+    use std::task::Poll;
+    use std::time::Duration;
+
+    use futures_executor::block_on;
+    use plumage_client_app::{
+        AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
+        Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
+        PrepareError, RemoteAddress, RepoSource, ResumeError, Roost, RoostControlError, RoostPorts,
+        SaveError, SaveRecordError, StartSessionError, StopSessionError, ToolCall, ToolKind,
+        ToolStatus, TurnEnd,
+    };
+    use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
+    use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
+    use plumage_client_testing::{
+        FakeAgent, FakeEnding, FakeRecords, FakeRoostPorts, FakeStep, InjectedFault, Kill, Killed,
+        records_contract,
+    };
+    use plumage_kernel::{Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title};
+
+    const MINUTE: Duration = Duration::from_mins(1);
+    const HOUR: Duration = Duration::from_hours(1);
+
+    fn name(raw: &str) -> ItemName {
+        ItemName::parse(raw).unwrap()
+    }
+
+    fn plume(raw: &str) -> PlumeName {
+        PlumeName::parse(raw).unwrap()
+    }
+
+    fn prose(raw: &str) -> Prose {
+        Prose::parse(raw).unwrap()
+    }
+
+    fn repo() -> RepoName {
+        RepoName::parse("plumage").unwrap()
+    }
+
+    fn unreachable() -> BoardApiError {
+        BoardApiError::Unreachable(Fault::new(InjectedFault))
+    }
+
+    fn setup(who: &str) -> PlumeSetup {
+        PlumeSetup {
+            plume: plume(who),
+            harness: "fake".to_owned(),
+            model: Some("small".to_owned()),
+            repo: RepoSource {
+                name: repo(),
+                remote: RemoteAddress::new("fake"),
+            },
+            tags: Vec::new(),
+        }
+    }
+
+    const WHOAMI: FakeStep = FakeStep::Call(AgentCall::Whoami);
+
+    fn submit() -> FakeStep {
+        FakeStep::Call(AgentCall::Submit {
+            summary: prose("Done."),
+        })
+    }
+
+    fn agent(steps: impl IntoIterator<Item = FakeStep>) -> FakeAgent {
+        FakeAgent {
+            steps: steps.into_iter().collect(),
+            ending: FakeEnding::Ends(TurnEnd::Finished),
+        }
+    }
+
+    fn endless(steps: impl IntoIterator<Item = FakeStep>) -> FakeAgent {
+        FakeAgent {
+            ending: FakeEnding::WaitsForCancel,
+            ..agent(steps)
+        }
+    }
+
+    fn builder() -> FakeAgent {
+        agent([WHOAMI, FakeStep::Write("feature", "done"), submit()])
+    }
+
+    fn tool(status: ToolStatus) -> FakeStep {
+        FakeStep::Event(HarnessEvent::ToolUpdated(ToolCall {
+            id: "build".to_owned(),
+            title: "just test".to_owned(),
+            kind: ToolKind::Execute,
+            status,
+        }))
+    }
+
+    fn say(text: &str) -> FakeStep {
+        FakeStep::Event(HarnessEvent::Text(text.to_owned()))
+    }
+
+    async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+        let (mut a, mut b) = (pin!(a), pin!(b));
+        let (mut left, mut right) = (None, None);
+        poll_fn(|context| {
+            if left.is_none()
+                && let Poll::Ready(output) = a.as_mut().poll(context)
+            {
+                left = Some(output);
+            }
+            if right.is_none()
+                && let Poll::Ready(output) = b.as_mut().poll(context)
+            {
+                right = Some(output);
+            }
+            if left.is_some() && right.is_some() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        (left.unwrap(), right.unwrap())
+    }
+
+    async fn keep(keepers: Vec<Keeper<FakeRoostPorts>>) {
+        let mut running: Vec<Pin<Box<dyn Future<Output = ()>>>> = keepers
+            .into_iter()
+            .map(|keeper| Box::pin(keeper.run()) as Pin<Box<dyn Future<Output = ()>>>)
+            .collect();
+        poll_fn(|context| {
+            running.retain_mut(|keeper| keeper.as_mut().poll(context).is_pending());
+            if running.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+
+    struct World(FakeRoostPorts);
+
+    impl World {
+        fn new() -> Self {
+            let world = Self(FakeRoostPorts::default());
+            world
+                .0
+                .workspaces
+                .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
+                .unwrap();
+            world.knows("tawny");
+            world
+        }
+
+        fn with_item(raw: &str) -> Self {
+            let world = Self::new();
+            world.add(raw);
+            world
+        }
+
+        fn knows(&self, who: &str) {
+            let (roost, _) = block_on(Roost::open(self.0.clone())).unwrap();
+            roost.add(&setup(who)).unwrap();
+        }
+
+        fn add(&self, raw: &str) {
+            let draft = Draft {
+                name: name(raw),
+                title: Title::parse("Rotate plume tokens daily").unwrap(),
+                verifies: None,
+                tags: Vec::new(),
+                brief: Brief {
+                    outcome: Some("It works.".parse().unwrap()),
+                    repo: Some(repo()),
+                    ..Brief::default()
+                },
+                links: Links::default(),
+            };
+            block_on(self.0.board.add(&draft)).unwrap();
+        }
+
+        fn item(&self, raw: &str) -> ItemDetail {
+            block_on(self.0.board.detail(&name(raw))).unwrap()
+        }
+
+        fn is_held(&self, raw: &str, who: &str) -> bool {
+            matches!(self.item(raw).card.state, CardState::Claimed { plume: by, .. } if by == plume(who))
+        }
+
+        fn record(&self) -> PlumeRecord {
+            self.0.records.get(&plume("tawny")).unwrap()
+        }
+
+        fn sessions(&self) -> usize {
+            self.0.harnesses.launches().len()
+        }
+
+        fn count(&self, call: &str) -> usize {
+            let board = self.0.board.calls();
+            let files = self.0.workspaces.calls();
+            board
+                .iter()
+                .chain(&files)
+                .filter(|one| **one == call)
+                .count()
+        }
+
+        fn doing_after(&self, duration: Duration) -> PlumeStatus {
+            self.during(duration, |_| {})
+        }
+
+        fn during(
+            &self,
+            duration: Duration,
+            midway: impl FnOnce(&Roost<FakeRoostPorts>),
+        ) -> PlumeStatus {
+            let clock = self.0.clock.clone();
+            let status = clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                let person = async {
+                    clock.sleep(duration / 2).await;
+                    midway(&roost);
+                    clock.sleep(duration / 2).await;
+                    let status = roost.statuses().remove(0);
+                    roost.stop();
+                    status
+                };
+                both(keep(keepers), person).await.1
+            });
+            assert_eq!(self.0.harnesses.running(), 0);
+            assert_eq!(self.record().session, None);
+            status.unwrap()
+        }
+    }
+
+    fn held_because(status: &PlumeStatus) -> &str {
+        let Doing::Held { why, .. } = &status.doing else {
+            panic!("expected trouble, got {status:?}");
+        };
+        why
+    }
+
+    fn faulty_because(status: &PlumeStatus) -> &str {
+        let Doing::Faulty { why } = &status.doing else {
+            panic!("expected a fault, got {status:?}");
+        };
+        why
+    }
+
+    #[test]
+    fn the_fake_records_keep_the_contract() {
+        assert_eq!(records_contract::run(&FakeRecords::new()), Ok(()));
+    }
+
+    #[test]
+    fn without_work_no_harness_starts_and_asking_slows_down() {
+        let world = World::new();
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::Idle);
+        assert_eq!(world.sessions(), 0);
+        let asked = world.count("assign_item");
+        assert!((100..=130).contains(&asked), "asked {asked} times");
+        assert_eq!(world.count("open"), 0);
+    }
+
+    #[test]
+    fn work_is_done_in_one_session_and_then_waits_for_its_check() {
+        let world = World::with_item("a");
+        world.add("b");
+        world.0.harnesses.every_agent(builder());
+
+        let status = world.doing_after(HOUR);
+
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!((world.sessions(), world.0.board.submissions()), (1, 1));
+        assert!(world.is_held("a", "tawny"), "its claim is kept for it");
+        assert!(!world.is_held("b", "tawny"));
+        let launch = &world.0.harnesses.launches()[0];
+        assert_eq!(launch.model.as_deref(), Some("small"));
+        assert_eq!(
+            world.0.harnesses.prompts(),
+            ["You are a plume. Call `whoami` and follow what it returns."]
+        );
+
+        block_on(
+            world
+                .0
+                .board
+                .act(&name("a"), &plume("tawny"), ClaimAction::Complete),
+        )
+        .unwrap();
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
+        assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
+    }
+
+    #[test]
+    fn a_submitted_claim_that_lapsed_while_the_roost_was_off_is_taken_again() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world.doing_after(MINUTE);
+        world.0.clock.set(world.0.clock.now().plus(HOUR));
+        assert!(world.0.board.is_lapsed(&name("a")));
+
+        let status = world.doing_after(MINUTE);
+
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert!(world.is_held("a", "tawny"));
+        assert_eq!(world.sessions(), 1);
+
+        world.0.clock.set(world.0.clock.now().plus(HOUR));
+        block_on(world.0.board.claim(&name("a"), &plume("barn"))).unwrap();
+        let status = world.doing_after(MINUTE / 2);
+        assert_eq!(status.doing, Doing::Idle);
+        assert_eq!(world.record().duty, Duty::Free);
+    }
+
+    #[test]
+    fn an_item_the_agent_releases_is_behind_the_plume() {
+        let world = World::with_item("a");
+        let release = FakeStep::Call(AgentCall::Release {
+            why: prose("Too hard."),
+        });
+        world.0.harnesses.every_agent(agent([WHOAMI, release]));
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::Idle);
+        assert_eq!(world.sessions(), 1);
+        assert_eq!(world.item("a").card.state, CardState::Open);
+    }
+
+    #[test]
+    fn a_session_whose_item_is_behind_it_is_stopped_if_it_does_not_end() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(endless([WHOAMI, submit()]));
+        let status = world.doing_after(MINUTE);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!(world.0.harnesses.running(), 0);
+    }
+
+    #[test]
+    fn a_claim_is_renewed_for_as_long_as_the_agent_is_active() {
+        let world = World::with_item("a");
+        let steps = (0..100).flat_map(|_| [FakeStep::Wait(MINUTE), say("thinking")]);
+        let steps = [WHOAMI].into_iter().chain(steps).chain([submit()]);
+        world.0.harnesses.every_agent(agent(steps));
+        let status = world.during(HOUR * 3, |roost| {
+            assert_eq!(
+                roost.statuses()[0].doing,
+                Doing::Working { item: name("a") }
+            );
+        });
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!(world.sessions(), 1);
+    }
+
+    #[test]
+    fn a_long_build_is_not_a_hang_but_silence_is() {
+        let world = World::with_item("a");
+        world.0.harnesses.next_agent(agent([
+            WHOAMI,
+            tool(ToolStatus::Running),
+            FakeStep::Wait(MINUTE * 55),
+            tool(ToolStatus::Succeeded),
+            FakeStep::Write("draft", "half"),
+            FakeStep::Wait(HOUR),
+        ]));
+        world.0.harnesses.next_agent(builder());
+
+        world.during(HOUR * 3, |roost| {
+            assert!(matches!(
+                roost.statuses()[0].doing,
+                Doing::AwaitingCheck { .. }
+            ));
+        });
+
+        assert_eq!(world.sessions(), 2);
+        let folder = &world.0.harnesses.launches()[0].workspace;
+        assert_eq!(
+            world.0.workspaces.read(folder, "draft").as_deref(),
+            Some("half"),
+            "the second session carried on in the same files"
+        );
+        assert_eq!(world.count("prepare"), 1);
+    }
+
+    #[test]
+    fn a_silent_session_lets_its_claim_lapse() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(endless([WHOAMI]));
+        world
+            .0
+            .harnesses
+            .fail_next_stop(StopSessionError::StillRunning(vec![7]));
+        let clock = world.0.clock.clone();
+        clock.run(async {
+            let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(MINUTE * 5 + Duration::from_secs(3)).await;
+                assert!(held_because(&roost.statuses()[0]).contains("[7]"));
+                roost.stop();
+            };
+            both(keep(keepers), person).await;
+        });
+        world.0.clock.set(world.0.clock.now().plus(MINUTE));
+        assert!(world.0.board.is_lapsed(&name("a")));
+    }
+
+    #[test]
+    fn a_session_cannot_go_on_for_ever() {
+        let world = World::with_item("a");
+        let steps = (0..1_000).flat_map(|_| [FakeStep::Wait(MINUTE), say("still going")]);
+        let agent = agent([WHOAMI].into_iter().chain(steps));
+        world.0.harnesses.next_agent(agent);
+        world.0.harnesses.next_agent(builder());
+        world.doing_after(HOUR * 7);
+        assert_eq!((world.sessions(), world.0.board.submissions()), (2, 1));
+    }
+
+    #[test]
+    fn a_plume_whose_agent_never_asks_gets_one_more_try_and_is_then_faulty() {
+        let world = World::with_item("a");
+        world
+            .0
+            .harnesses
+            .every_agent(agent([say("I cannot find\nthat tool.")]));
+
+        let status = world.doing_after(HOUR);
+
+        let why = faulty_because(&status);
+        assert!(
+            why.contains("2 sessions") && why.contains("I cannot find that tool."),
+            "{why}"
+        );
+        assert_eq!(world.sessions(), 2);
+        assert!(world.0.board.is_lapsed(&name("a")), "others can have it");
+
+        let status = world.doing_after(HOUR);
+        assert_eq!(world.sessions(), 2, "a restart does not clear a fault");
+        faulty_because(&status);
+
+        world.0.harnesses.every_agent(builder());
+        let status = world.during(HOUR, |roost| roost.retry(&plume("tawny")).unwrap());
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+    }
+
+    #[test]
+    fn sessions_that_finish_nothing_are_bounded_per_item_and_per_plume() {
+        let world = World::with_item("a");
+        for raw in ["b", "c"] {
+            world.add(raw);
+        }
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Write("draft", "half")]));
+
+        let status = world.doing_after(HOUR * 5);
+
+        assert_eq!(world.sessions(), 6);
+        assert!(faulty_because(&status).contains("none of its last 2 items"));
+        for raw in ["a", "b"] {
+            let item = world.item(raw);
+            assert_eq!(item.card.state, CardState::Open);
+            let note = item.progress.last().unwrap();
+            assert!(note.done.as_str().contains("3 sessions in a row"));
+        }
+        assert!(world.item("a").progress[0].branch.is_some());
+        assert_eq!(world.item("c").card.state, CardState::Open);
+    }
+
+    #[test]
+    fn a_handoff_alone_does_not_count_as_finishing() {
+        let world = World::with_item("a");
+        let handoff = FakeStep::Call(AgentCall::SaveHandoff(Handoff {
+            done: prose("Some."),
+            learned: None,
+            left: None,
+        }));
+        world.0.harnesses.every_agent(agent([WHOAMI, handoff]));
+        world.doing_after(HOUR);
+        assert_eq!(world.sessions(), 3);
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_costs_no_session_and_the_plume_recovers_by_itself() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..4 {
+            let why = "git@example.com: Permission denied\n(publickey)".to_owned();
+            world
+                .0
+                .workspaces
+                .fail_next_open(PrepareError::RemoteUnreachable(why));
+        }
+        let status = world.doing_after(MINUTE / 2);
+        assert!(
+            held_because(&status).contains("refuses the login, and nothing is lost: git@example.com: Permission denied (publickey)"),
+            "{status:?}"
+        );
+        assert_eq!((world.sessions(), world.count("release")), (0, 0));
+
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!((world.sessions(), world.count("release")), (1, 0));
+        assert_eq!(world.item("a").progress, []);
+    }
+
+    #[test]
+    fn a_remote_lost_after_the_session_began_keeps_the_item() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..5 {
+            world
+                .0
+                .workspaces
+                .fail_next_prepare(PrepareError::RemoteUnreachable("no route".to_owned()));
+        }
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!(world.count("release"), 0);
+        assert_eq!(world.record().tally.unfinished, 0);
+    }
+
+    #[test]
+    fn a_remote_that_failed_is_tried_before_another_item_is_claimed() {
+        let world = World::new();
+        world.0.harnesses.every_agent(builder());
+        world.during(MINUTE * 4, |_| {
+            world.add("a");
+            for _ in 0..3 {
+                world
+                    .0
+                    .workspaces
+                    .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
+            }
+        });
+        assert_eq!(world.0.board.submissions(), 1);
+    }
+
+    #[test]
+    fn a_server_out_of_reach_is_waited_for() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..6 {
+            world.0.board.fail_next(unreachable());
+        }
+        let status = world.doing_after(MINUTE / 2);
+        assert!(held_because(&status).contains("server cannot be used"));
+        assert_eq!(world.sessions(), 0);
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!(world.record().faulty, None);
+    }
+
+    #[test]
+    fn an_agent_that_cannot_reach_the_server_is_not_blamed() {
+        let world = World::with_item("a");
+        for _ in 0..5 {
+            world
+                .0
+                .harnesses
+                .next_agent(agent([WHOAMI, FakeStep::Wait(MINUTE), submit()]));
+        }
+        let clock = world.0.clock.clone();
+        for _ in 0..4 {
+            clock.run(async {
+                let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+                let outage = async {
+                    clock.sleep(Duration::from_secs(59)).await;
+                    for _ in 0..3 {
+                        world.0.board.fail_next(unreachable());
+                    }
+                    clock.sleep(Duration::from_secs(4)).await;
+                    roost.stop();
+                };
+                both(keep(keepers), outage).await;
+            });
+            world.0.board.recover();
+        }
+        assert_eq!(world.record().tally.unfinished, 0);
+        assert!(world.is_held("a", "tawny"));
+        assert_eq!(world.count("release"), 0);
+    }
+
+    #[test]
+    fn a_damaged_workspace_waits_for_a_person() {
+        let damaged = || "its git folder is gone".to_owned();
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world
+            .0
+            .workspaces
+            .fail_next_resume(ResumeError::Damaged(damaged()));
+        let status = world.doing_after(HOUR);
+        assert!(faulty_because(&status).contains("its git folder is gone"));
+        assert_eq!(world.sessions(), 1);
+        assert_eq!(world.item("a").progress.len(), 1);
+
+        let world = World::with_item("a");
+        world
+            .0
+            .workspaces
+            .fail_next_open(PrepareError::NotSaved(SaveError::Damaged(damaged())));
+        let status = world.doing_after(HOUR);
+        assert!(faulty_because(&status).contains("its git folder is gone"));
+        assert_eq!(world.sessions(), 0);
+    }
+
+    #[test]
+    fn files_that_are_never_ready_make_the_plume_faulty() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..5 {
+            world.0.workspaces.fail_next_prepare(PrepareError::Busy);
+        }
+        let status = world.doing_after(HOUR);
+        assert!(faulty_because(&status).contains("3 times in a row"));
+        assert_eq!(world.sessions(), 3);
+        assert_eq!(world.item("a").card.state, CardState::Open);
+    }
+
+    #[test]
+    fn a_harness_that_does_not_start_is_tried_again_without_blame() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world.0.door.refuse_next();
+        world
+            .0
+            .harnesses
+            .fail_next_start(StartSessionError::LoginRequired);
+        let status = world.doing_after(Duration::from_secs(8));
+        assert!(
+            held_because(&status).contains("not logged in"),
+            "{status:?}"
+        );
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+    }
+
+    #[test]
+    fn a_claim_lost_to_another_plume_ends_the_session() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(endless([WHOAMI]));
+        let status = world.during(MINUTE * 2, |_| {
+            let release = ClaimAction::Release(ReleaseReason::Split);
+            block_on(world.0.board.act(&name("a"), &plume("tawny"), release)).unwrap();
+            block_on(world.0.board.claim(&name("a"), &plume("barn"))).unwrap();
+        });
+        assert_eq!(status.doing, Doing::Idle);
+        assert!(world.0.harnesses.running() == 0 && world.sessions() == 1);
+        assert_eq!(world.record().duty, Duty::Free);
+    }
+
+    #[test]
+    fn claims_that_never_last_make_the_plume_faulty() {
+        let mut world = World::with_item("a");
+        world.0.board = plumage_client_testing::FakeBoardApi::leasing(
+            &world.0.clock,
+            Duration::from_millis(500),
+        );
+        world.add("a");
+        world.0.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Wait(Duration::from_millis(700)),
+            submit(),
+        ]));
+        let status = world.doing_after(HOUR);
+        assert!(faulty_because(&status).contains("lost its claim in 3 sessions"));
+        assert_eq!(world.sessions(), 3);
+    }
+
+    #[test]
+    fn leftovers_nobody_can_note_are_shown() {
+        let world = World::with_item("a");
+        world.add("b");
+        let late = FakeStep::Write("late", "precious");
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, submit(), late]));
+        world.doing_after(MINUTE);
+        block_on(
+            world
+                .0
+                .board
+                .act(&name("a"), &plume("tawny"), ClaimAction::Complete),
+        )
+        .unwrap();
+        let status = world.doing_after(MINUTE);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
+        assert_eq!(status.notices.len(), 1);
+        assert!(
+            status.notices[0]
+                .starts_with("work left on a is not in its log: saved on plumage-saved/a/"),
+            "{status:?}"
+        );
+    }
+
+    #[test]
+    fn a_killed_roost_recovers_from_every_step_without_losing_or_repeating_work() {
+        let mut steps = 0;
+        for number in 0.. {
+            let mut reached = false;
+            for kill in [Kill::BeforeWriting(number), Kill::AfterWriting(number)] {
+                let world = World::with_item("a");
+                let begun = world.0.records.writes();
+                let kill = match kill {
+                    Kill::BeforeWriting(n) => Kill::BeforeWriting(begun + n),
+                    Kill::AfterWriting(n) => Kill::AfterWriting(begun + n),
+                };
+                world.0.harnesses.outlive_the_roost();
+                world.0.harnesses.every_agent(agent([
+                    WHOAMI,
+                    FakeStep::Write("draft", "precious"),
+                    FakeStep::Wait(MINUTE),
+                    submit(),
+                ]));
+                world.0.records.kill_the_roost(Some(kill));
+                let killed = catch_unwind(AssertUnwindSafe(|| {
+                    let clock = world.0.clock.clone();
+                    clock.run(async {
+                        let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+                        let person = async {
+                            clock.sleep(MINUTE * 10).await;
+                            roost.stop();
+                        };
+                        both(keep(keepers), person).await;
+                    });
+                }));
+                world.0.records.kill_the_roost(None);
+                let Err(payload) = killed else { continue };
+                assert!(payload.is::<Killed>());
+                reached = true;
+                let touched = world.0.workspaces.calls().len();
+                let drafted = world.0.harnesses.launches().first().is_some_and(|launch| {
+                    world
+                        .0
+                        .workspaces
+                        .read(&launch.workspace, "draft")
+                        .is_some()
+                });
+
+                let (roost, keepers) = block_on(Roost::open(world.0.clone())).unwrap();
+                assert_eq!(world.0.harnesses.running(), 0, "{kill:?}");
+                assert_eq!(world.0.workspaces.calls().len(), touched, "{kill:?}");
+                drop((roost, keepers));
+
+                let status = world.doing_after(HOUR);
+                assert_eq!(
+                    status.doing,
+                    Doing::AwaitingCheck { item: name("a") },
+                    "{kill:?}"
+                );
+                assert_eq!(world.0.board.submissions(), 1, "{kill:?}");
+                assert_eq!(status.notices, Vec::<String>::new());
+                let folder = &world.0.harnesses.launches()[0].workspace;
+                assert_eq!(
+                    world.0.workspaces.read(folder, "draft").as_deref(),
+                    Some("precious")
+                );
+                if drafted {
+                    assert_eq!(world.count("prepare"), 1, "{kill:?}");
+                }
+            }
+            if !reached {
+                steps = number;
+                break;
+            }
+        }
+        assert_eq!(steps, 5, "begin, starting, running, cleared, submitted");
+    }
+
+    #[test]
+    fn an_item_whose_claim_lapsed_while_the_roost_was_dead_is_carried_on() {
+        let world = World::with_item("a");
+        world
+            .0
+            .harnesses
+            .next_agent(endless([WHOAMI, FakeStep::Write("draft", "precious")]));
+        world.doing_after(MINUTE);
+        world.0.clock.set(world.0.clock.now().plus(HOUR * 9));
+        world.0.harnesses.every_agent(agent([WHOAMI, submit()]));
+        world.doing_after(MINUTE);
+        assert_eq!(
+            (world.count("prepare"), world.0.board.submissions()),
+            (1, 1)
+        );
+    }
+
+    #[test]
+    fn a_session_that_cannot_be_ended_keeps_its_plume_waiting_and_its_workspace_untouched() {
+        let world = World::with_item("a");
+        world.0.harnesses.outlive_the_roost();
+        world.0.harnesses.every_agent(builder());
+        world
+            .0
+            .records
+            .kill_the_roost(Some(Kill::AfterWriting(world.0.records.writes() + 2)));
+        let clock = world.0.clock.clone();
+        let killed = catch_unwind(AssertUnwindSafe(|| {
+            clock.run(async {
+                let (_roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+                keep(keepers).await;
+            })
+        }));
+        assert!(killed.is_err());
+        world.0.records.kill_the_roost(None);
+        let touched = world.0.workspaces.calls().len();
+        for _ in 0..3 {
+            world
+                .0
+                .harnesses
+                .fail_next_stop(StopSessionError::CannotLook(Fault::new(InjectedFault)));
+        }
+        let status = clock.run(async {
+            let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(Duration::from_secs(8)).await;
+                let status = roost.statuses().remove(0);
+                assert_eq!(world.0.workspaces.calls().len(), touched);
+                clock.sleep(MINUTE).await;
+                roost.stop();
+                status
+            };
+            both(keep(keepers), person).await.1
+        });
+        assert!(held_because(&status.unwrap()).contains("last session could not be ended"));
+        assert_eq!(world.0.board.submissions(), 1);
+    }
+
+    #[test]
+    fn nothing_runs_that_could_not_be_written_down() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for failures in 1..6 {
+            world.0.records.fail_next_writes(failures);
+            world.doing_after(Duration::from_secs(1));
+        }
+        world.doing_after(HOUR);
+        assert_eq!(world.0.board.submissions(), 1);
+    }
+
+    #[test]
+    fn a_damaged_record_stops_the_roost_and_is_left_alone() {
+        let world = World::new();
+        world.0.records.damage("not JSON");
+        let opened = block_on(Roost::open(world.0.clone())).map(|_| ());
+        let Err(error @ LoadRecordError::Damaged { .. }) = opened else {
+            panic!("{opened:?}");
+        };
+        assert!(error.to_string().contains("not JSON"));
+        assert!(matches!(
+            LoadRecordError::Unavailable(Fault::new(InjectedFault)),
+            LoadRecordError::Unavailable(_)
+        ));
+    }
+
+    #[test]
+    fn a_person_can_add_and_remove_plumes_while_the_roost_runs() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(endless([WHOAMI]));
+        let clock = world.0.clock.clone();
+        clock
+            .run(async {
+                let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+                assert!(matches!(
+                    roost.add(&setup("tawny")).map(|_| ()),
+                    Err(RoostControlError::AlreadyHere)
+                ));
+                let mut other = setup("snowy");
+                other.harness = "unheard-of".to_owned();
+                assert!(matches!(
+                    roost.add(&other).map(|_| ()),
+                    Err(RoostControlError::UnknownHarness { known }) if known == ["fake"]
+                ));
+                other = setup("snowy");
+                other.repo.remote = RemoteAddress::new("elsewhere");
+                assert!(matches!(
+                    roost.add(&other).map(|_| ()),
+                    Err(RoostControlError::OtherAddress)
+                ));
+                assert!(matches!(
+                    roost.remove(&plume("snowy")).await,
+                    Err(RoostControlError::UnknownPlume)
+                ));
+                world.0.records.fail_next_writes(1);
+                assert!(matches!(
+                    roost.add(&setup("snowy")).map(|_| ()),
+                    Err(RoostControlError::NotRecorded(_))
+                ));
+                let snowy = roost.add(&setup("snowy")).unwrap();
+                let person = async {
+                    clock.sleep(MINUTE).await;
+                    assert_eq!(world.0.harnesses.running(), 1);
+                    let names: Vec<_> = roost
+                        .statuses()
+                        .into_iter()
+                        .map(|status| status.plume)
+                        .collect();
+                    assert_eq!(names, [plume("snowy"), plume("tawny")]);
+                    for who in ["tawny", "snowy"] {
+                        roost.remove(&plume(who)).await.unwrap();
+                    }
+                    assert_eq!(world.0.harnesses.running(), 0);
+                    assert_eq!(roost.statuses(), []);
+                };
+                both(both(keep(keepers), keep(vec![snowy])), person).await;
+            })
+            .unwrap();
+        assert_eq!(world.0.records.get(&plume("tawny")), None);
+        assert!(world.is_held("a", "tawny"), "its claim lapses by itself");
+    }
+
+    #[test]
+    fn a_plume_that_cannot_be_ended_is_not_forgotten() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(endless([WHOAMI]));
+        let clock = world.0.clock.clone();
+        clock
+            .run(async {
+                let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+                let person = async {
+                    clock.sleep(MINUTE).await;
+                    for _ in 0..2 {
+                        let error = StopSessionError::StillRunning(vec![7]);
+                        world.0.harnesses.fail_next_stop(error);
+                    }
+                    assert!(matches!(
+                        roost.remove(&plume("tawny")).await,
+                        Err(RoostControlError::NotEnded(why)) if why.contains("[7]")
+                    ));
+                    assert!(world.record().session.is_some());
+                    roost.remove(&plume("tawny")).await.unwrap();
+                };
+                both(keep(keepers), person).await;
+            })
+            .unwrap();
+        assert_eq!(world.0.records.get(&plume("tawny")), None);
+    }
+
+    #[test]
+    fn every_port_failure_has_words_for_a_person() {
+        let no_token = AdmitError::NoToken(Fault::new(InjectedFault));
+        assert_eq!(no_token.to_string(), "no token could be made");
+        let unsaved = SaveRecordError::Unavailable(Fault::new(InjectedFault));
+        assert_eq!(unsaved.to_string(), "the record could not be written");
+        for (error, words) in [
+            (RoostControlError::NotRunning, "no roost is running"),
+            (RoostControlError::Stopping, "is stopping"),
+            (
+                RoostControlError::Unavailable(Fault::new(InjectedFault)),
+                "could not be asked",
+            ),
+        ] {
+            assert!(error.to_string().contains(words), "{error}");
+        }
+        let world = World::new();
+        assert_eq!(world.0.definitions().len(), 1);
+    }
+}

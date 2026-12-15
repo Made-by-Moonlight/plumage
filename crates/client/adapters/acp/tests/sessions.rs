@@ -2,6 +2,7 @@
 mod sessions {
     use std::fs::{read_dir, read_to_string};
     use std::path::Path;
+    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use nix::sys::signal::kill;
@@ -58,7 +59,7 @@ mod sessions {
     }
 
     async fn start(launch: &SessionLaunch) -> Result<AcpSession, StartSessionError> {
-        timeout(SOON, AcpHarnesses::new(LIMITS).start(launch))
+        timeout(SOON, AcpHarnesses::new(LIMITS).start(launch, Arc::new(())))
             .await
             .unwrap()
     }
@@ -250,11 +251,13 @@ mod sessions {
             ..LIMITS
         });
         let workspace = TempDir::new().unwrap();
-        let silent = quick.start(&launch(&workspace, &["silent-at-start"])).await;
+        let silent = quick
+            .start(&launch(&workspace, &["silent-at-start"]), Arc::new(()))
+            .await;
         assert!(matches!(silent, Err(StartSessionError::TimedOut)));
 
         let halfway = quick
-            .start(&launch(&workspace, &["silent-when-opening"]))
+            .start(&launch(&workspace, &["silent-when-opening"]), Arc::new(()))
             .await;
         assert!(matches!(halfway, Err(StartSessionError::TimedOut)));
         assert_gone(&stubborn_children(&workspace));
@@ -267,7 +270,7 @@ mod sessions {
         let harnesses = AcpHarnesses::new(LIMITS);
         let pid_file = workspace.path().join("pids/orphan");
         tokio::select! {
-            started = harnesses.start(&launch) => panic!("{:?}", started.map(|_| ())),
+            started = harnesses.start(&launch, Arc::new(())) => panic!("{:?}", started.map(|_| ())),
             () = async {
                 while !pid_file.is_file() {
                     tokio::time::sleep(Duration::from_millis(10)).await;

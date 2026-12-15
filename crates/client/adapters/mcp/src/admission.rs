@@ -2,19 +2,12 @@ use std::fmt;
 use std::sync::Arc;
 
 use plumage_client_app::{
-    AgentAnswer, AgentCall, AgentSession, BoardApi, McpServer, Standing, Workspaces,
+    Admittance, AgentAnswer, AgentCall, AgentSession, BoardApi, McpServer, Standing, Workspaces,
 };
-use plumage_kernel::Fault;
 use tokio::sync::{Mutex, watch};
 
 use crate::sessions::{Answering, Answers, Sessions};
 use crate::token::Fingerprint;
-
-#[derive(Debug, thiserror::Error)]
-pub enum AdmitError {
-    #[error("no token could be made")]
-    NoToken(#[source] Fault),
-}
 
 struct Desk<B, W> {
     session: Mutex<Option<AgentSession<B, W>>>,
@@ -78,16 +71,18 @@ impl<B: BoardApi + 'static, W: Workspaces + 'static> Admitted<B, W> {
             server,
         }
     }
+}
 
-    pub fn mcp_server(&self) -> &McpServer {
+impl<B: BoardApi + 'static, W: Workspaces + 'static> Admittance<B, W> for Admitted<B, W> {
+    fn mcp_server(&self) -> &McpServer {
         &self.server
     }
 
-    pub fn standing(&self) -> Standing {
+    fn standing(&self) -> Standing {
         self.desk.standing.borrow().clone()
     }
 
-    pub async fn end(self) -> Option<AgentSession<B, W>> {
+    async fn end(self) -> Option<AgentSession<B, W>> {
         let Self { desk, ticket, .. } = self;
         drop(ticket);
         desk.session.lock().await.take()

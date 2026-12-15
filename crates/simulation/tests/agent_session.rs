@@ -124,7 +124,10 @@ mod agent_session {
     async fn job(session: &mut Session) -> Job {
         match session.whoami().await.unwrap() {
             Whoami::Assigned(assignment) => assignment.job,
-            other @ (Whoami::NoWork | Whoami::WorkspaceFailed(_) | Whoami::Done) => {
+            other @ (Whoami::NoWork
+            | Whoami::WorkspaceFailed(_)
+            | Whoami::RemoteUnreachable(_)
+            | Whoami::Done) => {
                 panic!("expected an item, got {other:?}: {:?}", session.standing())
             }
         }
@@ -211,22 +214,30 @@ mod agent_session {
     }
 
     #[tokio::test]
-    async fn a_lost_remote_gives_the_item_back() {
+    async fn a_lost_remote_keeps_the_item_and_the_work_goes_on_once_it_is_back() {
         let world = World::start();
         world.add("greeting", None).await;
         let (mut tawny, _) = world.session("tawny").await;
-        std::fs::remove_dir_all(world.home.path().join("remote")).unwrap();
+        let (remote, away) = (
+            world.home.path().join("remote"),
+            world.home.path().join("away"),
+        );
+        std::fs::rename(&remote, &away).unwrap();
 
         let answer = tawny.whoami().await.unwrap();
 
-        assert_eq!(answer, Whoami::WorkspaceFailed(name("greeting")));
+        assert_eq!(answer, Whoami::RemoteUnreachable(name("greeting")));
         assert!(matches!(
             tawny.standing(),
-            Standing::WorkspaceFailed {
-                not_released: None,
-                ..
-            }
+            Standing::RemoteUnreachable { .. }
         ));
-        assert_eq!(world.item("greeting").await.card.state, CardState::Open);
+        let item = world.item("greeting").await;
+        assert!(matches!(item.card.state, CardState::Claimed { .. }));
+        assert_eq!(item.progress, []);
+
+        drop(tawny);
+        std::fs::rename(&away, &remote).unwrap();
+        let (mut tawny, _) = world.session("tawny").await;
+        assert!(matches!(job(&mut tawny).await, Job::Build { .. }));
     }
 }

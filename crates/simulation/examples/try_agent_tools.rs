@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 use std::time::Duration;
 
 use plumage_backend_domain::{DefaultChecks, Lease};
@@ -7,8 +8,8 @@ use plumage_backend_testing::{FixedClock, InMemoryItemStore};
 use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
-    AgentSession, BoardApi, Draft, HarnessSession, Harnesses, PermissionPolicy, RemoteAddress,
-    RepoSource, Seat, SessionLaunch, ToolKind,
+    Admittance, AgentDoor, AgentSession, BoardApi, Draft, HarnessSession, Harnesses,
+    PermissionPolicy, RemoteAddress, RepoSource, Seat, SessionLaunch, ToolKind,
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
@@ -116,7 +117,7 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
         resume: None,
     };
     let running = AcpHarnesses::default()
-        .start(&launch)
+        .start(&launch, Arc::new(()))
         .await
         .map_err(fault)?;
     let turn = async {

@@ -1,3 +1,4 @@
+use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -10,7 +11,7 @@ use crate::{
     ActOnClaimError, AssignItemError, Assignee, BoardActions, BoardApi, ClaimAction, Leftovers,
     LoadBoardError, Opening, Place, PrepareError, Prepared, ProgressNote, RepoSource, ResumeError,
     ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
-    StartFrom, Submission, SubmitItemError, WorkOrder, Workspaces,
+    StartFrom, Submission, SubmitItemError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, and the repo it works in.
@@ -24,11 +25,18 @@ pub struct Seat {
 /// How a session stands, for whoever runs it.
 #[derive(Debug, Clone)]
 pub enum Standing {
-    /// No `whoami` has been answered yet.
+    /// `whoami` was never called.
     NothingAsked,
+    /// `whoami` was called, but the server could not be used.
+    Unanswered {
+        why: String,
+    },
     NoWork,
     Working {
         item: ItemName,
+        /// Set when the server could not be used for the agent's last call, so a turn that ends
+        /// now is not the agent's doing.
+        unheard: Option<String>,
     },
     /// The plume still holds the item, which still has to be checked.
     Submitted {
@@ -47,6 +55,14 @@ pub enum Standing {
         /// Set when giving the item back failed too, so the plume may hold it until its claim
         /// lapses.
         not_released: Option<Arc<ActOnClaimError>>,
+        /// Set when the problem could not be added to the item's progress log.
+        not_logged: Option<Arc<SaveProgressError>>,
+    },
+    /// The item's files could not be fetched. Nothing is wrong with the item, so the plume keeps
+    /// it, and any work on it, for another session.
+    RemoteUnreachable {
+        item: ItemName,
+        why: String,
     },
     /// The server said the plume no longer holds the item.
     ClaimLost {
@@ -67,6 +83,33 @@ pub enum WorkspaceProblem {
     NothingToReview,
 }
 
+impl WorkspaceProblem {
+    /// What the repo's server said, if that is all that was in the way.
+    pub fn unreachable_remote(&self) -> Option<&str> {
+        match self {
+            Self::NotPrepared(PrepareError::RemoteUnreachable(why))
+            | Self::NotReviewable(ReviewError::RemoteUnreachable(why)) => Some(why),
+            Self::NotPrepared(_)
+            | Self::NotReviewable(_)
+            | Self::NotResumed(_)
+            | Self::NothingToReview => None,
+        }
+    }
+
+    /// Why a person has to look at the workspace before the plume can use it again.
+    pub fn damage(&self) -> Option<&str> {
+        match self {
+            Self::NotResumed(ResumeError::Damaged(what))
+            | Self::NotPrepared(PrepareError::NotSaved(SaveError::Damaged(what)))
+            | Self::NotReviewable(ReviewError::NotSaved(SaveError::Damaged(what))) => Some(what),
+            Self::NotResumed(_)
+            | Self::NotPrepared(_)
+            | Self::NotReviewable(_)
+            | Self::NothingToReview => None,
+        }
+    }
+}
+
 /// A session cannot start.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenSessionError {
@@ -82,6 +125,8 @@ pub enum Whoami {
     Assigned(Box<Assignment>),
     NoWork,
     WorkspaceFailed(ItemName),
+    /// The plume keeps the item, but this session cannot work on it.
+    RemoteUnreachable(ItemName),
     /// The session's one item is behind it.
     Done,
 }
@@ -162,8 +207,11 @@ pub enum GiveBackError {
 
 #[derive(Debug)]
 enum Stage {
-    Waiting { found_no_work: bool },
-    Working(Box<Assignment>),
+    Waiting(Standing),
+    Working {
+        assignment: Box<Assignment>,
+        unheard: Option<String>,
+    },
     Over(Standing),
 }
 
@@ -217,9 +265,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             workspaces,
             seat,
             folder,
-            stage: Stage::Waiting {
-                found_no_work: false,
-            },
+            stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
         })
     }
@@ -231,16 +277,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     pub fn standing(&self) -> Standing {
         match &self.stage {
-            Stage::Waiting {
-                found_no_work: false,
-            } => Standing::NothingAsked,
-            Stage::Waiting {
-                found_no_work: true,
-            } => Standing::NoWork,
-            Stage::Working(assignment) => Standing::Working {
+            Stage::Waiting(standing) | Stage::Over(standing) => standing.clone(),
+            Stage::Working {
+                assignment,
+                unheard,
+            } => Standing::Working {
                 item: assignment.item.card.name.clone(),
+                unheard: unheard.clone(),
             },
-            Stage::Over(standing) => standing.clone(),
         }
     }
 
@@ -254,11 +298,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     pub async fn whoami(&mut self) -> Result<Whoami, WhoamiError> {
         match &mut self.stage {
             Stage::Over(_) => Ok(Whoami::Done),
-            Stage::Working(assignment) => {
-                assignment.item = BoardActions { api: &self.board }
+            Stage::Working {
+                assignment,
+                unheard,
+            } => {
+                let read = BoardActions { api: &self.board }
                     .show(&assignment.item.card.name)
                     .await
-                    .map_err(WhoamiError::Reading)?;
+                    .map_err(WhoamiError::Reading);
+                *unheard = read.as_ref().err().map(|error| full_reason(error));
+                assignment.item = read?;
                 if let Job::Build {
                     beginning,
                     conflicts,
@@ -275,7 +324,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 }
                 Ok(Whoami::Assigned(assignment.clone()))
             }
-            Stage::Waiting { .. } => self.take_item().await,
+            Stage::Waiting(_) => {
+                let taken = self.take_item().await;
+                if let Err(error) = &taken {
+                    self.stage = Stage::Waiting(Standing::Unanswered {
+                        why: full_reason(error),
+                    });
+                }
+                taken
+            }
         }
     }
 
@@ -290,9 +347,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .await
             .map_err(WhoamiError::Assigning)?;
         let Some(card) = card else {
-            self.stage = Stage::Waiting {
-                found_no_work: true,
-            };
+            self.stage = Stage::Waiting(Standing::NoWork);
             return Ok(Whoami::NoWork);
         };
         self.renew(&card.name).await?;
@@ -314,7 +369,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         };
         let job = match ready {
             Ok(job) => job,
-            Err(problem) => return Ok(self.give_back(card.name, problem).await),
+            Err(problem) => {
+                return Ok(match problem.unreachable_remote() {
+                    Some(why) => {
+                        let (item, why) = (card.name.clone(), why.to_owned());
+                        self.stage = Stage::Over(Standing::RemoteUnreachable { item, why });
+                        Whoami::RemoteUnreachable(card.name)
+                    }
+                    None => self.give_back(card.name, problem).await,
+                });
+            }
         };
         self.renew(&card.name).await?;
         let assignment = Box::new(Assignment {
@@ -325,7 +389,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished,
             job,
         });
-        self.stage = Stage::Working(assignment.clone());
+        self.stage = Stage::Working {
+            assignment: assignment.clone(),
+            unheard: None,
+        };
         Ok(Whoami::Assigned(assignment))
     }
 
@@ -345,6 +412,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     async fn give_back(&mut self, item: ItemName, problem: WorkspaceProblem) -> Whoami {
+        let why = wording::gave_back(&full_reason(&problem));
+        let logged = match why {
+            Some(why) => self.log(&item, why, None).await,
+            None => Ok(()),
+        };
         let release = ClaimAction::Release(ReleaseReason::WorkspaceFailed);
         let released = BoardActions { api: &self.board }
             .act(&item, &self.seat.plume, release)
@@ -353,6 +425,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             item: item.clone(),
             problem: Arc::new(problem),
             not_released: released.err().map(Arc::new),
+            not_logged: logged.err().map(Arc::new),
         });
         Whoami::WorkspaceFailed(item)
     }
@@ -511,9 +584,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
 
     fn assignment(&self) -> Result<&Assignment, NoItem> {
         match &self.stage {
-            Stage::Working(assignment) => Ok(assignment),
-            Stage::Waiting { .. } => Err(NoItem::Yet),
+            Stage::Working { assignment, .. } => Ok(assignment),
+            Stage::Waiting(_) => Err(NoItem::Yet),
             Stage::Over(_) => Err(NoItem::Anymore),
+        }
+    }
+
+    fn heard(&mut self, failure: Option<&(impl Error + 'static)>) {
+        if let Stage::Working { unheard, .. } = &mut self.stage {
+            *unheard = failure.map(|error| full_reason(error));
         }
     }
 
@@ -539,7 +618,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         })?;
         let item = assignment.item.card.name.clone();
         let (work, files) = self.keep_files(&assignment.job).await;
-        match self.log(&item, handoff, work).await {
+        let logged = self.log(&item, handoff, work).await;
+        self.heard(
+            logged
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_note(error)),
+        );
+        match logged {
             Ok(()) => Ok(files),
             Err(error) if is_lost_to_a_note(&error) => {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
@@ -593,6 +679,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)
             .await;
+        self.heard(
+            submitted
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_submission(error)),
+        );
         match submitted {
             Ok(()) => {
                 self.stage = Stage::Over(Standing::Submitted { item, summary });
@@ -626,7 +718,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         })?;
         let item = assignment.item.card.name.clone();
         let (work, files) = self.keep_files(&assignment.job).await;
-        match self.log(&item, wording::giving_up(&why), work).await {
+        let logged = self.log(&item, wording::giving_up(&why), work).await;
+        self.heard(
+            logged
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_note(error)),
+        );
+        match logged {
             Ok(()) => {}
             Err(error) if is_lost_to_a_note(&error) => {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
@@ -638,6 +737,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let released = BoardActions { api: &self.board }
             .act(&item, &self.seat.plume, release)
             .await;
+        self.heard(
+            released
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_an_act(error)),
+        );
         match released {
             Ok(_) => {
                 self.stage = Stage::Over(Standing::GaveUp { item, why });
@@ -701,5 +806,50 @@ fn is_lost_to_a_note(error: &SaveProgressError) -> bool {
         | SaveProgressError::ServerUnreachable(_)
         | SaveProgressError::BoardUnavailable
         | SaveProgressError::ServerMisbehaved(_) => false,
+    }
+}
+
+fn server_failed_a_note(error: &SaveProgressError) -> bool {
+    match error {
+        SaveProgressError::Contended
+        | SaveProgressError::ServerUnreachable(_)
+        | SaveProgressError::BoardUnavailable
+        | SaveProgressError::ServerMisbehaved(_) => true,
+        SaveProgressError::NotFound
+        | SaveProgressError::NotClaimed
+        | SaveProgressError::ClaimedByOther { .. }
+        | SaveProgressError::LeaseExpired
+        | SaveProgressError::AlreadyDone
+        | SaveProgressError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_a_submission(error: &SubmitItemError) -> bool {
+    match error {
+        SubmitItemError::Contended
+        | SubmitItemError::ServerUnreachable(_)
+        | SubmitItemError::BoardUnavailable
+        | SubmitItemError::ServerMisbehaved(_) => true,
+        SubmitItemError::NotFound
+        | SubmitItemError::NotClaimed
+        | SubmitItemError::ClaimedByOther { .. }
+        | SubmitItemError::LeaseExpired
+        | SubmitItemError::AlreadyDone
+        | SubmitItemError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_an_act(error: &ActOnClaimError) -> bool {
+    match error {
+        ActOnClaimError::Contended
+        | ActOnClaimError::ServerUnreachable(_)
+        | ActOnClaimError::BoardUnavailable
+        | ActOnClaimError::ServerMisbehaved(_) => true,
+        ActOnClaimError::NotFound
+        | ActOnClaimError::NotClaimed
+        | ActOnClaimError::ClaimedByOther { .. }
+        | ActOnClaimError::LeaseExpired
+        | ActOnClaimError::AlreadyDone
+        | ActOnClaimError::InvalidFields(_) => false,
     }
 }

@@ -1,0 +1,158 @@
+use std::time::Duration;
+
+use plumage_kernel::UnixMillis;
+
+/// How often a roost does things, and when it gives up on them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pace {
+    /// Between looks at a running session.
+    pub look: Duration,
+    /// Between renewals of a claim. Keep it well below the server's lease.
+    pub renew: Duration,
+    /// Between asking for work, doubling from the first to the second while there is none.
+    pub ask: (Duration, Duration),
+    /// Between tries after something went wrong, doubling from the first to the second.
+    pub retry: (Duration, Duration),
+    /// How long an agent may do nothing at all.
+    pub quiet: Duration,
+    /// How long an agent may show nothing while a tool call is open, such as a build.
+    pub quiet_in_a_tool: Duration,
+    /// How long one session may run.
+    pub session: Duration,
+    /// How long an agent may take to end its turn once its item is behind it.
+    pub wind_down: Duration,
+    /// Sessions in a row that may end without calling `whoami`.
+    pub never_asked: u32,
+    /// Sessions in a row that may end without submitting or releasing their item.
+    pub unfinished: u32,
+    /// Items in a row that may be given back after that many unfinished sessions.
+    pub given_back: u32,
+    /// Sessions in a row that may find their files cannot be made ready.
+    pub no_files: u32,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        Self {
+            look: Duration::from_secs(1),
+            renew: Duration::from_secs(15),
+            ask: (Duration::from_secs(2), Duration::from_secs(30)),
+            retry: (Duration::from_secs(5), Duration::from_mins(10)),
+            quiet: Duration::from_mins(5),
+            quiet_in_a_tool: Duration::from_hours(1),
+            session: Duration::from_hours(6),
+            wind_down: Duration::from_secs(10),
+            never_asked: 2,
+            unfinished: 3,
+            given_back: 2,
+            no_files: 3,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Backoff {
+    first: Duration,
+    most: Duration,
+    next: Duration,
+}
+
+impl Backoff {
+    pub fn new((first, most): (Duration, Duration)) -> Self {
+        Self {
+            first,
+            most,
+            next: first,
+        }
+    }
+
+    pub fn step(&mut self) -> Duration {
+        let now = self.next;
+        self.next = (now * 2).min(self.most);
+        now
+    }
+
+    pub fn reset(&mut self) {
+        self.next = self.first;
+    }
+}
+
+/// Measures how long a session has run and how long it has been quiet, leaving out time in which
+/// nobody looked because the machine was asleep.
+#[derive(Debug)]
+pub struct Watch {
+    looked: UnixMillis,
+    active: UnixMillis,
+    most_at_once: Duration,
+    pub quiet: Duration,
+    pub ran: Duration,
+}
+
+impl Watch {
+    pub fn start(now: UnixMillis, active: UnixMillis, look: Duration) -> Self {
+        Self {
+            looked: now,
+            active,
+            most_at_once: look * 10,
+            quiet: Duration::ZERO,
+            ran: Duration::ZERO,
+        }
+    }
+
+    pub fn look(&mut self, now: UnixMillis, active: UnixMillis) {
+        let passed = now.since(self.looked).min(self.most_at_once);
+        self.looked = now;
+        self.ran += passed;
+        if active == self.active {
+            self.quiet += passed;
+        } else {
+            self.active = active;
+            self.quiet = Duration::ZERO;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use plumage_kernel::UnixMillis;
+
+    use super::{Backoff, Watch};
+
+    const fn secs(count: u64) -> Duration {
+        Duration::from_secs(count)
+    }
+
+    fn at(secs: i64) -> UnixMillis {
+        UnixMillis::new(secs * 1_000)
+    }
+
+    #[test]
+    fn waits_double_up_to_a_limit_and_start_over() {
+        let mut backoff = Backoff::new((secs(5), secs(30)));
+        let waits: Vec<_> = (0..5).map(|_| backoff.step()).collect();
+        assert_eq!(waits, [5, 10, 20, 30, 30].map(secs));
+        backoff.reset();
+        assert_eq!(backoff.step(), secs(5));
+    }
+
+    #[test]
+    fn activity_ends_the_quiet_but_not_the_session() {
+        let mut watch = Watch::start(at(0), at(0), secs(1));
+        watch.look(at(2), at(0));
+        watch.look(at(4), at(0));
+        assert_eq!((watch.quiet, watch.ran), (secs(4), secs(4)));
+        watch.look(at(5), at(5));
+        assert_eq!((watch.quiet, watch.ran), (secs(0), secs(5)));
+    }
+
+    #[test]
+    fn a_machine_that_slept_is_not_a_quiet_agent() {
+        let mut watch = Watch::start(at(0), at(0), secs(1));
+        watch.look(at(8 * 3_600), at(0));
+        assert_eq!(watch.quiet, secs(10));
+        watch.look(at(0), at(0));
+        assert_eq!(watch.quiet, secs(10));
+    }
+}

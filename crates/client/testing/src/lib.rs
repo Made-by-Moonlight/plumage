@@ -1,12 +1,21 @@
 mod board_api;
+mod clock;
 mod contract;
+mod door;
 pub mod harness_contract;
 mod harnesses;
+mod records;
+pub mod records_contract;
+mod roost_ports;
 pub mod workspace_contract;
 mod workspaces;
 
 pub use board_api::FakeBoardApi;
-pub use harnesses::{FakeEnding, FakeHarnesses, FakeSession, FakeTurn};
+pub use clock::FakeClock;
+pub use door::{FakeAdmitted, FakeDoor};
+pub use harnesses::{FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn};
+pub use records::{FakeRecords, Kill, Killed};
+pub use roost_ports::{FakeRoostPorts, LEASE};
 pub use workspaces::FakeWorkspaces;
 
 #[derive(Debug, thiserror::Error)]

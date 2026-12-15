@@ -1,8 +1,11 @@
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use plumage_kernel::{Fault, UnixMillis};
+
+use crate::SaveRecordError;
 
 /// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
 /// not code.
@@ -80,6 +83,56 @@ impl SessionId {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// The name of an environment variable that only one session's processes carry.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SessionMarker(String);
+
+impl SessionMarker {
+    pub fn new(raw: impl Into<String>) -> Self {
+        Self(raw.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A process, told apart from a later one that was given the same number by when it started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KnownProcess {
+    pub id: u32,
+    /// In whole seconds, as the system reports it.
+    pub started: u64,
+}
+
+/// What it takes to find a session's processes again once the roost that ran it is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTrace {
+    pub marker: SessionMarker,
+    pub processes: Vec<KnownProcess>,
+}
+
+/// Writes down what a session runs, so that it can be stopped after a crash. A session whose
+/// processes cannot be written down is ended.
+pub trait SessionWitness: Send + Sync {
+    /// Called before anything is started.
+    fn starting(&self, marker: &SessionMarker) -> Result<(), SaveRecordError>;
+
+    /// Called with everything the session runs, as soon as that is known and whenever it changes.
+    fn running(&self, processes: &[KnownProcess]) -> Result<(), SaveRecordError>;
+}
+
+/// Writes nothing down, for a session nobody will clean up after.
+impl SessionWitness for () {
+    fn starting(&self, _marker: &SessionMarker) -> Result<(), SaveRecordError> {
+        Ok(())
+    }
+
+    fn running(&self, _processes: &[KnownProcess]) -> Result<(), SaveRecordError> {
+        Ok(())
     }
 }
 
@@ -201,6 +254,9 @@ pub enum StartSessionError {
     Refused(String),
     #[error("the harness answered in a way Plumage does not understand")]
     Misbehaved(#[source] Fault),
+    /// It could not have been found again after a crash.
+    #[error("the session could not be written down")]
+    NotRecorded(#[source] SaveRecordError),
 }
 
 /// A turn did not run to an end.
@@ -222,6 +278,8 @@ pub enum PromptError {
 pub enum StopSessionError {
     #[error("processes {0:?} are still running after being killed")]
     StillRunning(Vec<u32>),
+    #[error("the running processes could not be listed")]
+    CannotLook(#[source] Fault),
 }
 
 /// Runs agent harnesses. Implemented over the Agent Client Protocol in `client/adapters/acp`.
@@ -233,7 +291,16 @@ pub trait Harnesses: Send + Sync {
     fn start(
         &self,
         launch: &SessionLaunch,
+        witness: Arc<dyn SessionWitness>,
     ) -> impl Future<Output = Result<Self::Session, StartSessionError>> + Send;
+
+    /// Ends whatever still runs of a session that nobody follows any more, and says so only once
+    /// nothing is left. It is fine if nothing was. A process that cannot be tied to the trace is
+    /// never touched, even if it has the number of one that was.
+    fn end_traced(
+        &self,
+        trace: &SessionTrace,
+    ) -> impl Future<Output = Result<(), StopSessionError>> + Send;
 }
 
 /// One agent session in its own harness process. Dropping it kills the harness and everything the

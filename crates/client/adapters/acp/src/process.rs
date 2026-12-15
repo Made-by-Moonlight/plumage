@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getpgid};
+use plumage_client_app::{KnownProcess, SessionMarker, SessionTrace};
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 
 const POLL: Duration = Duration::from_millis(20);
@@ -44,6 +45,53 @@ impl Family {
                 missed: 0,
             },
         )]))
+    }
+
+    fn verified(known: &[KnownProcess], table: &[Seen]) -> Self {
+        let ours: Vec<&Seen> = table
+            .iter()
+            .filter(|seen| {
+                seen.marked
+                    || known
+                        .iter()
+                        .any(|known| known.id == seen.pid && known.started == seen.started)
+            })
+            .collect();
+        let lives_on = |id: u32| {
+            !table.iter().any(|seen| seen.pid == id)
+                && ours
+                    .iter()
+                    .any(|seen| seen.group == Some(id) || seen.session == Some(id))
+        };
+        let gone = known
+            .iter()
+            .filter(|known| lives_on(known.id))
+            .map(|known| (known.id, known.started));
+        let alive = ours.iter().map(|seen| (seen.pid, seen.started));
+        Self(
+            gone.chain(alive)
+                .map(|(pid, started)| {
+                    (
+                        pid,
+                        Member {
+                            started: Some(started),
+                            missed: 0,
+                        },
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn known(&self) -> BTreeSet<KnownProcess> {
+        self.0
+            .iter()
+            .filter_map(|(id, member)| {
+                member
+                    .started
+                    .map(|started| KnownProcess { id: *id, started })
+            })
+            .collect()
     }
 
     fn absorb(&mut self, table: &[Seen]) -> BTreeSet<u32> {
@@ -103,7 +151,7 @@ impl Family {
 }
 
 #[derive(Debug, Clone)]
-pub struct Marker(String);
+pub struct Marker(SessionMarker);
 
 impl Marker {
     pub fn unique() -> Self {
@@ -112,21 +160,25 @@ impl Marker {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        Self(format!(
+        Self(SessionMarker::new(format!(
             "PLUMAGE_SESSION_{}_{}_{now}",
             std::process::id(),
             COUNT.fetch_add(1, Ordering::Relaxed)
-        ))
+        )))
+    }
+
+    pub fn recorded(&self) -> &SessionMarker {
+        &self.0
     }
 
     pub fn name(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 
     pub const VALUE: &str = "1";
 
     fn entry(&self) -> OsString {
-        format!("{}={}", self.0, Self::VALUE).into()
+        format!("{}={}", self.name(), Self::VALUE).into()
     }
 }
 
@@ -139,7 +191,7 @@ pub struct Survivors(pub Vec<u32>);
 
 #[derive(Debug)]
 pub struct ProcessTree {
-    root: u32,
+    root: Option<u32>,
     marker: Marker,
     family: Mutex<Family>,
     ended: AtomicBool,
@@ -148,11 +200,26 @@ pub struct ProcessTree {
 impl ProcessTree {
     pub fn new(root: u32, marker: Marker) -> Self {
         Self {
-            root,
+            root: Some(root),
             marker,
             family: Mutex::new(Family::rooted_at(root)),
             ended: AtomicBool::new(false),
         }
+    }
+
+    pub fn traced(trace: &SessionTrace) -> Result<Self, Blind> {
+        let marker = Marker(trace.marker.clone());
+        let table = process_table(&marker, UpdateKind::Always)?;
+        Ok(Self {
+            root: None,
+            family: Mutex::new(Family::verified(&trace.processes, &table)),
+            marker,
+            ended: AtomicBool::new(false),
+        })
+    }
+
+    pub fn known(&self) -> BTreeSet<KnownProcess> {
+        self.family().known()
     }
 
     fn family(&self) -> MutexGuard<'_, Family> {
@@ -190,7 +257,7 @@ impl ProcessTree {
         }
         let deadline = Instant::now() + KILL_LIMIT;
         let mut empty_looks = 0;
-        let mut last_seen = BTreeSet::from([self.root]);
+        let mut last_seen: BTreeSet<u32> = self.root.into_iter().collect();
         while Instant::now() < deadline {
             match self.freeze() {
                 Ok(frozen) if frozen.is_empty() => {
@@ -262,9 +329,11 @@ fn process_table(marker: &Marker, environments: UpdateKind) -> Result<Vec<Seen>,
         return Err(Blind);
     }
     let entry = marker.entry();
+    let this_roost = std::process::id();
     Ok(system
         .processes()
         .iter()
+        .filter(|(pid, _)| pid.as_u32() != this_roost)
         .map(|(pid, process)| Seen {
             pid: pid.as_u32(),
             started: process.start_time(),
@@ -280,6 +349,8 @@ fn process_table(marker: &Marker, environments: UpdateKind) -> Result<Vec<Seen>,
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use plumage_client_app::KnownProcess;
 
     use super::{Family, Seen};
 
@@ -370,5 +441,42 @@ mod tests {
             ..process(100, 1, 100, 1)
         };
         assert_eq!(family.absorb(&[zombie]), BTreeSet::new());
+    }
+    fn known<const N: usize>(processes: [(u32, u64); N]) -> Vec<KnownProcess> {
+        processes
+            .map(|(id, started)| KnownProcess { id, started })
+            .to_vec()
+    }
+
+    #[test]
+    fn a_trace_finds_what_is_left_by_number_and_start_or_by_mark() {
+        let table = [
+            process(1, 0, 1, 1),
+            process(101, 1, 100, 1),
+            process(102, 1, 100, 1),
+            process(103, 101, 103, 103),
+            Seen {
+                marked: true,
+                ..process(300, 1, 300, 300)
+            },
+            process(400, 1, 400, 400),
+        ];
+        let mut family = Family::verified(&known([(100, 1), (101, 1)]), &table);
+        assert_eq!(family.absorb(&table), pids([101, 102, 103, 300]));
+    }
+
+    #[test]
+    fn a_trace_never_claims_a_stranger_with_a_reused_number_or_group() {
+        let table = [
+            Seen {
+                started: 2,
+                ..process(101, 1, 101, 101)
+            },
+            process(102, 101, 101, 101),
+            process(201, 1, 200, 200),
+        ];
+        let mut family = Family::verified(&known([(101, 1), (200, 1)]), &table);
+        assert_eq!(family.absorb(&table), BTreeSet::new());
+        assert_eq!(family.known(), BTreeSet::new());
     }
 }
