@@ -191,6 +191,7 @@ paths = [
 [markdown]
 extensions = ["md", "mdc", "mdx", "markdown"]
 allowed = [
+  { path = "README.md", max_lines = 60 },
   { path = "AGENTS.md", max_lines = 60 },
   { path = "CLAUDE.md", max_lines = 5 },
   { path = "apps/*/AGENTS.md", max_lines = 30 },
