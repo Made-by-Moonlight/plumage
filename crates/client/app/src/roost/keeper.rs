@@ -1,7 +1,8 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plumage_kernel::{ItemName, Prose};
+use plumage_kernel::{CommitId, ItemName, Prose};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
@@ -324,7 +325,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Decides what a session that ended means for the plume. Nothing of it is running any more.
     async fn settle(&mut self, ending: Ending, session: Session<P>) -> Result<Rest, Trouble> {
-        self.surface(&session)?;
+        self.surface(&session).await?;
         let limits = self.ports.pace().clone();
         match session.standing() {
             Standing::Submitted { item, .. } => {
@@ -388,12 +389,15 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Keeps what the session could not write on an item where a person can see it.
-    fn surface(&self, session: &Session<P>) -> Result<(), Trouble> {
-        let mut notices: Vec<String> = session
-            .unrecorded_leftovers()
-            .iter()
-            .map(left_behind)
-            .collect();
+    async fn surface(&self, session: &Session<P>) -> Result<(), Trouble> {
+        let mut notices = Vec::new();
+        for leftovers in session.unrecorded_leftovers() {
+            let submitted = match self.read(&leftovers.item).await {
+                Ok(item) => item.result.and_then(|result| result.final_commit),
+                Err(_) => None,
+            };
+            notices.extend(left_behind(leftovers, submitted.as_ref()));
+        }
         if let Standing::WorkspaceFailed {
             item,
             problem,
@@ -520,11 +524,15 @@ fn unfinished_because(ending: &Ending) -> String {
     }
 }
 
-fn left_behind(leftovers: &Leftovers) -> String {
-    let saved = leftovers
+/// `None` if all there is was submitted, because the item then names it.
+fn left_behind(leftovers: &Leftovers, submitted: Option<&CommitId>) -> Option<String> {
+    let branches: BTreeSet<&str> = leftovers
         .saved
         .iter()
-        .map(|saved| format!("saved on {}", saved.branch));
+        .filter(|saved| Some(&saved.commit) != submitted)
+        .map(|saved| saved.branch.as_str())
+        .collect();
+    let saved = branches.iter().map(|branch| format!("saved on {branch}"));
     let kept = leftovers
         .kept
         .iter()
@@ -534,9 +542,11 @@ fn left_behind(leftovers: &Leftovers) -> String {
         count => Some(format!("{count} ignored files deleted")),
     };
     let what: Vec<String> = saved.chain(kept).chain(dropped).collect();
-    format!(
-        "work left on {} is not in its log: {}",
-        leftovers.item,
-        what.join(", ")
-    )
+    (!what.is_empty()).then(|| {
+        format!(
+            "work left on {} is not in its log: {}",
+            leftovers.item,
+            what.join(", ")
+        )
+    })
 }
