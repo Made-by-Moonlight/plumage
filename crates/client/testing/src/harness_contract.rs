@@ -1,4 +1,3 @@
-use std::fmt::Debug;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 use std::task::Poll;
@@ -8,36 +7,13 @@ use plumage_client_app::{
     StartSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 
+pub use crate::contract::Breach;
+use crate::contract::{ensure, must};
 use crate::{FakeEnding, FakeTurn};
 
 pub const WORK: &str = "contract: use a tool, then say done";
 pub const WAIT: &str = "contract: say waiting, then wait to be cancelled";
 pub const CRASH: &str = "contract: exit in the middle of the turn";
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("harness contract `{check}` broken: {detail}")]
-pub struct Breach {
-    pub check: &'static str,
-    pub detail: String,
-}
-
-fn ensure(holds: bool, check: &'static str, detail: impl Debug) -> Result<(), Breach> {
-    if holds {
-        Ok(())
-    } else {
-        Err(Breach {
-            check,
-            detail: format!("{detail:?}"),
-        })
-    }
-}
-
-fn must<T, E: Debug>(result: Result<T, E>, check: &'static str) -> Result<T, Breach> {
-    result.map_err(|error| Breach {
-        check,
-        detail: format!("{error:?}"),
-    })
-}
 
 fn tool(status: ToolStatus) -> ToolCall {
     ToolCall {

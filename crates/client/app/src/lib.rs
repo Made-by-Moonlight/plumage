@@ -1,9 +1,10 @@
 //! What a person or plume can do with the board, whatever screen or command line drives it, and
-//! what running an agent needs from its harness.
+//! what running an agent needs from its harness and its workspace.
 
 mod board;
 mod harness;
 mod port;
+mod workspace;
 
 pub use board::{
     ActOnClaimError, AddItemError, AssignItemError, BoardActions, ClaimItemError, LoadBoardError,
@@ -19,3 +20,8 @@ pub use plumage_client_domain::{
     WorkResult, age_label,
 };
 pub use port::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+pub use workspace::{
+    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, Published,
+    RemoteAddress, RepoSource, ResumeError, Resumed, ReviewError, SaveError, SavedKind, SavedWork,
+    StartFrom, WorkOrder, Workspaces,
+};
