@@ -2210,6 +2210,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-control"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "plumage-client-testing",
+ "plumage-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-client-domain"
 version = "0.0.0"
 dependencies = [
@@ -2250,6 +2264,19 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "plumage-client-records"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "plumage-client-testing",
+ "plumage-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2294,6 +2321,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-roost"
+version = "0.0.0"
+dependencies = [
+ "clap",
+ "plumage-client-acp",
+ "plumage-client-api",
+ "plumage-client-app",
+ "plumage-client-control",
+ "plumage-client-git",
+ "plumage-client-mcp",
+ "plumage-client-records",
+ "plumage-kernel",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-server"
 version = "0.0.0"
 dependencies = [
@@ -2322,12 +2367,15 @@ dependencies = [
  "plumage-client-acp",
  "plumage-client-api",
  "plumage-client-app",
+ "plumage-client-control",
  "plumage-client-domain",
  "plumage-client-git",
  "plumage-client-mcp",
  "plumage-kernel",
  "plumage-protocol",
+ "plumage-roost",
  "plumage-server",
+ "serde_json",
  "tempfile",
  "tokio",
  "tonic",
@@ -2341,6 +2389,7 @@ dependencies = [
  "insta",
  "plumage-client-api",
  "plumage-client-app",
+ "plumage-client-control",
  "plumage-client-testing",
  "plumage-kernel",
  "ratatui",

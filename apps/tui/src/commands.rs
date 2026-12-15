@@ -7,7 +7,7 @@ use plumage_client_app::{
 use plumage_kernel::Title;
 
 use crate::detail::item_text;
-use crate::{AddArgs, Command};
+use crate::{AddArgs, BoardCommand};
 
 pub fn report(error: &dyn Error) -> String {
     let mut text = error.to_string();
@@ -80,10 +80,10 @@ fn draft(args: AddArgs, title: Title) -> Draft {
     }
 }
 
-pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
+pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
-        Command::Board => match actions.load().await {
+        BoardCommand::Board => match actions.load().await {
             Ok(view) => {
                 print!("{}", board_text(&view));
                 ExitCode::SUCCESS
@@ -93,7 +93,7 @@ pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Show { name } => match actions.show(&name).await {
+        BoardCommand::Show { name } => match actions.show(&name).await {
             Ok(item) => {
                 print!("{}", item_text(&item));
                 ExitCode::SUCCESS
@@ -103,19 +103,21 @@ pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Add(args) => match Title::parse(&args.title) {
+        BoardCommand::Add(args) => match Title::parse(&args.title) {
             Ok(title) => finish(actions.add(&draft(*args, title)).await, "added"),
             Err(error) => {
                 eprintln!("plumage: --title: {error}");
                 ExitCode::FAILURE
             }
         },
-        Command::Claim { name, plume } => finish(actions.claim(&name, &plume).await, "claimed"),
-        Command::Renew { name, plume } => finish(
+        BoardCommand::Claim { name, plume } => {
+            finish(actions.claim(&name, &plume).await, "claimed")
+        }
+        BoardCommand::Renew { name, plume } => finish(
             actions.act(&name, &plume, ClaimAction::Renew).await,
             "renewed",
         ),
-        Command::Release {
+        BoardCommand::Release {
             name,
             plume,
             reason,
@@ -125,7 +127,7 @@ pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
                 .await,
             "released",
         ),
-        Command::Done { name, plume } => finish(
+        BoardCommand::Done { name, plume } => finish(
             actions.act(&name, &plume, ClaimAction::Complete).await,
             "finished",
         ),

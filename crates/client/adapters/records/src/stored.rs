@@ -1,0 +1,227 @@
+use std::fmt::Display;
+use std::str::FromStr;
+
+use plumage_client_app::{
+    Duty, KnownProcess, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource, SessionMarker,
+    SessionTrace, Submission, Tally,
+};
+use serde::{Deserialize, Serialize};
+
+const VERSION: u32 = 1;
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Nonsense {
+    #[error("it was written by another version of Plumage ({0})")]
+    Version(u32),
+    #[error("its {field} {text:?} makes no sense: {why}")]
+    Field {
+        field: &'static str,
+        text: String,
+        why: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stored {
+    version: u32,
+    plume: String,
+    harness: String,
+    model: Option<String>,
+    repo: String,
+    remote: String,
+    tags: Vec<String>,
+    session: Option<StoredSession>,
+    duty: StoredDuty,
+    tally: StoredTally,
+    faulty: Option<String>,
+    notices: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSession {
+    marker: String,
+    processes: Vec<StoredProcess>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredProcess {
+    id: u32,
+    started: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+enum StoredDuty {
+    Free {},
+    Working {
+        item: String,
+        submitted_before: Option<StoredSubmission>,
+    },
+    Submitted {
+        item: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSubmission {
+    summary: String,
+    final_commit: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredTally {
+    never_asked: u32,
+    unfinished: u32,
+    given_back: u32,
+    lost: u32,
+    no_files: u32,
+}
+
+fn parse<T>(field: &'static str, text: &str) -> Result<T, Nonsense>
+where
+    T: FromStr,
+    T::Err: Display,
+{
+    text.parse().map_err(|error: T::Err| Nonsense::Field {
+        field,
+        text: text.to_owned(),
+        why: error.to_string(),
+    })
+}
+
+impl StoredDuty {
+    fn of(duty: &Duty) -> Self {
+        match duty {
+            Duty::Free => Self::Free {},
+            Duty::Working {
+                item,
+                submitted_before,
+            } => Self::Working {
+                item: item.to_string(),
+                submitted_before: submitted_before.as_ref().map(|before| StoredSubmission {
+                    summary: before.summary.to_string(),
+                    final_commit: before.final_commit.as_ref().map(ToString::to_string),
+                }),
+            },
+            Duty::Submitted { item } => Self::Submitted {
+                item: item.to_string(),
+            },
+        }
+    }
+
+    fn parse(self) -> Result<Duty, Nonsense> {
+        Ok(match self {
+            Self::Free {} => Duty::Free,
+            Self::Working {
+                item,
+                submitted_before,
+            } => Duty::Working {
+                item: parse("item", &item)?,
+                submitted_before: match submitted_before {
+                    None => None,
+                    Some(before) => Some(Submission {
+                        summary: parse("summary", &before.summary)?,
+                        final_commit: match before.final_commit {
+                            None => None,
+                            Some(commit) => Some(parse("commit", &commit)?),
+                        },
+                    }),
+                },
+            },
+            Self::Submitted { item } => Duty::Submitted {
+                item: parse("item", &item)?,
+            },
+        })
+    }
+}
+
+impl Stored {
+    pub fn of(record: &PlumeRecord) -> Self {
+        let PlumeRecord {
+            setup,
+            session,
+            duty,
+            tally,
+            faulty,
+            notices,
+        } = record;
+        Self {
+            version: VERSION,
+            plume: setup.plume.to_string(),
+            harness: setup.harness.clone(),
+            model: setup.model.clone(),
+            repo: setup.repo.name.to_string(),
+            remote: setup.repo.remote.as_str().to_owned(),
+            tags: setup.tags.iter().map(ToString::to_string).collect(),
+            session: session.as_ref().map(|session| StoredSession {
+                marker: session.marker.as_str().to_owned(),
+                processes: session
+                    .processes
+                    .iter()
+                    .map(|process| StoredProcess {
+                        id: process.id,
+                        started: process.started,
+                    })
+                    .collect(),
+            }),
+            duty: StoredDuty::of(duty),
+            tally: StoredTally {
+                never_asked: tally.never_asked,
+                unfinished: tally.unfinished,
+                given_back: tally.given_back,
+                lost: tally.lost,
+                no_files: tally.no_files,
+            },
+            faulty: faulty.clone(),
+            notices: notices.clone(),
+        }
+    }
+
+    pub fn parse(self) -> Result<PlumeRecord, Nonsense> {
+        if self.version != VERSION {
+            return Err(Nonsense::Version(self.version));
+        }
+        Ok(PlumeRecord {
+            setup: PlumeSetup {
+                plume: parse("plume", &self.plume)?,
+                harness: self.harness,
+                model: self.model,
+                repo: RepoSource {
+                    name: parse("repo", &self.repo)?,
+                    remote: RemoteAddress::new(self.remote),
+                },
+                tags: self
+                    .tags
+                    .iter()
+                    .map(|tag| parse("tag", tag))
+                    .collect::<Result<_, _>>()?,
+            },
+            session: self.session.map(|session| SessionTrace {
+                marker: SessionMarker::new(session.marker),
+                processes: session
+                    .processes
+                    .into_iter()
+                    .map(|process| KnownProcess {
+                        id: process.id,
+                        started: process.started,
+                    })
+                    .collect(),
+            }),
+            duty: self.duty.parse()?,
+            tally: Tally {
+                never_asked: self.tally.never_asked,
+                unfinished: self.tally.unfinished,
+                given_back: self.tally.given_back,
+                lost: self.tally.lost,
+                no_files: self.tally.no_files,
+            },
+            faulty: self.faulty,
+            notices: self.notices,
+        })
+    }
+}

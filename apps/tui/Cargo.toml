@@ -13,6 +13,7 @@ path = "src/main.rs"
 plumage-kernel.workspace = true
 plumage-client-app.workspace = true
 plumage-client-api.workspace = true
+plumage-client-control.workspace = true
 clap.workspace = true
 ratatui.workspace = true
 thiserror.workspace = true

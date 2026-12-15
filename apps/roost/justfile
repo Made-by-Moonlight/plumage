@@ -1,0 +1,11 @@
+check:
+    cargo clippy -p plumage-roost --all-targets --locked -- -D warnings
+
+test:
+    cargo nextest run -p plumage-roost --locked --no-tests=pass
+
+run *args:
+    cargo build -p plumage-client-mcp --bin plumage-relay --locked
+    cargo run -p plumage-roost --locked -- {{args}}
+
+verify: test
