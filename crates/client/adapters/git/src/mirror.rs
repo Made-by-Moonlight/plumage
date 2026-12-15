@@ -1,0 +1,341 @@
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+use plumage_client_app::RemoteAddress;
+use plumage_kernel::{BranchName, CommitId, PlumeName, RepoName};
+
+use crate::command::{Answer, Call, Git, REMOTE};
+use crate::disk::{self, Lock};
+use crate::trouble::{Trouble, at};
+
+const REMOTE_BRANCHES: &str = "refs/remotes/origin";
+const DEFAULT_BRANCH: &str = "refs/plumage/default";
+const INCOMING: &str = "refs/plumage/incoming";
+const PUBLISHED: &str = "refs/plumage/published";
+const SHA1_LENGTH: usize = 40;
+
+#[derive(Debug)]
+pub struct Mirror<'a> {
+    git: &'a Git,
+    dir: PathBuf,
+    lock: Lock,
+}
+
+#[derive(Debug)]
+enum Push {
+    Create,
+    Delete(CommitId),
+}
+
+pub fn format_of(commit: &CommitId) -> &'static str {
+    if commit.as_str().len() == SHA1_LENGTH {
+        "sha1"
+    } else {
+        "sha256"
+    }
+}
+
+impl<'a> Mirror<'a> {
+    pub async fn open(git: &'a Git, root: &Path, repo: &RepoName) -> Result<Self, Trouble> {
+        let folder = root.join("mirrors");
+        let name = disk::folder_name(repo.as_str());
+        let lock = Lock::take(&folder, &format!("{name}.lock"), git.limits.lock).await?;
+        let dir = folder.join(format!("{name}.git"));
+        let stale = dir.clone();
+        disk::aside(&lock, move || {
+            disk::remove_locks(&stale)?;
+            disk::remove_unfinished_packs(&stale)
+        })
+        .await?;
+        Ok(Self { git, dir, lock })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    fn call<'c>(&'c self, args: &[&str]) -> Call<'c> {
+        Call::new(&self.lock, args)
+            .in_repo(&self.dir)
+            .configured("core.fsync", "all")
+    }
+
+    pub async fn create(&self, format: &str) -> Result<(), Trouble> {
+        let finished = self.dir.join("plumage-ready");
+        if disk::exists(&finished)? {
+            return Ok(());
+        }
+        at(&self.dir, std::fs::create_dir_all(&self.dir))?;
+        let init = Call::new(&self.lock, ["init", "--quiet", "--bare", "--template="])
+            .arg("--initial-branch=plumage-mirror")
+            .arg(format!("--object-format={format}"))
+            .arg(&self.dir);
+        self.git.run(init).await?;
+        self.git
+            .run(self.call(&["config", "receive.hideRefs", "refs/"]))
+            .await?;
+        self.git.steps.next().await;
+        disk::write_safely(&finished, b"")
+    }
+
+    pub async fn refresh(&self, remote: &RemoteAddress) -> Result<Option<CommitId>, Trouble> {
+        let nowhere = Path::new("/dev/null");
+        let heads = Call::new(&self.lock, ["ls-remote", "--symref", REMOTE, "HEAD"])
+            .in_repo(nowhere)
+            .reaching(remote);
+        let heads = self.git.ask(heads).await?;
+        if !heads.success {
+            return Err(Trouble::Remote(heads.errors));
+        }
+        let (branch, tip) = default_branch(&heads)?;
+        self.create(tip.as_ref().map_or("sha1", format_of)).await?;
+
+        let fetch = self
+            .call(&["fetch", "--quiet", "--prune", "--no-tags"])
+            .arg("--no-write-fetch-head")
+            .arg("--no-recurse-submodules")
+            .arg(REMOTE)
+            .arg(format!("+refs/heads/*:{REMOTE_BRANCHES}/*"))
+            .arg("+refs/tags/*:refs/tags/*")
+            .reaching(remote);
+        let fetched = self.git.ask(fetch).await?;
+        if !fetched.success {
+            return Err(Trouble::Remote(fetched.errors));
+        }
+        let Some(branch) = branch else {
+            return Ok(None);
+        };
+        let target = format!("{REMOTE_BRANCHES}/{branch}");
+        let tip = self.resolve(&target).await?;
+        if tip.is_some() {
+            self.git
+                .run(self.call(&["symbolic-ref", DEFAULT_BRANCH, &target]))
+                .await?;
+        }
+        Ok(tip)
+    }
+
+    pub async fn resolve(&self, name: &str) -> Result<Option<CommitId>, Trouble> {
+        if !disk::exists(&self.dir.join("plumage-ready"))? {
+            return Ok(None);
+        }
+        let wanted = format!("{name}^{{commit}}");
+        let answer = self
+            .git
+            .ask(self.call(&[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                "--end-of-options",
+                &wanted,
+            ]))
+            .await?;
+        if answer.success {
+            commit_in(answer).map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub async fn saved_or_published(
+        &self,
+        branch: &BranchName,
+    ) -> Result<Option<CommitId>, Trouble> {
+        let saved = self.resolve(&format!("refs/heads/{branch}")).await?;
+        let published = self.resolve(&format!("{REMOTE_BRANCHES}/{branch}")).await?;
+        let (Some(here), Some(there)) = (&saved, &published) else {
+            return Ok(saved.or(published));
+        };
+        let behind = self
+            .git
+            .ask(self.call(&["merge-base", "--is-ancestor", here.as_str(), there.as_str()]))
+            .await?;
+        Ok(if behind.success { published } else { saved })
+    }
+
+    pub async fn on_remote(&self, branch: &BranchName) -> Result<Option<CommitId>, Trouble> {
+        self.resolve(&format!("{REMOTE_BRANCHES}/{branch}")).await
+    }
+
+    pub async fn known_tips(&self) -> Result<BTreeSet<String>, Trouble> {
+        let listed = self
+            .git
+            .run(self.call(&[
+                "for-each-ref",
+                "--format=%(objectname)",
+                "refs/heads",
+                "refs/remotes",
+                "refs/tags",
+                PUBLISHED,
+            ]))
+            .await?;
+        Ok(listed.text().lines().map(str::to_owned).collect())
+    }
+
+    pub async fn receive(&self, from: &Path, plume: &PlumeName) -> Result<(), Trouble> {
+        let fetch = self
+            .call(&["fetch", "--quiet", "--prune", "--no-tags"])
+            .arg("--no-write-fetch-head")
+            .arg("--no-recurse-submodules")
+            .arg(from)
+            .arg(format!("+refs/save/*:{INCOMING}/{plume}/*"))
+            .configured("fetch.fsckObjects", "true");
+        self.git.run(fetch).await.map(|_fetched| ())
+    }
+
+    pub async fn offer(&self, plume: &PlumeName, commit: &CommitId) -> Result<String, Trouble> {
+        let name = format!("{INCOMING}/{plume}/{commit}");
+        self.git
+            .run(self.call(&["update-ref", &name, commit.as_str()]))
+            .await?;
+        Ok(name)
+    }
+
+    pub async fn is_only_here(&self, commit: &CommitId) -> Result<bool, Trouble> {
+        let exclude = format!("--exclude={INCOMING}/*");
+        let missing = self
+            .git
+            .run(self.call(&[
+                "rev-list",
+                "--max-count=1",
+                commit.as_str(),
+                "--not",
+                &exclude,
+                "--all",
+            ]))
+            .await?;
+        Ok(!missing.output.is_empty())
+    }
+
+    pub async fn keep(&self, branch: &BranchName, commit: &CommitId) -> Result<(), Trouble> {
+        let name = format!("refs/heads/{branch}");
+        self.git
+            .run(self.call(&["update-ref", "--create-reflog", &name, commit.as_str(), ""]))
+            .await
+            .map(|_updated| ())
+    }
+
+    pub async fn publish(
+        &self,
+        remote: &RemoteAddress,
+        branch: &BranchName,
+        commit: &CommitId,
+    ) -> Result<(), Trouble> {
+        self.push(
+            remote,
+            branch,
+            &format!("{commit}:refs/heads/{branch}"),
+            &Push::Create,
+        )
+        .await?;
+        for name in [
+            format!("{PUBLISHED}/{commit}"),
+            format!("{REMOTE_BRANCHES}/{branch}"),
+        ] {
+            self.git
+                .run(self.call(&["update-ref", &name, commit.as_str()]))
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn delete(
+        &self,
+        remote: &RemoteAddress,
+        branch: &BranchName,
+        at: &CommitId,
+    ) -> Result<(), Trouble> {
+        self.push(
+            remote,
+            branch,
+            &format!(":refs/heads/{branch}"),
+            &Push::Delete(at.clone()),
+        )
+        .await?;
+        let name = format!("{REMOTE_BRANCHES}/{branch}");
+        self.git
+            .run(self.call(&["update-ref", "-d", &name]))
+            .await
+            .map(|_deleted| ())
+    }
+
+    async fn push(
+        &self,
+        remote: &RemoteAddress,
+        branch: &BranchName,
+        change: &str,
+        push: &Push,
+    ) -> Result<(), Trouble> {
+        let mut call = self.call(&["push", "--porcelain", "--no-verify", "--no-follow-tags"]);
+        if let Push::Delete(at) = push {
+            call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
+        }
+        let call = call
+            .arg("--recurse-submodules=no")
+            .arg(REMOTE)
+            .arg(change)
+            .reaching(remote);
+        let answer = self.git.ask(call).await?;
+        if answer.success {
+            return Ok(());
+        }
+        Err(refusal(&answer.text(), &answer.errors))
+    }
+}
+
+pub fn commit_in(answer: Answer) -> Result<CommitId, Trouble> {
+    CommitId::parse(&answer.text()).map_err(|_not_a_commit| answer.strange())
+}
+
+fn default_branch(heads: &Answer) -> Result<(Option<String>, Option<CommitId>), Trouble> {
+    let mut branch = None;
+    let mut tip = None;
+    for line in heads.text().lines() {
+        let Some((value, "HEAD")) = line.split_once('\t') else {
+            continue;
+        };
+        if let Some(name) = value.strip_prefix("ref: refs/heads/") {
+            branch = Some(name.to_owned());
+        } else if let Ok(commit) = CommitId::parse(value) {
+            tip = Some(commit);
+        } else {
+            return Err(Trouble::Remote(format!("it answered {line:?}")));
+        }
+    }
+    Ok((branch, tip))
+}
+
+fn refusal(report: &str, errors: &str) -> Trouble {
+    let Some(line) = report.lines().find(|line| line.starts_with('!')) else {
+        return Trouble::Remote(errors.to_owned());
+    };
+    let summary = line.rsplit('\t').next().unwrap_or(line);
+    if summary.starts_with("[rejected]") {
+        Trouble::RemoteMoved(None)
+    } else {
+        Trouble::Refused(format!("{summary}\n{errors}").trim().to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::refusal;
+    use crate::trouble::Trouble;
+
+    #[test]
+    fn tells_a_moved_branch_from_a_refusal_and_a_lost_connection() {
+        for moved in ["fetch first", "non-fast-forward", "stale info"] {
+            let report = format!("To x\n!\tabc:refs/heads/x\t[rejected] ({moved})\nDone");
+            assert!(matches!(refusal(&report, ""), Trouble::RemoteMoved(None)));
+        }
+        let report = "To x\n!\tabc:refs/heads/x\t[remote rejected] (protected)";
+        assert!(matches!(
+            refusal(report, "hook said no"),
+            Trouble::Refused(why) if why == "[remote rejected] (protected)\nhook said no"
+        ));
+        assert!(matches!(
+            refusal("", "no route"),
+            Trouble::Remote(why) if why == "no route"
+        ));
+    }
+}
