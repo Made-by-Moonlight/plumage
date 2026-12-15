@@ -162,16 +162,17 @@ pub fn deleting(trouble: Trouble) -> DeleteBranchError {
 pub fn reviewing(trouble: Trouble) -> ReviewError {
     match trouble {
         Trouble::Busy => ReviewError::Busy,
-        Trouble::InUse(pids) => ReviewError::InUse(pids),
         Trouble::UnknownCommit(commit) => ReviewError::UnknownCommit(commit),
         Trouble::Remote(reason) => ReviewError::RemoteUnreachable(reason),
         Trouble::Broken(broken) => ReviewError::Unavailable(fault(broken)),
+        blocked @ (Trouble::InUse(_) | Trouble::Damaged(_)) => {
+            ReviewError::NotSaved(saving(blocked))
+        }
+        Trouble::NotSaved(why) => ReviewError::NotSaved(saving(*why)),
         other @ (Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
-        | Trouble::Damaged(_)
         | Trouble::NoDefaultBranch
         | Trouble::UnknownBranch(_)
-        | Trouble::NotSaved(_)
         | Trouble::NotHeld(_)) => ReviewError::Unavailable(unexpected(&other)),
     }
 }

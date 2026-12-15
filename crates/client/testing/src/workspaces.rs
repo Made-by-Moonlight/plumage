@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, Published,
-    RepoSource, ResumeError, Resumed, ReviewError, SaveError, SavedKind, SavedWork, StartFrom,
-    WorkOrder, Workspaces,
+    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
+    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -28,9 +28,25 @@ struct Repo {
     saved: BTreeMap<BranchName, CommitId>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Use {
+    Nothing,
+    Work(ItemName),
+    Review(ItemName),
+}
+
+impl Use {
+    fn item(&self) -> Option<&ItemName> {
+        match self {
+            Use::Nothing => None,
+            Use::Work(item) | Use::Review(item) => Some(item),
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Desk {
-    item: ItemName,
+    used_for: Use,
     start: CommitId,
     head: CommitId,
     merging: Option<CommitId>,
@@ -43,7 +59,8 @@ struct World {
     commits: Vec<(CommitId, Commit)>,
     repos: HashMap<RepoName, Repo>,
     desks: HashMap<PathBuf, Desk>,
-    reviews: HashMap<PathBuf, Files>,
+    calls: Vec<&'static str>,
+    open_failures: VecDeque<PrepareError>,
     prepare_failures: VecDeque<PrepareError>,
     resume_failures: VecDeque<ResumeError>,
     save_failures: VecDeque<SaveError>,
@@ -55,8 +72,8 @@ struct World {
 #[derive(Debug, Clone, Default)]
 pub struct FakeWorkspaces(Arc<Mutex<World>>);
 
-fn path_of(area: &str, plume: &PlumeName, repo: &RepoName) -> PathBuf {
-    PathBuf::from(format!("/{area}/{plume}/{repo}"))
+fn path_of(plume: &PlumeName, repo: &RepoName) -> PathBuf {
+    PathBuf::from(format!("/plumes/{plume}/{repo}"))
 }
 
 impl World {
@@ -125,11 +142,15 @@ impl World {
         })
     }
 
-    fn save(&mut self, place: &Place) -> Option<Leftovers> {
-        let desk = self
-            .desks
-            .get(&path_of("plumes", &place.plume, &place.repo))?;
-        let item = desk.item.clone();
+    fn save(&mut self, place: &Place) -> Saved {
+        self.copy_work(place).unwrap_or_default()
+    }
+
+    fn copy_work(&mut self, place: &Place) -> Option<Saved> {
+        let desk = self.desks.get(&path_of(&place.plume, &place.repo))?;
+        let Use::Work(item) = desk.used_for.clone() else {
+            return None;
+        };
         let (start, head, files) = (desk.start.clone(), desk.head.clone(), desk.files.clone());
         let tip = if files == self.files(&head) {
             head
@@ -146,20 +167,39 @@ impl World {
         };
         let known = self.knows(&place.repo, &tip);
         let repo = self.repos.entry(place.repo.clone()).or_default();
+        repo.fetched.insert(tip.clone());
         if tip == start || (known && !repo.saved.contains_key(&branch)) {
-            return None;
+            return Some(Saved {
+                commit: Some(tip),
+                leftovers: None,
+            });
         }
         repo.saved.insert(branch.clone(), tip.clone());
-        Some(Leftovers {
-            item,
-            saved: vec![SavedWork {
-                branch,
-                commit: tip,
-                kind: SavedKind::Work,
-            }],
-            kept: None,
-            dropped: Vec::new(),
+        Some(Saved {
+            commit: Some(tip.clone()),
+            leftovers: Some(Leftovers {
+                item,
+                saved: vec![SavedWork {
+                    branch,
+                    commit: tip,
+                    kind: SavedKind::Work,
+                }],
+                kept: None,
+                dropped: Vec::new(),
+            }),
         })
+    }
+
+    fn vacate(&mut self, place: &Place, next: Option<&ItemName>) -> Vec<Leftovers> {
+        let saved = self.save(place).leftovers;
+        let mut leftovers = match self.desks.remove(&path_of(&place.plume, &place.repo)) {
+            Some(desk) if desk.used_for.item().is_none_or(|was| Some(was) == next) => {
+                desk.leftovers
+            }
+            Some(_) | None => Vec::new(),
+        };
+        leftovers.extend(saved);
+        leftovers
     }
 
     fn merge(&self, ours: &CommitId, theirs: &CommitId) -> (Files, Vec<PathBuf>) {
@@ -224,6 +264,14 @@ impl FakeWorkspaces {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn calls(&self) -> Vec<&'static str> {
+        self.world().calls.clone()
+    }
+
+    pub fn fail_next_open(&self, error: PrepareError) {
+        self.world().open_failures.push_back(error);
+    }
+
     pub fn fail_next_prepare(&self, error: PrepareError) {
         self.world().prepare_failures.push_back(error);
     }
@@ -250,8 +298,48 @@ impl FakeWorkspaces {
 }
 
 impl FakeWorkspaces {
+    fn open_now(&self, opening: &Opening) -> Result<PathBuf, PrepareError> {
+        let mut world = self.world();
+        world.calls.push("open");
+        if let Some(error) = world.open_failures.pop_front() {
+            return Err(error);
+        }
+        let repo = &opening.repo.name;
+        let path = path_of(&opening.plume, repo);
+        let held = world.desks.get(&path).and_then(|desk| desk.used_for.item());
+        if held.is_some() && held == opening.holding.as_ref() {
+            return Ok(path);
+        }
+        world.fetch(repo);
+        let default = world
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned()
+            .ok_or(PrepareError::NoDefaultBranch)?;
+        let place = Place {
+            plume: opening.plume.clone(),
+            repo: repo.clone(),
+        };
+        let leftovers = world.vacate(&place, None);
+        let files = world.files(&default);
+        world.desks.insert(
+            path.clone(),
+            Desk {
+                used_for: Use::Nothing,
+                start: default.clone(),
+                head: default,
+                merging: None,
+                files,
+                leftovers,
+            },
+        );
+        Ok(path)
+    }
+
     fn prepare_now(&self, order: &WorkOrder) -> Result<Prepared, PrepareError> {
         let mut world = self.world();
+        world.calls.push("prepare");
         if let Some(error) = world.prepare_failures.pop_front() {
             return Err(error);
         }
@@ -278,16 +366,12 @@ impl FakeWorkspaces {
                 })
                 .ok_or_else(|| PrepareError::UnknownBranch(branch.clone()))?,
         };
-        let saved = world.save(&Place {
+        let place = Place {
             plume: order.plume.clone(),
             repo: repo.clone(),
-        });
-        let path = path_of("plumes", &order.plume, repo);
-        let mut leftovers = match world.desks.remove(&path) {
-            Some(desk) if desk.item == order.item => desk.leftovers,
-            Some(_) | None => Vec::new(),
         };
-        leftovers.extend(saved);
+        let path = path_of(&order.plume, repo);
+        let leftovers = world.vacate(&place, Some(&order.item));
 
         let mut head = start.clone();
         let mut files = world.files(&start);
@@ -314,7 +398,7 @@ impl FakeWorkspaces {
         world.desks.insert(
             path.clone(),
             Desk {
-                item: order.item.clone(),
+                used_for: Use::Work(order.item.clone()),
                 start: head.clone(),
                 head: head.clone(),
                 merging,
@@ -333,25 +417,27 @@ impl FakeWorkspaces {
 
     fn resume_now(&self, place: &Place, item: &ItemName) -> Result<Resumed, ResumeError> {
         let mut world = self.world();
+        world.calls.push("resume");
         if let Some(error) = world.resume_failures.pop_front() {
             return Err(error);
         }
-        let path = path_of("plumes", &place.plume, &place.repo);
+        let path = path_of(&place.plume, &place.repo);
         match world.desks.get(&path) {
-            Some(desk) if desk.item == *item => Ok(Resumed {
+            Some(desk) if desk.used_for == Use::Work(item.clone()) => Ok(Resumed {
                 path,
                 branch: BranchName::for_item(item),
                 leftovers: desk.leftovers.clone(),
                 removed_locks: Vec::new(),
             }),
             other => Err(ResumeError::NotHeld {
-                holds: other.map(|desk| desk.item.clone()),
+                holds: other.and_then(|desk| desk.used_for.item().cloned()),
             }),
         }
     }
 
-    fn save_now(&self, place: &Place) -> Result<Option<Leftovers>, SaveError> {
+    fn save_now(&self, place: &Place) -> Result<Saved, SaveError> {
         let mut world = self.world();
+        world.calls.push("save");
         match world.save_failures.pop_front() {
             Some(error) => Err(error),
             None => Ok(world.save(place)),
@@ -368,11 +454,11 @@ impl FakeWorkspaces {
         if let Some(error) = world.publish_failures.pop_front() {
             return Err(error);
         }
-        let head = match world.desks.get(&path_of("plumes", plume, &repo.name)) {
-            Some(desk) if desk.item == *item => desk.head.clone(),
+        let head = match world.desks.get(&path_of(plume, &repo.name)) {
+            Some(desk) if desk.used_for == Use::Work(item.clone()) => desk.head.clone(),
             other => {
                 return Err(PublishError::NotHeld {
-                    holds: other.map(|desk| desk.item.clone()),
+                    holds: other.and_then(|desk| desk.used_for.item().cloned()),
                 });
             }
         };
@@ -420,39 +506,47 @@ impl FakeWorkspaces {
         }
     }
 
-    fn open_review_now(
-        &self,
-        plume: &PlumeName,
-        repo: &RepoSource,
-        commit: &CommitId,
-    ) -> Result<PathBuf, ReviewError> {
+    fn open_review_now(&self, order: &ReviewOrder) -> Result<Review, ReviewError> {
         let mut world = self.world();
+        world.calls.push("open_review");
         if let Some(error) = world.review_failures.pop_front() {
             return Err(error);
         }
-        world.fetch(&repo.name);
-        if !world.knows(&repo.name, commit) {
+        let (repo, commit) = (&order.repo.name, &order.commit);
+        world.fetch(repo);
+        if !world.knows(repo, commit) {
             return Err(ReviewError::UnknownCommit(commit.clone()));
         }
-        let path = path_of("reviews", plume, &repo.name);
+        let place = Place {
+            plume: order.plume.clone(),
+            repo: repo.clone(),
+        };
+        let leftovers = world.vacate(&place, Some(&order.item));
+        let path = path_of(&order.plume, repo);
         let files = world.files(commit);
-        world.reviews.insert(path.clone(), files);
-        Ok(path)
-    }
-
-    fn close_review_now(&self, place: &Place) -> Result<(), ReviewError> {
-        let mut world = self.world();
-        if let Some(error) = world.review_failures.pop_front() {
-            return Err(error);
-        }
-        world
-            .reviews
-            .remove(&path_of("reviews", &place.plume, &place.repo));
-        Ok(())
+        world.desks.insert(
+            path.clone(),
+            Desk {
+                used_for: Use::Review(order.item.clone()),
+                start: commit.clone(),
+                head: commit.clone(),
+                merging: None,
+                files,
+                leftovers: leftovers.clone(),
+            },
+        );
+        Ok(Review { path, leftovers })
     }
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn open(
+        &self,
+        opening: &Opening,
+    ) -> impl Future<Output = Result<PathBuf, PrepareError>> + Send {
+        ready(self.open_now(opening))
+    }
+
     fn prepare(
         &self,
         order: &WorkOrder,
@@ -468,10 +562,7 @@ impl Workspaces for FakeWorkspaces {
         ready(self.resume_now(place, item))
     }
 
-    fn save(
-        &self,
-        place: &Place,
-    ) -> impl Future<Output = Result<Option<Leftovers>, SaveError>> + Send {
+    fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send {
         ready(self.save_now(place))
     }
 
@@ -503,15 +594,9 @@ impl Workspaces for FakeWorkspaces {
 
     fn open_review(
         &self,
-        plume: &PlumeName,
-        repo: &RepoSource,
-        commit: &CommitId,
-    ) -> impl Future<Output = Result<PathBuf, ReviewError>> + Send {
-        ready(self.open_review_now(plume, repo, commit))
-    }
-
-    fn close_review(&self, place: &Place) -> impl Future<Output = Result<(), ReviewError>> + Send {
-        ready(self.close_review_now(place))
+        order: &ReviewOrder,
+    ) -> impl Future<Output = Result<Review, ReviewError>> + Send {
+        ready(self.open_review_now(order))
     }
 }
 
@@ -521,19 +606,12 @@ impl Hands for FakeWorkspaces {
         let (file, text) = (file.to_owned(), text.to_owned());
         if let Some(desk) = world.desks.get_mut(workspace) {
             desk.files.insert(file, text);
-        } else if let Some(files) = world.reviews.get_mut(workspace) {
-            files.insert(file, text);
         }
     }
 
     fn read(&self, workspace: &Path, file: &str) -> Option<String> {
         let world = self.world();
-        let files = world
-            .desks
-            .get(workspace)
-            .map(|desk| &desk.files)
-            .or_else(|| world.reviews.get(workspace))?;
-        files.get(file).cloned()
+        world.desks.get(workspace)?.files.get(file).cloned()
     }
 
     fn commit(&self, workspace: &Path) -> Option<CommitId> {

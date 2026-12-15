@@ -223,6 +223,7 @@ async fn other_repos_in_a_workspace_are_moved_out_whole() {
     let saved = Workspaces::save(&bench.workspaces, &place)
         .await
         .unwrap()
+        .leftovers
         .unwrap();
     assert_eq!(saved.kept, Some(path.clone()));
 

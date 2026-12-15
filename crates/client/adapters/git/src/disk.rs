@@ -15,6 +15,7 @@ use tokio::time::sleep;
 use crate::trouble::{Broken, Trouble, at};
 
 const LOCK_POLL: Duration = Duration::from_millis(20);
+const GIT_POLL: Duration = Duration::from_millis(100);
 const LAST_WRITES: Duration = Duration::from_secs(5);
 const READABLE_LENGTH: usize = 40;
 const HASH_BYTES: usize = 10;
@@ -161,6 +162,23 @@ pub fn move_to(from: &Path, to: &Path) -> Result<(), Trouble> {
     Ok(())
 }
 
+pub fn move_entry(from: &Path, to: &Path) -> Result<(), Trouble> {
+    let about = at(from, fs::symlink_metadata(from))?;
+    let mode = about.permissions().mode();
+    let locked = about.is_dir() && mode & 0o200 == 0;
+    if locked {
+        at(
+            from,
+            fs::set_permissions(from, Permissions::from_mode(mode | 0o200)),
+        )?;
+    }
+    move_to(from, to)?;
+    if locked {
+        at(to, fs::set_permissions(to, Permissions::from_mode(mode)))?;
+    }
+    Ok(())
+}
+
 pub fn remove(path: &Path) -> Result<(), Trouble> {
     let Some(kind) = kind(path)? else {
         return Ok(());
@@ -282,7 +300,17 @@ pub fn link_objects(from: &Path, to: &Path) -> Result<(), Trouble> {
     Ok(())
 }
 
-pub fn no_git_running_in(folder: &Path) -> Result<(), Trouble> {
+pub async fn wait_for_git_in(folder: &Path, patience: Duration) -> Result<(), Trouble> {
+    let deadline = Instant::now() + patience;
+    loop {
+        match no_git_running_in(folder) {
+            Err(Trouble::InUse(_)) if Instant::now() < deadline => sleep(GIT_POLL).await,
+            result => return result,
+        }
+    }
+}
+
+fn no_git_running_in(folder: &Path) -> Result<(), Trouble> {
     let folder = match fs::canonicalize(folder) {
         Ok(folder) => folder,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
