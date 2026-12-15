@@ -72,8 +72,8 @@ depend on ports, never the reverse.
 
 ```
    driving adapters                               driven adapters
-   apps/tui ───────────────┐                ┌── client/adapters/api (gRPC → server)
-   client/bridge ← apps/gui┤                ├── client/adapters/<store>
+   apps/tui, apps/roost ───┐                ┌── client/adapters/api (gRPC → server)
+   client/bridge ← apps/gui┤                ├── client/adapters/{records,control}
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
                            │                ├── client/adapters/mcp (the agents' tools)
@@ -122,6 +122,7 @@ plumage/
 │   ├── server/                    # gRPC handlers + wiring
 │   ├── worker/                    # job runner + wiring
 │   ├── tui/                       # ratatui views + wiring
+│   ├── roost/                     # runs this machine's plumes
 │   └── gui/                       # Flutter; talks only to packages/core_bridge
 ├── crates/
 │   ├── kernel/                    # shared value types + validation errors
@@ -169,6 +170,7 @@ workspace one; only `protocol`, because prost output can't meet pedantic).
 | `client/bridge` | `client/app`, `client/adapters/*`, `kernel`, `flutter_rust_bridge` |
 | `apps/server`, `apps/worker` | `backend/*`, `kernel`; `protocol` (server only) |
 | `apps/tui` | `client/app`, `client/adapters/*`, `kernel`, ratatui |
+| `apps/roost` | `client/app`, `client/adapters/*`, `kernel` |
 | `apps/gui` | `core_bridge`, `design_system`, Flutter. **No** network, DB or file-I/O packages |
 | backend ↔ client | **never**, in either direction |
 | adapter ↔ adapter | **never** |
@@ -354,16 +356,16 @@ So prose is fixed and small, and enforced by `just check`:
   with `--as`, and the server trusts it.
 - `needs` counts an item as finished once it is done, not once its verification
   passes, and nothing waits for approval or is flagged for a person yet.
-- The roost, which will open an `AgentSession` for a plume, start a harness in
-  its folder through `client/adapters/acp`, renew the claim while it runs, and
-  publish saved branches: until then they stay on the machine that made them.
-  Until then plumes are launched by hand.
+- Publishing: the roost does not push, so finished work and saved branches stay
+  on the machine that made them.
+- Pausing a plume, starting the roost at login, and limits on what an agent may
+  reach. An agent runs with everything its user can do.
 - Acting on a submission: running its checks, marking the item done or sending
   it back. A submitted item stays claimed until someone does, or its lease ends.
-- Plume registration. Until then, the caller of `AssignItem` passes the plume's
-  repo and tags.
-- Keeping every release reason. Only giving up is recorded; the others are
-  accepted and not kept.
+- Plume registration on the server. A roost knows its own plumes, and passes the
+  plume's repo and tags to `AssignItem`.
+- Keeping every release reason as data. Only giving up is; the roost and
+  `AgentSession` write the others in the item's progress log.
 - Design threads, decisions, the atlas, brains and themes from the design
   canvas.
 - `just new` templates and `just up`. Each lands when there is something real
@@ -410,7 +412,7 @@ So prose is fixed and small, and enforced by `just check`:
   look (one a second), and its environment is cleared or, on macOS, hidden by
   the system as it is for Apple's own programs. Work handed to another service,
   such as Docker, is not followed. If the roost itself is killed, nothing is
-  stopped until its recovery does so.
+  stopped until it starts again.
 - `cargo run -p plumage-client-acp --example try_harness` runs one turn on a
   real harness. It uses the account that harness is logged in to, so it is
   never part of a test.
@@ -480,3 +482,29 @@ So prose is fixed and small, and enforced by `just check`:
 - `cargo run -p plumage-simulation --example try_agent_tools` gives a real harness
   one small item in a temporary repository. It uses the account that harness is
   logged in to, so it is never part of a test.
+
+### Built in the roost slice
+
+- `Roost` and `Keeper` in `client/app` supervise plumes behind ports; `Pace` holds
+  every limit. `apps/roost` only wires them up. One roost runs per data folder.
+- The roost claims an item itself with `AssignItem` before it starts a harness, so
+  a plume without work costs no tokens. `whoami` is answered with the same item.
+- One record per plume, in `client/adapters/records`, holds its setup, the running
+  session and the item it is on. It is replaced atomically. A record that cannot
+  be read stops the roost, which leaves the file alone.
+- A session's environment marker is recorded before its harness starts, and its
+  process ids with start times about once a second. Every ending, a restart
+  included, goes through `Ledger::clear_away`, which ends what the record names
+  before anything touches the workspace. An id whose start time differs is
+  someone else's and is left alone.
+- The claim is renewed every 15 seconds while the session runs. A session is
+  stopped after 5 minutes without activity, an hour if a tool call is open, or 6
+  hours in all. One stopped for being quiet is followed by another on the same item.
+- Two sessions that never call `whoami` make the plume faulty. Three that end
+  without submitting or releasing give the item back; two items in a row given back
+  like that make the plume faulty. `plumage retry` clears it.
+- Trouble with the server, the git remote or its login never counts against an
+  item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
+- The roost goes on renewing the claim on a submitted item, because a lapsed claim
+  would offer finished work to another plume. The plume starts nothing meanwhile.
+- `crates/simulation/tests/roost.rs` kills a real roost process and restarts it.
