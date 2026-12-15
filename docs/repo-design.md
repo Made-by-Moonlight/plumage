@@ -354,6 +354,11 @@ So prose is fixed and small, and enforced by `just check`:
 
 - Plume identity: invitations, tokens and presence. Today a plume names itself
   with `--as`, and the server trusts it.
+- `needs` counts an item as finished once it is done, not once its verification
+  passes, and nothing waits for approval or is flagged for a person yet.
+- A plume sends its own repo and tags with every `ClaimNext` call, because
+  nothing registers plumes. Only giving up is recorded from a release; the other
+  reasons are accepted and not kept.
 - Writing an item's progress log and result. The rules, stores and protocol
   carry both and `plumage show` prints them, but no call records them yet.
 - Design threads, decisions, the atlas, brains and themes from the design
@@ -385,3 +390,12 @@ So prose is fixed and small, and enforced by `just check`:
 - The progress log and result are read with `ItemStore::detail` and the
   `GetItem` call. `get`, `list` and the board leave them out.
 - Default checks per repo are server flags, copied onto work when it is added.
+
+### Built in the claim next slice
+
+- `ClaimNext` picks a plume's next item and claims it. Which items it may have
+  and in what order are pure rules in `backend/domain` (`Backlog`, `Rank`).
+- `ItemStore::take` checks that the plume holds nothing live and writes the claim
+  in one step: an advisory lock per plume in Postgres, a write transaction in
+  SQLite. The contract suite races it in both.
+- `ReleaseReason` in `kernel`. An item remembers which plumes gave it up.
