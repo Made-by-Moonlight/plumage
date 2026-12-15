@@ -2,15 +2,19 @@ syntax = "proto3";
 
 package plumage.board.v1;
 
-// The swarm's shared list of work. Plumes choose their own items and hold them on a lease
-// they must keep renewing; a lapsed lease frees the item for anyone.
+// The swarm's shared list of work. The server picks each plume's next item. Plumes hold items on
+// a lease they must keep renewing; a lapsed lease frees the item for anyone.
 service BoardService {
   // Every item, with lapsed claims shown as open.
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
   // One item in full, so a plume can pick it up cold.
   rpc GetItem(GetItemRequest) returns (GetItemResponse);
   rpc AddItem(AddItemRequest) returns (AddItemResponse);
-  // Takes an open item, or renews the caller's own claim on it.
+  // Picks the plume's next item and claims it. A plume that holds an item gets that one back, its
+  // lease left as it was, so repeating the call never claims a second.
+  rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse);
+  // Takes one open item in particular, or renews the caller's own claim on it. For people; plumes
+  // use ClaimNext.
   rpc ClaimItem(ClaimItemRequest) returns (ClaimItemResponse);
   rpc RenewClaim(RenewClaimRequest) returns (RenewClaimResponse);
   // Gives a held item back to the board, unfinished.
@@ -137,6 +141,20 @@ message ClaimItemResponse {
   Item item = 1;
 }
 
+message ClaimNextRequest {
+  string plume = 1;
+  // Only items in this repo are offered. A verification that names no repo is in the repo of the
+  // work it verifies; any other item that names none is never offered.
+  string repo = 2;
+  // Items sharing any of these come first.
+  repeated string tags = 3;
+}
+
+message ClaimNextResponse {
+  // Not set when there is nothing for this plume to do now.
+  Item item = 1;
+}
+
 message RenewClaimRequest {
   string name = 1;
   string plume = 2;
@@ -146,9 +164,23 @@ message RenewClaimResponse {
   Item item = 1;
 }
 
+enum ReleaseReason {
+  // Taken as giving up, as from clients older than reasons.
+  RELEASE_REASON_UNSPECIFIED = 0;
+  // The plume could not do the item. The only reason that keeps ClaimNext from offering it to that
+  // plume again.
+  RELEASE_REASON_GAVE_UP = 1;
+  RELEASE_REASON_WORKSPACE_FAILED = 2;
+  // The item waits for smaller items split from it.
+  RELEASE_REASON_SPLIT = 3;
+  // The plume cannot go on until a person answers a question.
+  RELEASE_REASON_ASKED_QUESTION = 4;
+}
+
 message ReleaseClaimRequest {
   string name = 1;
   string plume = 2;
+  ReleaseReason reason = 3;
 }
 
 message ReleaseClaimResponse {

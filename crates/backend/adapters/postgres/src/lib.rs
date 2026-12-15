@@ -2,10 +2,12 @@ mod history;
 mod row;
 
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
-use plumage_kernel::{BranchName, CheckOutput, CommitId, Fault, ItemName, Prose};
+use plumage_kernel::{
+    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, Prose, UnixMillis,
+};
 use sqlx::postgres::{PgArguments, PgPoolOptions};
 use sqlx::query::Query;
 use sqlx::{PgPool, Postgres, migrate::MigrateError};
@@ -31,7 +33,7 @@ macro_rules! select {
         concat!(
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-             expires_at, done_at, revision FROM items ",
+             expires_at, done_at, revision, given_up_by FROM items ",
             $rest
         )
     };
@@ -65,6 +67,10 @@ fn corrupt(error: CorruptRow) -> ItemStoreError {
 
 fn unwritable(error: sqlx::Error) -> UpdateError {
     UpdateError::Unavailable(fault(error))
+}
+
+fn untakeable(error: sqlx::Error) -> TakeError {
+    TakeError::Unavailable(fault(error))
 }
 
 fn applied(rows: u64) -> Result<(), UpdateError> {
@@ -106,6 +112,21 @@ fn bind<'q>(
         .bind(c.expires_at)
         .bind(c.done_at)
         .bind(row::revision_column(revision))
+        .bind(c.given_up_by)
+}
+
+fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
+    bind(
+        sqlx::query(
+            "UPDATE items SET title = $2, verifies = $3, tags = $4, outcome = $5, why = $6, repo = $7, base_commit = $8, \
+                 paths = $9, out_of_scope = $10, checks = $11, judge = $12, parent = $13, needs = $14, \
+                 reworks = $15, decision = $16, added_at = $17, state = $18, plume = $19, claimed_at = $20, \
+                 renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, revision = revision + 1 \
+                 WHERE name = $1 AND revision = $24",
+        ),
+        item,
+        expected,
+    )
 }
 
 impl ItemStore for PgItemStore {
@@ -168,9 +189,9 @@ impl ItemStore for PgItemStore {
             sqlx::query(
                 "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-                 expires_at, done_at, revision) \
+                 expires_at, done_at, revision, given_up_by) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24)",
+                 $21, $22, $23, $24, $25)",
             ),
             item,
             Revision::FIRST,
@@ -190,21 +211,49 @@ impl ItemStore for PgItemStore {
     }
 
     async fn update(&self, item: &Item, expected: Revision) -> Result<(), UpdateError> {
-        bind(
-            sqlx::query(
-                "UPDATE items SET title = $2, verifies = $3, tags = $4, outcome = $5, why = $6, repo = $7, base_commit = $8, \
-                 paths = $9, out_of_scope = $10, checks = $11, judge = $12, parent = $13, needs = $14, \
-                 reworks = $15, decision = $16, added_at = $17, state = $18, plume = $19, claimed_at = $20, \
-                 renewed_at = $21, expires_at = $22, done_at = $23, revision = revision + 1 \
-                 WHERE name = $1 AND revision = $24",
-            ),
-            item,
-            expected,
+        replace(item, expected)
+            .execute(&self.pool)
+            .await
+            .map_err(unwritable)
+            .and_then(|done| applied(done.rows_affected()))
+    }
+
+    async fn take(
+        &self,
+        item: &Item,
+        plume: &PlumeName,
+        now: UnixMillis,
+        expected: Revision,
+    ) -> Result<(), TakeError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await
+            .map_err(untakeable)?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(plume.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(untakeable)?;
+        let holding: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM items WHERE state = 'claimed' AND plume = $1 AND expires_at > $2)",
         )
-        .execute(&self.pool)
+        .bind(plume.as_str())
+        .bind(now.get())
+        .fetch_one(&mut *transaction)
         .await
-        .map_err(unwritable)
-        .and_then(|done| applied(done.rows_affected()))
+        .map_err(untakeable)?;
+        if holding {
+            return Err(TakeError::AlreadyHolding);
+        }
+        let taken = replace(item, expected)
+            .execute(&mut *transaction)
+            .await
+            .map_err(untakeable)?;
+        if taken.rows_affected() != 1 {
+            return Err(TakeError::Stale);
+        }
+        transaction.commit().await.map_err(untakeable)
     }
 
     async fn append_progress(

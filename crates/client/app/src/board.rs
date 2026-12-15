@@ -1,7 +1,7 @@
 use plumage_client_domain::{BoardView, Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
-use crate::{BoardApi, BoardApiError, ClaimAction, Draft};
+use crate::{BoardApi, BoardApiError, ClaimAction, Draft, Seeker};
 
 /// Loading the board failed.
 #[derive(Debug, thiserror::Error)]
@@ -64,6 +64,21 @@ pub enum ClaimItemError {
     #[error("a plume cannot verify work it built")]
     OwnWork,
     #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Finding a plume its next item failed. Having nothing for it to do is not a failure.
+#[derive(Debug, thiserror::Error)]
+pub enum ClaimNextError {
+    #[error("other plumes kept taking the items this one could have; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
@@ -190,6 +205,30 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::NotClaimed
                 | BoardApiError::LeaseExpired => ClaimItemError::ServerMisbehaved(None),
+            })
+    }
+
+    pub async fn claim_next(&self, seeker: &Seeker) -> Result<Option<Card>, ClaimNextError> {
+        self.api
+            .claim_next(seeker)
+            .await
+            .map_err(|error| match error {
+                BoardApiError::Contended => ClaimNextError::Contended,
+                BoardApiError::InvalidFields(fields) => ClaimNextError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => ClaimNextError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => ClaimNextError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => ClaimNextError::ServerMisbehaved(Some(fault)),
+                BoardApiError::NotFound
+                | BoardApiError::AlreadyExists
+                | BoardApiError::UnknownVerifiedItem
+                | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
+                | BoardApiError::ClaimedByOther { .. }
+                | BoardApiError::ItemDone
+                | BoardApiError::OwnWork
+                | BoardApiError::NotClaimed
+                | BoardApiError::LeaseExpired => ClaimNextError::ServerMisbehaved(None),
             })
     }
 

@@ -1,10 +1,15 @@
 use std::collections::BTreeSet;
 use std::fmt::Debug;
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
-use plumage_backend_app::{Detail, InsertError, ItemStore, Revision, Stored, UpdateError};
+use plumage_backend_app::{
+    Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
+};
 use plumage_backend_domain::{
-    Brief, Item, Lease, Links, ProgressEntry, ProgressNote, Task, WorkResult,
+    Brief, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote, Task, WorkResult,
 };
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
@@ -216,6 +221,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     )?;
     let released = Item {
         tags: BTreeSet::new(),
+        given_up_by: [plume("snowy")?, plume("tawny")?].into(),
         ..gamma
     };
     must(
@@ -231,9 +237,155 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     };
     ensure(
         full == expected,
-        "keeps progress in order, and the result, across updates",
+        "keeps progress in order, the result and who gave up, across updates",
         &full,
     )
+}
+
+async fn taken<S: ItemStore>(
+    store: &S,
+    item: &str,
+    by: &str,
+    now: i64,
+) -> Result<(Item, Revision), Breach> {
+    let check = "fixture take";
+    let stored = must(store.get(&name(item)?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let claimed = stored
+        .item
+        .claim(&plume(by)?, UnixMillis::new(now), LEASE, None);
+    Ok((must(claimed, check)?, stored.revision))
+}
+
+async fn takes_one_item_per_plume<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    for raw in ["race-one", "race-two"] {
+        let item = item(raw, Task::Work, UnixMillis::new(0))?;
+        must(store.insert(&item).await, "inserts")?;
+    }
+    let barn = plume("barn")?;
+    let start = UnixMillis::new(1000);
+    let (one, revision) = taken(store, "race-one", "barn", start.get()).await?;
+    must(
+        store.take(&one, &barn, start, revision).await,
+        "takes an open item",
+    )?;
+    let stored = read_back(store, &one, "keeps a taken item").await?;
+    ensure(
+        stored.revision == revision.next(),
+        "taking moves to the next revision",
+        stored.revision,
+    )?;
+
+    let last_live = start.plus(Duration::from_millis(59_999));
+    let (two, revision) = taken(store, "race-two", "barn", last_live.get()).await?;
+    let second = store.take(&two, &barn, last_live, revision).await;
+    ensure(
+        matches!(second, Err(TakeError::AlreadyHolding)),
+        "refuses a second item to a plume with a live claim",
+        &second,
+    )?;
+
+    let lapsed = start.plus(LEASE.ttl);
+    let (two, revision) = taken(store, "race-two", "barn", lapsed.get()).await?;
+    let stale = store.take(&two, &barn, lapsed, revision.next()).await;
+    ensure(
+        matches!(stale, Err(TakeError::Stale)),
+        "refuses to take at another revision",
+        &stale,
+    )?;
+    must(
+        store.take(&two, &barn, lapsed, revision).await,
+        "a lapsed claim does not count as holding",
+    )?;
+    read_back(store, &two, "keeps a taken item")
+        .await
+        .map(|_| ())
+}
+
+async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    let (mut left, mut right) = (None, None);
+    poll_fn(|context| {
+        if left.is_none()
+            && let Poll::Ready(output) = a.as_mut().poll(context)
+        {
+            left = Some(output);
+        }
+        if right.is_none()
+            && let Poll::Ready(output) = b.as_mut().poll(context)
+        {
+            right = Some(output);
+        }
+        match (left.take(), right.take()) {
+            (Some(a), Some(b)) => Poll::Ready((a, b)),
+            (a, b) => {
+                (left, right) = (a, b);
+                Poll::Pending
+            }
+        }
+    })
+    .await
+}
+
+const RACES: usize = 25;
+
+async fn reopen<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "fixture reopening";
+    for raw in ["race-one", "race-two"] {
+        let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
+            check,
+            detail: "item missing".to_owned(),
+        })?;
+        let open = Item {
+            state: ItemState::Open,
+            ..stored.item
+        };
+        must(store.update(&open, stored.revision).await, check)?;
+    }
+    Ok(())
+}
+
+async fn settles_races<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let (barn, snowy) = (plume("barn")?, plume("snowy")?);
+    let now = UnixMillis::new(1000);
+    for _ in 0..RACES {
+        reopen(store).await?;
+        let (first, first_revision) = taken(store, "race-one", "barn", now.get()).await?;
+        let (second, second_revision) = taken(store, "race-two", "barn", now.get()).await?;
+        let outcomes = both(
+            store.take(&first, &barn, now, first_revision),
+            store.take(&second, &barn, now, second_revision),
+        )
+        .await;
+        ensure(
+            matches!(
+                outcomes,
+                (Ok(()), Err(TakeError::AlreadyHolding)) | (Err(TakeError::AlreadyHolding), Ok(()))
+            ),
+            "one plume taking two items at once gets one",
+            &outcomes,
+        )?;
+
+        reopen(store).await?;
+        let (barns, revision) = taken(store, "race-one", "barn", now.get()).await?;
+        let (snowys, _) = taken(store, "race-one", "snowy", now.get()).await?;
+        let outcomes = both(
+            store.take(&barns, &barn, now, revision),
+            store.take(&snowys, &snowy, now, revision),
+        )
+        .await;
+        ensure(
+            matches!(
+                outcomes,
+                (Ok(()), Err(TakeError::Stale)) | (Err(TakeError::Stale), Ok(()))
+            ),
+            "two plumes taking one item at once get it once",
+            &outcomes,
+        )?;
+    }
+    Ok(())
 }
 
 pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -247,6 +399,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
             item: Item {
                 brief: Brief::default(),
                 links: Links::default(),
+                given_up_by: BTreeSet::new(),
                 ..stored.item.clone()
             },
             progress: Vec::new(),
@@ -349,11 +502,21 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     read_back(store, &done, "keeps a completion").await?;
 
     keeps_history(store).await?;
+    takes_one_item_per_plume(store).await?;
+    Box::pin(settles_races(store)).await?;
 
     let listed = must(store.list().await, "lists")?;
     let names: Vec<&str> = listed.iter().map(|s| s.item.name.as_str()).collect();
     ensure(
-        names == ["alpha", "beta", "gamma", "verify-beta"],
+        names
+            == [
+                "alpha",
+                "beta",
+                "gamma",
+                "race-one",
+                "race-two",
+                "verify-beta",
+            ],
         "lists every item in name order",
         names,
     )

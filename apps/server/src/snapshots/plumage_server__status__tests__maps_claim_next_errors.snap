@@ -1,0 +1,6 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ClaimNextError::Contended\",\nsuper::claim_next(&ClaimNextError::Contended)),\n(\"ClaimNextError::Unavailable\",\nsuper::claim_next(&ClaimNextError::Unavailable(fault()))),])"
+---
+ClaimNextError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+ClaimNextError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

@@ -1,10 +1,10 @@
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
-use plumage_kernel::ItemName;
+use plumage_kernel::{ItemName, PlumeName, UnixMillis};
 
 pub enum AnyStore {
     Sqlite(SqliteItemStore),
@@ -72,6 +72,19 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.update(item, expected).await,
             AnyStore::Postgres(store) => store.update(item, expected).await,
+        }
+    }
+
+    async fn take(
+        &self,
+        item: &Item,
+        plume: &PlumeName,
+        now: UnixMillis,
+        expected: Revision,
+    ) -> Result<(), TakeError> {
+        match self {
+            AnyStore::Sqlite(store) => store.take(item, plume, now, expected).await,
+            AnyStore::Postgres(store) => store.take(item, plume, now, expected).await,
         }
     }
 

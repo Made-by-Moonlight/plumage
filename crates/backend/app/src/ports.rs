@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
-use plumage_kernel::{Fault, ItemName, UnixMillis};
+use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 
 /// The time now. Comes in through a port so tests and simulations control it.
 pub trait Clock: Send + Sync {
@@ -60,6 +60,18 @@ pub enum UpdateError {
     Unavailable(#[source] Fault),
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum TakeError {
+    /// The plume holds a live claim, on this item or another.
+    #[error("the plume already holds an item")]
+    AlreadyHolding,
+    /// Someone else wrote the item since it was read, or it is gone.
+    #[error("the item changed since it was read")]
+    Stale,
+    #[error("the item store is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
 /// Where board items live. Every adapter must pass `plumage_backend_testing::item_store_contract`.
 pub trait ItemStore: Send + Sync {
     fn get(
@@ -85,6 +97,18 @@ pub trait ItemStore: Send + Sync {
         item: &Item,
         expected: Revision,
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Does what `update` does, but only if `plume` holds no claim that is live at `now`.
+    ///
+    /// The check and the write are one step, so two calls for one plume, on any two items, cannot
+    /// both succeed.
+    fn take(
+        &self,
+        item: &Item,
+        plume: &PlumeName,
+        now: UnixMillis,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), TakeError>> + Send;
 
     /// Adds to the end of the item's progress log only if the item is still at `expected`, and
     /// moves it to the next revision. Nothing changes or removes an entry.

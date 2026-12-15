@@ -100,7 +100,7 @@ mod postgres {
         drop(first);
 
         let reopened = PgItemStore::open(&cluster.url()).await.unwrap();
-        assert_eq!(reopened.list().await.unwrap().len(), 4);
+        assert_eq!(reopened.list().await.unwrap().len(), 6);
     }
 
     #[tokio::test]
