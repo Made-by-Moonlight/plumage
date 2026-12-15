@@ -5,6 +5,7 @@ dart_sources := "apps/gui/lib apps/gui/test packages/design_system/lib packages/
 mod server 'apps/server/justfile'
 mod worker 'apps/worker/justfile'
 mod tui 'apps/tui/justfile'
+mod roost 'apps/roost/justfile'
 mod gui 'apps/gui/justfile'
 
 default:

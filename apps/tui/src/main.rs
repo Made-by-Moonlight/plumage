@@ -1,13 +1,16 @@
 mod commands;
 mod detail;
 mod interactive;
+mod plumes;
 mod theme;
 mod view;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
+use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
     CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
 };
@@ -25,6 +28,13 @@ struct Args {
         global = true
     )]
     server: String,
+    #[arg(
+        long,
+        env = "PLUMAGE_HOME",
+        global = true,
+        help = "The folder of this machine's roost; the one in your data folder if left out"
+    )]
+    home: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -96,8 +106,51 @@ impl From<Reason> for ReleaseReason {
     }
 }
 
+#[derive(Debug, ClapArgs)]
+struct SpawnArgs {
+    name: PlumeName,
+    #[arg(long, help = "The harness it runs on, such as claude or codex")]
+    harness: String,
+    #[arg(
+        long,
+        help = "The model, as its harness names it; the harness's own choice if left out"
+    )]
+    model: Option<String>,
+    #[arg(long, help = "The repo it works on, named as items name it")]
+    repo: RepoName,
+    #[arg(long, help = "Where git fetches that repo from and pushes to")]
+    remote: String,
+    #[arg(
+        long = "tag",
+        help = "It is given items with this tag first; repeat for more"
+    )]
+    tags: Vec<Tag>,
+}
+
+#[derive(Debug, Subcommand)]
+enum PlumeCommand {
+    #[command(about = "Add a plume to this machine's roost; it starts looking for work at once.")]
+    Spawn(SpawnArgs),
+    #[command(about = "Print what each plume on this machine is doing.")]
+    Plumes,
+    #[command(about = "Clear a plume's faults and notices, and have it try again now.")]
+    Retry { name: PlumeName },
+    #[command(
+        about = "End a plume's session and forget the plume; its workspace stays on the disk."
+    )]
+    Remove { name: PlumeName },
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Board(BoardCommand),
+    #[command(flatten)]
+    Plume(PlumeCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum BoardCommand {
     #[command(about = "Print the board once and exit.")]
     Board,
     #[command(about = "Put a new item on the board.")]
@@ -136,6 +189,8 @@ enum Command {
 enum StartError {
     #[error(transparent)]
     Server(plumage_client_api::BadServerUrl),
+    #[error("there is no home folder to find the roost in; name its folder with --home")]
+    NoHome,
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
 }
@@ -154,8 +209,19 @@ fn main() -> ExitCode {
 fn start(args: Args) -> Result<ExitCode, StartError> {
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
+    let board = match args.command {
+        None => None,
+        Some(Command::Board(command)) => Some(command),
+        Some(Command::Plume(command)) => {
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
+                .ok_or(StartError::NoHome)?;
+            return Ok(runtime.block_on(plumes::run(&RoostSocket::of(&home), command)));
+        }
+    };
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-    Ok(match args.command {
+    Ok(match board {
         None => interactive::run(&runtime, &api, &args.server),
         Some(command) => runtime.block_on(commands::run(&api, command)),
     })

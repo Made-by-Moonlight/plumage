@@ -1,0 +1,102 @@
+#[cfg(test)]
+mod files {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use plumage_client_app::{
+        LoadRecordError, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
+        SaveRecordError, full_reason,
+    };
+    use plumage_client_records::RecordFiles;
+    use plumage_client_testing::records_contract;
+    use tempfile::TempDir;
+
+    fn record(name: &str) -> PlumeRecord {
+        PlumeRecord::new(PlumeSetup {
+            plume: name.parse().unwrap(),
+            harness: "claude".to_owned(),
+            model: None,
+            repo: RepoSource {
+                name: "plumage".parse().unwrap(),
+                remote: RemoteAddress::new("https://me:s3cret@example.com/x"),
+            },
+            tags: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn keeps_the_contract() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path().join("a/plumes"));
+        assert_eq!(records_contract::run(&records), Ok(()));
+    }
+
+    #[test]
+    fn only_the_user_can_read_a_record_because_an_address_may_hold_a_password() {
+        let home = TempDir::new().unwrap();
+        let folder = home.path().join("plumes");
+        RecordFiles::new(&folder).store(&record("tawny")).unwrap();
+        let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(folder.clone()), 0o700);
+        assert_eq!(mode(folder.join("tawny.json")), 0o600);
+    }
+
+    #[test]
+    fn a_damaged_record_is_named_and_left_alone() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        records.store(&record("tawny")).unwrap();
+        let path = home.path().join("tawny.json");
+        let good = fs::read_to_string(&path).unwrap();
+        for (bad, reason) in [
+            (good[..good.len() / 2].to_owned(), "EOF"),
+            (String::new(), "EOF"),
+            (
+                good.replace("\"version\": 1", "\"version\": 2"),
+                "another version",
+            ),
+            (
+                good.replace("\"plume\": \"tawny\"", "\"plume\": \"T w\""),
+                "plume",
+            ),
+            (
+                good.replace("\"plume\": \"tawny\"", "\"plume\": \"snowy\""),
+                "snowy",
+            ),
+            (good.replace("\"harness\"", "\"harnes\""), "harnes"),
+        ] {
+            fs::write(&path, &bad).unwrap();
+            let loaded = records.load();
+            let Err(error @ LoadRecordError::Damaged { .. }) = loaded else {
+                panic!("{reason}: {loaded:?}");
+            };
+            assert!(error.to_string().contains(reason), "{error}");
+            assert!(error.to_string().contains("tawny.json"), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
+    }
+
+    #[test]
+    fn a_write_that_was_cut_short_leaves_the_last_record_standing() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        records.store(&record("tawny")).unwrap();
+        fs::write(home.path().join("tawny.draft"), "{\"ver").unwrap();
+        assert_eq!(records.load().unwrap(), [record("tawny")]);
+        records.store(&record("tawny")).unwrap();
+        assert!(!home.path().join("tawny.draft").exists());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_used_is_reported() {
+        let home = TempDir::new().unwrap();
+        let blocked = home.path().join("blocked");
+        fs::write(&blocked, "a file").unwrap();
+        let records = RecordFiles::new(&blocked);
+        let unread = records.load().unwrap_err();
+        assert!(matches!(unread, LoadRecordError::Unavailable(_)));
+        assert!(full_reason(&unread).contains("blocked"));
+        let unsaved = records.store(&record("tawny")).unwrap_err();
+        assert!(matches!(unsaved, SaveRecordError::Unavailable(_)));
+    }
+}

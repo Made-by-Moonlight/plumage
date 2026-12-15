@@ -1,0 +1,76 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use plumage_client_acp::AcpHarnesses;
+use plumage_client_api::GrpcBoardApi;
+use plumage_client_app::{Clock, HarnessDefinition, Pace, RoostPorts};
+use plumage_client_git::GitWorkspaces;
+use plumage_client_mcp::Door;
+use plumage_client_records::RecordFiles;
+use plumage_kernel::UnixMillis;
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> UnixMillis {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        UnixMillis::new(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+    }
+
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Send {
+        tokio::time::sleep(duration)
+    }
+}
+
+pub struct Outside {
+    pub board: GrpcBoardApi,
+    pub workspaces: GitWorkspaces,
+    pub harnesses: AcpHarnesses,
+    pub records: RecordFiles,
+    pub door: Door,
+    pub clock: SystemClock,
+    pub definitions: Vec<HarnessDefinition>,
+    pub pace: Pace,
+}
+
+impl RoostPorts for Outside {
+    type Board = GrpcBoardApi;
+    type Workspaces = GitWorkspaces;
+    type Harnesses = AcpHarnesses;
+    type Records = RecordFiles;
+    type Door = Door;
+    type Clock = SystemClock;
+
+    fn board(&self) -> &GrpcBoardApi {
+        &self.board
+    }
+
+    fn workspaces(&self) -> &GitWorkspaces {
+        &self.workspaces
+    }
+
+    fn harnesses(&self) -> &AcpHarnesses {
+        &self.harnesses
+    }
+
+    fn records(&self) -> &RecordFiles {
+        &self.records
+    }
+
+    fn door(&self) -> &Door {
+        &self.door
+    }
+
+    fn clock(&self) -> &SystemClock {
+        &self.clock
+    }
+
+    fn definitions(&self) -> &[HarnessDefinition] {
+        &self.definitions
+    }
+
+    fn pace(&self) -> &Pace {
+        &self.pace
+    }
+}

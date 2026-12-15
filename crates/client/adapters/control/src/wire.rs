@@ -1,0 +1,249 @@
+use std::fmt::Display;
+use std::io;
+use std::str::FromStr;
+
+use plumage_client_app::{
+    Doing, PlumeSetup, PlumeStatus, RemoteAddress, RepoSource, RoostControlError, full_reason,
+};
+use plumage_kernel::UnixMillis;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+pub const LONGEST: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum WireError {
+    #[error("the connection closed early")]
+    Closed,
+    #[error("the connection failed")]
+    Broken(#[source] io::Error),
+    #[error("the message makes no sense")]
+    Malformed(#[source] serde_json::Error),
+    #[error("its {field} makes no sense: {why}")]
+    Field { field: &'static str, why: String },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "ask", rename_all = "snake_case")]
+pub enum Request {
+    Spawn {
+        plume: String,
+        harness: String,
+        model: Option<String>,
+        repo: String,
+        remote: String,
+        tags: Vec<String>,
+    },
+    Plumes,
+    Retry {
+        plume: String,
+    },
+    Remove {
+        plume: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "answer", rename_all = "snake_case")]
+pub enum Reply {
+    Done,
+    Plumes { plumes: Vec<Plume> },
+    Refused { refusal: Refusal },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Plume {
+    name: String,
+    harness: String,
+    repo: String,
+    doing: State,
+    notices: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum State {
+    ClearingUp,
+    LookingForWork,
+    Idle,
+    Starting(String),
+    Working(String),
+    AwaitingCheck(String),
+    Held { why: String, until: i64 },
+    Faulty(String),
+    Stopped,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    AlreadyHere,
+    UnknownPlume,
+    UnknownHarness(Vec<String>),
+    OtherAddress,
+    NotRecorded(String),
+    NotEnded(String),
+    Stopping,
+    Failed(String),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct Said(String);
+
+pub fn parse<T>(field: &'static str, text: &str) -> Result<T, WireError>
+where
+    T: FromStr,
+    T::Err: Display,
+{
+    text.parse().map_err(|error: T::Err| WireError::Field {
+        field,
+        why: error.to_string(),
+    })
+}
+
+impl Request {
+    pub fn spawn(setup: &PlumeSetup) -> Self {
+        Self::Spawn {
+            plume: setup.plume.to_string(),
+            harness: setup.harness.clone(),
+            model: setup.model.clone(),
+            repo: setup.repo.name.to_string(),
+            remote: setup.repo.remote.as_str().to_owned(),
+            tags: setup.tags.iter().map(ToString::to_string).collect(),
+        }
+    }
+}
+
+pub fn setup(
+    plume: &str,
+    harness: String,
+    model: Option<String>,
+    (repo, remote): (&str, String),
+    tags: &[String],
+) -> Result<PlumeSetup, WireError> {
+    Ok(PlumeSetup {
+        plume: parse("plume", plume)?,
+        harness,
+        model,
+        repo: RepoSource {
+            name: parse("repo", repo)?,
+            remote: RemoteAddress::new(remote),
+        },
+        tags: tags
+            .iter()
+            .map(|tag| parse("tag", tag))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+impl Plume {
+    pub fn of(status: PlumeStatus) -> Self {
+        Self {
+            name: status.plume.to_string(),
+            harness: status.harness,
+            repo: status.repo.to_string(),
+            doing: match status.doing {
+                Doing::ClearingUp => State::ClearingUp,
+                Doing::LookingForWork => State::LookingForWork,
+                Doing::Idle => State::Idle,
+                Doing::Starting { item } => State::Starting(item.to_string()),
+                Doing::Working { item } => State::Working(item.to_string()),
+                Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
+                Doing::Held { why, until } => State::Held {
+                    why,
+                    until: until.get(),
+                },
+                Doing::Faulty { why } => State::Faulty(why),
+                Doing::Stopped => State::Stopped,
+            },
+            notices: status.notices,
+        }
+    }
+
+    pub fn parse(self) -> Result<PlumeStatus, WireError> {
+        Ok(PlumeStatus {
+            plume: parse("plume", &self.name)?,
+            harness: self.harness,
+            repo: parse("repo", &self.repo)?,
+            doing: match self.doing {
+                State::ClearingUp => Doing::ClearingUp,
+                State::LookingForWork => Doing::LookingForWork,
+                State::Idle => Doing::Idle,
+                State::Starting(item) => Doing::Starting {
+                    item: parse("item", &item)?,
+                },
+                State::Working(item) => Doing::Working {
+                    item: parse("item", &item)?,
+                },
+                State::AwaitingCheck(item) => Doing::AwaitingCheck {
+                    item: parse("item", &item)?,
+                },
+                State::Held { why, until } => Doing::Held {
+                    why,
+                    until: UnixMillis::new(until),
+                },
+                State::Faulty(why) => Doing::Faulty { why },
+                State::Stopped => Doing::Stopped,
+            },
+            notices: self.notices,
+        })
+    }
+}
+
+impl Refusal {
+    pub fn of(error: RoostControlError) -> Self {
+        match error {
+            RoostControlError::AlreadyHere => Self::AlreadyHere,
+            RoostControlError::UnknownPlume => Self::UnknownPlume,
+            RoostControlError::UnknownHarness { known } => Self::UnknownHarness(known),
+            RoostControlError::OtherAddress => Self::OtherAddress,
+            RoostControlError::NotRecorded(why) => Self::NotRecorded(why),
+            RoostControlError::NotEnded(why) => Self::NotEnded(why),
+            RoostControlError::Stopping => Self::Stopping,
+            error @ (RoostControlError::NotRunning | RoostControlError::Unavailable(_)) => {
+                Self::Failed(full_reason(&error))
+            }
+        }
+    }
+
+    pub fn into_error(self) -> RoostControlError {
+        match self {
+            Self::AlreadyHere => RoostControlError::AlreadyHere,
+            Self::UnknownPlume => RoostControlError::UnknownPlume,
+            Self::UnknownHarness(known) => RoostControlError::UnknownHarness { known },
+            Self::OtherAddress => RoostControlError::OtherAddress,
+            Self::NotRecorded(why) => RoostControlError::NotRecorded(why),
+            Self::NotEnded(why) => RoostControlError::NotEnded(why),
+            Self::Stopping => RoostControlError::Stopping,
+            Self::Failed(why) => {
+                RoostControlError::Unavailable(plumage_kernel::Fault::new(Said(why)))
+            }
+        }
+    }
+}
+
+pub async fn send(
+    to: &mut (impl AsyncWrite + Unpin),
+    message: &impl Serialize,
+) -> Result<(), WireError> {
+    let mut line = serde_json::to_vec(message).map_err(WireError::Malformed)?;
+    line.push(b'\n');
+    to.write_all(&line).await.map_err(WireError::Broken)?;
+    to.flush().await.map_err(WireError::Broken)
+}
+
+pub async fn receive<T: DeserializeOwned>(
+    from: &mut (impl AsyncBufRead + Unpin),
+) -> Result<T, WireError> {
+    let mut line = Vec::new();
+    from.take(LONGEST)
+        .read_until(b'\n', &mut line)
+        .await
+        .map_err(WireError::Broken)?;
+    if line.pop() != Some(b'\n') {
+        return Err(WireError::Closed);
+    }
+    serde_json::from_slice(&line).map_err(WireError::Malformed)
+}

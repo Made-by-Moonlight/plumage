@@ -1,0 +1,10 @@
+---
+source: apps/tui/src/plumes.rs
+expression: "plumes_text(&plumes, UnixMillis::new(1_000))"
+---
+barn           claude       plumage          idle, nothing on the board is for it
+snowy          claude       plumage          working on token-rotation
+tawny          claude       plumage          waiting for token-rotation to be checked
+    note: work left on old-item is not in its log: saved on plumage-saved/old-item/1
+pygmy          claude       plumage          waiting, next try in 40 s: the git remote cannot be reached or refuses the login, and nothing is lost: Permission denied (publickey)
+eagle          claude       plumage          faulty, needs you: its agent never called `whoami` in 2 sessions in a row

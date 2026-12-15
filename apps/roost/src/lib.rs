@@ -1,0 +1,94 @@
+mod ports;
+mod running;
+
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use plumage_client_acp::AcpHarnesses;
+use plumage_client_api::{BadServerUrl, GrpcBoardApi};
+use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost};
+use plumage_client_control::{SOCKET, run_folder, serve};
+use plumage_client_git::{GitWorkspaces, Identity, Limits};
+use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
+use plumage_client_records::RecordFiles;
+
+use ports::{Outside, SystemClock};
+use running::Running;
+
+#[derive(Debug, Clone)]
+pub struct Options {
+    pub server: String,
+    pub home: PathBuf,
+    pub relay: PathBuf,
+    pub definitions: Vec<HarnessDefinition>,
+    pub pace: Pace,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    #[error(transparent)]
+    Server(BadServerUrl),
+    #[error("{} is not the plumage-relay program; name it with --relay", .0.display())]
+    NoRelay(PathBuf),
+    #[error("could not use the roost's private folder {}", path.display())]
+    Folder {
+        path: PathBuf,
+        #[source]
+        source: OpenDoorError,
+    },
+    #[error("could not use the workspaces folder")]
+    Workspaces(#[source] io::Error),
+    #[error("did not start, so that nothing is lost")]
+    Records(#[source] LoadRecordError),
+}
+
+pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(), RunError> {
+    let Options {
+        server,
+        home,
+        relay,
+        definitions,
+        pace,
+    } = options;
+    let board = GrpcBoardApi::new(&server).map_err(RunError::Server)?;
+    let Some(program) = relay.to_str().filter(|_| relay.is_file()) else {
+        return Err(RunError::NoRelay(relay));
+    };
+    let path = run_folder(&home);
+    let no_folder = |source| RunError::Folder {
+        path: path.clone(),
+        source,
+    };
+    let folder = Arc::new(PrivateFolder::open(&path).map_err(no_folder)?);
+    let door = Door::in_folder(&folder, program).map_err(no_folder)?;
+    let workspaces = GitWorkspaces::new(
+        &home.join("workspaces"),
+        Identity::default(),
+        Limits::default(),
+    )
+    .map_err(RunError::Workspaces)?;
+    let look = pace.look;
+    let outside = Outside {
+        board,
+        workspaces,
+        harnesses: AcpHarnesses::default(),
+        records: RecordFiles::new(home.join("records")),
+        door,
+        clock: SystemClock,
+        definitions,
+        pace,
+    };
+    let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
+    let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
+    eprintln!("plumage-roost: running {} plumes", keepers.len());
+    let running = Arc::new(Running::start(roost, keepers));
+    tokio::select! {
+        () = stop => {}
+        () = serve(listener, Arc::clone(&running)) => {}
+        () = running.report_changes(look) => {}
+    }
+    eprintln!("plumage-roost: stopping; claims and workspaces stay as they are");
+    running.stop().await;
+    Ok(())
+}
