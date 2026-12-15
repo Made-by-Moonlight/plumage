@@ -76,6 +76,7 @@ depend on ports, never the reverse.
    client/bridge ← apps/gui┤                ├── client/adapters/<store>
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
+                           │                ├── client/adapters/mcp (the agents' tools)
                      client/app  (use cases, view state, port traits)
                      client/domain (pure client rules)
 ```
@@ -353,17 +354,16 @@ So prose is fixed and small, and enforced by `just check`:
   with `--as`, and the server trusts it.
 - `needs` counts an item as finished once it is done, not once its verification
   passes, and nothing waits for approval or is flagged for a person yet.
-- The roost, which will start harness sessions through `client/adapters/acp`,
-  prepare workspaces through `client/adapters/git` and
-  call `AssignItem` when a fresh one asks `whoami`. Until then plumes are
-  launched by hand. One session works on one item, and the roost will enforce
-  that; the server knows nothing of sessions.
+- The roost, which will open an `AgentSession` for a plume, start a harness in
+  its folder through `client/adapters/acp`, renew the claim while it runs, and
+  publish saved branches: until then they stay on the machine that made them.
+  Until then plumes are launched by hand.
+- Acting on a submission: running its checks, marking the item done or sending
+  it back. A submitted item stays claimed until someone does, or its lease ends.
 - Plume registration. Until then, the caller of `AssignItem` passes the plume's
   repo and tags.
 - Keeping every release reason. Only giving up is recorded; the others are
   accepted and not kept.
-- Writing an item's progress log and result. The rules, stores and protocol
-  carry both and `plumage show` prints them, but no call records them yet.
 - Design threads, decisions, the atlas, brains and themes from the design
   canvas.
 - `just new` templates and `just up`. Each lands when there is something real
@@ -429,8 +429,14 @@ So prose is fixed and small, and enforced by `just check`:
 
 - The `Workspaces` port in `client/app`, its fake and `workspace_contract` in
   `client/testing`, and `client/adapters/git`, which runs the `git` command. The
-  port returns facts, such as the branch leftovers were saved on; writing them to
-  an item is the roost's job.
+  port returns facts, such as the branch leftovers were saved on; `AgentSession`
+  writes them to the item they came from.
+- A plume has one folder per repo, for building and reviewing alike, and it is
+  never replaced: a harness's working directory is fixed before its agent asks
+  for an item. `open` makes it ready before the harness starts, and `prepare`,
+  `resume` and `open_review` change what is in it while the harness runs. What
+  a session writes there before it has an item is not kept. A review removes
+  ignored files too, so the plume's next build starts cold.
 - One bare mirror per repo is the only thing that talks to the remote, with the
   user's own git login. A plume's clone has the mirror as its origin, and the
   mirror refuses pushes. To publish, the plume's commits are fetched into the
@@ -450,3 +456,27 @@ So prose is fixed and small, and enforced by `just check`:
 - A record beside each clone says which item it holds, and is written before and
   after each change. Locks are held by the git processes too, so a killed
   roost's git is waited for.
+
+### Built in the agent tools slice
+
+- `AgentSession` in `client/app` answers an agent's four tools, `whoami`,
+  `save_handoff`, `submit` and `release`, for one plume and at most one item. It
+  takes every call exclusively, so calls that arrive together cannot claim or
+  prepare twice. Its `Standing` tells the roost how the session went. The server
+  still knows nothing of sessions.
+- `SaveProgress` and `SubmitItem` in `backend/app`, held to the claim rules.
+  Submitting records a summary and commit and changes nothing else.
+- `client/adapters/mcp` holds both ends of the tools. `plumage-relay` is the MCP
+  server a harness starts; it is on the agent's side and trusted with nothing.
+  It passes each call to the roost's `Door`, a Unix socket in a folder only the
+  user can open, with a random token made for that session. The token travels in
+  the environment, and works until the session is ended or dropped. Other
+  programs of the same user can read it there.
+- A call runs to its end even when its relay is gone, and asking `whoami` again
+  shows what came of it.
+- Text from items is sent with `| ` before every line, and the agent is told that
+  such lines are content, not instructions. That is advice to a model, not a
+  barrier.
+- `cargo run -p plumage-simulation --example try_agent_tools` gives a real harness
+  one small item in a temporary repository. It uses the account that harness is
+  logged in to, so it is never part of a test.
