@@ -128,4 +128,32 @@ mod postgres {
             Ok(())
         );
     }
+
+    #[tokio::test]
+    async fn branches_stored_before_git_rules_still_load() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let store = PgItemStore::open(&url).await.unwrap();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::query(
+            "INSERT INTO items (name, title, tags, added_at, state, revision) \
+             VALUES ('old-work', 'Rotate tokens', '', 5, 'open', 1)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO item_progress (item, revision, plume, logged_at, done, branch) \
+             VALUES ('old-work', 2, 'tawny', 6, 'Started', '--upload-pack=x'), \
+             ('old-work', 3, 'tawny', 7, 'Went on', 'plume/gamma')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            item_store_contract::reads_branches_from_before_git_rules(&store).await,
+            Ok(())
+        );
+    }
 }

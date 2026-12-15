@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::ItemName;
+
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TextError {
@@ -12,6 +14,9 @@ pub enum TextError {
     Space,
     #[error("it cannot hold the control character {0:?}")]
     ControlCharacter(char),
+    /// Git would refuse it, or could read it as an option or as something other than a branch.
+    #[error("it is not a name git accepts for a branch")]
+    NotABranch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,12 +101,6 @@ text_type!(
     200
 );
 text_type!(
-    /// A git branch holding saved work.
-    BranchName,
-    Shape::Word,
-    250
-);
-text_type!(
     /// Free text that may run over several lines, at most 10,000 characters.
     Prose,
     Shape::Prose,
@@ -114,9 +113,82 @@ text_type!(
     100_000
 );
 
+/// A git branch holding work. Always a name git accepts, and never one it could read as an option.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BranchName(String);
+
+const MAX_BRANCH_LEN: usize = 250;
+
+impl BranchName {
+    pub fn parse(raw: &str) -> Result<Self, TextError> {
+        let name = clean(raw, Shape::Word, MAX_BRANCH_LEN)?;
+        if names_a_branch(&name) {
+            Ok(Self(name))
+        } else {
+            Err(TextError::NotABranch)
+        }
+    }
+
+    /// Reads a name that may have been stored before git's rules were checked. One that git
+    /// refuses cannot name any branch, so it is read as no branch.
+    pub fn parse_stored(raw: &str) -> Result<Option<Self>, TextError> {
+        match Self::parse(raw) {
+            Ok(name) => Ok(Some(name)),
+            Err(TextError::NotABranch) => Ok(None),
+            Err(
+                error @ (TextError::Blank
+                | TextError::TooLong { .. }
+                | TextError::Space
+                | TextError::ControlCharacter(_)),
+            ) => Err(error),
+        }
+    }
+
+    /// The branch an item's work is done on, such as `plumage/token-rotation`.
+    pub fn for_item(item: &ItemName) -> Self {
+        Self(format!("plumage/{item}"))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn names_a_branch(name: &str) -> bool {
+    let part_is_fine = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('.')
+            && !part.to_ascii_lowercase().ends_with(".lock")
+            && part.len() <= MAX_BRANCH_LEN
+    };
+    !name.starts_with('-')
+        && !name.ends_with('.')
+        && name != "@"
+        && name != "HEAD"
+        && !name.contains("..")
+        && !name.contains("@{")
+        && !name.contains(['~', '^', ':', '?', '*', '[', '\\'])
+        && name.split('/').all(part_is_fine)
+}
+
+impl FromStr for BranchName {
+    type Err = TextError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for BranchName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BranchName, CheckCommand, CheckOutput, Line, Outcome, Prose, RepoName, TextError};
+    use crate::ItemName;
 
     #[test]
     fn trims_and_keeps_text() {
@@ -163,5 +235,68 @@ mod tests {
         assert!(RepoName::parse("made-by-moonlight/plumage").is_ok());
         assert_eq!(RepoName::parse("my repo"), Err(TextError::Space));
         assert_eq!(BranchName::parse("my branch"), Err(TextError::Space));
+    }
+
+    const REFUSED: [&str; 26] = [
+        "-x",
+        "--upload-pack=evil",
+        "/x",
+        "x/",
+        "a//b",
+        ".x",
+        "a/.b",
+        "x.",
+        "a..b",
+        "x.lock",
+        "x.LOCK",
+        "a.lock/b",
+        "@",
+        "HEAD",
+        "a@{b",
+        "a~b",
+        "a^b",
+        "a:b",
+        "a?b",
+        "a*b",
+        "a[b",
+        "a\\b",
+        "+a:b",
+        "..",
+        "a/../b",
+        ".git/config",
+    ];
+
+    #[test]
+    fn branches_are_names_git_accepts() {
+        for good in ["main", "plumage/token-rotation", "a-b", "a@b", "é", "v1.2"] {
+            assert!(BranchName::parse(good).is_ok(), "{good}");
+        }
+        for bad in REFUSED {
+            assert_eq!(BranchName::parse(bad), Err(TextError::NotABranch), "{bad}");
+        }
+        assert_eq!(
+            BranchName::parse(&"é".repeat(126)),
+            Err(TextError::NotABranch)
+        );
+    }
+
+    #[test]
+    fn an_old_name_git_refuses_is_read_as_no_branch() {
+        for bad in REFUSED {
+            assert_eq!(BranchName::parse_stored(bad), Ok(None), "{bad}");
+        }
+        assert_eq!(
+            BranchName::parse_stored("plume/gamma"),
+            BranchName::parse("plume/gamma").map(Some)
+        );
+        assert_eq!(BranchName::parse_stored(" "), Err(TextError::Blank));
+    }
+
+    #[test]
+    fn every_item_has_a_valid_branch() {
+        for name in ["a", "a-", &"a".repeat(64)] {
+            let branch = BranchName::for_item(&ItemName::parse(name).unwrap());
+            assert_eq!(BranchName::parse(branch.as_str()), Ok(branch));
+        }
     }
 }

@@ -27,8 +27,9 @@ impl ProgressRow {
                     .map_err(bad_text(row, "learned"))?,
                 left: optional(self.remaining.as_deref(), Prose::parse)
                     .map_err(bad_text(row, "remaining"))?,
-                branch: optional(self.branch.as_deref(), BranchName::parse)
-                    .map_err(bad_text(row, "branch"))?,
+                branch: optional(self.branch.as_deref(), BranchName::parse_stored)
+                    .map_err(bad_text(row, "branch"))?
+                    .flatten(),
                 commit: optional(self.commit_id.as_deref(), CommitId::parse)
                     .map_err(bad_commit(row, "commit_id"))?,
             },
