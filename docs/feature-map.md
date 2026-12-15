@@ -6,6 +6,8 @@ One row per feature; update it in the same change that adds or renames a feature
 | Name | Surface | Where it lives | What the user does |
 |---|---|---|---|
 | Board | GUI, TUI, `plumage board` | `client/app` `BoardActions::load`, `client/domain` `BoardView` | Watches items move from open to in progress to done |
-| Add item | `plumage add` | `backend/app` `AddItem` | Puts a work or verification item on the board |
+| Add item | `plumage add` | `backend/app` `AddItem` | Puts a work or verification item on the board, with its goal, scope, checks and links; work needs an outcome |
+| Show item | `plumage show` | `client/app` `BoardActions::show`, `backend/app` `GetItem` | Reads everything known about one item, including its progress log and result |
+| Default checks | `plumage-server --default-check` | `backend/domain` `DefaultChecks` | Gives new work in a repo its usual checks when it names none |
 | Claim | `plumage claim` | `backend/app` `ClaimItem`, `backend/domain` `Item::claim` | A plume takes an open item on a lease; nobody verifies their own work |
 | Renew, release, done | `plumage renew`, `release`, `done` | `backend/app` `ActOnClaim` | A plume keeps its lease alive, gives the item back, or finishes it |
