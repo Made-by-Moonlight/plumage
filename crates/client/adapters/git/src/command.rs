@@ -1,0 +1,377 @@
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use nix::sys::signal::{Signal, killpg};
+use nix::unistd::Pid;
+use plumage_client_app::RemoteAddress;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, Command};
+use tokio::time::timeout;
+
+use crate::disk::Lock;
+use crate::steps::Steps;
+use crate::trouble::{Broken, Trouble};
+use crate::{Identity, Limits};
+
+pub const REMOTE: &str = "plumage-upstream";
+
+const FIXED_CONFIG: [(&str, &str); 21] = [
+    ("core.hooksPath", "/dev/null"),
+    ("core.fsmonitor", "false"),
+    ("core.untrackedCache", "false"),
+    ("core.autocrlf", "false"),
+    ("core.safecrlf", "false"),
+    ("core.logAllRefUpdates", "always"),
+    ("commit.gpgSign", "false"),
+    ("tag.gpgSign", "false"),
+    ("push.gpgSign", "false"),
+    ("push.followTags", "false"),
+    ("push.pushOption", ""),
+    ("gc.auto", "0"),
+    ("maintenance.auto", "false"),
+    ("submodule.recurse", "false"),
+    ("fetch.recurseSubmodules", "false"),
+    ("fetch.writeCommitGraph", "false"),
+    ("rerere.enabled", "false"),
+    ("merge.autoStash", "false"),
+    ("merge.conflictStyle", "merge"),
+    ("credential.interactive", "false"),
+    ("advice.detachedHead", "false"),
+];
+
+const REACHES_THE_REMOTE: [&str; 10] = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_SSH_VARIANT",
+    "GIT_PROXY_COMMAND",
+    "GIT_SSL_CAINFO",
+    "GIT_SSL_CAPATH",
+    "GIT_SSL_CERT",
+    "GIT_SSL_KEY",
+];
+
+const ERROR_OUTPUT_GRACE: Duration = Duration::from_millis(300);
+const LONGEST_REASON: usize = 2_000;
+
+#[derive(Debug, Clone)]
+pub struct Git {
+    pub identity: Identity,
+    pub limits: Limits,
+    pub steps: Steps,
+}
+
+#[derive(Debug, Clone)]
+pub struct Call<'a> {
+    lock: &'a Lock,
+    args: Vec<OsString>,
+    env: Vec<(&'static str, OsString)>,
+    config: Vec<(String, OsString)>,
+    input: Option<Vec<u8>>,
+    remote: Option<&'a RemoteAddress>,
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    pub command: String,
+    pub success: bool,
+    pub code: Option<i32>,
+    pub output: Vec<u8>,
+    pub errors: String,
+}
+
+impl Answer {
+    pub fn failure(self) -> Trouble {
+        Trouble::Broken(Broken::Git {
+            command: self.command,
+            reason: self.errors,
+        })
+    }
+
+    pub fn strange(self) -> Trouble {
+        Trouble::Broken(Broken::Answer {
+            answer: String::from_utf8_lossy(&self.output).into_owned(),
+            command: self.command,
+        })
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.output).trim().to_owned()
+    }
+}
+
+impl<'a> Call<'a> {
+    pub fn new<I>(lock: &'a Lock, args: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: AsRef<OsStr>,
+    {
+        Self {
+            lock,
+            args: args
+                .into_iter()
+                .map(|arg| arg.as_ref().to_owned())
+                .collect(),
+            env: Vec::new(),
+            config: Vec::new(),
+            input: None,
+            remote: None,
+        }
+    }
+
+    pub fn arg(mut self, arg: impl AsRef<OsStr>) -> Self {
+        self.args.push(arg.as_ref().to_owned());
+        self
+    }
+
+    pub fn in_repo(mut self, git_dir: &Path) -> Self {
+        self.env.push(("GIT_DIR", git_dir.into()));
+        self
+    }
+
+    pub fn on_files(mut self, work_tree: &Path) -> Self {
+        self.env.push(("GIT_WORK_TREE", work_tree.into()));
+        self
+    }
+
+    pub fn with_index(mut self, index: &Path) -> Self {
+        self.env.push(("GIT_INDEX_FILE", index.into()));
+        self
+    }
+
+    pub fn dated(mut self, date: &str) -> Self {
+        self.env.push(("GIT_AUTHOR_DATE", date.into()));
+        self.env.push(("GIT_COMMITTER_DATE", date.into()));
+        self
+    }
+
+    pub fn configured(mut self, key: &str, value: impl Into<OsString>) -> Self {
+        self.config.push((key.to_owned(), value.into()));
+        self
+    }
+
+    pub fn fed(mut self, input: Vec<u8>) -> Self {
+        self.input = Some(input);
+        self
+    }
+
+    pub fn reaching(mut self, remote: &'a RemoteAddress) -> Self {
+        self.config
+            .push((format!("remote.{REMOTE}.url"), remote.as_str().into()));
+        self.remote = Some(remote);
+        self
+    }
+
+    fn name(&self) -> String {
+        self.args
+            .first()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+struct Group(Option<Pid>);
+
+impl Group {
+    fn of(child: &Child) -> Self {
+        Self(
+            child
+                .id()
+                .and_then(|id| i32::try_from(id).map_or(None, Some))
+                .filter(|id| *id > 1)
+                .map(Pid::from_raw),
+        )
+    }
+
+    fn finished(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            match killpg(group, Signal::SIGKILL) {
+                Ok(()) | Err(_) => {}
+            }
+        }
+    }
+}
+
+impl Git {
+    pub async fn run(&self, call: Call<'_>) -> Result<Answer, Trouble> {
+        let answer = self.ask(call).await?;
+        if answer.success {
+            Ok(answer)
+        } else {
+            Err(answer.failure())
+        }
+    }
+
+    pub async fn ask(&self, call: Call<'_>) -> Result<Answer, Trouble> {
+        self.steps.next().await;
+        let command = call.name();
+        let limit = if call.remote.is_some() {
+            self.limits.network
+        } else {
+            self.limits.local
+        };
+        match timeout(limit, self.launch(&call, &command)).await {
+            Ok(answer) => answer,
+            Err(_elapsed) if call.remote.is_some() => Err(Trouble::Remote(format!(
+                "git {command} had no answer within {limit:?}"
+            ))),
+            Err(_elapsed) => Err(Trouble::Broken(Broken::TimedOut { command, limit })),
+        }
+    }
+
+    async fn launch(&self, call: &Call<'_>, name: &str) -> Result<Answer, Trouble> {
+        let broken = |source| {
+            Trouble::Broken(Broken::Launch {
+                command: name.to_owned(),
+                source,
+            })
+        };
+        let mut command = Command::new("git");
+        command
+            .args(&call.args)
+            .current_dir(call.lock.folder())
+            .stdin(if call.input.is_some() {
+                Stdio::piped()
+            } else {
+                call.lock.held_by_child()?
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true);
+        self.surround(&mut command, call);
+
+        let mut child = command.spawn().map_err(broken)?;
+        let group = Group::of(&child);
+        let errors = Arc::new(Mutex::new(Vec::new()));
+        let complaints = child
+            .stderr
+            .take()
+            .map(|pipe| tokio::spawn(gather(pipe, Arc::clone(&errors))));
+        let writer = child.stdin.take().zip(call.input.clone());
+        let feed = async {
+            if let Some((mut pipe, input)) = writer {
+                match pipe.write_all(&input).await {
+                    Ok(()) | Err(_) => {}
+                }
+            }
+        };
+        let mut output = Vec::new();
+        let stdout = child.stdout.take();
+        let read = async {
+            match stdout {
+                Some(mut pipe) => pipe.read_to_end(&mut output).await.map(|_bytes| ()),
+                None => Ok(()),
+            }
+        };
+        let ((), read) = tokio::join!(feed, read);
+        read.map_err(broken)?;
+        let status = child.wait().await.map_err(broken)?;
+        group.finished();
+        if let Some(complaints) = complaints {
+            match timeout(ERROR_OUTPUT_GRACE, complaints).await {
+                Ok(_) | Err(_) => {}
+            }
+        }
+        let errors = errors.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Answer {
+            command: name.to_owned(),
+            success: status.success(),
+            code: status.code(),
+            output,
+            errors: reason(&errors, call.remote),
+        })
+    }
+
+    fn surround(&self, command: &mut Command, call: &Call<'_>) {
+        let remote = call.remote.is_some();
+        for (name, _value) in std::env::vars_os() {
+            let Some(text) = name.to_str() else { continue };
+            if text.starts_with("GIT_") && !(remote && REACHES_THE_REMOTE.contains(&text)) {
+                command.env_remove(&name);
+            }
+        }
+        command
+            .env("LC_ALL", "C")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_ASKPASS", "")
+            .env("SSH_ASKPASS", "false")
+            .env("SSH_ASKPASS_REQUIRE", "force")
+            .env("GCM_INTERACTIVE", "never")
+            .env("GIT_EDITOR", "true")
+            .env("GIT_SEQUENCE_EDITOR", "true")
+            .env("GIT_PAGER", "cat")
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .env("GIT_DEFAULT_REF_FORMAT", "files")
+            .env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh")
+            .env("GIT_AUTHOR_NAME", &self.identity.name)
+            .env("GIT_AUTHOR_EMAIL", &self.identity.email)
+            .env("GIT_COMMITTER_NAME", &self.identity.name)
+            .env("GIT_COMMITTER_EMAIL", &self.identity.email);
+        if !remote {
+            command
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null");
+        }
+        for (name, value) in &call.env {
+            command.env(name, value);
+        }
+        let nowhere = [
+            ("core.attributesFile", "/dev/null"),
+            ("core.excludesFile", "/dev/null"),
+        ];
+        let settings = FIXED_CONFIG
+            .iter()
+            .chain(&nowhere)
+            .map(|(key, value)| ((*key).to_owned(), OsString::from(value)))
+            .chain(call.config.iter().cloned());
+        let mut count = 0_usize;
+        for (key, value) in settings {
+            command
+                .env(format!("GIT_CONFIG_KEY_{count}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{count}"), value);
+            count += 1;
+        }
+        command.env("GIT_CONFIG_COUNT", count.to_string());
+    }
+}
+
+async fn gather(mut pipe: impl AsyncRead + Unpin, into: Arc<Mutex<Vec<u8>>>) {
+    let mut piece = [0; 4096];
+    while let Ok(count @ 1..) = pipe.read(&mut piece).await {
+        if let Some(new) = piece.get(..count) {
+            into.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(new);
+        }
+    }
+}
+
+fn reason(errors: &[u8], remote: Option<&RemoteAddress>) -> String {
+    let text = String::from_utf8_lossy(errors);
+    let text = match remote {
+        Some(remote) if !remote.as_str().is_empty() => text.replace(remote.as_str(), "the remote"),
+        Some(_) | None => text.into_owned(),
+    };
+    let text = text.trim();
+    let skipped = text.chars().count().saturating_sub(LONGEST_REASON);
+    text.chars().skip(skipped).collect()
+}
+
+pub fn join(folder: &Path, parts: &[&str]) -> PathBuf {
+    parts
+        .iter()
+        .fold(folder.to_owned(), |path, part| path.join(part))
+}

@@ -1,0 +1,177 @@
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use plumage_client_app::{
+    DeleteBranchError, PrepareError, PublishError, ResumeError, ReviewError, SaveError,
+};
+use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Broken {
+    #[error("could not use {}", path.display())]
+    Disk {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("could not run git {command}")]
+    Launch {
+        command: String,
+        #[source]
+        source: io::Error,
+    },
+    #[error("git {command} did not finish within {limit:?}")]
+    TimedOut { command: String, limit: Duration },
+    #[error("git {command} failed: {reason}")]
+    Git { command: String, reason: String },
+    #[error("git {command} answered {answer:?}")]
+    Answer { command: String, answer: String },
+    #[error("the record {} cannot be read", path.display())]
+    Record {
+        path: PathBuf,
+        #[source]
+        source: serde_json::Error,
+    },
+    #[error("the list of running processes could not be read")]
+    Processes,
+    #[error("{0}")]
+    Unexpected(String),
+}
+
+#[derive(Debug)]
+pub enum Trouble {
+    Busy,
+    InUse(Vec<u32>),
+    Damaged(String),
+    Remote(String),
+    Refused(String),
+    RemoteMoved(Option<CommitId>),
+    NoDefaultBranch,
+    UnknownCommit(CommitId),
+    UnknownBranch(BranchName),
+    NotHeld(Option<ItemName>),
+    NotSaved(Box<Trouble>),
+    Broken(Broken),
+}
+
+pub fn at<T>(path: &Path, result: io::Result<T>) -> Result<T, Trouble> {
+    result.map_err(|source| {
+        Trouble::Broken(Broken::Disk {
+            path: path.to_owned(),
+            source,
+        })
+    })
+}
+
+fn fault(broken: Broken) -> Fault {
+    Fault::new(broken)
+}
+
+fn unexpected(trouble: &Trouble) -> Fault {
+    Fault::new(Broken::Unexpected(format!("{trouble:?}")))
+}
+
+pub fn saving(trouble: Trouble) -> SaveError {
+    match trouble {
+        Trouble::Busy => SaveError::Busy,
+        Trouble::InUse(pids) => SaveError::InUse(pids),
+        Trouble::Damaged(what) => SaveError::Damaged(what),
+        Trouble::Broken(broken) => SaveError::Unavailable(fault(broken)),
+        other @ (Trouble::Remote(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotHeld(_)) => SaveError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn preparing(trouble: Trouble) -> PrepareError {
+    match trouble {
+        Trouble::Busy => PrepareError::Busy,
+        Trouble::Remote(reason) => PrepareError::RemoteUnreachable(reason),
+        Trouble::NoDefaultBranch => PrepareError::NoDefaultBranch,
+        Trouble::UnknownCommit(commit) => PrepareError::UnknownCommit(commit),
+        Trouble::UnknownBranch(branch) => PrepareError::UnknownBranch(branch),
+        Trouble::Broken(broken) => PrepareError::Unavailable(fault(broken)),
+        blocked @ (Trouble::InUse(_) | Trouble::Damaged(_)) => {
+            PrepareError::NotSaved(saving(blocked))
+        }
+        Trouble::NotSaved(why) => PrepareError::NotSaved(saving(*why)),
+        other @ (Trouble::Refused(_) | Trouble::RemoteMoved(_) | Trouble::NotHeld(_)) => {
+            PrepareError::Unavailable(unexpected(&other))
+        }
+    }
+}
+
+pub fn resuming(trouble: Trouble) -> ResumeError {
+    match trouble {
+        Trouble::Busy => ResumeError::Busy,
+        Trouble::InUse(pids) => ResumeError::InUse(pids),
+        Trouble::Damaged(what) => ResumeError::Damaged(what),
+        Trouble::NotHeld(holds) => ResumeError::NotHeld { holds },
+        Trouble::Broken(broken) => ResumeError::Unavailable(fault(broken)),
+        other @ (Trouble::Remote(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)) => ResumeError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn publishing(trouble: Trouble) -> PublishError {
+    match trouble {
+        Trouble::Busy => PublishError::Busy,
+        Trouble::Damaged(what) => PublishError::Damaged(what),
+        Trouble::NotHeld(holds) => PublishError::NotHeld { holds },
+        Trouble::UnknownBranch(branch) => PublishError::UnknownBranch(branch),
+        Trouble::RemoteMoved(_) => PublishError::RemoteMoved,
+        Trouble::Refused(reason) => PublishError::Refused(reason),
+        Trouble::Remote(reason) => PublishError::RemoteUnreachable(reason),
+        Trouble::Broken(broken) => PublishError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)) => PublishError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn deleting(trouble: Trouble) -> DeleteBranchError {
+    match trouble {
+        Trouble::Busy => DeleteBranchError::Busy,
+        Trouble::RemoteMoved(Some(now_at)) => DeleteBranchError::RemoteMoved { now_at },
+        Trouble::Refused(reason) => DeleteBranchError::Refused(reason),
+        Trouble::Remote(reason) => DeleteBranchError::RemoteUnreachable(reason),
+        Trouble::Broken(broken) => DeleteBranchError::Unavailable(fault(broken)),
+        other @ (Trouble::RemoteMoved(None)
+        | Trouble::InUse(_)
+        | Trouble::Damaged(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotHeld(_)) => DeleteBranchError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn reviewing(trouble: Trouble) -> ReviewError {
+    match trouble {
+        Trouble::Busy => ReviewError::Busy,
+        Trouble::InUse(pids) => ReviewError::InUse(pids),
+        Trouble::UnknownCommit(commit) => ReviewError::UnknownCommit(commit),
+        Trouble::Remote(reason) => ReviewError::RemoteUnreachable(reason),
+        Trouble::Broken(broken) => ReviewError::Unavailable(fault(broken)),
+        other @ (Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::Damaged(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotHeld(_)) => ReviewError::Unavailable(unexpected(&other)),
+    }
+}
