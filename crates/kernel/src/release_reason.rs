@@ -1,0 +1,23 @@
+/// Why a plume gives an item back unfinished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReleaseReason {
+    /// It could not do the item. The only reason that keeps the item from being offered to it again.
+    GaveUp,
+    /// The workspace to do the item in could not be prepared.
+    WorkspaceFailed,
+    /// The item has to wait for smaller items split from it.
+    Split,
+    /// It cannot go on until a person answers a question.
+    AskedQuestion,
+}
+
+impl ReleaseReason {
+    pub fn is_giving_up(self) -> bool {
+        match self {
+            ReleaseReason::GaveUp => true,
+            ReleaseReason::WorkspaceFailed
+            | ReleaseReason::Split
+            | ReleaseReason::AskedQuestion => false,
+        }
+    }
+}
