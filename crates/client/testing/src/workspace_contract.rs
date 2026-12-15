@@ -1,0 +1,450 @@
+use std::path::Path;
+
+use plumage_client_app::{
+    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, RepoSource,
+    ResumeError, ReviewError, SavedKind, StartFrom, WorkOrder, Workspaces,
+};
+use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
+
+pub use crate::contract::Breach;
+use crate::contract::{ensure, must};
+
+pub trait Hands {
+    fn write(&self, workspace: &Path, file: &str, text: &str);
+    fn read(&self, workspace: &Path, file: &str) -> Option<String>;
+    fn commit(&self, workspace: &Path) -> Option<CommitId>;
+    fn push_from_elsewhere(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        file: &str,
+        text: &str,
+    ) -> Option<CommitId>;
+    fn on_remote(&self, repo: &RepoName, branch: &str) -> Option<CommitId>;
+}
+
+pub const DEFAULT_BRANCH: &str = "main";
+
+struct Scene<'a, W, H> {
+    workspaces: &'a W,
+    hands: &'a H,
+    repo: &'a RepoSource,
+    plume: PlumeName,
+    other: PlumeName,
+}
+
+fn item(name: &str) -> Result<ItemName, Breach> {
+    must(ItemName::parse(name), "the contract's names are valid")
+}
+
+fn plume(name: &str) -> Result<PlumeName, Breach> {
+    must(PlumeName::parse(name), "the contract's names are valid")
+}
+
+fn no_commit() -> Breach {
+    Breach {
+        check: "the contract can commit",
+        detail: String::new(),
+    }
+}
+
+fn work_of(leftovers: &[Leftovers]) -> Result<(BranchName, CommitId), Breach> {
+    leftovers
+        .iter()
+        .flat_map(|leftovers| &leftovers.saved)
+        .find(|saved| saved.kind == SavedKind::Work)
+        .map(|saved| (saved.branch.clone(), saved.commit.clone()))
+        .ok_or_else(|| Breach {
+            check: "leftover work is reported with its branch",
+            detail: format!("{leftovers:?}"),
+        })
+}
+
+pub async fn run<W: Workspaces, H: Hands>(
+    workspaces: &W,
+    hands: &H,
+    repo: &RepoSource,
+) -> Result<(), Breach> {
+    let scene = Scene {
+        workspaces,
+        hands,
+        repo,
+        plume: plume("contract-tawny")?,
+        other: plume("contract-snowy")?,
+    };
+    scene.land("readme", "hello")?;
+    scene.an_item_keeps_its_changes_until_the_next().await?;
+    scene.saved_work_is_brought_up_to_date().await?;
+    scene.a_conflict_is_left_for_the_agent().await?;
+    scene.saving_leaves_the_workspace_alone().await?;
+    scene.publishing_never_overwrites().await?;
+    scene.merged_branches_are_deleted().await?;
+    scene.a_start_must_exist().await?;
+    scene.a_review_is_exact_and_separate().await
+}
+
+impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
+    fn place(&self) -> Place {
+        Place {
+            plume: self.plume.clone(),
+            repo: self.repo.name.clone(),
+        }
+    }
+
+    fn order(&self, name: &str, start: StartFrom) -> Result<WorkOrder, Breach> {
+        Ok(WorkOrder {
+            plume: self.plume.clone(),
+            repo: self.repo.clone(),
+            item: item(name)?,
+            start,
+        })
+    }
+
+    async fn prepare(&self, name: &str, start: StartFrom) -> Result<Prepared, Breach> {
+        let order = self.order(name, start)?;
+        must(
+            self.workspaces.prepare(&order).await,
+            "a workspace is prepared",
+        )
+    }
+
+    fn push_from_elsewhere(
+        &self,
+        branch: &str,
+        file: &str,
+        text: &str,
+    ) -> Result<CommitId, Breach> {
+        self.hands
+            .push_from_elsewhere(&self.repo.name, branch, file, text)
+            .ok_or_else(no_commit)
+    }
+
+    fn land(&self, file: &str, text: &str) -> Result<CommitId, Breach> {
+        self.push_from_elsewhere(DEFAULT_BRANCH, file, text)
+    }
+
+    fn commit(&self, workspace: &Path) -> Result<CommitId, Breach> {
+        self.hands.commit(workspace).ok_or_else(no_commit)
+    }
+
+    async fn an_item_keeps_its_changes_until_the_next(&self) -> Result<(), Breach> {
+        let tip = self.land("base", "one")?;
+        let first = self.prepare("first", StartFrom::DefaultBranch).await?;
+        ensure(
+            first.commit == tip && first.conflicts.is_empty() && first.leftovers.is_empty(),
+            "a new item starts from the latest default branch",
+            &first,
+        )?;
+        ensure(
+            first.branch == BranchName::for_item(&item("first")?),
+            "an item has its own branch",
+            &first,
+        )?;
+        self.hands.write(&first.path, "draft", "unfinished");
+
+        let wrong = self
+            .workspaces
+            .resume(&self.place(), &item("second")?)
+            .await;
+        ensure(
+            matches!(&wrong, Err(ResumeError::NotHeld { holds: Some(held) }) if held.as_str() == "first"),
+            "only the item a workspace holds can be resumed",
+            &wrong,
+        )?;
+        let resumed = must(
+            self.workspaces.resume(&self.place(), &item("first")?).await,
+            "an item can be resumed",
+        )?;
+        ensure(
+            resumed.path == first.path
+                && self.hands.read(&resumed.path, "draft").as_deref() == Some("unfinished"),
+            "resuming keeps changes",
+            &resumed,
+        )?;
+
+        let second = self.prepare("second", StartFrom::DefaultBranch).await?;
+        work_of(&second.leftovers)?;
+        ensure(
+            second
+                .leftovers
+                .iter()
+                .all(|left| left.item.as_str() == "first"),
+            "leftovers name the item they came from",
+            &second,
+        )?;
+        ensure(
+            second.path == first.path
+                && second.commit == tip
+                && self.hands.read(&second.path, "draft").is_none(),
+            "nothing carries over to the next item",
+            &second,
+        )?;
+        let again = self.prepare("second", StartFrom::DefaultBranch).await?;
+        ensure(
+            again == second,
+            "preparing twice gives the same answer",
+            &again,
+        )
+    }
+
+    async fn saved_work_is_brought_up_to_date(&self) -> Result<(), Breach> {
+        let started = self.prepare("grown", StartFrom::DefaultBranch).await?;
+        self.hands.write(&started.path, "committed", "a");
+        self.commit(&started.path)?;
+        self.hands.write(&started.path, "draft", "b");
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        let (branch, _) = work_of(&next.leftovers)?;
+        self.land("news", "c")?;
+        let grown = self.prepare("grown", StartFrom::Saved(branch)).await?;
+        let files = ["committed", "draft", "news"].map(|file| self.hands.read(&grown.path, file));
+        ensure(
+            grown.conflicts.is_empty()
+                && files == ["a", "b", "c"].map(|text| Some(text.to_owned())),
+            "saved work continues on top of the latest default branch",
+            (&grown, files),
+        )?;
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        ensure(
+            next.leftovers.is_empty(),
+            "untouched work is not saved twice",
+            &next,
+        )
+    }
+
+    async fn a_conflict_is_left_for_the_agent(&self) -> Result<(), Breach> {
+        let started = self.prepare("clash", StartFrom::DefaultBranch).await?;
+        self.hands.write(&started.path, "base", "mine");
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        let (branch, commit) = work_of(&next.leftovers)?;
+        self.land("base", "theirs")?;
+        let clash = self.prepare("clash", StartFrom::Saved(branch)).await?;
+        ensure(
+            clash.conflicts == [Path::new("base")] && clash.commit == commit,
+            "a conflict is a normal answer",
+            &clash,
+        )?;
+        self.hands.write(&clash.path, "base", "both");
+        self.commit(&clash.path)?;
+        self.prepare("between", StartFrom::DefaultBranch)
+            .await
+            .map(|_prepared| ())
+    }
+
+    async fn saving_leaves_the_workspace_alone(&self) -> Result<(), Breach> {
+        let held = self.prepare("paused", StartFrom::DefaultBranch).await?;
+        let nothing = must(
+            self.workspaces.save(&self.place()).await,
+            "a clean workspace can be saved",
+        )?;
+        ensure(
+            nothing.is_none(),
+            "a clean workspace has no leftovers",
+            &nothing,
+        )?;
+        self.hands.write(&held.path, "draft", "kept");
+        let saved = must(
+            self.workspaces.save(&self.place()).await,
+            "changes can be saved",
+        )?;
+        let (branch, commit) = work_of(saved.as_slice())?;
+        ensure(
+            self.hands.read(&held.path, "draft").as_deref() == Some("kept"),
+            "saving keeps the workspace as it is",
+            &saved,
+        )?;
+        let again = must(
+            self.workspaces.save(&self.place()).await,
+            "saving twice is fine",
+        )?;
+        ensure(again == saved, "saving twice gives the same answer", &again)?;
+
+        let published = must(
+            self.workspaces.publish_saved(self.repo, &branch).await,
+            "a saved branch can be published",
+        )?;
+        ensure(
+            published.commit == commit
+                && self.hands.on_remote(&self.repo.name, branch.as_str()) == Some(commit),
+            "a published saved branch is on the remote",
+            &published,
+        )
+    }
+
+    async fn publishing_never_overwrites(&self) -> Result<(), Breach> {
+        let held = self.prepare("shipped", StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, "feature", "done");
+        let commit = self.commit(&held.path)?;
+        let name = item("shipped")?;
+        for check in ["a branch is published", "publishing twice is fine"] {
+            let published = must(
+                self.workspaces.publish(&self.plume, self.repo, &name).await,
+                check,
+            )?;
+            let there = self.hands.on_remote(&self.repo.name, held.branch.as_str());
+            ensure(
+                published.commit == commit && there.as_ref() == Some(&commit),
+                check,
+                (&published, &there),
+            )?;
+        }
+        let theirs = self.push_from_elsewhere(held.branch.as_str(), "feature", "better")?;
+        self.hands.write(&held.path, "feature", "worse");
+        self.commit(&held.path)?;
+        let late = self.workspaces.publish(&self.plume, self.repo, &name).await;
+        ensure(
+            matches!(late, Err(PublishError::RemoteMoved))
+                && self.hands.on_remote(&self.repo.name, held.branch.as_str()) == Some(theirs),
+            "a branch that moved on is never overwritten",
+            &late,
+        )?;
+        let other = self
+            .workspaces
+            .publish(&self.plume, self.repo, &item("first")?)
+            .await;
+        ensure(
+            matches!(other, Err(PublishError::NotHeld { holds: Some(_) })),
+            "only the item a workspace holds is published",
+            &other,
+        )?;
+        let missing = BranchName::for_item(&item("never-saved")?);
+        let missing = self.workspaces.publish_saved(self.repo, &missing).await;
+        ensure(
+            matches!(missing, Err(PublishError::UnknownBranch(_))),
+            "only a saved branch is published",
+            &missing,
+        )
+    }
+
+    async fn merged_branches_are_deleted(&self) -> Result<(), Breach> {
+        let held = self.prepare("merged", StartFrom::DefaultBranch).await?;
+        let before = held.commit.clone();
+        self.hands.write(&held.path, "merged", "yes");
+        let commit = self.commit(&held.path)?;
+        let name = item("merged")?;
+        must(
+            self.workspaces.publish(&self.plume, self.repo, &name).await,
+            "a branch is published",
+        )?;
+        let moved = self
+            .workspaces
+            .delete_branch(self.repo, &name, &before)
+            .await;
+        ensure(
+            matches!(&moved, Err(DeleteBranchError::RemoteMoved { now_at }) if *now_at == commit),
+            "a branch with more than was merged is kept",
+            &moved,
+        )?;
+        for check in ["a merged branch is deleted", "deleting twice is fine"] {
+            must(
+                self.workspaces
+                    .delete_branch(self.repo, &name, &commit)
+                    .await,
+                check,
+            )?;
+            let there = self.hands.on_remote(&self.repo.name, held.branch.as_str());
+            ensure(there.is_none(), check, &there)?;
+        }
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        ensure(
+            next.leftovers.is_empty(),
+            "published work is not left over once its branch is deleted",
+            &next,
+        )
+    }
+
+    async fn a_start_must_exist(&self) -> Result<(), Breach> {
+        let old = self.land("base", "old")?;
+        self.land("base", "new")?;
+        let held = self
+            .prepare("based", StartFrom::Commit(old.clone()))
+            .await?;
+        ensure(
+            held.commit == old && self.hands.read(&held.path, "base").as_deref() == Some("old"),
+            "an item can start from a named commit",
+            &held,
+        )?;
+        self.hands.write(&held.path, "draft", "safe");
+
+        let nowhere = must(
+            CommitId::parse(&"1".repeat(40)),
+            "the contract's names are valid",
+        )?;
+        let order = self.order("lost", StartFrom::Commit(nowhere.clone()))?;
+        let lost = self.workspaces.prepare(&order).await;
+        ensure(
+            matches!(&lost, Err(PrepareError::UnknownCommit(commit)) if *commit == nowhere),
+            "an unknown commit is refused",
+            &lost,
+        )?;
+        let missing = BranchName::for_item(&item("never-saved")?);
+        let order = self.order("lost", StartFrom::Saved(missing.clone()))?;
+        let lost = self.workspaces.prepare(&order).await;
+        ensure(
+            matches!(&lost, Err(PrepareError::UnknownBranch(branch)) if *branch == missing),
+            "an unknown branch is refused",
+            &lost,
+        )?;
+        must(
+            self.workspaces.resume(&self.place(), &item("based")?).await,
+            "a refused start changes nothing",
+        )?;
+        ensure(
+            self.hands.read(&held.path, "draft").as_deref() == Some("safe"),
+            "a refused start changes nothing",
+            &held,
+        )
+    }
+
+    async fn a_review_is_exact_and_separate(&self) -> Result<(), Breach> {
+        let held = self.prepare("reviewed", StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, "feature", "reviewed");
+        let commit = self.commit(&held.path)?;
+        let unseen = self
+            .workspaces
+            .open_review(&self.other, self.repo, &commit)
+            .await;
+        ensure(
+            matches!(&unseen, Err(ReviewError::UnknownCommit(missing)) if *missing == commit),
+            "only saved or published commits can be reviewed",
+            &unseen,
+        )?;
+        must(
+            self.workspaces
+                .publish(&self.plume, self.repo, &item("reviewed")?)
+                .await,
+            "a branch is published",
+        )?;
+        self.hands.write(&held.path, "feature", "changed since");
+        for _ in 0..2 {
+            let path = must(
+                self.workspaces
+                    .open_review(&self.other, self.repo, &commit)
+                    .await,
+                "a review is opened",
+            )?;
+            ensure(
+                path != held.path
+                    && self.hands.read(&path, "feature").as_deref() == Some("reviewed")
+                    && self.hands.read(&path, "scribble").is_none(),
+                "a review holds exactly the commit",
+                &path,
+            )?;
+            self.hands.write(&path, "scribble", "x");
+        }
+        let place = Place {
+            plume: self.other.clone(),
+            repo: self.repo.name.clone(),
+        };
+        for _ in 0..2 {
+            must(
+                self.workspaces.close_review(&place).await,
+                "a review is thrown away",
+            )?;
+        }
+        ensure(
+            self.hands.read(&held.path, "feature").as_deref() == Some("changed since"),
+            "a review does not touch the builder's work",
+            &held,
+        )
+    }
+}
