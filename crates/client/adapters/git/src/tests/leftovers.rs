@@ -302,3 +302,15 @@ async fn saved_work_from_another_plume_can_be_continued() {
     assert_ne!(other.path, path);
     assert_eq!(bench.read(&other.path, "draft").as_deref(), Some("x"));
 }
+
+#[tokio::test]
+async fn an_ignored_file_the_next_item_tracks_is_named() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, ".gitignore", "build/\nsettings\n");
+    bench.write(&path, "settings", "mine");
+    bench.land("settings", "shared");
+    let next = bench.prepare("second").await;
+    assert_eq!(only(&next.leftovers).dropped, [Path::new("settings")]);
+    assert_eq!(bench.read(&path, "settings").as_deref(), Some("shared"));
+}
