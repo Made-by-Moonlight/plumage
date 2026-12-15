@@ -178,13 +178,10 @@ struct Group(Option<Pid>);
 
 impl Group {
     fn of(child: &Child) -> Self {
-        Self(
-            child
-                .id()
-                .and_then(|id| i32::try_from(id).map_or(None, Some))
-                .filter(|id| *id > 1)
-                .map(Pid::from_raw),
-        )
+        Self(child.id().and_then(|id| match i32::try_from(id) {
+            Ok(id @ 2..) => Some(Pid::from_raw(id)),
+            Ok(_) | Err(_) => None,
+        }))
     }
 
     fn finished(mut self) {

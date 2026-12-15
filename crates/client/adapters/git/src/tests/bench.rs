@@ -32,6 +32,22 @@ pub fn item(name: &str) -> ItemName {
     ItemName::parse(name).unwrap()
 }
 
+pub fn repo_at(address: &str) -> RepoSource {
+    RepoSource {
+        name: RepoName::parse("Made-by-Moonlight/plumage").unwrap(),
+        remote: RemoteAddress::new(address),
+    }
+}
+
+pub fn order_at(repo: RepoSource, name: &str) -> WorkOrder {
+    WorkOrder {
+        plume: plume("tawny"),
+        repo,
+        item: item(name),
+        start: StartFrom::DefaultBranch,
+    }
+}
+
 pub fn raw_git(folder: &Path, args: &[&str]) -> Output {
     Command::new("git")
         .args(args)
@@ -86,10 +102,7 @@ impl Bench {
     }
 
     pub fn repo(&self) -> RepoSource {
-        RepoSource {
-            name: RepoName::parse("Made-by-Moonlight/plumage").unwrap(),
-            remote: RemoteAddress::new(self.remote().to_str().unwrap()),
-        }
+        repo_at(self.remote().to_str().unwrap())
     }
 
     pub fn place(&self) -> Place {
@@ -100,12 +113,7 @@ impl Bench {
     }
 
     pub fn order(&self, name: &str) -> WorkOrder {
-        WorkOrder {
-            plume: plume("tawny"),
-            repo: self.repo(),
-            item: item(name),
-            start: StartFrom::DefaultBranch,
-        }
+        order_at(self.repo(), name)
     }
 
     pub async fn try_prepare(&self, name: &str) -> Result<Prepared, PrepareError> {
@@ -166,10 +174,8 @@ impl Hands for Bench {
     }
 
     fn read(&self, workspace: &Path, file: &str) -> Option<String> {
-        match fs::read_to_string(workspace.join(file)) {
-            Ok(text) => Some(text),
-            Err(_) => None,
-        }
+        let path = workspace.join(file);
+        path.is_file().then(|| fs::read_to_string(path).unwrap())
     }
 
     fn commit(&self, workspace: &Path) -> Option<CommitId> {
