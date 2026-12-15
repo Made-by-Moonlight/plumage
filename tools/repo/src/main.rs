@@ -20,12 +20,13 @@ const CHECKS: &[(&str, Check)] = &[
     ("manifests", checks::manifests::run),
     ("comments", checks::comments::run),
     ("errors", checks::errors::run),
+    ("harnesses", checks::harnesses::run),
     ("dart", checks::dart::run),
     ("apps", checks::apps::run),
     ("markdown", checks::markdown::run),
 ];
 
-const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|dart|apps|markdown]\n       repo guarded-diff <base-ref>";
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown]\n       repo guarded-diff <base-ref>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

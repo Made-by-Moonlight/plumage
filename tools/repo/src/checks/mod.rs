@@ -3,6 +3,7 @@ pub mod boundaries;
 pub mod comments;
 pub mod dart;
 pub mod errors;
+pub mod harnesses;
 pub mod manifests;
 pub mod markdown;
 pub mod rules;
