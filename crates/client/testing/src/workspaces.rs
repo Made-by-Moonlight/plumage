@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -248,8 +249,8 @@ impl FakeWorkspaces {
     }
 }
 
-impl Workspaces for FakeWorkspaces {
-    async fn prepare(&self, order: &WorkOrder) -> Result<Prepared, PrepareError> {
+impl FakeWorkspaces {
+    fn prepare_now(&self, order: &WorkOrder) -> Result<Prepared, PrepareError> {
         let mut world = self.world();
         if let Some(error) = world.prepare_failures.pop_front() {
             return Err(error);
@@ -330,7 +331,7 @@ impl Workspaces for FakeWorkspaces {
         })
     }
 
-    async fn resume(&self, place: &Place, item: &ItemName) -> Result<Resumed, ResumeError> {
+    fn resume_now(&self, place: &Place, item: &ItemName) -> Result<Resumed, ResumeError> {
         let mut world = self.world();
         if let Some(error) = world.resume_failures.pop_front() {
             return Err(error);
@@ -349,7 +350,7 @@ impl Workspaces for FakeWorkspaces {
         }
     }
 
-    async fn save(&self, place: &Place) -> Result<Option<Leftovers>, SaveError> {
+    fn save_now(&self, place: &Place) -> Result<Option<Leftovers>, SaveError> {
         let mut world = self.world();
         match world.save_failures.pop_front() {
             Some(error) => Err(error),
@@ -357,7 +358,7 @@ impl Workspaces for FakeWorkspaces {
         }
     }
 
-    async fn publish(
+    fn publish_now(
         &self,
         plume: &PlumeName,
         repo: &RepoSource,
@@ -378,7 +379,7 @@ impl Workspaces for FakeWorkspaces {
         world.push(&repo.name, &BranchName::for_item(item), &head)
     }
 
-    async fn publish_saved(
+    fn publish_saved_now(
         &self,
         repo: &RepoSource,
         branch: &BranchName,
@@ -396,7 +397,7 @@ impl Workspaces for FakeWorkspaces {
         world.push(&repo.name, branch, &commit)
     }
 
-    async fn delete_branch(
+    fn delete_now(
         &self,
         repo: &RepoSource,
         item: &ItemName,
@@ -419,7 +420,7 @@ impl Workspaces for FakeWorkspaces {
         }
     }
 
-    async fn open_review(
+    fn open_review_now(
         &self,
         plume: &PlumeName,
         repo: &RepoSource,
@@ -439,7 +440,7 @@ impl Workspaces for FakeWorkspaces {
         Ok(path)
     }
 
-    async fn close_review(&self, place: &Place) -> Result<(), ReviewError> {
+    fn close_review_now(&self, place: &Place) -> Result<(), ReviewError> {
         let mut world = self.world();
         if let Some(error) = world.review_failures.pop_front() {
             return Err(error);
@@ -448,6 +449,69 @@ impl Workspaces for FakeWorkspaces {
             .reviews
             .remove(&path_of("reviews", &place.plume, &place.repo));
         Ok(())
+    }
+}
+
+impl Workspaces for FakeWorkspaces {
+    fn prepare(
+        &self,
+        order: &WorkOrder,
+    ) -> impl Future<Output = Result<Prepared, PrepareError>> + Send {
+        ready(self.prepare_now(order))
+    }
+
+    fn resume(
+        &self,
+        place: &Place,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Resumed, ResumeError>> + Send {
+        ready(self.resume_now(place, item))
+    }
+
+    fn save(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<Option<Leftovers>, SaveError>> + Send {
+        ready(self.save_now(place))
+    }
+
+    fn publish(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoSource,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Published, PublishError>> + Send {
+        ready(self.publish_now(plume, repo, item))
+    }
+
+    fn publish_saved(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+    ) -> impl Future<Output = Result<Published, PublishError>> + Send {
+        ready(self.publish_saved_now(repo, branch))
+    }
+
+    fn delete_branch(
+        &self,
+        repo: &RepoSource,
+        item: &ItemName,
+        merged: &CommitId,
+    ) -> impl Future<Output = Result<(), DeleteBranchError>> + Send {
+        ready(self.delete_now(repo, item, merged))
+    }
+
+    fn open_review(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<PathBuf, ReviewError>> + Send {
+        ready(self.open_review_now(plume, repo, commit))
+    }
+
+    fn close_review(&self, place: &Place) -> impl Future<Output = Result<(), ReviewError>> + Send {
+        ready(self.close_review_now(place))
     }
 }
 
