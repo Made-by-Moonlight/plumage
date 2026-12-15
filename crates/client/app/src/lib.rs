@@ -8,7 +8,7 @@ mod workspace;
 
 pub use board::{
     ActOnClaimError, AddItemError, AssignItemError, BoardActions, ClaimItemError, LoadBoardError,
-    ShowItemError,
+    SaveProgressError, ShowItemError, SubmitItemError,
 };
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
@@ -19,7 +19,9 @@ pub use plumage_client_domain::{
     BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, ProgressEntry,
     WorkResult, age_label,
 };
-pub use port::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+pub use port::{
+    Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+};
 pub use workspace::{
     DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, Published,
     RemoteAddress, RepoSource, ResumeError, Resumed, ReviewError, SaveError, SavedKind, SavedWork,

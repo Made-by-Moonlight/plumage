@@ -22,6 +22,11 @@ service BoardService {
   // Gives a held item back to the board, unfinished.
   rpc ReleaseClaim(ReleaseClaimRequest) returns (ReleaseClaimResponse);
   rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
+  // Adds a note to the progress log of an item the plume holds. The lease is left as it was.
+  rpc SaveProgress(SaveProgressRequest) returns (SaveProgressResponse);
+  // Records what a plume says it finished, in place of anything it submitted before. The item is
+  // not done and the plume still holds it; its lease is left as it was.
+  rpc SubmitItem(SubmitItemRequest) returns (SubmitItemResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -197,3 +202,27 @@ message CompleteItemRequest {
 message CompleteItemResponse {
   Item item = 1;
 }
+
+message SaveProgressRequest {
+  string name = 1;
+  string plume = 2;
+  // What has been done so far. The only part that must be given.
+  string done = 3;
+  string learned = 4;
+  string left = 5;
+  // Where the unfinished work is kept.
+  string branch = 6;
+  string commit = 7;
+}
+
+message SaveProgressResponse {}
+
+message SubmitItemRequest {
+  string name = 1;
+  string plume = 2;
+  string summary = 3;
+  // The commit to check. Empty if the item has none.
+  string final_commit = 4;
+}
+
+message SubmitItemResponse {}

@@ -1,9 +1,11 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, ReleaseReason, Tag, Title, UnixMillis};
+use plumage_kernel::{
+    CommitId, ItemKind, ItemName, PlumeName, Prose, ReleaseReason, Tag, Title, UnixMillis,
+};
 
-use crate::{Brief, Links, ProgressEntry, ProgressNote};
+use crate::{Brief, Links, ProgressEntry, ProgressNote, WorkResult};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
@@ -211,6 +213,21 @@ impl Item {
         })
     }
 
+    pub fn submit(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        summary: Prose,
+        final_commit: Option<CommitId>,
+    ) -> Result<WorkResult, HoldError> {
+        self.held_by(plume, now)?;
+        Ok(WorkResult {
+            summary,
+            final_commit,
+            check_output: None,
+        })
+    }
+
     fn held_by(&self, plume: &PlumeName, now: UnixMillis) -> Result<&Claim, HoldError> {
         match &self.state {
             ItemState::Open => Err(HoldError::NotClaimed),
@@ -307,6 +324,28 @@ mod tests {
         assert_eq!(
             claimed.log(&plume("tawny"), at(70), note),
             Err(HoldError::LeaseExpired)
+        );
+    }
+
+    #[test]
+    fn only_the_holder_submits_and_the_claim_stays() {
+        let summary = Prose::parse("Tokens now rotate.").unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE, None).unwrap();
+
+        let result = claimed
+            .submit(&plume("tawny"), at(20), summary.clone(), None)
+            .unwrap();
+        assert_eq!(
+            (result.summary, result.check_output),
+            (summary.clone(), None)
+        );
+        assert_eq!(
+            claimed.submit(&plume("snowy"), at(20), summary.clone(), None),
+            Err(HoldError::ClaimedByOther { by: plume("tawny") })
+        );
+        assert_eq!(
+            work().submit(&plume("tawny"), at(20), summary, None),
+            Err(HoldError::NotClaimed)
         );
     }
 

@@ -3,11 +3,12 @@ mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AddItemError, AssignItemError, Assignee, BoardActions, BoardApiError,
-        ClaimAction, ClaimItemError, Draft, LoadBoardError, ShowItemError,
+        ClaimAction, ClaimItemError, Draft, LoadBoardError, ProgressNote, SaveProgressError,
+        ShowItemError, Submission, SubmitItemError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, RepoName, Title, UnixMillis};
+    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis};
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -333,6 +334,137 @@ mod board_actions {
                     Err(ActOnClaimError::ServerMisbehaved(Some(_))) => "bad response",
                     Err(ActOnClaimError::ServerMisbehaved(None)) => "misplaced",
                     Ok(_) => "ok",
+                },
+            );
+        }
+        assert_eq!(
+            seen,
+            [
+                "not found",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "held",
+                "done",
+                "misplaced",
+                "not claimed",
+                "expired",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    fn note() -> ProgressNote {
+        ProgressNote {
+            done: Prose::parse("Wrote the job.").unwrap(),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        }
+    }
+
+    fn submission() -> Submission {
+        Submission {
+            summary: Prose::parse("Tokens now rotate.").unwrap(),
+            final_commit: None,
+        }
+    }
+
+    #[test]
+    fn records_notes_and_a_submission_on_a_held_item() {
+        let api = FakeBoardApi::new(UnixMillis::new(7));
+        let actions = BoardActions { api: &api };
+        let x = name("x");
+        block_on(actions.add(&draft("x"))).unwrap();
+        assert!(matches!(
+            block_on(actions.save_progress(&x, &tawny(), &note())),
+            Err(SaveProgressError::NotClaimed)
+        ));
+        block_on(actions.claim(&x, &tawny())).unwrap();
+        block_on(actions.save_progress(&x, &tawny(), &note())).unwrap();
+        block_on(actions.submit(&x, &tawny(), &submission())).unwrap();
+
+        let read = block_on(actions.show(&x)).unwrap();
+        assert_eq!(read.progress[0].at, UnixMillis::new(7));
+        assert_eq!(read.result.unwrap().summary, submission().summary);
+        assert!(matches!(read.card.state, CardState::Claimed { .. }));
+    }
+
+    #[test]
+    fn saving_progress_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut seen = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            seen.push(
+                match block_on(actions.save_progress(&name("x"), &tawny(), &note())) {
+                    Err(SaveProgressError::NotFound) => "not found",
+                    Err(SaveProgressError::NotClaimed) => "not claimed",
+                    Err(SaveProgressError::ClaimedByOther { .. }) => "held",
+                    Err(SaveProgressError::LeaseExpired) => "expired",
+                    Err(SaveProgressError::AlreadyDone) => "done",
+                    Err(SaveProgressError::Contended) => "contended",
+                    Err(SaveProgressError::InvalidFields(_)) => "invalid",
+                    Err(SaveProgressError::ServerUnreachable(_)) => "unreachable",
+                    Err(SaveProgressError::BoardUnavailable) => "unavailable",
+                    Err(SaveProgressError::ServerMisbehaved(Some(_))) => "bad response",
+                    Err(SaveProgressError::ServerMisbehaved(None)) => "misplaced",
+                    Ok(()) => "ok",
+                },
+            );
+        }
+        assert_eq!(
+            seen,
+            [
+                "not found",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "held",
+                "done",
+                "misplaced",
+                "not claimed",
+                "expired",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn submitting_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut seen = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            seen.push(
+                match block_on(actions.submit(&name("x"), &tawny(), &submission())) {
+                    Err(SubmitItemError::NotFound) => "not found",
+                    Err(SubmitItemError::NotClaimed) => "not claimed",
+                    Err(SubmitItemError::ClaimedByOther { .. }) => "held",
+                    Err(SubmitItemError::LeaseExpired) => "expired",
+                    Err(SubmitItemError::AlreadyDone) => "done",
+                    Err(SubmitItemError::Contended) => "contended",
+                    Err(SubmitItemError::InvalidFields(_)) => "invalid",
+                    Err(SubmitItemError::ServerUnreachable(_)) => "unreachable",
+                    Err(SubmitItemError::BoardUnavailable) => "unavailable",
+                    Err(SubmitItemError::ServerMisbehaved(Some(_))) => "bad response",
+                    Err(SubmitItemError::ServerMisbehaved(None)) => "misplaced",
+                    Ok(()) => "ok",
                 },
             );
         }

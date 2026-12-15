@@ -1,7 +1,10 @@
 use std::future::Future;
 
 use plumage_client_domain::{Brief, Card, ItemDetail, Links};
-use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason, RepoName, Tag, Title, UnixMillis};
+use plumage_kernel::{
+    BranchName, CommitId, Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Tag, Title,
+    UnixMillis,
+};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,25 @@ pub enum ClaimAction {
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
     Complete,
+}
+
+/// A note for whoever works on an item next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressNote {
+    pub done: Prose,
+    pub learned: Option<Prose>,
+    pub left: Option<Prose>,
+    /// Where the unfinished work is kept.
+    pub branch: Option<BranchName>,
+    pub commit: Option<CommitId>,
+}
+
+/// What a plume says it finished.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Submission {
+    pub summary: Prose,
+    /// The commit to check, if the item has one.
+    pub final_commit: Option<CommitId>,
 }
 
 /// Every answer the board server can give, named by its `ErrorReason`.
@@ -109,4 +131,21 @@ pub trait BoardApi: Send + Sync {
         plume: &PlumeName,
         action: ClaimAction,
     ) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// Adds a note to the progress log of an item the plume holds.
+    fn save_progress(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        note: &ProgressNote,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+
+    /// Records what the plume finished, in place of any earlier submission. The item is not done
+    /// and the plume still holds it.
+    fn submit(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        submission: &Submission,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 }
