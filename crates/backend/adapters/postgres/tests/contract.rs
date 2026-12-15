@@ -1,0 +1,104 @@
+#[cfg(test)]
+mod postgres {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+    use std::sync::atomic::{AtomicU16, Ordering};
+
+    use plumage_backend_app::ItemStore;
+    use plumage_backend_postgres::PgItemStore;
+    use plumage_backend_testing::item_store_contract;
+    use tempfile::TempDir;
+
+    struct Cluster {
+        dir: TempDir,
+        port: u16,
+    }
+
+    static NEXT_PORT: AtomicU16 = AtomicU16::new(0);
+
+    fn run(command: &mut Command) {
+        let program = command.get_program().to_string_lossy().into_owned();
+        let output = command.stdin(Stdio::null()).output().unwrap_or_else(|error| {
+            panic!("could not run `{program}`: {error}. Run `mise install` to get the pinned Postgres.")
+        });
+        assert!(
+            output.status.success(),
+            "`{program}` failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    impl Cluster {
+        fn start() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("data");
+            let port = 20_000
+                + u16::try_from(std::process::id() % 20_000).unwrap()
+                + NEXT_PORT.fetch_add(1, Ordering::SeqCst);
+            run(Command::new("initdb")
+                .arg("--auth=trust")
+                .arg("--username=plumage")
+                .arg("-D")
+                .arg(&data));
+            run(Command::new("pg_ctl")
+                .arg("-D")
+                .arg(&data)
+                .arg("-o")
+                .arg(format!(
+                    "-c listen_addresses='' -k {} -p {port}",
+                    dir.path().display()
+                ))
+                .arg("-w")
+                .arg("start")
+                .arg("-l")
+                .arg(dir.path().join("log")));
+            Self { dir, port }
+        }
+
+        fn url(&self) -> String {
+            format!(
+                "postgres://plumage@localhost/postgres?host={}&port={}",
+                self.dir.path().display(),
+                self.port
+            )
+        }
+
+        fn data(&self) -> std::path::PathBuf {
+            Path::new(self.dir.path()).join("data")
+        }
+    }
+
+    impl Drop for Cluster {
+        fn drop(&mut self) {
+            let stopped = Command::new("pg_ctl")
+                .arg("-D")
+                .arg(self.data())
+                .arg("-m")
+                .arg("immediate")
+                .arg("stop")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+            assert!(stopped.is_ok_and(|status| status.success()));
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_item_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(item_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_items_across_reconnecting() {
+        let cluster = Cluster::start();
+        let first = PgItemStore::open(&cluster.url()).await.unwrap();
+        item_store_contract::run(&first).await.unwrap();
+        drop(first);
+
+        let reopened = PgItemStore::open(&cluster.url()).await.unwrap();
+        assert_eq!(reopened.list().await.unwrap().len(), 3);
+    }
+}

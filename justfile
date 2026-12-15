@@ -1,5 +1,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+dart_sources := "apps/gui/lib apps/gui/test packages/design_system/lib packages/core_bridge/lib"
+
 mod server 'apps/server/justfile'
 mod worker 'apps/worker/justfile'
 mod tui 'apps/tui/justfile'
@@ -8,15 +10,15 @@ mod gui 'apps/gui/justfile'
 default:
     @just --list --list-submodules
 
-check: fmt-check lint rules deny proto dart-check
+check: fmt-check lint rules deny proto gen-check dart-check
 
 fmt:
     cargo fmt --all
-    dart format apps packages
+    dart format {{dart_sources}}
 
 fmt-check:
     cargo fmt --all --check
-    dart format --output=none --set-exit-if-changed apps packages
+    dart format --output=none --set-exit-if-changed {{dart_sources}}
 
 lint:
     cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -41,6 +43,13 @@ proto-breaking:
       fi
     done
     echo "proto-breaking: no proto/ on main yet, nothing to compare against"
+
+gen:
+    cd packages/core_bridge && flutter_rust_bridge_codegen generate
+    cargo fmt -p plumage_client_bridge
+
+gen-check: gen
+    git diff --exit-code -- crates/client/bridge/src/frb_generated.rs packages/core_bridge/lib/src/generated
 
 dart-check:
     flutter pub get --enforce-lockfile

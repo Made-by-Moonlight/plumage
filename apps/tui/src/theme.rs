@@ -1,0 +1,11 @@
+use ratatui::style::Color;
+
+pub const TEXT: Color = Color::Rgb(0xEE, 0xEB, 0xF7);
+pub const TEXT_2: Color = Color::Rgb(0xC8, 0xC3, 0xDC);
+pub const TEXT_MUTED: Color = Color::Rgb(0x9A, 0x94, 0xB5);
+pub const BG: Color = Color::Rgb(0x13, 0x11, 0x1E);
+pub const LINE: Color = Color::Rgb(0x2F, 0x2A, 0x45);
+pub const ACCENT: Color = Color::Rgb(0xA3, 0x96, 0xFF);
+pub const WORK: Color = Color::Rgb(0x5C, 0xC8, 0xE0);
+pub const VERIFICATION: Color = Color::Rgb(0x6F, 0xD6, 0xA6);
+pub const ATTENTION: Color = Color::Rgb(0xF5, 0xC4, 0x51);

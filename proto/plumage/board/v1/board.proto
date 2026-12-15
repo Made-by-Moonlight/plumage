@@ -1,0 +1,100 @@
+syntax = "proto3";
+
+package plumage.board.v1;
+
+// The swarm's shared list of work. Plumes choose their own items and hold them on a lease
+// they must keep renewing; a lapsed lease frees the item for anyone.
+service BoardService {
+  // Every item, with lapsed claims shown as open.
+  rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  rpc AddItem(AddItemRequest) returns (AddItemResponse);
+  // Takes an open item, or renews the caller's own claim on it.
+  rpc ClaimItem(ClaimItemRequest) returns (ClaimItemResponse);
+  rpc RenewClaim(RenewClaimRequest) returns (RenewClaimResponse);
+  // Gives a held item back to the board, unfinished.
+  rpc ReleaseClaim(ReleaseClaimRequest) returns (ReleaseClaimResponse);
+  rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
+}
+
+message Item {
+  string name = 1;
+  string title = 2;
+  // Empty for work; for a verification, the work item it checks.
+  string verifies = 3;
+  repeated string tags = 4;
+  int64 added_at_ms = 5;
+  oneof state {
+    Open open = 6;
+    Claimed claimed = 7;
+    Done done = 8;
+  }
+}
+
+message Open {}
+
+message Claimed {
+  string plume = 1;
+  int64 claimed_at_ms = 2;
+  int64 renewed_at_ms = 3;
+  int64 expires_at_ms = 4;
+}
+
+message Done {
+  string plume = 1;
+  int64 done_at_ms = 2;
+}
+
+message ListItemsRequest {}
+
+message ListItemsResponse {
+  // The server's clock when it read the board, so clients can show ages without trusting their own.
+  int64 now_ms = 1;
+  repeated Item items = 2;
+}
+
+message AddItemRequest {
+  string name = 1;
+  string title = 2;
+  string verifies = 3;
+  repeated string tags = 4;
+}
+
+message AddItemResponse {
+  Item item = 1;
+}
+
+message ClaimItemRequest {
+  string name = 1;
+  string plume = 2;
+}
+
+message ClaimItemResponse {
+  Item item = 1;
+}
+
+message RenewClaimRequest {
+  string name = 1;
+  string plume = 2;
+}
+
+message RenewClaimResponse {
+  Item item = 1;
+}
+
+message ReleaseClaimRequest {
+  string name = 1;
+  string plume = 2;
+}
+
+message ReleaseClaimResponse {
+  Item item = 1;
+}
+
+message CompleteItemRequest {
+  string name = 1;
+  string plume = 2;
+}
+
+message CompleteItemResponse {
+  Item item = 1;
+}

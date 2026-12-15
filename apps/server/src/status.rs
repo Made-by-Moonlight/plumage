@@ -1,0 +1,284 @@
+use plumage_backend_app::{ActOnClaimError, AddItemError, ClaimItemError, ListBoardError};
+use plumage_kernel::Fault;
+use plumage_protocol::errors::v1::ErrorReason;
+use tonic::{Code, Status};
+use tonic_types::{ErrorDetails, StatusExt};
+
+use crate::wire::FieldViolation;
+
+const DOMAIN: &str = "plumage";
+
+fn status(code: Code, reason: ErrorReason, message: String) -> Status {
+    status_with(code, reason, message, Vec::new())
+}
+
+fn status_with(
+    code: Code,
+    reason: ErrorReason,
+    message: String,
+    metadata: Vec<(String, String)>,
+) -> Status {
+    let details = ErrorDetails::with_error_info(
+        reason.as_str_name(),
+        DOMAIN,
+        metadata
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>(),
+    );
+    Status::with_error_details(code, message, details)
+}
+
+fn unavailable(fault: &Fault) -> Status {
+    eprintln!("plumage-server: board unavailable: {fault:?}");
+    status(
+        Code::Unavailable,
+        ErrorReason::BoardUnavailable,
+        "the board is unavailable".to_owned(),
+    )
+}
+
+fn claimed_by(by: &plumage_kernel::PlumeName) -> Status {
+    status_with(
+        Code::FailedPrecondition,
+        ErrorReason::ClaimedByOther,
+        format!("{by} holds this item"),
+        vec![("plume".to_owned(), by.to_string())],
+    )
+}
+
+pub fn invalid(violations: &[FieldViolation]) -> Status {
+    let mut details = ErrorDetails::with_error_info(
+        ErrorReason::InvalidField.as_str_name(),
+        DOMAIN,
+        std::collections::HashMap::new(),
+    );
+    for violation in violations {
+        details.add_bad_request_violation(violation.field, &violation.problem);
+    }
+    let fields: Vec<&str> = violations.iter().map(|v| v.field).collect();
+    Status::with_error_details(
+        Code::InvalidArgument,
+        format!("invalid {}", fields.join(", ")),
+        details,
+    )
+}
+
+pub fn list(error: &ListBoardError) -> Status {
+    match error {
+        ListBoardError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn add(error: &AddItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        AddItemError::AlreadyExists => {
+            status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
+        }
+        AddItemError::UnknownVerifiedItem(_) => status(
+            Code::FailedPrecondition,
+            ErrorReason::UnknownVerifiedItem,
+            message,
+        ),
+        AddItemError::VerifiesAVerification => status(
+            Code::InvalidArgument,
+            ErrorReason::VerifiesAVerification,
+            message,
+        ),
+        AddItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn claim(error: &ClaimItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        ClaimItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ClaimItemError::ClaimedByOther { by } => claimed_by(by),
+        ClaimItemError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        ClaimItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
+        ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ClaimItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn act(error: &ActOnClaimError) -> Status {
+    let message = error.to_string();
+    match error {
+        ActOnClaimError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ActOnClaimError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        ActOnClaimError::ClaimedByOther { by } => claimed_by(by),
+        ActOnClaimError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        ActOnClaimError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        ActOnClaimError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ActOnClaimError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write;
+
+    use plumage_backend_app::{ActOnClaimError, AddItemError, ClaimItemError, ListBoardError};
+    use plumage_kernel::{Fault, ItemName, PlumeName};
+    use tonic::Status;
+    use tonic_types::StatusExt;
+
+    use crate::wire::FieldViolation;
+
+    fn fault() -> Fault {
+        Fault::new(std::io::Error::other("db down"))
+    }
+
+    fn table(cases: &[(&str, Status)]) -> String {
+        let mut out = String::new();
+        for (variant, status) in cases {
+            let details = status.get_error_details();
+            let info = details.error_info().unwrap();
+            let mut metadata: Vec<_> = info.metadata.iter().collect();
+            metadata.sort();
+            writeln!(
+                out,
+                "{variant:<38} {:<20} {:<38} {metadata:?}",
+                format!("{:?}", status.code()),
+                info.reason
+            )
+            .unwrap();
+        }
+        out
+    }
+
+    fn tawny() -> PlumeName {
+        PlumeName::parse("tawny").unwrap()
+    }
+
+    #[test]
+    fn maps_list_and_validation_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ListBoardError::Unavailable",
+                super::list(&ListBoardError::Unavailable(fault())),
+            ),
+            (
+                "invalid fields",
+                super::invalid(&[FieldViolation {
+                    field: "name",
+                    problem: "a name cannot be empty".to_owned(),
+                }]),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_add_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "AddItemError::AlreadyExists",
+                super::add(&AddItemError::AlreadyExists)
+            ),
+            (
+                "AddItemError::UnknownVerifiedItem",
+                super::add(&AddItemError::UnknownVerifiedItem(
+                    ItemName::parse("x").unwrap()
+                )),
+            ),
+            (
+                "AddItemError::VerifiesAVerification",
+                super::add(&AddItemError::VerifiesAVerification),
+            ),
+            (
+                "AddItemError::Unavailable",
+                super::add(&AddItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_claim_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ClaimItemError::NotFound",
+                super::claim(&ClaimItemError::NotFound)
+            ),
+            (
+                "ClaimItemError::ClaimedByOther",
+                super::claim(&ClaimItemError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "ClaimItemError::AlreadyDone",
+                super::claim(&ClaimItemError::AlreadyDone)
+            ),
+            (
+                "ClaimItemError::OwnWork",
+                super::claim(&ClaimItemError::OwnWork)
+            ),
+            (
+                "ClaimItemError::Contended",
+                super::claim(&ClaimItemError::Contended)
+            ),
+            (
+                "ClaimItemError::Unavailable",
+                super::claim(&ClaimItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_act_on_claim_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ActOnClaimError::NotFound",
+                super::act(&ActOnClaimError::NotFound)
+            ),
+            (
+                "ActOnClaimError::NotClaimed",
+                super::act(&ActOnClaimError::NotClaimed)
+            ),
+            (
+                "ActOnClaimError::ClaimedByOther",
+                super::act(&ActOnClaimError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "ActOnClaimError::LeaseExpired",
+                super::act(&ActOnClaimError::LeaseExpired)
+            ),
+            (
+                "ActOnClaimError::AlreadyDone",
+                super::act(&ActOnClaimError::AlreadyDone)
+            ),
+            (
+                "ActOnClaimError::Contended",
+                super::act(&ActOnClaimError::Contended)
+            ),
+            (
+                "ActOnClaimError::Unavailable",
+                super::act(&ActOnClaimError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn invalid_fields_carry_bad_request_violations() {
+        let status = super::invalid(&[FieldViolation {
+            field: "plume",
+            problem: "a name cannot be empty".to_owned(),
+        }]);
+        let violations = status
+            .get_error_details()
+            .bad_request()
+            .unwrap()
+            .field_violations
+            .clone();
+
+        assert_eq!(violations.len(), 1);
+        assert_eq!(violations[0].field, "plume");
+        assert_eq!(violations[0].description, "a name cannot be empty");
+    }
+}

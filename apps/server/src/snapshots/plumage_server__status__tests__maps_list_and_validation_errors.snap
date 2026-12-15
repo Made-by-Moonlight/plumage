@@ -1,0 +1,6 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ListBoardError::Unavailable\",\nsuper::list(&ListBoardError::Unavailable(fault())),),\n(\"invalid fields\",\nsuper::invalid(&[FieldViolation\n{ field: \"name\", problem: \"a name cannot be empty\".to_owned(), }]),),])"
+---
+ListBoardError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+invalid fields                         InvalidArgument      ERROR_REASON_INVALID_FIELD             []

@@ -1,0 +1,126 @@
+mod status;
+mod wire;
+
+use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+use plumage_client_domain::Card;
+use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+use plumage_protocol::board::v1 as pb;
+use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+use tonic::transport::{Channel, Endpoint};
+
+pub use status::into_api_error as status_to_api_error;
+pub use wire::WireError;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{url:?} is not a server address")]
+pub struct BadServerUrl {
+    url: String,
+    #[source]
+    source: tonic::transport::Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct GrpcBoardApi {
+    client: BoardServiceClient<Channel>,
+}
+
+impl GrpcBoardApi {
+    pub fn new(server: &str) -> Result<Self, BadServerUrl> {
+        let endpoint = Endpoint::from_shared(server.to_owned()).map_err(|source| BadServerUrl {
+            url: server.to_owned(),
+            source,
+        })?;
+        Ok(Self {
+            client: BoardServiceClient::new(endpoint.connect_lazy()),
+        })
+    }
+}
+
+fn card(item: Option<pb::Item>) -> Result<Card, BoardApiError> {
+    item.ok_or(WireError::MissingItem)
+        .and_then(wire::card)
+        .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+}
+
+fn hold(name: &ItemName, plume: &PlumeName) -> (String, String) {
+    (name.to_string(), plume.to_string())
+}
+
+impl BoardApi for GrpcBoardApi {
+    async fn snapshot(&self) -> Result<Snapshot, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .list_items(pb::ListItemsRequest {})
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        let cards = response
+            .items
+            .into_iter()
+            .map(wire::card)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))?;
+        Ok(Snapshot {
+            now: UnixMillis::new(response.now_ms),
+            cards,
+        })
+    }
+
+    async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
+        let request = pb::AddItemRequest {
+            name: draft.name.to_string(),
+            title: draft.title.as_str().to_owned(),
+            verifies: draft
+                .verifies
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            tags: draft.tags.iter().map(ToString::to_string).collect(),
+        };
+        let response = self
+            .client
+            .clone()
+            .add_item(request)
+            .await
+            .map_err(status::into_api_error)?;
+        card(response.into_inner().item)
+    }
+
+    async fn claim(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {
+        let (name, plume) = hold(name, plume);
+        let response = self
+            .client
+            .clone()
+            .claim_item(pb::ClaimItemRequest { name, plume })
+            .await
+            .map_err(status::into_api_error)?;
+        card(response.into_inner().item)
+    }
+
+    async fn act(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        action: ClaimAction,
+    ) -> Result<Card, BoardApiError> {
+        let (name, plume) = hold(name, plume);
+        let mut client = self.client.clone();
+        let item = match action {
+            ClaimAction::Renew => client
+                .renew_claim(pb::RenewClaimRequest { name, plume })
+                .await
+                .map(|response| response.into_inner().item),
+            ClaimAction::Release => client
+                .release_claim(pb::ReleaseClaimRequest { name, plume })
+                .await
+                .map(|response| response.into_inner().item),
+            ClaimAction::Complete => client
+                .complete_item(pb::CompleteItemRequest { name, plume })
+                .await
+                .map(|response| response.into_inner().item),
+        }
+        .map_err(status::into_api_error)?;
+        card(item)
+    }
+}
