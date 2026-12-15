@@ -1,0 +1,104 @@
+use plumage_client_app::{HarnessDefinition, InstructionChannel, McpToolMark};
+use serde::Deserialize;
+
+const SHIPPED: &str = include_str!("../harnesses.toml");
+
+#[derive(Debug, thiserror::Error)]
+#[error("the harness definitions are not valid")]
+pub struct BadDefinitions(#[source] toml::de::Error);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    harness: Vec<Definition>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Definition {
+    name: String,
+    command: String,
+    #[serde(default)]
+    args: Vec<String>,
+    instructions: Channel,
+    mode: Option<String>,
+    mcp_tools: Vec<Mark>,
+    tested: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "channel", rename_all = "kebab-case", deny_unknown_fields)]
+enum Channel {
+    SystemPrompt,
+    MetaExtension { vendor: String },
+    FirstPrompt,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mark {
+    at: String,
+    is: String,
+}
+
+impl From<Definition> for HarnessDefinition {
+    fn from(definition: Definition) -> Self {
+        Self {
+            name: definition.name,
+            command: definition.command,
+            args: definition.args,
+            instructions: match definition.instructions {
+                Channel::SystemPrompt => InstructionChannel::SystemPrompt,
+                Channel::MetaExtension { vendor } => InstructionChannel::MetaExtension { vendor },
+                Channel::FirstPrompt => InstructionChannel::FirstPrompt,
+            },
+            mode: definition.mode,
+            mcp_tools: definition
+                .mcp_tools
+                .into_iter()
+                .map(|mark| McpToolMark {
+                    at: mark.at,
+                    is: mark.is,
+                })
+                .collect(),
+            tested: definition.tested,
+        }
+    }
+}
+
+pub fn shipped_definitions() -> Result<Vec<HarnessDefinition>, BadDefinitions> {
+    parse_definitions(SHIPPED)
+}
+
+pub fn parse_definitions(source: &str) -> Result<Vec<HarnessDefinition>, BadDefinitions> {
+    let file: File = toml::from_str(source).map_err(BadDefinitions)?;
+    Ok(file.harness.into_iter().map(Into::into).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{parse_definitions, shipped_definitions};
+
+    #[test]
+    fn ships_the_four_harnesses_and_says_which_is_untested() {
+        let shipped: Vec<(String, bool)> = shipped_definitions()
+            .unwrap()
+            .into_iter()
+            .map(|harness| (harness.name, harness.tested))
+            .collect();
+        assert_eq!(
+            shipped,
+            [
+                ("claude".to_owned(), true),
+                ("codex".to_owned(), true),
+                ("opencode".to_owned(), false),
+                ("antigravity".to_owned(), true),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_a_misspelt_definition() {
+        assert!(parse_definitions("[[harness]]\nnmae = \"claude\"").is_err());
+    }
+}
