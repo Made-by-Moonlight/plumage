@@ -10,6 +10,7 @@ pub struct Rules {
     #[serde(rename = "kind")]
     pub kinds: Vec<Kind>,
     pub comments: CommentRules,
+    pub generated: GeneratedRules,
     pub errors: ErrorRules,
     pub clippy: ClippyRules,
     pub apps: AppRules,
@@ -69,7 +70,20 @@ impl Kind {
 pub struct CommentRules {
     pub allowed_prefixes: Vec<String>,
     pub doc_comments_allowed_in: Vec<String>,
-    pub skip: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratedRules {
+    pub paths: Vec<String>,
+}
+
+impl GeneratedRules {
+    pub fn covers(&self, file: &str) -> bool {
+        self.paths
+            .iter()
+            .any(|prefix| file.starts_with(prefix.as_str()))
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -132,7 +146,20 @@ pub fn path_matches(pattern: &str, dir: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::path_matches;
+    use super::{GeneratedRules, path_matches};
+
+    #[test]
+    fn generated_paths_cover_files_under_them() {
+        let rules = GeneratedRules {
+            paths: vec![
+                "packages/core_bridge/lib/src/generated/".to_owned(),
+                "crates/client/bridge/src/frb_generated.rs".to_owned(),
+            ],
+        };
+        assert!(rules.covers("packages/core_bridge/lib/src/generated/api.dart"));
+        assert!(rules.covers("crates/client/bridge/src/frb_generated.rs"));
+        assert!(!rules.covers("crates/client/bridge/src/api.rs"));
+    }
 
     #[test]
     fn star_matches_exactly_one_segment() {

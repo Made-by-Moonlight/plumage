@@ -3,3 +3,9 @@ pub mod errors {
         tonic::include_proto!("plumage.errors.v1");
     }
 }
+
+pub mod board {
+    pub mod v1 {
+        tonic::include_proto!("plumage.board.v1");
+    }
+}

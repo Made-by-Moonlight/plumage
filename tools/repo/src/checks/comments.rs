@@ -36,11 +36,7 @@ pub fn run(repo: &Repo) -> Result<Vec<Violation>, RepoError> {
         } else {
             continue;
         };
-        if rules
-            .skip
-            .iter()
-            .any(|prefix| file.starts_with(prefix.as_str()))
-        {
+        if repo.rules.generated.covers(file) {
             continue;
         }
         let docs_allowed = rules

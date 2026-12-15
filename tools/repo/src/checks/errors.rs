@@ -38,7 +38,11 @@ pub fn run(repo: &Repo) -> Result<Vec<Violation>, RepoError> {
     let mut variants = Vec::new();
     let mut test_paths = BTreeSet::new();
 
-    for file in repo.files.iter().filter(|file| has_extension(file, "rs")) {
+    for file in repo
+        .files
+        .iter()
+        .filter(|file| has_extension(file, "rs") && !repo.rules.generated.covers(file))
+    {
         let Some(package) = repo.package_of_file(file) else {
             continue;
         };
