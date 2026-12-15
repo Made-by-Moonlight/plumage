@@ -138,6 +138,7 @@ dev_may_use = [
   "server",
   "client-domain",
   "client-app",
+  "client-adapter",
   "client-api-adapter",
 ]
 external = []

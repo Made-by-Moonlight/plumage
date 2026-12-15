@@ -1,0 +1,232 @@
+#[cfg(test)]
+mod agent_session {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    use std::time::Duration;
+
+    use plumage_backend_domain::{DefaultChecks, Lease};
+    use plumage_backend_testing::{FixedClock, InMemoryItemStore};
+    use plumage_client_api::GrpcBoardApi;
+    use plumage_client_app::{
+        AgentSession, Beginning, BoardApi, ClaimAction, Draft, FilesKept, Handoff, Job,
+        RemoteAddress, RepoSource, Seat, Standing, Whoami,
+    };
+    use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
+    use plumage_client_git::{GitWorkspaces, Identity, Limits};
+    use plumage_kernel::{ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis};
+    use tempfile::TempDir;
+    use tonic::transport::server::TcpIncoming;
+
+    type Session = AgentSession<GrpcBoardApi, GitWorkspaces>;
+
+    fn git(folder: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(folder)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .args(["-c", "user.name=Test", "-c", "user.email=test@localhost"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn prose(raw: &str) -> Prose {
+        Prose::parse(raw).unwrap()
+    }
+
+    fn name(raw: &str) -> ItemName {
+        ItemName::parse(raw).unwrap()
+    }
+
+    struct World {
+        home: TempDir,
+        api: GrpcBoardApi,
+    }
+
+    impl World {
+        fn start() -> Self {
+            let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+            let api =
+                GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+            tokio::spawn(plumage_server::serve(
+                incoming,
+                InMemoryItemStore::new(),
+                FixedClock::at(UnixMillis::new(1_000_000)),
+                Lease {
+                    ttl: Duration::from_secs(60),
+                },
+                DefaultChecks::default(),
+            ));
+            let home = tempfile::tempdir().unwrap();
+            git(
+                home.path(),
+                &["init", "-q", "--bare", "-b", "main", "remote"],
+            );
+            git(home.path(), &["init", "-q", "-b", "main", "author"]);
+            let author = home.path().join("author");
+            std::fs::write(author.join("readme"), "hello\n").unwrap();
+            git(&author, &["add", "."]);
+            git(&author, &["commit", "-qm", "Start"]);
+            git(&author, &["push", "-q", "../remote", "main"]);
+            Self { home, api }
+        }
+
+        async fn add(&self, raw: &str, verifies: Option<&str>) {
+            let draft = Draft {
+                name: name(raw),
+                title: Title::parse("Greet the reader").unwrap(),
+                verifies: verifies.map(name),
+                tags: Vec::new(),
+                brief: Brief {
+                    outcome: Some(Outcome::parse("The greeting exists.").unwrap()),
+                    repo: Some(RepoName::parse("greeter").unwrap()),
+                    ..Brief::default()
+                },
+                links: Links::default(),
+            };
+            self.api.add(&draft).await.unwrap();
+        }
+
+        async fn item(&self, raw: &str) -> ItemDetail {
+            self.api.detail(&name(raw)).await.unwrap()
+        }
+
+        async fn session(&self, who: &str) -> (Session, PathBuf) {
+            let workspaces = GitWorkspaces::new(
+                &self.home.path().join("data"),
+                Identity::default(),
+                Limits::default(),
+            )
+            .unwrap();
+            let remote = self.home.path().join("remote");
+            let seat = Seat {
+                plume: PlumeName::parse(who).unwrap(),
+                tags: Vec::new(),
+                repo: RepoSource {
+                    name: RepoName::parse("greeter").unwrap(),
+                    remote: RemoteAddress::new(remote.to_str().unwrap()),
+                },
+            };
+            let session = AgentSession::open(self.api.clone(), workspaces, seat)
+                .await
+                .unwrap();
+            let folder = session.folder().to_owned();
+            (session, folder)
+        }
+    }
+
+    async fn job(session: &mut Session) -> Job {
+        match session.whoami().await.unwrap() {
+            Whoami::Assigned(assignment) => assignment.job,
+            other @ (Whoami::NoWork | Whoami::WorkspaceFailed(_) | Whoami::Done) => {
+                panic!("expected an item, got {other:?}: {:?}", session.standing())
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn work_is_handed_over_submitted_and_verified_on_real_repositories() {
+        let world = World::start();
+        world.add("greeting", None).await;
+
+        let (mut tawny, folder) = world.session("tawny").await;
+        assert!(folder.join("readme").exists());
+        assert!(matches!(
+            job(&mut tawny).await,
+            Job::Build {
+                beginning: Beginning::Fresh,
+                ..
+            }
+        ));
+        std::fs::write(folder.join("greeting"), "hel").unwrap();
+        let handoff = Handoff {
+            done: prose("Half the word."),
+            learned: None,
+            left: Some(prose("The other half.")),
+        };
+        assert!(matches!(
+            tawny.save_handoff(handoff).await,
+            Ok(FilesKept::On(_))
+        ));
+        tawny.release(prose("Out of time.")).await.unwrap();
+        assert_eq!(world.item("greeting").await.card.state, CardState::Open);
+
+        let (mut snowy, folder) = world.session("snowy").await;
+        assert!(!folder.join("greeting").exists());
+        assert!(matches!(
+            job(&mut snowy).await,
+            Job::Build {
+                beginning: Beginning::Continued(_),
+                ..
+            }
+        ));
+        assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hel");
+        std::fs::write(folder.join("greeting"), "hello").unwrap();
+        git(&folder, &["commit", "-qam", "Greet"]);
+        snowy.submit(prose("The greeting is there.")).await.unwrap();
+        assert!(matches!(snowy.standing(), Standing::Submitted { .. }));
+        assert!(matches!(snowy.whoami().await, Ok(Whoami::Done)));
+        let item = world.item("greeting").await;
+        assert!(matches!(item.card.state, CardState::Claimed { .. }));
+        assert_eq!(item.progress.len(), 2);
+        let result = item.result.unwrap();
+        assert_eq!(result.summary, prose("The greeting is there."));
+        let commit = result.final_commit.unwrap();
+        assert_eq!(commit.as_str(), git(&folder, &["rev-parse", "HEAD"]));
+        world
+            .api
+            .act(
+                &name("greeting"),
+                &PlumeName::parse("snowy").unwrap(),
+                ClaimAction::Complete,
+            )
+            .await
+            .unwrap();
+
+        world.add("verify-greeting", Some("greeting")).await;
+        let (mut barn, folder) = world.session("barn").await;
+        assert!(!folder.join("greeting").exists());
+        let Job::Verify {
+            commit: reviewed,
+            work,
+        } = job(&mut barn).await
+        else {
+            panic!("expected a review");
+        };
+        assert_eq!(reviewed, commit);
+        assert_eq!(
+            work.result.unwrap().summary,
+            prose("The greeting is there.")
+        );
+        assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hello");
+        barn.submit(prose("PASS")).await.unwrap();
+        let verdict = world.item("verify-greeting").await.result.unwrap();
+        assert_eq!(verdict.final_commit, Some(commit));
+    }
+
+    #[tokio::test]
+    async fn a_lost_remote_gives_the_item_back() {
+        let world = World::start();
+        world.add("greeting", None).await;
+        let (mut tawny, _) = world.session("tawny").await;
+        std::fs::remove_dir_all(world.home.path().join("remote")).unwrap();
+
+        let answer = tawny.whoami().await.unwrap();
+
+        assert_eq!(answer, Whoami::WorkspaceFailed(name("greeting")));
+        assert!(matches!(
+            tawny.standing(),
+            Standing::WorkspaceFailed {
+                not_released: None,
+                ..
+            }
+        ));
+        assert_eq!(world.item("greeting").await.card.state, CardState::Open);
+    }
+}
