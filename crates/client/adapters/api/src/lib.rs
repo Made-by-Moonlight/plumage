@@ -1,7 +1,9 @@
 mod status;
 mod wire;
 
-use plumage_client_app::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
+use plumage_client_app::{
+    Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+};
 use plumage_client_domain::{Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 use plumage_protocol::board::v1 as pb;
@@ -160,5 +162,39 @@ impl BoardApi for GrpcBoardApi {
         }
         .map_err(status::into_api_error)?;
         card(item)
+    }
+
+    async fn save_progress(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        note: &ProgressNote,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .save_progress(wire::save_progress_request(name, plume, note))
+            .await
+            .map(|_saved| ())
+            .map_err(status::into_api_error)
+    }
+
+    async fn submit(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        submission: &Submission,
+    ) -> Result<(), BoardApiError> {
+        let (name, plume) = hold(name, plume);
+        self.client
+            .clone()
+            .submit_item(pb::SubmitItemRequest {
+                name,
+                plume,
+                summary: submission.summary.to_string(),
+                final_commit: wire::sent(submission.final_commit.as_ref()),
+            })
+            .await
+            .map(|_recorded| ())
+            .map_err(status::into_api_error)
     }
 }

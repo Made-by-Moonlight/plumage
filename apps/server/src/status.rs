@@ -1,5 +1,6 @@
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError, ListBoardError,
+    SaveProgressError, SubmitItemError,
 };
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
@@ -151,13 +152,51 @@ pub fn act(error: &ActOnClaimError) -> Status {
     }
 }
 
+pub fn save_progress(error: &SaveProgressError) -> Status {
+    let message = error.to_string();
+    match error {
+        SaveProgressError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        SaveProgressError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        SaveProgressError::ClaimedByOther { by } => claimed_by(by),
+        SaveProgressError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        SaveProgressError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        SaveProgressError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        SaveProgressError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn submit_item(error: &SubmitItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        SubmitItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        SubmitItemError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        SubmitItemError::ClaimedByOther { by } => claimed_by(by),
+        SubmitItemError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        SubmitItemError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        SubmitItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        SubmitItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Write;
 
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError,
-        ListBoardError,
+        ListBoardError, SaveProgressError, SubmitItemError,
     };
     use plumage_kernel::{Fault, ItemName, PlumeName};
     use tonic::Status;
@@ -330,6 +369,74 @@ mod tests {
             (
                 "ActOnClaimError::Unavailable",
                 super::act(&ActOnClaimError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_save_progress_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "SaveProgressError::NotFound",
+                super::save_progress(&SaveProgressError::NotFound)
+            ),
+            (
+                "SaveProgressError::NotClaimed",
+                super::save_progress(&SaveProgressError::NotClaimed)
+            ),
+            (
+                "SaveProgressError::ClaimedByOther",
+                super::save_progress(&SaveProgressError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "SaveProgressError::LeaseExpired",
+                super::save_progress(&SaveProgressError::LeaseExpired)
+            ),
+            (
+                "SaveProgressError::AlreadyDone",
+                super::save_progress(&SaveProgressError::AlreadyDone)
+            ),
+            (
+                "SaveProgressError::Contended",
+                super::save_progress(&SaveProgressError::Contended)
+            ),
+            (
+                "SaveProgressError::Unavailable",
+                super::save_progress(&SaveProgressError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_submit_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "SubmitItemError::NotFound",
+                super::submit_item(&SubmitItemError::NotFound)
+            ),
+            (
+                "SubmitItemError::NotClaimed",
+                super::submit_item(&SubmitItemError::NotClaimed)
+            ),
+            (
+                "SubmitItemError::ClaimedByOther",
+                super::submit_item(&SubmitItemError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "SubmitItemError::LeaseExpired",
+                super::submit_item(&SubmitItemError::LeaseExpired)
+            ),
+            (
+                "SubmitItemError::AlreadyDone",
+                super::submit_item(&SubmitItemError::AlreadyDone)
+            ),
+            (
+                "SubmitItemError::Contended",
+                super::submit_item(&SubmitItemError::Contended)
+            ),
+            (
+                "SubmitItemError::Unavailable",
+                super::submit_item(&SubmitItemError::Unavailable(fault()))
             ),
         ]));
     }

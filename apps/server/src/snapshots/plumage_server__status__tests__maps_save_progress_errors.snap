@@ -1,0 +1,11 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"SaveProgressError::NotFound\",\nsuper::save_progress(&SaveProgressError::NotFound)),\n(\"SaveProgressError::NotClaimed\",\nsuper::save_progress(&SaveProgressError::NotClaimed)),\n(\"SaveProgressError::ClaimedByOther\",\nsuper::save_progress(&SaveProgressError::ClaimedByOther { by: tawny() }),),\n(\"SaveProgressError::LeaseExpired\",\nsuper::save_progress(&SaveProgressError::LeaseExpired)),\n(\"SaveProgressError::AlreadyDone\",\nsuper::save_progress(&SaveProgressError::AlreadyDone)),\n(\"SaveProgressError::Contended\",\nsuper::save_progress(&SaveProgressError::Contended)),\n(\"SaveProgressError::Unavailable\",\nsuper::save_progress(&SaveProgressError::Unavailable(fault()))),])"
+---
+SaveProgressError::NotFound            NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+SaveProgressError::NotClaimed          FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+SaveProgressError::ClaimedByOther      FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+SaveProgressError::LeaseExpired        FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+SaveProgressError::AlreadyDone         FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+SaveProgressError::Contended           Aborted              ERROR_REASON_CONTENDED                 []
+SaveProgressError::Unavailable         Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

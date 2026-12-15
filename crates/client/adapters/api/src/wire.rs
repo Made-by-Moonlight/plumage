@@ -1,5 +1,6 @@
 use std::fmt::Display;
 
+use plumage_client_app::ProgressNote;
 use plumage_client_domain::{Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult};
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
@@ -178,7 +179,7 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
     })
 }
 
-fn sent<T: Display>(value: Option<&T>) -> String {
+pub fn sent<T: Display>(value: Option<&T>) -> String {
     value.map(ToString::to_string).unwrap_or_default()
 }
 
@@ -192,6 +193,22 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::WorkspaceFailed => pb::ReleaseReason::WorkspaceFailed,
         ReleaseReason::Split => pb::ReleaseReason::Split,
         ReleaseReason::AskedQuestion => pb::ReleaseReason::AskedQuestion,
+    }
+}
+
+pub fn save_progress_request(
+    name: &ItemName,
+    plume: &PlumeName,
+    note: &ProgressNote,
+) -> pb::SaveProgressRequest {
+    pb::SaveProgressRequest {
+        name: name.to_string(),
+        plume: plume.to_string(),
+        done: note.done.to_string(),
+        learned: sent(note.learned.as_ref()),
+        left: sent(note.left.as_ref()),
+        branch: sent(note.branch.as_ref()),
+        commit: sent(note.commit.as_ref()),
     }
 }
 

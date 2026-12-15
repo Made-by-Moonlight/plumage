@@ -7,6 +7,8 @@ mod claim_item;
 mod get_item;
 mod list_board;
 mod ports;
+mod save_progress;
+mod submit_item;
 
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
@@ -17,6 +19,8 @@ pub use list_board::{Board, ListBoard, ListBoardError};
 pub use ports::{
     Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
 };
+pub use save_progress::{SaveProgress, SaveProgressError};
+pub use submit_item::{SubmitItem, SubmitItemError};
 
 /// How many times a use case rereads an item after losing a race to update it.
 pub const MAX_ATTEMPTS: usize = 3;
