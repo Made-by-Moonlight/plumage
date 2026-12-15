@@ -74,7 +74,8 @@ depend on ports, never the reverse.
    driving adapters                               driven adapters
    apps/tui ───────────────┐                ┌── client/adapters/api (gRPC → server)
    client/bridge ← apps/gui┤                ├── client/adapters/<store>
-                           ▼                │
+                           ▼                ├── client/adapters/acp (agent harnesses)
+                           │                │
                      client/app  (use cases, view state, port traits)
                      client/domain (pure client rules)
 ```
@@ -343,10 +344,6 @@ So prose is fixed and small, and enforced by `just check`:
 - Queue and client storage: deferred until a feature needs them.
 - Postgres TLS: the adapter is built without TLS; add a rustls backend whose
   licences pass `cargo deny` before pointing it at a database off the host.
-- Harness spawning: plumes are launched by hand today. The plan is one
-  driven port over the Agent Client Protocol (ACP, JSON-RPC over stdio), which
-  Claude Code, Codex, OpenCode and Antigravity all speak natively or through
-  an adapter, with a PTY-and-hooks fallback for harnesses that do not.
 - Real-time needs: gRPC server streaming is enough for most sync. Revisit
   once features are known.
 
@@ -356,9 +353,10 @@ So prose is fixed and small, and enforced by `just check`:
   with `--as`, and the server trusts it.
 - `needs` counts an item as finished once it is done, not once its verification
   passes, and nothing waits for approval or is flagged for a person yet.
-- The roost, which will call `AssignItem` when a fresh agent session asks
-  `whoami`. One session works on one item, and the roost will enforce that; the
-  server knows nothing of sessions.
+- The roost, which will start harness sessions through `client/adapters/acp` and
+  call `AssignItem` when a fresh one asks `whoami`. Until then plumes are
+  launched by hand. One session works on one item, and the roost will enforce
+  that; the server knows nothing of sessions.
 - Plume registration. Until then, the caller of `AssignItem` passes the plume's
   repo and tags.
 - Keeping every release reason. Only giving up is recorded; the others are
@@ -394,6 +392,27 @@ So prose is fixed and small, and enforced by `just check`:
 - The progress log and result are read with `ItemStore::detail` and the
   `GetItem` call. `get`, `list` and the board leave them out.
 - Default checks per repo are server flags, copied onto work when it is added.
+
+### Built in the harness session slice
+
+- The `Harnesses` port in `client/app`, its fake and `harness_contract` in
+  `client/testing`, and `client/adapters/acp`, which runs each session as its
+  own process over the Agent Client Protocol (ACP, JSON-RPC over stdio). There
+  is no fallback for a harness that does not speak ACP.
+- A harness is data in `harnesses.toml`: launch command, how it takes role
+  instructions, default mode and how it names MCP tools. `[harness_specific]`
+  in `tools/rules.toml` rejects one harness's hook and config names in
+  `crates/` and `apps/`.
+- Stopping or dropping a session ends its whole process tree, found by parent,
+  process group, session and an environment variable unique to the session. A
+  process escapes if it leaves its group, its parent exits before the next
+  look (one a second), and its environment is cleared or, on macOS, hidden by
+  the system as it is for Apple's own programs. Work handed to another service,
+  such as Docker, is not followed. If the roost itself is killed, nothing is
+  stopped until its recovery does so.
+- `cargo run -p plumage-client-acp --example try_harness` runs one turn on a
+  real harness. It uses the account that harness is logged in to, so it is
+  never part of a test.
 
 ### Built in the assign item slice
 
