@@ -12,6 +12,7 @@ pub struct Rules {
     pub comments: CommentRules,
     pub generated: GeneratedRules,
     pub errors: ErrorRules,
+    pub harness_specific: HarnessSpecificRules,
     pub clippy: ClippyRules,
     pub apps: AppRules,
     pub markdown: MarkdownRules,
@@ -90,6 +91,14 @@ impl GeneratedRules {
 #[serde(deny_unknown_fields)]
 pub struct ErrorRules {
     pub box_dyn_error_allowed_in: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HarnessSpecificRules {
+    pub banned_in: Vec<String>,
+    pub names: Vec<String>,
+    pub fix: String,
 }
 
 #[derive(Debug, Deserialize)]

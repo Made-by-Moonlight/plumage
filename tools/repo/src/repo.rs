@@ -72,6 +72,14 @@ impl Repo {
         read(&self.root.join(relative))
     }
 
+    pub fn read_lossy(&self, relative: &str) -> Result<String, RepoError> {
+        let path = self.root.join(relative);
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(source) => Err(RepoError::Read { path, source }),
+        }
+    }
+
     pub fn kind_of_dir(&self, dir: &str) -> Option<&Kind> {
         self.rules.kinds.iter().find(|kind| kind.matches(dir))
     }
