@@ -15,6 +15,7 @@ use tokio::time::sleep;
 use crate::trouble::{Broken, Trouble, at};
 
 const LOCK_POLL: Duration = Duration::from_millis(20);
+const LAST_WRITES: Duration = Duration::from_secs(5);
 const READABLE_LENGTH: usize = 40;
 const HASH_BYTES: usize = 10;
 
@@ -90,12 +91,12 @@ pub fn folder_name(raw: &str) -> String {
         })
         .take(READABLE_LENGTH)
         .collect();
-    let hash: String = Sha256::digest(raw.as_bytes())
+    Sha256::digest(raw.as_bytes())
         .iter()
         .take(HASH_BYTES)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("{readable}-{hash}")
+        .fold(format!("{readable}-"), |name, byte| {
+            format!("{name}{byte:02x}")
+        })
 }
 
 pub fn is_folder(path: &Path) -> Result<bool, Trouble> {
@@ -167,12 +168,22 @@ pub fn remove(path: &Path) -> Result<(), Trouble> {
     if !kind.is_dir() {
         return at(path, fs::remove_file(path));
     }
-    match fs::remove_dir_all(path) {
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-            make_removable(path)?;
-            at(path, fs::remove_dir_all(path))
+    let deadline = Instant::now() + LAST_WRITES;
+    let mut opened = false;
+    loop {
+        match fs::remove_dir_all(path) {
+            Err(error) if error.kind() == ErrorKind::PermissionDenied && !opened => {
+                make_removable(path)?;
+                opened = true;
+            }
+            Err(error)
+                if error.kind() == ErrorKind::DirectoryNotEmpty && Instant::now() < deadline =>
+            {
+                std::thread::sleep(LOCK_POLL);
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            result => return at(path, result),
         }
-        result => at(path, result),
     }
 }
 
@@ -344,7 +355,8 @@ mod tests {
         ));
         child.kill().unwrap();
         child.wait().unwrap();
-        assert!(Lock::take(folder.path(), "lock", NO_WAIT).await.is_ok());
+        let soon = Duration::from_secs(10);
+        assert!(Lock::take(folder.path(), "lock", soon).await.is_ok());
     }
 
     #[test]

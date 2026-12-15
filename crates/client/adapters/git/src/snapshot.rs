@@ -349,7 +349,7 @@ impl<'a> Snapshot<'a> {
         view: &View<'a>,
         found: Found,
     ) -> Result<Vec<(CommitId, SavedKind)>, Trouble> {
-        let known = self.mirror.known_tips().await?;
+        let known = self.mirror.tips_from_the_remote().await?;
         let refs = found
             .refs
             .into_iter()
@@ -401,11 +401,15 @@ mod tests {
 
     #[test]
     fn a_conflicted_file_keeps_our_side() {
-        let raw = b"100644 aa 1\tf\0100644 bb 2\tf\0100644 cc 3\tf\0100755 dd 0\tg\n\0";
-        let entries = entries(raw).unwrap();
-        assert_eq!(
-            index_lines(entries.iter()),
-            b"100644 bb\tf\0100755 dd\tg\n\0"
-        );
+        let listed = [
+            "100644 aa 1\tf",
+            "100644 bb 2\tf",
+            "100644 cc 3\tf",
+            "100755 dd 0\tg\n",
+            "",
+        ];
+        let entries = entries(listed.join("\0").as_bytes()).unwrap();
+        let lines = ["100644 bb\tf", "100755 dd\tg\n", ""].join("\0");
+        assert_eq!(index_lines(entries.iter()), lines.as_bytes());
     }
 }

@@ -157,13 +157,12 @@ impl<'a> Mirror<'a> {
         self.resolve(&format!("{REMOTE_BRANCHES}/{branch}")).await
     }
 
-    pub async fn known_tips(&self) -> Result<BTreeSet<String>, Trouble> {
+    pub async fn tips_from_the_remote(&self) -> Result<BTreeSet<String>, Trouble> {
         let listed = self
             .git
             .run(self.call(&[
                 "for-each-ref",
                 "--format=%(objectname)",
-                "refs/heads",
                 "refs/remotes",
                 "refs/tags",
                 PUBLISHED,
