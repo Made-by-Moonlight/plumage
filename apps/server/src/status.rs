@@ -1,5 +1,5 @@
 use plumage_backend_app::{
-    ActOnClaimError, AddItemError, ClaimItemError, ClaimNextError, GetItemError, ListBoardError,
+    ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError, ListBoardError,
 };
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
@@ -123,12 +123,12 @@ pub fn claim(error: &ClaimItemError) -> Status {
     }
 }
 
-pub fn claim_next(error: &ClaimNextError) -> Status {
+pub fn assign_item(error: &AssignItemError) -> Status {
     match error {
-        ClaimNextError::Contended => {
+        AssignItemError::Contended => {
             status(Code::Aborted, ErrorReason::Contended, error.to_string())
         }
-        ClaimNextError::Unavailable(fault) => unavailable(fault),
+        AssignItemError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -156,7 +156,8 @@ mod tests {
     use std::fmt::Write;
 
     use plumage_backend_app::{
-        ActOnClaimError, AddItemError, ClaimItemError, ClaimNextError, GetItemError, ListBoardError,
+        ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError,
+        ListBoardError,
     };
     use plumage_kernel::{Fault, ItemName, PlumeName};
     use tonic::Status;
@@ -286,15 +287,15 @@ mod tests {
     }
 
     #[test]
-    fn maps_claim_next_errors() {
+    fn maps_assign_item_errors() {
         insta::assert_snapshot!(table(&[
             (
-                "ClaimNextError::Contended",
-                super::claim_next(&ClaimNextError::Contended)
+                "AssignItemError::Contended",
+                super::assign_item(&AssignItemError::Contended)
             ),
             (
-                "ClaimNextError::Unavailable",
-                super::claim_next(&ClaimNextError::Unavailable(fault()))
+                "AssignItemError::Unavailable",
+                super::assign_item(&AssignItemError::Unavailable(fault()))
             ),
         ]));
     }

@@ -2,16 +2,16 @@
 
 mod act_on_claim;
 mod add_item;
+mod assign_item;
 mod claim_item;
-mod claim_next;
 mod get_item;
 mod list_board;
 mod ports;
 
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
+pub use assign_item::{AssignItem, AssignItemError};
 pub use claim_item::{ClaimItem, ClaimItemError};
-pub use claim_next::{ClaimNext, ClaimNextError};
 pub use get_item::{GetItem, GetItemError, ItemView};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use ports::{

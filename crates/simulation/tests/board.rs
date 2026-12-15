@@ -13,7 +13,7 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{BoardActions, BoardApi, BoardApiError, ClaimAction, Draft, Seeker};
+    use plumage_client_app::{Assignee, BoardActions, BoardApi, BoardApiError, ClaimAction, Draft};
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_kernel::{
         CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
@@ -187,13 +187,13 @@ mod board {
             self.api.add(&new).await.unwrap();
         }
 
-        async fn next(&self, plume: &str) -> Option<String> {
-            let seeker = Seeker {
+        async fn assign(&self, plume: &str) -> Option<String> {
+            let assignee = Assignee {
                 plume: PlumeName::parse(plume).unwrap(),
                 repo: RepoName::parse("plumage").unwrap(),
                 tags: vec!["auth".parse().unwrap()],
             };
-            let card = self.api.claim_next(&seeker).await.unwrap();
+            let card = self.api.assign_item(&assignee).await.unwrap();
             card.map(|card| card.name.to_string())
         }
 
@@ -355,7 +355,7 @@ mod board {
         world.add_here("token-rotation").await;
 
         world.race.start();
-        let answers = tokio::join!(world.next("tawny"), world.next("snowy"));
+        let answers = tokio::join!(world.assign("tawny"), world.assign("snowy"));
 
         let won = || Some("token-rotation".to_owned());
         assert!(answers == (won(), None) || answers == (None, won()));
@@ -368,7 +368,7 @@ mod board {
         world.add_here("b").await;
 
         world.race.start();
-        let (tawny, snowy) = tokio::join!(world.next("tawny"), world.next("snowy"));
+        let (tawny, snowy) = tokio::join!(world.assign("tawny"), world.assign("snowy"));
 
         let mut got = [tawny.unwrap(), snowy.unwrap()];
         got.sort();
@@ -376,13 +376,13 @@ mod board {
     }
 
     #[tokio::test]
-    async fn one_plume_asking_twice_at_once_holds_one_item() {
+    async fn two_assignments_at_once_for_one_plume_leave_it_one_item() {
         let world = World::start();
         world.add_here("a").await;
         world.add_here("b").await;
 
         world.race.start();
-        let (first, second) = tokio::join!(world.next("tawny"), world.next("tawny"));
+        let (first, second) = tokio::join!(world.assign("tawny"), world.assign("tawny"));
 
         assert_eq!(first, second);
         assert_eq!(world.held().await, [first.unwrap()]);
@@ -398,12 +398,12 @@ mod board {
         ] {
             let world = World::start();
             world.add_here("a").await;
-            world.next("tawny").await.unwrap();
+            world.assign("tawny").await.unwrap();
 
             let release = ClaimAction::Release(reason);
             world.act("a", "tawny", release).await.unwrap();
 
-            assert_eq!(world.next("tawny").await, again, "{reason:?}");
+            assert_eq!(world.assign("tawny").await, again, "{reason:?}");
         }
     }
 
@@ -411,7 +411,7 @@ mod board {
     async fn a_release_without_a_reason_is_giving_up_and_an_unknown_one_is_refused() {
         let world = World::start();
         world.add_here("a").await;
-        world.next("tawny").await.unwrap();
+        world.assign("tawny").await.unwrap();
         let mut raw = BoardServiceClient::connect(world.url.clone())
             .await
             .unwrap();
@@ -427,17 +427,17 @@ mod board {
             BoardApiError::InvalidFields(fields) if fields == ["reason"]
         ));
         raw.release_claim(release(0)).await.unwrap();
-        assert_eq!(world.next("tawny").await, None);
+        assert_eq!(world.assign("tawny").await, None);
     }
 
     #[tokio::test]
-    async fn asking_for_the_next_item_names_every_bad_field() {
+    async fn assigning_an_item_names_every_bad_field() {
         let world = World::start();
         let mut raw = BoardServiceClient::connect(world.url.clone())
             .await
             .unwrap();
         let refused = raw
-            .claim_next(pb::ClaimNextRequest {
+            .assign_item(pb::AssignItemRequest {
                 plume: String::new(),
                 repo: String::new(),
                 tags: vec!["Not A Tag".to_owned()],

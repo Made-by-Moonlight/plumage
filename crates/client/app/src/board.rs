@@ -1,7 +1,7 @@
 use plumage_client_domain::{BoardView, Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
-use crate::{BoardApi, BoardApiError, ClaimAction, Draft, Seeker};
+use crate::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft};
 
 /// Loading the board failed.
 #[derive(Debug, thiserror::Error)]
@@ -75,9 +75,9 @@ pub enum ClaimItemError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
-/// Finding a plume its next item failed. Having nothing for it to do is not a failure.
+/// Assigning a plume an item failed. Having nothing for it to do is not a failure.
 #[derive(Debug, thiserror::Error)]
-pub enum ClaimNextError {
+pub enum AssignItemError {
     #[error("other plumes kept taking the items this one could have; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -208,16 +208,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
             })
     }
 
-    pub async fn claim_next(&self, seeker: &Seeker) -> Result<Option<Card>, ClaimNextError> {
+    pub async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, AssignItemError> {
         self.api
-            .claim_next(seeker)
+            .assign_item(assignee)
             .await
             .map_err(|error| match error {
-                BoardApiError::Contended => ClaimNextError::Contended,
-                BoardApiError::InvalidFields(fields) => ClaimNextError::InvalidFields(fields),
-                BoardApiError::Unreachable(fault) => ClaimNextError::ServerUnreachable(fault),
-                BoardApiError::BoardUnavailable => ClaimNextError::BoardUnavailable,
-                BoardApiError::BadResponse(fault) => ClaimNextError::ServerMisbehaved(Some(fault)),
+                BoardApiError::Contended => AssignItemError::Contended,
+                BoardApiError::InvalidFields(fields) => AssignItemError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => AssignItemError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => AssignItemError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => AssignItemError::ServerMisbehaved(Some(fault)),
                 BoardApiError::NotFound
                 | BoardApiError::AlreadyExists
                 | BoardApiError::UnknownVerifiedItem
@@ -228,7 +228,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ItemDone
                 | BoardApiError::OwnWork
                 | BoardApiError::NotClaimed
-                | BoardApiError::LeaseExpired => ClaimNextError::ServerMisbehaved(None),
+                | BoardApiError::LeaseExpired => AssignItemError::ServerMisbehaved(None),
             })
     }
 

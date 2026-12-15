@@ -9,6 +9,6 @@ One row per feature; update it in the same change that adds or renames a feature
 | Add item | `plumage add` | `backend/app` `AddItem` | Puts a work or verification item on the board, with its goal, scope, checks and links; work needs an outcome |
 | Show item | `plumage show` | `client/app` `BoardActions::show`, `backend/app` `GetItem` | Reads everything known about one item, including its progress log and result |
 | Default checks | `plumage-server --default-check` | `backend/domain` `DefaultChecks` | Gives new work in a repo its usual checks when it names none |
-| Next item | `plumage next` | `backend/app` `ClaimNext`, `backend/domain` `Backlog` | A plume is given the item it should do next and holds it; asking again returns the same one |
+| Assign item | None yet; the roost will use it | `backend/app` `AssignItem`, `backend/domain` `Backlog`, `client/app` `BoardActions::assign_item` | Each fresh agent session is given one item for its plume; a plume that already holds one gets that one back |
 | Claim | `plumage claim` | `backend/app` `ClaimItem`, `backend/domain` `Item::claim` | A person takes one open item in particular for a plume, on a lease; nobody verifies their own work |
-| Renew, release, done | `plumage renew`, `release`, `done` | `backend/app` `ActOnClaim` | A plume keeps its lease alive, gives the item back with a reason, or finishes it; an item it gave up is not offered to it again |
+| Renew, release, done | `plumage renew`, `release`, `done` | `backend/app` `ActOnClaim` | A plume keeps its lease alive, gives the item back with a reason, or finishes it; an item it gave up is not assigned to it again |

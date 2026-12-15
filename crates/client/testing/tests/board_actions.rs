@@ -2,8 +2,8 @@
 mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
-        ActOnClaimError, AddItemError, BoardActions, BoardApiError, ClaimAction, ClaimItemError,
-        ClaimNextError, Draft, LoadBoardError, Seeker, ShowItemError,
+        ActOnClaimError, AddItemError, AssignItemError, Assignee, BoardActions, BoardApiError,
+        ClaimAction, ClaimItemError, Draft, LoadBoardError, ShowItemError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
@@ -100,8 +100,8 @@ mod board_actions {
         assert!(matches!(done.state, CardState::Done { .. }));
     }
 
-    fn seeker() -> Seeker {
-        Seeker {
+    fn assignee() -> Assignee {
+        Assignee {
             plume: tawny(),
             repo: RepoName::parse("plumage").unwrap(),
             tags: Vec::new(),
@@ -109,36 +109,39 @@ mod board_actions {
     }
 
     #[test]
-    fn claims_the_next_item_or_finds_there_is_none() {
+    fn assigns_an_item_or_finds_there_is_none() {
         let api = FakeBoardApi::new(UnixMillis::new(1000));
         let actions = BoardActions { api: &api };
         block_on(actions.add(&draft("elsewhere"))).unwrap();
-        assert_eq!(block_on(actions.claim_next(&seeker())).unwrap(), None);
+        assert_eq!(block_on(actions.assign_item(&assignee())).unwrap(), None);
 
         let mut here = draft("here");
-        here.brief.repo = Some(seeker().repo);
+        here.brief.repo = Some(assignee().repo);
         block_on(actions.add(&here)).unwrap();
-        let card = block_on(actions.claim_next(&seeker())).unwrap().unwrap();
+        let card = block_on(actions.assign_item(&assignee())).unwrap().unwrap();
 
         assert_eq!(card.name, here.name);
         assert_eq!(card.holder(), Some(&tawny()));
-        assert_eq!(block_on(actions.claim_next(&seeker())).unwrap(), Some(card));
+        assert_eq!(
+            block_on(actions.assign_item(&assignee())).unwrap(),
+            Some(card)
+        );
     }
 
     #[test]
-    fn claiming_the_next_item_maps_every_api_error() {
+    fn assigning_an_item_maps_every_api_error() {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut placed = Vec::new();
         for error in every_api_error() {
             api.fail_next(error);
-            match block_on(actions.claim_next(&seeker())) {
-                Err(ClaimNextError::Contended) => placed.push("contended"),
-                Err(ClaimNextError::InvalidFields(_)) => placed.push("invalid"),
-                Err(ClaimNextError::ServerUnreachable(_)) => placed.push("unreachable"),
-                Err(ClaimNextError::BoardUnavailable) => placed.push("unavailable"),
-                Err(ClaimNextError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
-                Err(ClaimNextError::ServerMisbehaved(None)) => {}
+            match block_on(actions.assign_item(&assignee())) {
+                Err(AssignItemError::Contended) => placed.push("contended"),
+                Err(AssignItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(AssignItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(AssignItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(AssignItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(AssignItemError::ServerMisbehaved(None)) => {}
                 Ok(_) => placed.push("ok"),
             }
         }

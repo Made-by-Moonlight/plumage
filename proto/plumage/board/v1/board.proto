@@ -2,19 +2,21 @@ syntax = "proto3";
 
 package plumage.board.v1;
 
-// The swarm's shared list of work. The server picks each plume's next item. Plumes hold items on
-// a lease they must keep renewing; a lapsed lease frees the item for anyone.
+// The swarm's shared list of work. The server assigns each plume its item, which it
+// holds on a lease it must keep renewing; a lapsed lease frees the item for anyone.
 service BoardService {
   // Every item, with lapsed claims shown as open.
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
   // One item in full, so a plume can pick it up cold.
   rpc GetItem(GetItemRequest) returns (GetItemResponse);
   rpc AddItem(AddItemRequest) returns (AddItemResponse);
-  // Picks the plume's next item and claims it. A plume that holds an item gets that one back, its
-  // lease left as it was, so repeating the call never claims a second.
-  rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse);
-  // Takes one open item in particular, or renews the caller's own claim on it. For people; plumes
-  // use ClaimNext.
+  // Picks an item for a plume and claims it. The roost calls this on the plume's behalf when a
+  // fresh agent session asks `whoami`; agents never ask for work themselves. A plume that already
+  // holds an item gets that one back, its lease left as it was. One session works on one item, which
+  // is for the roost to enforce: the server does not know about sessions.
+  rpc AssignItem(AssignItemRequest) returns (AssignItemResponse);
+  // Takes one open item in particular, or renews the caller's own claim on it. For people;
+  // plumes are assigned theirs by AssignItem.
   rpc ClaimItem(ClaimItemRequest) returns (ClaimItemResponse);
   rpc RenewClaim(RenewClaimRequest) returns (RenewClaimResponse);
   // Gives a held item back to the board, unfinished.
@@ -141,7 +143,7 @@ message ClaimItemResponse {
   Item item = 1;
 }
 
-message ClaimNextRequest {
+message AssignItemRequest {
   string plume = 1;
   // Only items in this repo are offered. A verification that names no repo is in the repo of the
   // work it verifies; any other item that names none is never offered.
@@ -150,7 +152,7 @@ message ClaimNextRequest {
   repeated string tags = 3;
 }
 
-message ClaimNextResponse {
+message AssignItemResponse {
   // Not set when there is nothing for this plume to do now.
   Item item = 1;
 }
@@ -167,7 +169,7 @@ message RenewClaimResponse {
 enum ReleaseReason {
   // Taken as giving up, as from clients older than reasons.
   RELEASE_REASON_UNSPECIFIED = 0;
-  // The plume could not do the item. The only reason that keeps ClaimNext from offering it to that
+  // The plume could not do the item. The only reason that keeps AssignItem from giving it to that
   // plume again.
   RELEASE_REASON_GAVE_UP = 1;
   RELEASE_REASON_WORKSPACE_FAILED = 2;

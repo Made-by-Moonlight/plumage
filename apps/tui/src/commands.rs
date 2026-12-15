@@ -2,7 +2,7 @@ use std::error::Error;
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Brief, Card, ClaimAction, Draft, Links, Seeker,
+    BoardActions, BoardApi, BoardView, Brief, Card, ClaimAction, Draft, Links,
 };
 use plumage_kernel::Title;
 
@@ -111,22 +111,6 @@ pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
             }
         },
         Command::Claim { name, plume } => finish(actions.claim(&name, &plume).await, "claimed"),
-        Command::Next { plume, repo, tags } => {
-            match actions.claim_next(&Seeker { plume, repo, tags }).await {
-                Ok(None) => {
-                    println!("nothing to claim");
-                    ExitCode::SUCCESS
-                }
-                Ok(Some(card)) => {
-                    println!("claimed {}", card.name);
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("plumage: {}", report(&error));
-                    ExitCode::FAILURE
-                }
-            }
-        }
         Command::Renew { name, plume } => finish(
             actions.act(&name, &plume, ClaimAction::Renew).await,
             "renewed",
