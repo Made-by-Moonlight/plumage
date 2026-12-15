@@ -1,11 +1,9 @@
 #[cfg(test)]
 mod workspaces {
-    use std::path::PathBuf;
-
     use futures_executor::block_on;
     use plumage_client_app::{
-        DeleteBranchError, Place, PrepareError, PublishError, RemoteAddress, RepoSource,
-        ResumeError, ReviewError, SaveError, StartFrom, WorkOrder, Workspaces,
+        DeleteBranchError, Opening, Place, PrepareError, PublishError, RemoteAddress, RepoSource,
+        ResumeError, ReviewError, ReviewOrder, SaveError, StartFrom, WorkOrder, Workspaces,
     };
     use plumage_client_testing::{FakeWorkspaces, InjectedFault, workspace_contract};
     use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
@@ -81,7 +79,21 @@ mod workspaces {
             item: item(),
             start: StartFrom::DefaultBranch,
         };
+        let opening = Opening {
+            plume: plume(),
+            repo: repo(),
+            holding: None,
+        };
+        let review = ReviewOrder {
+            plume: plume(),
+            repo: repo(),
+            item: item(),
+            commit: commit(),
+        };
         let branch = BranchName::for_item(&item());
+        comes_back!(fake.fail_next_open, fake.open(&opening), [
+            PrepareError::Busy => PrepareError::Busy,
+        ]);
         comes_back!(fake.fail_next_prepare, fake.prepare(&order), [
             PrepareError::NotSaved(SaveError::Damaged(_)) =>
                 PrepareError::NotSaved(SaveError::Damaged("index".to_owned())),
@@ -124,18 +136,17 @@ mod workspaces {
             DeleteBranchError::Busy => DeleteBranchError::Busy,
             DeleteBranchError::Unavailable(_) => DeleteBranchError::Unavailable(fault()),
         ]);
-        comes_back!(fake.fail_next_review, fake.open_review(&plume(), &repo(), &commit()), [
+        comes_back!(fake.fail_next_review, fake.open_review(&review), [
             ReviewError::UnknownCommit(_) => ReviewError::UnknownCommit(commit()),
             ReviewError::RemoteUnreachable(_) =>
                 ReviewError::RemoteUnreachable("no route".to_owned()),
-            ReviewError::InUse(_) => ReviewError::InUse(vec![7]),
+            ReviewError::NotSaved(_) => ReviewError::NotSaved(SaveError::InUse(vec![7])),
             ReviewError::Busy => ReviewError::Busy,
             ReviewError::Unavailable(_) => ReviewError::Unavailable(fault()),
         ]);
         assert_eq!(
-            block_on(fake.open_review(&plume(), &repo(), &commit()))
-                .map_err(|error| error.to_string()),
-            Err::<PathBuf, _>(format!("the repo has no commit {}", commit()))
+            block_on(fake.open_review(&review)).map_err(|error| error.to_string()),
+            Err(format!("the repo has no commit {}", commit()))
         );
     }
 }

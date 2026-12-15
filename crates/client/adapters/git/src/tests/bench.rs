@@ -4,8 +4,8 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Leftovers, Place, PrepareError, Prepared, RemoteAddress, RepoSource, SavedKind, SavedWork,
-    StartFrom, WorkOrder, Workspaces,
+    Leftovers, Place, PrepareError, Prepared, RemoteAddress, RepoSource, Review, ReviewOrder,
+    SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
 use plumage_kernel::{CommitId, ItemName, PlumeName, RepoName};
@@ -17,6 +17,7 @@ pub const LIMITS: Limits = Limits {
     network: Duration::from_secs(20),
     local: Duration::from_secs(20),
     lock: Duration::from_secs(60),
+    running_git: Duration::from_millis(300),
 };
 
 pub struct Bench {
@@ -116,12 +117,30 @@ impl Bench {
         order_at(self.repo(), name)
     }
 
+    pub fn folder_of_tawny(&self) -> PathBuf {
+        let plume = self.folder.path().join("roost/plumes/tawny");
+        let repo = fs::read_dir(plume).unwrap().next().unwrap().unwrap();
+        repo.path().join("tree")
+    }
+
     pub async fn try_prepare(&self, name: &str) -> Result<Prepared, PrepareError> {
         Workspaces::prepare(&self.workspaces, &self.order(name)).await
     }
 
     pub async fn prepare(&self, name: &str) -> Prepared {
         self.try_prepare(name).await.unwrap()
+    }
+
+    pub async fn review(&self, name: &str, commit: &CommitId) -> Review {
+        let order = ReviewOrder {
+            plume: plume(name),
+            repo: self.repo(),
+            item: item("verify"),
+            commit: commit.clone(),
+        };
+        Workspaces::open_review(&self.workspaces, &order)
+            .await
+            .unwrap()
     }
 
     pub fn land(&self, file: &str, text: &str) -> CommitId {

@@ -16,8 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Place, PrepareError, Prepared, PublishError, Published,
-    RepoSource, ResumeError, Resumed, ReviewError, SaveError, StartFrom, WorkOrder, Workspaces,
+    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
+    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -51,6 +52,7 @@ pub struct Limits {
     pub network: Duration,
     pub local: Duration,
     pub lock: Duration,
+    pub running_git: Duration,
 }
 
 impl Default for Limits {
@@ -59,6 +61,7 @@ impl Default for Limits {
             network: Duration::from_mins(5),
             local: Duration::from_mins(10),
             lock: Duration::from_mins(15),
+            running_git: Duration::from_secs(10),
         }
     }
 }
@@ -92,11 +95,11 @@ impl GitWorkspaces {
         })
     }
 
-    async fn desk(&self, area: &str, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
+    async fn desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let folder = self
             .root
-            .join(area)
+            .join("plumes")
             .join(plume.as_str())
             .join(disk::folder_name(repo.as_str()));
         let lock = Lock::take(&folder, "lock", self.git.limits.lock).await?;
@@ -178,16 +181,79 @@ impl GitWorkspaces {
         .await
     }
 
-    async fn set_aside(&self, desk: &Desk, leftovers: &[Leftovers]) -> Result<(), Trouble> {
-        let Some(place) = leftovers.last().and_then(|last| last.kept.as_ref()) else {
+    async fn finish_moving_out(&self, desk: &Desk, record: &mut Record) -> Result<(), Trouble> {
+        let Some(place) = record.moving_to.clone() else {
             return Ok(());
         };
-        if disk::exists(place)? || !disk::exists(&desk.tree)? {
-            return Ok(());
+        if !disk::exists(&place)? {
+            let half = place.with_extension("moving");
+            at(&half, std::fs::create_dir_all(&half))?;
+            self.move_contents(desk, &half).await?;
+            self.git.steps.next().await;
+            disk::move_to(&half, &place)?;
         }
-        at(&desk.kept, std::fs::create_dir_all(&desk.kept))?;
+        record.moving_to = None;
         self.git.steps.next().await;
-        disk::move_to(&desk.tree, place)
+        record.store(&desk.record)
+    }
+
+    async fn move_contents(&self, desk: &Desk, into: &Path) -> Result<(), Trouble> {
+        for entry in disk::entries(&desk.tree)? {
+            self.git.steps.next().await;
+            disk::move_entry(&entry.path(), &into.join(entry.file_name()))?;
+        }
+        Ok(())
+    }
+
+    async fn throw_away(&self, desk: &Desk) -> Result<(), Trouble> {
+        let bin = desk.scratch.join("thrown-away");
+        at(&bin, std::fs::create_dir_all(&bin))?;
+        self.move_contents(desk, &bin).await
+    }
+
+    fn load(desk: &Desk) -> Result<Record, Trouble> {
+        match Record::load(&desk.record)? {
+            Some(record) => Ok(record),
+            None if disk::exists(&desk.tree)? => {
+                Err(Trouble::Damaged("nothing says whose work it is".to_owned()))
+            }
+            None => Ok(Record::default()),
+        }
+    }
+
+    async fn keep_work(
+        &self,
+        desk: &Desk,
+        mirror: &Mirror<'_>,
+        plume: &PlumeName,
+        next: Option<&ItemName>,
+    ) -> Result<Record, Trouble> {
+        let mut record = Self::load(desk)?;
+        if let Some(held) = record.held.take() {
+            let taken = if record.disposable {
+                Taken::default()
+            } else {
+                self.gather(desk, mirror, plume, &held)
+                    .await
+                    .map_err(|why| Trouble::NotSaved(Box::new(why)))?
+            };
+            if next != Some(&held.item) {
+                record.leftovers.clear();
+            }
+            let left = taken.leftovers.unwrap_or(Leftovers {
+                item: held.item,
+                saved: Vec::new(),
+                kept: None,
+                dropped: Vec::new(),
+            });
+            record.moving_to.clone_from(&left.kept);
+            record.leftovers.push(left);
+            record.hidden = taken.hidden;
+        }
+        self.git.steps.next().await;
+        record.store(&desk.record)?;
+        self.finish_moving_out(desk, &mut record).await?;
+        Ok(record)
     }
 
     async fn note_dropped(
@@ -220,85 +286,125 @@ impl GitWorkspaces {
         Ok(())
     }
 
+    async fn check_out(
+        &self,
+        desk: &Desk,
+        mirror: Mirror<'_>,
+        plume: &PlumeName,
+        start: &CommitId,
+        purpose: Purpose<'_>,
+        record: &mut Record,
+    ) -> Result<(), Trouble> {
+        if record.disposable {
+            self.throw_away(desk).await?;
+            record.disposable = matches!(purpose, Purpose::Review);
+            self.git.steps.next().await;
+            record.store(&desk.record)?;
+        }
+        let checkout = self.checkout(desk);
+        checkout.create_repo(&mirror, plume, start, purpose).await?;
+        drop(mirror);
+        checkout.take_out_old_repo().await?;
+        if !record.hidden.is_empty() {
+            let overwritten = checkout.overwrites().await?;
+            self.note_dropped(desk, record, &overwritten).await?;
+        }
+        checkout.match_files().await?;
+        let strangers = checkout.strangers().await?;
+        self.note_dropped(desk, record, &strangers).await?;
+        self.remove_strangers(desk, strangers).await
+    }
+
+    fn checkout<'d>(&'d self, desk: &'d Desk) -> Checkout<'d> {
+        Checkout {
+            git: &self.git,
+            lock: &desk.lock,
+            tree: &desk.tree,
+            scratch: &desk.scratch,
+        }
+    }
+
+    async fn finish(
+        &self,
+        desk: &Desk,
+        mut record: Record,
+        held: Option<Held>,
+    ) -> Result<Vec<Leftovers>, Trouble> {
+        self.checkout(desk).put_in_repo().await?;
+        record.leftovers.retain(|leftovers| {
+            !leftovers.saved.is_empty() || leftovers.kept.is_some() || !leftovers.dropped.is_empty()
+        });
+        record.hidden.clear();
+        record.held = held;
+        self.git.steps.next().await;
+        record.store(&desk.record)?;
+        self.tidy(desk).await?;
+        Ok(record.leftovers)
+    }
+
+    async fn ready_desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
+        let desk = self.desk(plume, repo).await?;
+        disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
+        Ok(desk)
+    }
+
+    async fn open(&self, opening: &Opening) -> Result<PathBuf, Trouble> {
+        let desk = self.ready_desk(&opening.plume, &opening.repo.name).await?;
+        let held = Self::load(&desk)?.held;
+        if let Some(held) = held
+            && opening.holding.as_ref() == Some(&held.item)
+        {
+            at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+            self.tidy(&desk).await?;
+            return Ok(desk.tree);
+        }
+        let mirror = self.mirror(&opening.repo.name).await?;
+        let default = mirror
+            .refresh(&opening.repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        let plume = &opening.plume;
+        let mut record = self.keep_work(&desk, &mirror, plume, None).await?;
+        self.check_out(&desk, mirror, plume, &default, Purpose::Idle, &mut record)
+            .await?;
+        self.finish(&desk, record, None).await?;
+        Ok(desk.tree)
+    }
+
     async fn prepare(&self, order: &WorkOrder) -> Result<Prepared, Trouble> {
-        let desk = self.desk("plumes", &order.plume, &order.repo.name).await?;
-        disk::no_git_running_in(&desk.tree)?;
-        let mut record = match Record::load(&desk.record)? {
-            Some(record) => record,
-            None if disk::exists(&desk.tree)? => {
-                return Err(Trouble::Damaged("nothing says whose work it is".to_owned()));
-            }
-            None => Record::default(),
-        };
+        let desk = self.ready_desk(&order.plume, &order.repo.name).await?;
+        Self::load(&desk)?;
         let mirror = self.mirror(&order.repo.name).await?;
         let default = mirror
             .refresh(&order.repo.remote)
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
         let start = self.start_of(&mirror, &order.start, &default).await?;
-
-        if let Some(held) = record.held.take() {
-            let taken = self
-                .gather(&desk, &mirror, &order.plume, &held)
-                .await
-                .map_err(|why| Trouble::NotSaved(Box::new(why)))?;
-            if held.item != order.item {
-                record.leftovers.clear();
-            }
-            record.leftovers.push(taken.leftovers.unwrap_or(Leftovers {
-                item: held.item,
-                saved: Vec::new(),
-                kept: None,
-                dropped: Vec::new(),
-            }));
-            record.hidden = taken.hidden;
-        }
-        self.git.steps.next().await;
-        record.store(&desk.record)?;
-        self.set_aside(&desk, &record.leftovers).await?;
+        let mut record = self
+            .keep_work(&desk, &mirror, &order.plume, Some(&order.item))
+            .await?;
 
         let branch = BranchName::for_item(&order.item);
-        let checkout = Checkout {
-            git: &self.git,
-            lock: &desk.lock,
-            tree: &desk.tree,
-            scratch: &desk.scratch,
-        };
-        checkout
-            .renew_repo(&mirror, &order.plume, &start, Purpose::Build(&branch))
+        let purpose = Purpose::Build(&branch);
+        self.check_out(&desk, mirror, &order.plume, &start, purpose, &mut record)
             .await?;
-        drop(mirror);
-        if !record.hidden.is_empty() {
-            let overwritten = checkout.overwrites().await?;
-            self.note_dropped(&desk, &mut record, &overwritten).await?;
-        }
-        checkout.match_files().await?;
-        let strangers = checkout.strangers().await?;
-        self.note_dropped(&desk, &mut record, &strangers).await?;
-        self.remove_strangers(&desk, strangers).await?;
+        let checkout = self.checkout(&desk);
         let conflicts = match order.start {
             StartFrom::Saved(_) => checkout.merge(&default).await?,
             StartFrom::DefaultBranch | StartFrom::Commit(_) => Vec::new(),
         };
         let commit = checkout.head().await?;
-
-        record.leftovers.retain(|leftovers| {
-            !leftovers.saved.is_empty() || leftovers.kept.is_some() || !leftovers.dropped.is_empty()
-        });
-        record.hidden.clear();
-        record.held = Some(Held {
+        let held = Held {
             item: order.item.clone(),
             start: commit.clone(),
-        });
-        self.git.steps.next().await;
-        record.store(&desk.record)?;
-        self.tidy(&desk).await?;
+        };
+        let leftovers = self.finish(&desk, record, Some(held)).await?;
         Ok(Prepared {
-            path: desk.tree.clone(),
+            path: desk.tree,
             branch,
             commit,
             conflicts,
-            leftovers: record.leftovers,
+            leftovers,
         })
     }
 
@@ -309,16 +415,16 @@ impl GitWorkspaces {
     }
 
     async fn resume(&self, place: &Place, item: &ItemName) -> Result<Resumed, Trouble> {
-        let desk = self.desk("plumes", &place.plume, &place.repo).await?;
+        let desk = self.desk(&place.plume, &place.repo).await?;
         let record = Record::load(&desk.record)?.unwrap_or_default();
-        if record.held.as_ref().is_none_or(|held| held.item != *item) {
+        if record.disposable || record.held.as_ref().is_none_or(|held| held.item != *item) {
             return Err(Trouble::NotHeld(record.held.map(|held| held.item)));
         }
         let repo = desk.tree.join(".git");
         if !disk::is_folder(&desk.tree)? || !disk::is_folder(&repo)? {
             return Err(Trouble::Damaged("its git folder is gone".to_owned()));
         }
-        disk::no_git_running_in(&desk.tree)?;
+        disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
         self.git.steps.next().await;
         let removed = disk::aside(&desk.lock, move || disk::remove_locks(&repo)).await?;
         self.tidy(&desk).await?;
@@ -330,20 +436,24 @@ impl GitWorkspaces {
         })
     }
 
-    async fn save(&self, place: &Place) -> Result<Option<Leftovers>, Trouble> {
-        let desk = self.desk("plumes", &place.plume, &place.repo).await?;
-        let Some(held) = Record::load(&desk.record)?.and_then(|record| record.held) else {
+    async fn save(&self, place: &Place) -> Result<Saved, Trouble> {
+        let desk = self.desk(&place.plume, &place.repo).await?;
+        let record = Record::load(&desk.record)?.unwrap_or_default();
+        let Some(held) = record.held.filter(|_| !record.disposable) else {
             self.tidy(&desk).await?;
-            return Ok(None);
+            return Ok(Saved::default());
         };
-        disk::no_git_running_in(&desk.tree)?;
+        disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
         let mirror = self.mirror(&place.repo).await?;
         let taken = self.gather(&desk, &mirror, &place.plume, &held).await?;
         self.tidy(&desk).await?;
-        Ok(taken.leftovers.map(|leftovers| Leftovers {
-            kept: leftovers.kept.map(|_planned| desk.tree.clone()),
-            ..leftovers
-        }))
+        Ok(Saved {
+            commit: taken.work,
+            leftovers: taken.leftovers.map(|leftovers| Leftovers {
+                kept: leftovers.kept.map(|_planned| desk.tree.clone()),
+                ..leftovers
+            }),
+        })
     }
 
     async fn publish(
@@ -352,9 +462,10 @@ impl GitWorkspaces {
         repo: &RepoSource,
         item: &ItemName,
     ) -> Result<Published, Trouble> {
-        let desk = self.desk("plumes", plume, &repo.name).await?;
-        let held = match Record::load(&desk.record)?.and_then(|record| record.held) {
-            Some(held) if held.item == *item => held,
+        let desk = self.desk(plume, &repo.name).await?;
+        let record = Record::load(&desk.record)?.unwrap_or_default();
+        let held = match record.held {
+            Some(held) if held.item == *item && !record.disposable => held,
             other => return Err(Trouble::NotHeld(other.map(|held| held.item))),
         };
         let branch = BranchName::for_item(item);
@@ -415,49 +526,38 @@ impl GitWorkspaces {
         }
     }
 
-    async fn open_review(
-        &self,
-        plume: &PlumeName,
-        repo: &RepoSource,
-        commit: &CommitId,
-    ) -> Result<PathBuf, Trouble> {
-        let desk = self.desk("reviews", plume, &repo.name).await?;
-        self.discard_review(&desk).await?;
-        let mirror = self.mirror(&repo.name).await?;
+    async fn open_review(&self, order: &ReviewOrder) -> Result<Review, Trouble> {
+        let desk = self.ready_desk(&order.plume, &order.repo.name).await?;
+        Self::load(&desk)?;
+        let mirror = self.mirror(&order.repo.name).await?;
+        let commit = &order.commit;
         if mirror.resolve(commit.as_str()).await?.is_none() {
-            mirror.refresh(&repo.remote).await?;
+            mirror.refresh(&order.repo.remote).await?;
         }
         if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
-        let checkout = Checkout {
-            git: &self.git,
-            lock: &desk.lock,
-            tree: &desk.tree,
-            scratch: &desk.scratch,
-        };
-        checkout
-            .renew_repo(&mirror, plume, commit, Purpose::Review)
+        let mut record = self
+            .keep_work(&desk, &mirror, &order.plume, Some(&order.item))
             .await?;
-        drop(mirror);
-        checkout.match_files().await?;
-        self.tidy(&desk).await?;
-        Ok(desk.tree)
-    }
-
-    async fn discard_review(&self, desk: &Desk) -> Result<(), Trouble> {
-        disk::no_git_running_in(&desk.tree)?;
+        let hidden = record.hidden.clone();
+        self.note_dropped(&desk, &mut record, &hidden).await?;
+        record.hidden.clear();
+        record.disposable = true;
         self.git.steps.next().await;
-        if disk::exists(&desk.tree)? {
-            disk::move_to(&desk.tree, &desk.scratch.join("thrown-away"))?;
-        }
-        Ok(())
-    }
-
-    async fn close_review(&self, place: &Place) -> Result<(), Trouble> {
-        let desk = self.desk("reviews", &place.plume, &place.repo).await?;
-        self.discard_review(&desk).await?;
-        self.tidy(&desk).await
+        record.store(&desk.record)?;
+        let purpose = Purpose::Review;
+        self.check_out(&desk, mirror, &order.plume, commit, purpose, &mut record)
+            .await?;
+        let held = Held {
+            item: order.item.clone(),
+            start: commit.clone(),
+        };
+        let leftovers = self.finish(&desk, record, Some(held)).await?;
+        Ok(Review {
+            path: desk.tree,
+            leftovers,
+        })
     }
 }
 
@@ -479,6 +579,10 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn open(&self, opening: &Opening) -> Result<PathBuf, PrepareError> {
+        self.open(opening).await.map_err(trouble::preparing)
+    }
+
     async fn prepare(&self, order: &WorkOrder) -> Result<Prepared, PrepareError> {
         self.prepare(order).await.map_err(trouble::preparing)
     }
@@ -487,7 +591,7 @@ impl Workspaces for GitWorkspaces {
         self.resume(place, item).await.map_err(trouble::resuming)
     }
 
-    async fn save(&self, place: &Place) -> Result<Option<Leftovers>, SaveError> {
+    async fn save(&self, place: &Place) -> Result<Saved, SaveError> {
         self.save(place).await.map_err(trouble::saving)
     }
 
@@ -523,18 +627,7 @@ impl Workspaces for GitWorkspaces {
             .map_err(trouble::deleting)
     }
 
-    async fn open_review(
-        &self,
-        plume: &PlumeName,
-        repo: &RepoSource,
-        commit: &CommitId,
-    ) -> Result<PathBuf, ReviewError> {
-        self.open_review(plume, repo, commit)
-            .await
-            .map_err(trouble::reviewing)
-    }
-
-    async fn close_review(&self, place: &Place) -> Result<(), ReviewError> {
-        self.close_review(place).await.map_err(trouble::reviewing)
+    async fn open_review(&self, order: &ReviewOrder) -> Result<Review, ReviewError> {
+        self.open_review(order).await.map_err(trouble::reviewing)
     }
 }

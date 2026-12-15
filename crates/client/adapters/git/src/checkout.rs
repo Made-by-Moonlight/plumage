@@ -22,32 +22,41 @@ pub struct Checkout<'a> {
 pub enum Purpose<'a> {
     Build(&'a BranchName),
     Review,
+    Idle,
 }
 
 impl<'a> Checkout<'a> {
+    fn folder(&self) -> PathBuf {
+        self.scratch.join("next")
+    }
+
+    fn repo(&self) -> PathBuf {
+        self.folder().join(".git")
+    }
+
     fn call(&self, args: &[&str]) -> Call<'a> {
         Call::new(self.lock, args)
-            .in_repo(&self.tree.join(".git"))
+            .in_repo(&self.repo())
             .on_files(self.tree)
     }
 
-    pub async fn renew_repo(
+    pub async fn create_repo(
         &self,
         mirror: &Mirror<'_>,
         plume: &PlumeName,
         commit: &CommitId,
         purpose: Purpose<'_>,
     ) -> Result<(), Trouble> {
-        let folder = self.scratch.join("next");
-        let repo = folder.join(".git");
+        let repo = self.repo();
         let branch = match purpose {
             Purpose::Build(branch) => branch.as_str(),
             Purpose::Review => "plumage-review",
+            Purpose::Idle => "plumage-idle",
         };
         let init = Call::new(self.lock, ["init", "--quiet", "--template="])
             .arg(format!("--initial-branch={branch}"))
             .arg(format!("--object-format={}", format_of(commit)))
-            .arg(&folder);
+            .arg(self.folder());
         self.git.run(init).await?;
 
         let offered = mirror.offer(plume, commit).await?;
@@ -64,41 +73,63 @@ impl<'a> Checkout<'a> {
             Purpose::Review => fetch
                 .arg(format!("{offered}:refs/plumage/review"))
                 .arg("+refs/plumage/default*:refs/remotes/origin/default*"),
+            Purpose::Idle => fetch
+                .arg(format!("{offered}:refs/plumage/idle"))
+                .arg("+refs/remotes/origin/*:refs/remotes/origin/*")
+                .arg("+refs/tags/*:refs/tags/*"),
         };
         self.git.run(fetch).await?;
 
         match purpose {
-            Purpose::Build(_) => {
-                let address = mirror.dir().as_os_str();
-                for (key, value) in [
-                    ("remote.origin.url", address),
-                    (
-                        "remote.origin.fetch",
-                        "+refs/remotes/origin/*:refs/remotes/origin/*".as_ref(),
-                    ),
-                ] {
-                    let set = Call::new(self.lock, ["config", key])
-                        .arg(value)
-                        .in_repo(&repo);
-                    self.git.run(set).await?;
-                }
+            Purpose::Build(_) => self.follow(mirror, &repo).await,
+            Purpose::Idle => {
+                self.follow(mirror, &repo).await?;
+                self.detach(commit, &repo).await
             }
-            Purpose::Review => {
-                let detach = Call::new(self.lock, ["update-ref", "--no-deref", "HEAD"])
-                    .arg(commit.as_str())
-                    .in_repo(&repo);
-                self.git.run(detach).await?;
-            }
+            Purpose::Review => self.detach(commit, &repo).await,
         }
+    }
 
+    async fn follow(&self, mirror: &Mirror<'_>, repo: &Path) -> Result<(), Trouble> {
+        for (key, value) in [
+            ("remote.origin.url", mirror.dir().as_os_str()),
+            (
+                "remote.origin.fetch",
+                "+refs/remotes/origin/*:refs/remotes/origin/*".as_ref(),
+            ),
+        ] {
+            let set = Call::new(self.lock, ["config", key])
+                .arg(value)
+                .in_repo(repo);
+            self.git.run(set).await?;
+        }
+        Ok(())
+    }
+
+    async fn detach(&self, commit: &CommitId, repo: &Path) -> Result<(), Trouble> {
+        let detach = Call::new(self.lock, ["update-ref", "--no-deref", "HEAD"])
+            .arg(commit.as_str())
+            .in_repo(repo);
+        self.git.run(detach).await.map(|_detached| ())
+    }
+
+    pub async fn take_out_old_repo(&self) -> Result<(), Trouble> {
         at(self.tree, std::fs::create_dir_all(self.tree))?;
         let current = self.tree.join(".git");
         self.git.steps.next().await;
         if disk::exists(&current)? {
-            disk::move_to(&current, &self.scratch.join("old"))?;
+            disk::move_entry(&current, &self.scratch.join("old"))?;
         }
+        Ok(())
+    }
+
+    pub async fn put_in_repo(&self) -> Result<(), Trouble> {
         self.git.steps.next().await;
-        disk::move_to(&repo, &current)
+        let current = self.tree.join(".git");
+        if disk::exists(&current)? {
+            disk::move_entry(&current, &self.scratch.join("stray"))?;
+        }
+        disk::move_to(&self.repo(), &current)
     }
 
     pub async fn overwrites(&self) -> Result<Vec<PathBuf>, Trouble> {
@@ -198,7 +229,7 @@ impl<'a> Checkout<'a> {
             input.push(0);
         }
         let check = Call::new(self.lock, ["check-ignore", "--no-index", "-z", "--stdin"])
-            .in_repo(&self.tree.join(".git"))
+            .in_repo(&self.repo())
             .on_files(rules)
             .fed(input);
         let answer = self.git.ask(check).await?;

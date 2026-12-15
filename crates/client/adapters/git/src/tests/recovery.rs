@@ -1,10 +1,13 @@
 use std::fs::{self, Permissions};
+use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use plumage_client_app::{Leftovers, Place, Prepared, SavedKind, StartFrom, WorkOrder, Workspaces};
+use plumage_client_app::{
+    Leftovers, Opening, Prepared, ReviewOrder, SavedKind, StartFrom, WorkOrder, Workspaces,
+};
 use plumage_client_testing::workspace_contract::Hands;
 use plumage_kernel::{BranchName, CommitId};
 use tokio::time::timeout;
@@ -212,35 +215,114 @@ async fn publishing_and_deleting_recover_from_a_stop_at_any_step() {
 #[tokio::test]
 async fn a_review_recovers_from_a_stop_at_any_step() {
     for last in 0..MOST_STEPS {
-        let bench = Bench::new();
-        let commit = bench.prepare("first").await.commit;
-        let (plume, repo) = (plume("snowy"), bench.repo());
-        let place = Place {
-            plume: plume.clone(),
-            repo: repo.name.clone(),
+        let bench = messy().await;
+        let path = bench.folder_of_tawny();
+        bench.write(&path, "build/planted", "x");
+        let commit = bench.land("news", "x");
+        let order = ReviewOrder {
+            plume: plume("tawny"),
+            repo: bench.repo(),
+            item: item("verify"),
+            commit: commit.clone(),
         };
         let (workspaces, steps) = stopping_after(&bench, last);
         let finished = stopped_at(&steps, async {
-            let path = Workspaces::open_review(&workspaces, &plume, &repo, &commit)
+            let review = Workspaces::open_review(&workspaces, &order).await.unwrap();
+            bench.write(&review.path, "build/scribble", "x");
+            Workspaces::open(&workspaces, &opening(&bench, None))
                 .await
                 .unwrap();
-            bench.write(&path, "scribble", "x");
-            Workspaces::close_review(&workspaces, &place).await.unwrap();
         })
         .await;
-        let path = Workspaces::open_review(&bench.workspaces, &plume, &repo, &commit)
-            .await
-            .unwrap();
-        assert_eq!(status(&path), "");
-        Workspaces::close_review(&bench.workspaces, &place)
-            .await
-            .unwrap();
-        assert!(!path.exists());
+        let review = bench.review("tawny", &commit).await;
+        assert_eq!(status(&review.path), "");
+        assert!(!review.path.join("build").exists());
+        if finished.is_some() {
+            return;
+        }
+        if let [left] = review.leftovers.as_slice() {
+            let work = of_kind(left, &SavedKind::Work);
+            assert_eq!(bench.saved_file(work, "draft").as_deref(), Some("precious"));
+            let dropped = ["build", "hidden"].map(PathBuf::from);
+            assert!(dropped.iter().all(|path| left.dropped.contains(path)));
+        } else {
+            assert!(review.leftovers.is_empty(), "{review:?}");
+        }
+    }
+    panic!("it never finished");
+}
+
+fn opening(bench: &Bench, holding: Option<&str>) -> Opening {
+    Opening {
+        plume: plume("tawny"),
+        repo: bench.repo(),
+        holding: holding.map(item),
+    }
+}
+
+#[tokio::test]
+async fn opening_recovers_from_a_stop_at_any_step() {
+    for last in 0..MOST_STEPS {
+        let bench = messy().await;
+        let (workspaces, steps) = stopping_after(&bench, last);
+        let opening = opening(&bench, None);
+        let finished = stopped_at(&steps, Workspaces::open(&workspaces, &opening)).await;
+        if finished.is_none() && last % 2 == 0 {
+            Workspaces::open(&bench.workspaces, &opening).await.unwrap();
+        }
+        let prepared = bench.prepare("second").await;
+        check_second(&bench, &prepared);
         if finished.is_some() {
             return;
         }
     }
     panic!("it never finished");
+}
+
+struct Waiting(Child);
+
+impl Waiting {
+    fn inside(folder: &Path) -> Self {
+        let child = Command::new("sh")
+            .args(["-c", "read go; cat readme news; git status --porcelain"])
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Self(child)
+    }
+
+    fn sees(mut self) -> String {
+        self.0.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        String::from_utf8(self.0.wait_with_output().unwrap().stdout).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_process_started_before_the_item_is_known_sees_its_files() {
+    let bench = messy().await;
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "cloned/inner", "x");
+    git(&path.join("cloned"), &["init", "-q"]);
+    let tip = bench.land("news", "+news");
+
+    let held = Waiting::inside(&path);
+    let opened = Workspaces::open(&bench.workspaces, &opening(&bench, None))
+        .await
+        .unwrap();
+    assert_eq!(opened, path);
+    assert_eq!(held.sees(), "hello+news");
+
+    let builder = Waiting::inside(&path);
+    let prepared = bench.prepare("second").await;
+    assert!(only(&prepared.leftovers).kept.is_some());
+    bench.write(&path, "extra", "x");
+    assert_eq!(builder.sees(), "hello+news?? extra\n");
+
+    let verifier = Waiting::inside(&path);
+    bench.review("tawny", &tip).await;
+    assert_eq!(verifier.sees(), "hello+news");
 }
 
 #[tokio::test]

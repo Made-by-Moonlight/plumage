@@ -30,6 +30,7 @@ pub struct Snapshot<'a> {
 
 #[derive(Debug, Default)]
 pub struct Taken {
+    pub work: Option<CommitId>,
     pub leftovers: Option<Leftovers>,
     pub hidden: Vec<PathBuf>,
 }
@@ -140,7 +141,7 @@ impl<'a> Snapshot<'a> {
             )
             .await?;
 
-        let mut wanted = vec![(work, SavedKind::Work)];
+        let mut wanted = vec![(work.clone(), SavedKind::Work)];
         wanted.extend(self.others(&view, found).await?);
         for (commit, _kind) in &wanted {
             view.offer(commit).await?;
@@ -168,7 +169,11 @@ impl<'a> Snapshot<'a> {
             kept,
             dropped: Vec::new(),
         });
-        Ok(Taken { leftovers, hidden })
+        Ok(Taken {
+            work: Some(work),
+            leftovers,
+            hidden,
+        })
     }
 
     fn free_place(&self) -> Result<PathBuf, Trouble> {
