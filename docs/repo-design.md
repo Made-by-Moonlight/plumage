@@ -354,6 +354,8 @@ So prose is fixed and small, and enforced by `just check`:
 
 - Plume identity: invitations, tokens and presence. Today a plume names itself
   with `--as`, and the server trusts it.
+- Writing an item's progress log and result. The rules, stores and protocol
+  carry both and `plumage show` prints them, but no call records them yet.
 - Design threads, decisions, the atlas, brains and themes from the design
   canvas.
 - `just new` templates and `just up`. Each lands when there is something real
@@ -374,3 +376,12 @@ So prose is fixed and small, and enforced by `just check`:
   `apps/tui`, and the GUI board through `client/bridge` (flutter_rust_bridge)
   and `packages/core_bridge` (cargokit). `just gen` regenerates the bridge;
   `just check` fails if the committed copy drifts.
+
+### Built in the work item structure slice
+
+- An item carries its goal, scope, checks and links (`Brief` and `Links` in
+  `backend/domain`), from value types in `kernel`. Work needs an outcome; items
+  stored before outcomes existed still load without one.
+- The progress log and result are read with `ItemStore::detail` and the
+  `GetItem` call. `get`, `list` and the board leave them out.
+- Default checks per repo are server flags, copied onto work when it is added.

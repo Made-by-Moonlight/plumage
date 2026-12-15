@@ -23,15 +23,21 @@ just server run
 In another terminal, add an item and take it as a plume:
 
 ```sh
-cargo run -p plumage-tui -- add fix-login --title "Fix the login redirect" --tag auth
+cargo run -p plumage-tui -- add fix-login --title "Fix the login redirect" --tag auth \
+  --outcome "Signing in returns you to the page you came from"
+cargo run -p plumage-tui -- show fix-login
 cargo run -p plumage-tui -- claim fix-login --as wren
 cargo run -p plumage-tui -- done fix-login --as wren
 ```
 
+Work needs an outcome. `add --help` lists what else an item can carry, such as scope, checks
+and links to other items.
+
 Watch the board with `just tui run`, or `just gui run` for the desktop app.
 
 The server keeps its board in SQLite by default. For Postgres, pass
-`--database postgres://…`.
+`--database postgres://…`. Pass `--default-check "my-repo=just check"`, once per check, to give
+checks to new work in a repo that names none of its own.
 
 ## Work on it
 
