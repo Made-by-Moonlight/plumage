@@ -1,0 +1,6 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"AssignItemError::Contended\",\nsuper::assign_item(&AssignItemError::Contended)),\n(\"AssignItemError::Unavailable\",\nsuper::assign_item(&AssignItemError::Unavailable(fault()))),])"
+---
+AssignItemError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
+AssignItemError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

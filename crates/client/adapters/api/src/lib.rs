@@ -1,7 +1,7 @@
 mod status;
 mod wire;
 
-use plumage_client_app::{BoardApi, BoardApiError, ClaimAction, Draft, Seeker, Snapshot};
+use plumage_client_app::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};
 use plumage_client_domain::{Card, ItemDetail};
 use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 use plumage_protocol::board::v1 as pb;
@@ -113,14 +113,14 @@ impl BoardApi for GrpcBoardApi {
         card(response.into_inner().item)
     }
 
-    async fn claim_next(&self, seeker: &Seeker) -> Result<Option<Card>, BoardApiError> {
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
         let response = self
             .client
             .clone()
-            .claim_next(pb::ClaimNextRequest {
-                plume: seeker.plume.to_string(),
-                repo: seeker.repo.to_string(),
-                tags: seeker.tags.iter().map(ToString::to_string).collect(),
+            .assign_item(pb::AssignItemRequest {
+                plume: assignee.plume.to_string(),
+                repo: assignee.repo.to_string(),
+                tags: assignee.tags.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(status::into_api_error)?;

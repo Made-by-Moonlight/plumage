@@ -5,7 +5,7 @@ use plumage_kernel::{ItemName, PlumeName, RepoName, Tag, UnixMillis};
 use crate::{ClaimError, Item, ItemState, Lease, Task};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Seeker {
+pub struct Assignee {
     pub plume: PlumeName,
     pub repo: RepoName,
     pub tags: BTreeSet<Tag>,
@@ -32,9 +32,9 @@ pub struct Rank {
 }
 
 impl Rank {
-    fn of(item: &Item, seeker: &Seeker) -> Self {
+    fn of(item: &Item, assignee: &Assignee) -> Self {
         Self {
-            tags: if item.tags.is_disjoint(&seeker.tags) {
+            tags: if item.tags.is_disjoint(&assignee.tags) {
                 TagMatch::Unshared
             } else {
                 TagMatch::Shared
@@ -82,7 +82,7 @@ impl<'a> Backlog<'a> {
             .map(|(_, item)| item)
     }
 
-    pub fn offer(&self, item: &Item, seeker: &Seeker, lease: Lease) -> Option<Offer> {
+    pub fn offer(&self, item: &Item, assignee: &Assignee, lease: Lease) -> Option<Offer> {
         let verified = match &item.task {
             Task::Work => None,
             Task::Verify(work) => Some(self.done(work)?),
@@ -98,16 +98,16 @@ impl<'a> Backlog<'a> {
             .iter()
             .any(|need| self.done(need).is_none());
         if item.state_at(self.now) != ItemState::Open
-            || repo != Some(&seeker.repo)
+            || repo != Some(&assignee.repo)
             || waiting
-            || item.given_up_by.contains(&seeker.plume)
+            || item.given_up_by.contains(&assignee.plume)
         {
             return None;
         }
         let builder = verified.and_then(Item::builder);
-        match item.claim(&seeker.plume, self.now, lease, builder) {
+        match item.claim(&assignee.plume, self.now, lease, builder) {
             Ok(claimed) => Some(Offer {
-                rank: Rank::of(item, seeker),
+                rank: Rank::of(item, assignee),
                 claimed,
             }),
             Err(
@@ -132,7 +132,7 @@ mod tests {
         ItemName, Outcome, PlumeName, ReleaseReason, RepoName, Title, UnixMillis,
     };
 
-    use super::{Backlog, Seeker};
+    use super::{Assignee, Backlog};
     use crate::{Brief, Item, Lease, Links, Task};
 
     const LEASE: Lease = Lease {
@@ -152,8 +152,8 @@ mod tests {
         RepoName::parse(raw).unwrap()
     }
 
-    fn seeker(tags: &[&str]) -> Seeker {
-        Seeker {
+    fn assignee(tags: &[&str]) -> Assignee {
+        Assignee {
             plume: plume("tawny"),
             repo: repo("plumage"),
             tags: tags.iter().map(|raw| raw.parse().unwrap()).collect(),
@@ -203,11 +203,11 @@ mod tests {
             .unwrap()
     }
 
-    fn offered(items: &[Item], seeker: &Seeker) -> Vec<String> {
+    fn offered(items: &[Item], assignee: &Assignee) -> Vec<String> {
         let backlog = Backlog::new(items, NOW);
         let mut offers: Vec<_> = items
             .iter()
-            .filter_map(|item| backlog.offer(item, seeker, LEASE))
+            .filter_map(|item| backlog.offer(item, assignee, LEASE))
             .collect();
         offers.sort_by(|a, b| a.rank.cmp(&b.rank));
         offers
@@ -232,7 +232,7 @@ mod tests {
         ];
 
         assert_eq!(
-            offered(&items, &seeker(&["auth", "db"])),
+            offered(&items, &assignee(&["auth", "db"])),
             [
                 "check-auth",
                 "work-auth-old",
@@ -245,7 +245,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            offered(&items, &seeker(&[])),
+            offered(&items, &assignee(&[])),
             [
                 "check-auth",
                 "check-plain",
@@ -263,7 +263,7 @@ mod tests {
     fn an_offer_is_a_claim_on_a_fresh_lease() {
         let open = work("x", 0);
         let offer = Backlog::new([&open], NOW)
-            .offer(&open, &seeker(&[]), LEASE)
+            .offer(&open, &assignee(&[]), LEASE)
             .unwrap();
 
         assert_eq!(offer.claimed, held(&open, "tawny", NOW.get()));
@@ -282,7 +282,7 @@ mod tests {
         ];
 
         assert_eq!(
-            offered(&items, &seeker(&[])),
+            offered(&items, &assignee(&[])),
             ["open", "lapsed", "own-lapsed"]
         );
     }
@@ -302,7 +302,7 @@ mod tests {
             in_repo(work("nowhere", 0), None),
         ];
 
-        assert_eq!(offered(&items, &seeker(&[])), ["here"]);
+        assert_eq!(offered(&items, &assignee(&[])), ["here"]);
     }
 
     #[test]
@@ -328,7 +328,10 @@ mod tests {
             in_repo(check_of("moved-away", "here", 2), Some(repo("ninox"))),
         ];
 
-        assert_eq!(offered(&items, &seeker(&[])), ["check-here", "moved-here"]);
+        assert_eq!(
+            offered(&items, &assignee(&[])),
+            ["check-here", "moved-here"]
+        );
     }
 
     #[test]
@@ -343,7 +346,7 @@ mod tests {
             check_of("check-missing", "missing", 1),
         ];
 
-        assert_eq!(offered(&items, &seeker(&[])), ["check-by-snowy"]);
+        assert_eq!(offered(&items, &assignee(&[])), ["check-by-snowy"]);
     }
 
     #[test]
@@ -363,7 +366,7 @@ mod tests {
             needing("lost", &["missing"]),
         ];
 
-        assert_eq!(offered(&items, &seeker(&[])), ["ready"]);
+        assert_eq!(offered(&items, &assignee(&[])), ["ready"]);
     }
 
     #[test]
@@ -382,7 +385,7 @@ mod tests {
         ];
 
         assert_eq!(
-            offered(&items, &seeker(&[])),
+            offered(&items, &assignee(&[])),
             ["b-by-snowy", "c-no-workspace", "d-split", "e-asked"]
         );
     }
