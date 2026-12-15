@@ -291,6 +291,11 @@ mod roost {
         let status = world.doing_after(HOUR);
         assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
         assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
+        assert_eq!(
+            status.notices,
+            Vec::<String>::new(),
+            "submitted work is not a leftover"
+        );
     }
 
     #[test]
