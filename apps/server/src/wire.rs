@@ -3,7 +3,7 @@ use std::fmt::Display;
 use plumage_backend_app::ItemView;
 use plumage_backend_domain::{Brief, Item, ItemState, Links, ProgressEntry, Task, WorkResult};
 use plumage_kernel::{
-    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Tag,
+    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -115,6 +115,17 @@ pub fn name(field: &'static str, raw: &str) -> Result<ItemName, FieldViolation> 
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, FieldViolation> {
     PlumeName::parse(raw).map_err(|error| violation(field, &error))
+}
+
+pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, FieldViolation> {
+    pb::ReleaseReason::try_from(raw)
+        .map(|reason| match reason {
+            pb::ReleaseReason::Unspecified | pb::ReleaseReason::GaveUp => ReleaseReason::GaveUp,
+            pb::ReleaseReason::WorkspaceFailed => ReleaseReason::WorkspaceFailed,
+            pb::ReleaseReason::Split => ReleaseReason::Split,
+            pb::ReleaseReason::AskedQuestion => ReleaseReason::AskedQuestion,
+        })
+        .map_err(|error| violation(field, &error))
 }
 
 #[derive(Debug, Default)]

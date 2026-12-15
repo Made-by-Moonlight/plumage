@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use plumage_client_domain::{Brief, Card, ItemDetail, Links};
-use plumage_kernel::{Fault, ItemName, PlumeName, Tag, Title, UnixMillis};
+use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason, RepoName, Tag, Title, UnixMillis};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,11 +23,22 @@ pub struct Draft {
     pub links: Links,
 }
 
+/// A plume looking for its next item, and what it can work on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seeker {
+    pub plume: PlumeName,
+    /// Only items in this repo are offered.
+    pub repo: RepoName,
+    /// Items sharing any of these come first.
+    pub tags: Vec<Tag>,
+}
+
 /// What a plume does with an item it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimAction {
     Renew,
-    Release,
+    /// Giving up keeps the item from being offered to the plume again.
+    Release(ReleaseReason),
     Complete,
 }
 
@@ -84,6 +95,13 @@ pub trait BoardApi: Send + Sync {
         name: &ItemName,
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// The item the server picked, or the one the plume already holds; `None` when there is
+    /// nothing for it to do now.
+    fn claim_next(
+        &self,
+        seeker: &Seeker,
+    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> + Send;
 
     fn act(
         &self,

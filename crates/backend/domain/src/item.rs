@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+use plumage_kernel::{ItemKind, ItemName, PlumeName, ReleaseReason, Tag, Title, UnixMillis};
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote};
 
@@ -62,6 +62,7 @@ pub struct Item {
     pub links: Links,
     pub added_at: UnixMillis,
     pub state: ItemState,
+    pub given_up_by: BTreeSet<PlumeName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -115,6 +116,7 @@ impl Item {
             links,
             added_at,
             state: ItemState::Open,
+            given_up_by: BTreeSet::new(),
         })
     }
 
@@ -173,9 +175,18 @@ impl Item {
         })))
     }
 
-    pub fn release(&self, plume: &PlumeName, now: UnixMillis) -> Result<Item, HoldError> {
+    pub fn release(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        reason: ReleaseReason,
+    ) -> Result<Item, HoldError> {
         self.held_by(plume, now)?;
-        Ok(self.with_state(ItemState::Open))
+        let mut released = self.with_state(ItemState::Open);
+        if reason.is_giving_up() {
+            released.given_up_by.insert(plume.clone());
+        }
+        Ok(released)
     }
 
     pub fn complete(&self, plume: &PlumeName, now: UnixMillis) -> Result<Item, HoldError> {
@@ -231,7 +242,9 @@ mod tests {
     use std::collections::BTreeSet;
     use std::time::Duration;
 
-    use plumage_kernel::{ItemKind, ItemName, Outcome, PlumeName, Prose, Title, UnixMillis};
+    use plumage_kernel::{
+        ItemKind, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title, UnixMillis,
+    };
 
     use super::{ClaimError, HoldError, Item, ItemState, Lease, NewItemError, Task};
     use crate::{Brief, Links, ProgressNote};
@@ -407,7 +420,7 @@ mod tests {
             Err(HoldError::ClaimedByOther { by: plume("tawny") })
         );
         assert_eq!(
-            claimed.release(&plume("snowy"), at(80)),
+            claimed.release(&plume("snowy"), at(80), ReleaseReason::GaveUp),
             Err(HoldError::NotClaimed)
         );
     }
@@ -421,7 +434,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            done.release(&plume("tawny"), at(21)),
+            done.release(&plume("tawny"), at(21), ReleaseReason::GaveUp),
             Err(HoldError::AlreadyDone)
         );
     }
@@ -430,9 +443,26 @@ mod tests {
     fn releasing_reopens_the_item() {
         let claimed = work().claim(&plume("tawny"), at(10), LEASE, None).unwrap();
 
-        assert_eq!(
-            claimed.release(&plume("tawny"), at(20)).map(|i| i.state),
-            Ok(ItemState::Open)
-        );
+        for reason in [
+            ReleaseReason::WorkspaceFailed,
+            ReleaseReason::Split,
+            ReleaseReason::AskedQuestion,
+        ] {
+            assert_eq!(claimed.release(&plume("tawny"), at(20), reason), Ok(work()));
+        }
+    }
+
+    #[test]
+    fn giving_up_is_remembered_for_each_plume() {
+        let mut item = work();
+        for who in ["tawny", "snowy", "tawny"] {
+            let claimed = item.claim(&plume(who), at(10), LEASE, None).unwrap();
+            item = claimed
+                .release(&plume(who), at(20), ReleaseReason::GaveUp)
+                .unwrap();
+        }
+
+        assert_eq!(item.state, ItemState::Open);
+        assert_eq!(item.given_up_by, [plume("snowy"), plume("tawny")].into());
     }
 }

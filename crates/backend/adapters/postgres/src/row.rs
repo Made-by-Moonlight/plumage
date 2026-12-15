@@ -34,6 +34,7 @@ pub struct ItemRow {
     expires_at: Option<i64>,
     done_at: Option<i64>,
     revision: i64,
+    given_up_by: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -101,6 +102,7 @@ pub struct Columns<'a> {
     pub renewed_at: Option<i64>,
     pub expires_at: Option<i64>,
     pub done_at: Option<i64>,
+    pub given_up_by: String,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -142,6 +144,7 @@ impl<'a> Columns<'a> {
             renewed_at: None,
             expires_at: None,
             done_at: None,
+            given_up_by: joined(item.given_up_by.iter().map(PlumeName::as_str), " "),
         };
         match &item.state {
             ItemState::Open => base,
@@ -233,6 +236,12 @@ impl ItemRow {
                 links: self.links()?,
                 added_at: UnixMillis::new(self.added_at),
                 state: self.state()?,
+                given_up_by: self
+                    .given_up_by
+                    .split_whitespace()
+                    .map(PlumeName::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(bad_name(row, "given_up_by"))?,
             },
             revision: Revision(revision),
         })

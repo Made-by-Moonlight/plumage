@@ -1,8 +1,9 @@
 use plumage_backend_app::{
-    ActOnClaim, AddItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard, NewItem,
+    ActOnClaim, AddItem, ClaimAction, ClaimItem, ClaimNext, Clock, GetItem, ItemStore, ListBoard,
+    NewItem,
 };
-use plumage_backend_domain::{DefaultChecks, Item, Lease, Task};
-use plumage_kernel::{ItemName, Tag, Title};
+use plumage_backend_domain::{DefaultChecks, Item, Lease, Seeker, Task};
+use plumage_kernel::{ItemName, PlumeName, RepoName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
 use tonic::{Request, Response, Status};
@@ -62,6 +63,19 @@ fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
             brief,
             links,
         }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+fn seeker(request: &pb::ClaimNextRequest) -> Result<Seeker, Status> {
+    let mut reader = Reader::default();
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let repo = reader.one("repo", RepoName::parse(&request.repo));
+    let tags = reader.many("tags", &request.tags, Tag::parse);
+    match (plume, repo) {
+        (Some(plume), Some(repo)) if reader.violations.is_empty() => {
+            Ok(Seeker { plume, repo, tags })
+        }
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -160,6 +174,24 @@ where
         }))
     }
 
+    async fn claim_next(
+        &self,
+        request: Request<pb::ClaimNextRequest>,
+    ) -> Result<Response<pb::ClaimNextResponse>, Status> {
+        let seeker = seeker(request.get_ref())?;
+        let item = ClaimNext {
+            store: &self.store,
+            clock: &self.clock,
+            lease: self.lease,
+        }
+        .run(&seeker)
+        .await
+        .map_err(|error| status::claim_next(&error))?;
+        Ok(Response::new(pb::ClaimNextResponse {
+            item: item.as_ref().map(wire::item),
+        }))
+    }
+
     async fn renew_claim(
         &self,
         request: Request<pb::RenewClaimRequest>,
@@ -178,8 +210,10 @@ where
         request: Request<pb::ReleaseClaimRequest>,
     ) -> Result<Response<pb::ReleaseClaimResponse>, Status> {
         let request = request.into_inner();
+        let reason = wire::release_reason("reason", request.reason)
+            .map_err(|violation| status::invalid(&[violation]))?;
         let item = self
-            .act(&request.name, &request.plume, ClaimAction::Release)
+            .act(&request.name, &request.plume, ClaimAction::Release(reason))
             .await?;
         Ok(Response::new(pb::ReleaseClaimResponse {
             item: Some(wire::item(&item)),

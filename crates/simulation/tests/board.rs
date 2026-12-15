@@ -1,43 +1,92 @@
 #[cfg(test)]
 mod board {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+        Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
+        UpdateError,
     };
     use plumage_backend_domain::{
         DefaultChecks, Item, Lease, ProgressEntry, ProgressNote, WorkResult,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{BoardActions, BoardApi, BoardApiError, ClaimAction, Draft};
+    use plumage_client_app::{BoardActions, BoardApi, BoardApiError, ClaimAction, Draft, Seeker};
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_kernel::{
-        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis,
+        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
+        Title, UnixMillis,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
     use plumage_protocol::errors::v1::ErrorReason;
+    use tokio::sync::Barrier;
     use tonic::transport::server::TcpIncoming;
 
     struct Shared<T>(Arc<T>);
 
-    impl ItemStore for Shared<InMemoryItemStore> {
+    struct SharedStore {
+        store: Arc<InMemoryItemStore>,
+        race: Arc<Race>,
+    }
+
+    struct Race {
+        readers: AtomicUsize,
+        everyone_has_read: Barrier,
+    }
+
+    impl Race {
+        fn of_two() -> Self {
+            Self {
+                readers: AtomicUsize::new(0),
+                everyone_has_read: Barrier::new(2),
+            }
+        }
+
+        fn start(&self) {
+            self.readers.store(2, Ordering::SeqCst);
+        }
+
+        async fn wait_for_the_other_reader(&self) {
+            let racing = self
+                .readers
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                });
+            if racing.is_ok() {
+                self.everyone_has_read.wait().await;
+            }
+        }
+    }
+
+    impl ItemStore for SharedStore {
         async fn get(&self, name: &ItemName) -> Result<Option<Stored>, ItemStoreError> {
-            self.0.get(name).await
+            self.store.get(name).await
         }
         async fn detail(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
-            self.0.detail(name).await
+            self.store.detail(name).await
         }
         async fn list(&self) -> Result<Vec<Stored>, ItemStoreError> {
-            self.0.list().await
+            let listed = self.store.list().await;
+            self.race.wait_for_the_other_reader().await;
+            listed
         }
         async fn insert(&self, item: &Item) -> Result<(), InsertError> {
-            self.0.insert(item).await
+            self.store.insert(item).await
         }
         async fn update(&self, item: &Item, expected: Revision) -> Result<(), UpdateError> {
-            self.0.update(item, expected).await
+            self.store.update(item, expected).await
+        }
+        async fn take(
+            &self,
+            item: &Item,
+            plume: &PlumeName,
+            now: UnixMillis,
+            expected: Revision,
+        ) -> Result<(), TakeError> {
+            self.store.take(item, plume, now, expected).await
         }
         async fn append_progress(
             &self,
@@ -45,7 +94,7 @@ mod board {
             entry: &ProgressEntry,
             expected: Revision,
         ) -> Result<(), UpdateError> {
-            self.0.append_progress(name, entry, expected).await
+            self.store.append_progress(name, entry, expected).await
         }
         async fn record_result(
             &self,
@@ -53,7 +102,7 @@ mod board {
             result: &WorkResult,
             expected: Revision,
         ) -> Result<(), UpdateError> {
-            self.0.record_result(name, result, expected).await
+            self.store.record_result(name, result, expected).await
         }
     }
 
@@ -66,6 +115,7 @@ mod board {
     struct World {
         store: Arc<InMemoryItemStore>,
         clock: Arc<FixedClock>,
+        race: Arc<Race>,
         api: GrpcBoardApi,
         url: String,
     }
@@ -88,6 +138,7 @@ mod board {
         fn start() -> Self {
             let store = Arc::new(InMemoryItemStore::new());
             let clock = Arc::new(FixedClock::at(UnixMillis::new(1_000_000)));
+            let race = Arc::new(Race::of_two());
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
             let mut default_checks = DefaultChecks::default();
@@ -96,7 +147,10 @@ mod board {
             }
             tokio::spawn(plumage_server::serve(
                 incoming,
-                Shared(Arc::clone(&store)),
+                SharedStore {
+                    store: Arc::clone(&store),
+                    race: Arc::clone(&race),
+                },
                 Shared(Arc::clone(&clock)),
                 Lease {
                     ttl: Duration::from_secs(60),
@@ -107,6 +161,7 @@ mod board {
             Self {
                 store,
                 clock,
+                race,
                 api,
                 url,
             }
@@ -124,6 +179,31 @@ mod board {
                 )
                 .await
                 .map(|_| ())
+        }
+
+        async fn add_here(&self, name: &str) {
+            let mut new = draft(name, None);
+            new.brief.repo = Some(RepoName::parse("plumage").unwrap());
+            self.api.add(&new).await.unwrap();
+        }
+
+        async fn next(&self, plume: &str) -> Option<String> {
+            let seeker = Seeker {
+                plume: PlumeName::parse(plume).unwrap(),
+                repo: RepoName::parse("plumage").unwrap(),
+                tags: vec!["auth".parse().unwrap()],
+            };
+            let card = self.api.claim_next(&seeker).await.unwrap();
+            card.map(|card| card.name.to_string())
+        }
+
+        async fn held(&self) -> Vec<String> {
+            let cards = self.api.snapshot().await.unwrap().cards;
+            cards
+                .iter()
+                .filter(|card| matches!(card.state, CardState::Claimed { .. }))
+                .map(|card| card.name.to_string())
+                .collect()
         }
 
         async fn act(
@@ -269,6 +349,108 @@ mod board {
         assert_eq!(checks, ["just check", "just test"]);
     }
 
+    #[tokio::test]
+    async fn two_plumes_racing_for_one_item_never_both_get_it() {
+        let world = World::start();
+        world.add_here("token-rotation").await;
+
+        world.race.start();
+        let answers = tokio::join!(world.next("tawny"), world.next("snowy"));
+
+        let won = || Some("token-rotation".to_owned());
+        assert!(answers == (won(), None) || answers == (None, won()));
+    }
+
+    #[tokio::test]
+    async fn two_plumes_racing_for_two_items_get_one_each() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+
+        world.race.start();
+        let (tawny, snowy) = tokio::join!(world.next("tawny"), world.next("snowy"));
+
+        let mut got = [tawny.unwrap(), snowy.unwrap()];
+        got.sort();
+        assert_eq!(got, ["a", "b"]);
+    }
+
+    #[tokio::test]
+    async fn one_plume_asking_twice_at_once_holds_one_item() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.add_here("b").await;
+
+        world.race.start();
+        let (first, second) = tokio::join!(world.next("tawny"), world.next("tawny"));
+
+        assert_eq!(first, second);
+        assert_eq!(world.held().await, [first.unwrap()]);
+    }
+
+    #[tokio::test]
+    async fn only_giving_up_keeps_an_item_from_the_same_plume() {
+        for (reason, again) in [
+            (ReleaseReason::GaveUp, None),
+            (ReleaseReason::WorkspaceFailed, Some("a".to_owned())),
+            (ReleaseReason::Split, Some("a".to_owned())),
+            (ReleaseReason::AskedQuestion, Some("a".to_owned())),
+        ] {
+            let world = World::start();
+            world.add_here("a").await;
+            world.next("tawny").await.unwrap();
+
+            let release = ClaimAction::Release(reason);
+            world.act("a", "tawny", release).await.unwrap();
+
+            assert_eq!(world.next("tawny").await, again, "{reason:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_release_without_a_reason_is_giving_up_and_an_unknown_one_is_refused() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.next("tawny").await.unwrap();
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        let release = |reason| pb::ReleaseClaimRequest {
+            name: "a".to_owned(),
+            plume: "tawny".to_owned(),
+            reason,
+        };
+
+        let refused = raw.release_claim(release(99)).await.unwrap_err();
+        assert!(matches!(
+            plumage_client_api::status_to_api_error(refused),
+            BoardApiError::InvalidFields(fields) if fields == ["reason"]
+        ));
+        raw.release_claim(release(0)).await.unwrap();
+        assert_eq!(world.next("tawny").await, None);
+    }
+
+    #[tokio::test]
+    async fn asking_for_the_next_item_names_every_bad_field() {
+        let world = World::start();
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        let refused = raw
+            .claim_next(pb::ClaimNextRequest {
+                plume: String::new(),
+                repo: String::new(),
+                tags: vec!["Not A Tag".to_owned()],
+            })
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            plumage_client_api::status_to_api_error(refused),
+            BoardApiError::InvalidFields(fields) if fields == ["plume", "repo", "tags"]
+        ));
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
         world.add("work", None).await.unwrap_or(());
         match reason {
@@ -322,7 +504,11 @@ mod board {
                 world.claim("work", "tawny").await.unwrap();
                 world.claim("verify-work", "tawny").await
             }
-            ErrorReason::NotClaimed => world.act("work", "tawny", ClaimAction::Release).await,
+            ErrorReason::NotClaimed => {
+                world
+                    .act("work", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+                    .await
+            }
             ErrorReason::LeaseExpired => {
                 world.claim("work", "tawny").await.unwrap();
                 world.clock.advance(Duration::from_secs(61));

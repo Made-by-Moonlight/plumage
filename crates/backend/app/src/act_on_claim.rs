@@ -1,5 +1,5 @@
 use plumage_backend_domain::{HoldError, Item, Lease};
-use plumage_kernel::{Fault, ItemName, PlumeName};
+use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason};
 
 use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
@@ -8,8 +8,8 @@ use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 pub enum ClaimAction {
     /// Extend the lease, to show it is still working.
     Renew,
-    /// Give the item back to the board, unfinished.
-    Release,
+    /// Give the item back to the board, unfinished. Giving up keeps it from being offered to the plume again.
+    Release(ReleaseReason),
     /// Mark the item done.
     Complete,
 }
@@ -56,7 +56,7 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
             let now = self.clock.now();
             let changed = match action {
                 ClaimAction::Renew => stored.item.renew(plume, now, self.lease),
-                ClaimAction::Release => stored.item.release(plume, now),
+                ClaimAction::Release(reason) => stored.item.release(plume, now, reason),
                 ClaimAction::Complete => stored.item.complete(plume, now),
             }
             .map_err(|refusal| match refusal {
