@@ -1,0 +1,209 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::Duration;
+
+use plumage_client_app::{
+    Leftovers, Place, PrepareError, Prepared, RemoteAddress, RepoSource, SavedKind, SavedWork,
+    StartFrom, WorkOrder, Workspaces,
+};
+use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
+use plumage_kernel::{CommitId, ItemName, PlumeName, RepoName};
+use tempfile::TempDir;
+
+use crate::{GitWorkspaces, Identity, Limits};
+
+pub const LIMITS: Limits = Limits {
+    network: Duration::from_secs(20),
+    local: Duration::from_secs(20),
+    lock: Duration::from_secs(60),
+};
+
+pub struct Bench {
+    pub folder: TempDir,
+    pub workspaces: GitWorkspaces,
+}
+
+pub fn plume(name: &str) -> PlumeName {
+    PlumeName::parse(name).unwrap()
+}
+
+pub fn item(name: &str) -> ItemName {
+    ItemName::parse(name).unwrap()
+}
+
+pub fn raw_git(folder: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .args(args)
+        .current_dir(folder)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_AUTHOR_NAME", "Agent")
+        .env("GIT_AUTHOR_EMAIL", "agent@example.com")
+        .env("GIT_COMMITTER_NAME", "Agent")
+        .env("GIT_COMMITTER_EMAIL", "agent@example.com")
+        .env("GIT_EDITOR", "true")
+        .output()
+        .unwrap()
+}
+
+pub fn git(folder: &Path, args: &[&str]) -> String {
+    let output = raw_git(folder, args);
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+impl Bench {
+    pub fn empty() -> Self {
+        Self::with_format("sha1")
+    }
+
+    pub fn with_format(format: &str) -> Self {
+        let folder = TempDir::new().unwrap();
+        let format = format!("--object-format={format}");
+        git(
+            folder.path(),
+            &["init", "-q", "--bare", "-b", "main", &format, "remote.git"],
+        );
+        let workspaces =
+            GitWorkspaces::new(&folder.path().join("roost"), Identity::default(), LIMITS).unwrap();
+        Self { folder, workspaces }
+    }
+
+    pub fn new() -> Self {
+        let bench = Self::empty();
+        bench.land("readme", "hello");
+        bench.land(".gitignore", "build/\n");
+        bench
+    }
+
+    pub fn remote(&self) -> PathBuf {
+        self.folder.path().join("remote.git")
+    }
+
+    pub fn repo(&self) -> RepoSource {
+        RepoSource {
+            name: RepoName::parse("Made-by-Moonlight/plumage").unwrap(),
+            remote: RemoteAddress::new(self.remote().to_str().unwrap()),
+        }
+    }
+
+    pub fn place(&self) -> Place {
+        Place {
+            plume: plume("tawny"),
+            repo: self.repo().name,
+        }
+    }
+
+    pub fn order(&self, name: &str) -> WorkOrder {
+        WorkOrder {
+            plume: plume("tawny"),
+            repo: self.repo(),
+            item: item(name),
+            start: StartFrom::DefaultBranch,
+        }
+    }
+
+    pub async fn try_prepare(&self, name: &str) -> Result<Prepared, PrepareError> {
+        Workspaces::prepare(&self.workspaces, &self.order(name)).await
+    }
+
+    pub async fn prepare(&self, name: &str) -> Prepared {
+        self.try_prepare(name).await.unwrap()
+    }
+
+    pub fn land(&self, file: &str, text: &str) -> CommitId {
+        self.push_from_elsewhere(&self.repo().name, DEFAULT_BRANCH, file, text)
+            .unwrap()
+    }
+
+    pub fn mirror(&self) -> PathBuf {
+        fs::read_dir(self.folder.path().join("roost/mirrors"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|end| end == "git"))
+            .unwrap()
+    }
+
+    pub fn saved_file(&self, saved: &SavedWork, file: &str) -> Option<String> {
+        let name = format!("{}:{file}", saved.branch);
+        let tip = git(&self.mirror(), &["rev-parse", saved.branch.as_str()]);
+        assert_eq!(tip, saved.commit.as_str());
+        let shown = raw_git(&self.mirror(), &["cat-file", "blob", &name]);
+        shown
+            .status
+            .success()
+            .then(|| String::from_utf8(shown.stdout).unwrap())
+    }
+}
+
+pub fn only(leftovers: &[Leftovers]) -> &Leftovers {
+    assert_eq!(leftovers.len(), 1, "{leftovers:?}");
+    &leftovers[0]
+}
+
+pub fn of_kind<'a>(leftovers: &'a Leftovers, kind: &SavedKind) -> &'a SavedWork {
+    leftovers
+        .saved
+        .iter()
+        .find(|saved| saved.kind == *kind)
+        .unwrap_or_else(|| panic!("no {kind:?} in {leftovers:?}"))
+}
+
+pub fn status(workspace: &Path) -> String {
+    git(workspace, &["status", "--porcelain"])
+}
+
+impl Hands for Bench {
+    fn write(&self, workspace: &Path, file: &str, text: &str) {
+        let path = workspace.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, workspace: &Path, file: &str) -> Option<String> {
+        match fs::read_to_string(workspace.join(file)) {
+            Ok(text) => Some(text),
+            Err(_) => None,
+        }
+    }
+
+    fn commit(&self, workspace: &Path) -> Option<CommitId> {
+        git(workspace, &["add", "-A"]);
+        git(workspace, &["commit", "-q", "-m", "agent work"]);
+        Some(CommitId::parse(&git(workspace, &["rev-parse", "HEAD"])).unwrap())
+    }
+
+    fn push_from_elsewhere(
+        &self,
+        _repo: &RepoName,
+        branch: &str,
+        file: &str,
+        text: &str,
+    ) -> Option<CommitId> {
+        let elsewhere = TempDir::new().unwrap();
+        let remote = self.remote();
+        let remote = remote.to_str().unwrap();
+        git(elsewhere.path(), &["clone", "-q", remote, "."]);
+        let name = format!("origin/{branch}");
+        raw_git(elsewhere.path(), &["checkout", "-q", "--detach", &name]);
+        self.write(elsewhere.path(), file, text);
+        let commit = self.commit(elsewhere.path());
+        let target = format!("HEAD:refs/heads/{branch}");
+        git(elsewhere.path(), &["push", "-q", "origin", &target]);
+        commit
+    }
+
+    fn on_remote(&self, _repo: &RepoName, branch: &str) -> Option<CommitId> {
+        let name = format!("refs/heads/{branch}");
+        let found = raw_git(&self.remote(), &["rev-parse", "--verify", "-q", &name]);
+        found
+            .status
+            .success()
+            .then(|| CommitId::parse(String::from_utf8(found.stdout).unwrap().trim()).unwrap())
+    }
+}

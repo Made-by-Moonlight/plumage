@@ -1,0 +1,367 @@
+use std::ffi::OsStr;
+use std::fs::{self, DirEntry, File, OpenOptions, Permissions, TryLockError};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
+use tokio::task::spawn_blocking;
+use tokio::time::sleep;
+
+use crate::trouble::{Broken, Trouble, at};
+
+const LOCK_POLL: Duration = Duration::from_millis(20);
+const READABLE_LENGTH: usize = 40;
+const HASH_BYTES: usize = 10;
+
+#[derive(Debug, Clone)]
+pub struct Lock {
+    file: Arc<File>,
+    path: PathBuf,
+    folder: PathBuf,
+}
+
+impl Lock {
+    pub async fn take(folder: &Path, name: &str, patience: Duration) -> Result<Self, Trouble> {
+        at(folder, fs::create_dir_all(folder))?;
+        let path = folder.join(name);
+        let file = at(
+            &path,
+            OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(&path),
+        )?;
+        let deadline = Instant::now() + patience;
+        loop {
+            match file.try_lock() {
+                Ok(()) => {
+                    return Ok(Self {
+                        file: Arc::new(file),
+                        path,
+                        folder: folder.to_owned(),
+                    });
+                }
+                Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    sleep(LOCK_POLL).await;
+                }
+                Err(TryLockError::WouldBlock) => return Err(Trouble::Busy),
+                Err(TryLockError::Error(source)) => return at(&path, Err(source)),
+            }
+        }
+    }
+
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    pub fn held_by_child(&self) -> Result<Stdio, Trouble> {
+        at(&self.path, self.file.try_clone()).map(Stdio::from)
+    }
+}
+
+pub async fn aside<T: Send + 'static>(
+    lock: &Lock,
+    work: impl FnOnce() -> Result<T, Trouble> + Send + 'static,
+) -> Result<T, Trouble> {
+    let held = lock.clone();
+    let done = spawn_blocking(move || {
+        let result = work();
+        drop(held);
+        result
+    });
+    match done.await {
+        Ok(result) => result,
+        Err(stopped) => Err(Trouble::Broken(Broken::Unexpected(stopped.to_string()))),
+    }
+}
+
+pub fn folder_name(raw: &str) -> String {
+    let readable: String = raw
+        .chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            c @ ('a'..='z' | '0'..='9') => c,
+            _ => '-',
+        })
+        .take(READABLE_LENGTH)
+        .collect();
+    let hash: String = Sha256::digest(raw.as_bytes())
+        .iter()
+        .take(HASH_BYTES)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{readable}-{hash}")
+}
+
+pub fn is_folder(path: &Path) -> Result<bool, Trouble> {
+    Ok(kind(path)?.is_some_and(|kind| kind.is_dir()))
+}
+
+pub fn exists(path: &Path) -> Result<bool, Trouble> {
+    Ok(kind(path)?.is_some())
+}
+
+fn kind(path: &Path) -> Result<Option<fs::FileType>, Trouble> {
+    match fs::symlink_metadata(path) {
+        Ok(found) => Ok(Some(found.file_type())),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Ok(None)
+        }
+        Err(error) => at(path, Err(error)),
+    }
+}
+
+pub fn read_plain(path: &Path) -> Result<Option<Vec<u8>>, Trouble> {
+    match kind(path)? {
+        Some(kind) if kind.is_file() => at(path, fs::read(path)).map(Some),
+        Some(_) => Err(Trouble::Damaged(format!(
+            "{} is not a plain file",
+            path.display()
+        ))),
+        None => Ok(None),
+    }
+}
+
+pub fn entries(folder: &Path) -> Result<Vec<DirEntry>, Trouble> {
+    if !is_folder(folder)? {
+        return Ok(Vec::new());
+    }
+    let mut found = at(
+        folder,
+        fs::read_dir(folder).and_then(Iterator::collect::<Result<Vec<DirEntry>, _>>),
+    )?;
+    found.sort_by_key(DirEntry::file_name);
+    Ok(found)
+}
+
+pub fn write_safely(path: &Path, content: &[u8]) -> Result<(), Trouble> {
+    let draft = path.with_extension("new");
+    let written = File::create(&draft).and_then(|mut file| {
+        file.write_all(content)?;
+        file.sync_all()
+    });
+    at(&draft, written)?;
+    move_to(&draft, path)
+}
+
+pub fn move_to(from: &Path, to: &Path) -> Result<(), Trouble> {
+    at(from, fs::rename(from, to))?;
+    for folder in [from.parent(), to.parent()].into_iter().flatten() {
+        at(
+            folder,
+            File::open(folder).and_then(|opened| opened.sync_all()),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn remove(path: &Path) -> Result<(), Trouble> {
+    let Some(kind) = kind(path)? else {
+        return Ok(());
+    };
+    if !kind.is_dir() {
+        return at(path, fs::remove_file(path));
+    }
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            make_removable(path)?;
+            at(path, fs::remove_dir_all(path))
+        }
+        result => at(path, result),
+    }
+}
+
+fn make_removable(folder: &Path) -> Result<(), Trouble> {
+    at(
+        folder,
+        fs::set_permissions(folder, Permissions::from_mode(0o700)),
+    )?;
+    for entry in entries(folder)? {
+        if at(&entry.path(), entry.file_type())?.is_dir() {
+            make_removable(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn remove_locks(git_dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
+    let mut removed = Vec::new();
+    let mut folders = vec![git_dir.to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in entries(&folder)? {
+            let path = entry.path();
+            let kind = at(&path, entry.file_type())?;
+            if kind.is_dir() {
+                if entry.file_name() != "hooks" {
+                    folders.push(path);
+                }
+            } else if path.extension() == Some(OsStr::new("lock")) {
+                at(&path, fs::remove_file(&path))?;
+                removed.push(path);
+            }
+        }
+    }
+    removed.sort();
+    Ok(removed)
+}
+
+pub fn remove_unfinished_packs(git_dir: &Path) -> Result<(), Trouble> {
+    let objects = git_dir.join("objects");
+    for folder in [objects.clone(), objects.join("pack")] {
+        for entry in entries(&folder)? {
+            if entry.file_name().to_string_lossy().starts_with("tmp_") {
+                remove(&entry.path())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn folders_holding_repos(tree: &Path) -> Result<Vec<PathBuf>, Trouble> {
+    let mut found = Vec::new();
+    let mut folders = vec![PathBuf::new()];
+    while let Some(folder) = folders.pop() {
+        for entry in entries(&tree.join(&folder))? {
+            let name = entry.file_name();
+            if name.eq_ignore_ascii_case(".git") {
+                if folder != Path::new("") {
+                    found.push(folder.clone());
+                }
+            } else if at(&entry.path(), entry.file_type())?.is_dir() {
+                folders.push(folder.join(name));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+pub fn link_objects(from: &Path, to: &Path) -> Result<(), Trouble> {
+    for folder in entries(from)? {
+        let name = folder.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let loose = name.len() == 2 && name.chars().all(|c| c.is_ascii_hexdigit());
+        if !(loose || name == "pack") || !at(&folder.path(), folder.file_type())?.is_dir() {
+            continue;
+        }
+        let target = to.join(name);
+        at(&target, fs::create_dir_all(&target))?;
+        for object in entries(&folder.path())? {
+            let path = object.path();
+            let wanted = if loose {
+                path.extension().is_none() && !object.file_name().to_string_lossy().contains('_')
+            } else {
+                path.extension()
+                    .is_some_and(|end| end == "pack" || end == "idx")
+            };
+            if wanted && at(&path, object.file_type())?.is_file() {
+                let linked = target.join(object.file_name());
+                at(&path, fs::hard_link(&path, &linked))?;
+                if !at(&linked, fs::symlink_metadata(&linked))?.is_file() {
+                    remove(&linked)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn no_git_running_in(folder: &Path) -> Result<(), Trouble> {
+    let folder = match fs::canonicalize(folder) {
+        Ok(folder) => folder,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return at(folder, Err(error)),
+    };
+    let mut system = System::new().map_err(|_unsupported| Trouble::Broken(Broken::Processes))?;
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_cwd(UpdateKind::Always),
+    );
+    if system.processes().is_empty() {
+        return Err(Trouble::Broken(Broken::Processes));
+    }
+    let mut running: Vec<u32> = system
+        .processes()
+        .iter()
+        .filter(|(_, process)| {
+            process.status() != ProcessStatus::Zombie
+                && process.name().to_string_lossy().starts_with("git")
+                && process.cwd().is_some_and(|cwd| cwd.starts_with(&folder))
+        })
+        .map(|(pid, _)| pid.as_u32())
+        .collect();
+    running.sort_unstable();
+    if running.is_empty() {
+        Ok(())
+    } else {
+        Err(Trouble::InUse(running))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Lock, folder_name, remove};
+    use crate::trouble::Trouble;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    use std::time::Duration;
+    use tempfile::TempDir;
+
+    const NO_WAIT: Duration = Duration::ZERO;
+
+    #[test]
+    fn repos_never_share_a_folder_or_leave_it() {
+        let names = ["a/b", "a-b", "A/b", "..", "../x", "é", "e"].map(folder_name);
+        for (i, name) in names.iter().enumerate() {
+            assert!(!name.contains(['/', '.']), "{name}");
+            assert!(!names[..i].contains(name), "{name}");
+        }
+        assert!(folder_name(&"é".repeat(200)).len() < 100);
+    }
+
+    #[tokio::test]
+    async fn a_child_that_outlives_the_roost_keeps_the_lock() {
+        let folder = TempDir::new().unwrap();
+        let lock = Lock::take(folder.path(), "lock", NO_WAIT).await.unwrap();
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .stdin(lock.held_by_child().unwrap())
+            .spawn()
+            .unwrap();
+        drop(lock);
+        assert!(matches!(
+            Lock::take(folder.path(), "lock", NO_WAIT).await,
+            Err(Trouble::Busy)
+        ));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(Lock::take(folder.path(), "lock", NO_WAIT).await.is_ok());
+    }
+
+    #[test]
+    fn removes_read_only_folders_without_following_links() {
+        let folder = TempDir::new().unwrap();
+        let outside = folder.path().join("outside");
+        let doomed = folder.path().join("doomed");
+        fs::create_dir_all(doomed.join("a/b")).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("precious"), "x").unwrap();
+        fs::write(doomed.join("a/b/file"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, doomed.join("a/link")).unwrap();
+        for path in ["a/b", "a"] {
+            fs::set_permissions(doomed.join(path), Permissions::from_mode(0o500)).unwrap();
+        }
+        remove(&doomed).unwrap();
+        assert!(!doomed.exists());
+        assert!(outside.join("precious").exists());
+    }
+}
