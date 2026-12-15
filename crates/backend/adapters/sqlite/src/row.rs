@@ -2,8 +2,11 @@ use std::collections::BTreeSet;
 use std::num::TryFromIntError;
 
 use plumage_backend_app::{Revision, Stored};
-use plumage_backend_domain::{Claim, Completion, Item, ItemState, Task};
-use plumage_kernel::{ItemName, NameError, PlumeName, Tag, Title, TitleError, UnixMillis};
+use plumage_backend_domain::{Brief, Claim, Completion, Item, ItemState, Links, Task};
+use plumage_kernel::{
+    CheckCommand, CommitId, CommitIdError, ItemName, Line, NameError, Outcome, PlumeName, Prose,
+    RepoName, Tag, TextError, Title, TitleError, UnixMillis,
+};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
@@ -11,6 +14,18 @@ pub struct ItemRow {
     title: String,
     verifies: Option<String>,
     tags: String,
+    outcome: Option<String>,
+    why: Option<String>,
+    repo: Option<String>,
+    base_commit: Option<String>,
+    paths: String,
+    out_of_scope: String,
+    checks: String,
+    judge: String,
+    parent: Option<String>,
+    needs: String,
+    reworks: Option<String>,
+    decision: Option<String>,
     added_at: i64,
     state: String,
     plume: Option<String>,
@@ -36,6 +51,20 @@ pub enum CorruptRow {
         #[source]
         source: TitleError,
     },
+    #[error("stored item {row:?} has invalid text in `{column}`")]
+    Text {
+        row: String,
+        column: &'static str,
+        #[source]
+        source: TextError,
+    },
+    #[error("stored item {row:?} has an invalid commit id in `{column}`")]
+    Commit {
+        row: String,
+        column: &'static str,
+        #[source]
+        source: CommitIdError,
+    },
     #[error("stored item {row:?} has no `{column}`")]
     Missing { row: String, column: &'static str },
     #[error("stored item {row:?} is in unknown state {state:?}")]
@@ -53,6 +82,18 @@ pub struct Columns<'a> {
     pub title: &'a str,
     pub verifies: Option<&'a str>,
     pub tags: String,
+    pub outcome: Option<&'a str>,
+    pub why: Option<&'a str>,
+    pub repo: Option<&'a str>,
+    pub base_commit: Option<&'a str>,
+    pub paths: String,
+    pub out_of_scope: String,
+    pub checks: String,
+    pub judge: String,
+    pub parent: Option<&'a str>,
+    pub needs: String,
+    pub reworks: Option<&'a str>,
+    pub decision: Option<&'a str>,
     pub added_at: i64,
     pub state: &'static str,
     pub plume: Option<&'a str>,
@@ -66,23 +107,34 @@ pub fn revision_column(revision: Revision) -> i64 {
     i64::try_from(revision.0).unwrap_or(i64::MAX)
 }
 
+fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> String {
+    parts.collect::<Vec<_>>().join(separator)
+}
+
 impl<'a> Columns<'a> {
     pub fn of(item: &'a Item) -> Self {
         let verifies = match &item.task {
             Task::Work => None,
             Task::Verify(work) => Some(work.as_str()),
         };
-        let tags = item
-            .tags
-            .iter()
-            .map(Tag::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
+        let Item { brief, links, .. } = item;
         let base = Columns {
             name: item.name.as_str(),
             title: item.title.as_str(),
             verifies,
-            tags,
+            tags: joined(item.tags.iter().map(Tag::as_str), " "),
+            outcome: brief.outcome.as_ref().map(Outcome::as_str),
+            why: brief.why.as_ref().map(Prose::as_str),
+            repo: brief.repo.as_ref().map(RepoName::as_str),
+            base_commit: brief.base_commit.as_ref().map(CommitId::as_str),
+            paths: joined(brief.paths.iter().map(Line::as_str), "\n"),
+            out_of_scope: joined(brief.out_of_scope.iter().map(Line::as_str), "\n"),
+            checks: joined(brief.checks.iter().map(CheckCommand::as_str), "\n"),
+            judge: joined(brief.judge.iter().map(Line::as_str), "\n"),
+            parent: links.parent.as_ref().map(ItemName::as_str),
+            needs: joined(links.needs.iter().map(ItemName::as_str), " "),
+            reworks: links.reworks.as_ref().map(ItemName::as_str),
+            decision: links.decision.as_ref().map(Line::as_str),
             added_at: item.added_at.get(),
             state: "open",
             plume: None,
@@ -111,69 +163,146 @@ impl<'a> Columns<'a> {
     }
 }
 
+pub fn optional<T, E>(
+    raw: Option<&str>,
+    parse: impl Fn(&str) -> Result<T, E>,
+) -> Result<Option<T>, E> {
+    raw.map(parse).transpose()
+}
+
+fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Vec<T>, E> {
+    raw.split('\n')
+        .filter(|line| !line.is_empty())
+        .map(parse)
+        .collect()
+}
+
+pub fn bad_name(row: &str, column: &'static str) -> impl Fn(NameError) -> CorruptRow {
+    move |source| CorruptRow::Name {
+        row: row.to_owned(),
+        column,
+        source,
+    }
+}
+
+pub fn bad_text(row: &str, column: &'static str) -> impl Fn(TextError) -> CorruptRow {
+    move |source| CorruptRow::Text {
+        row: row.to_owned(),
+        column,
+        source,
+    }
+}
+
+pub fn bad_commit(row: &str, column: &'static str) -> impl Fn(CommitIdError) -> CorruptRow {
+    move |source| CorruptRow::Commit {
+        row: row.to_owned(),
+        column,
+        source,
+    }
+}
+
 impl ItemRow {
     pub fn into_stored(self) -> Result<Stored, CorruptRow> {
-        let row = || self.name.clone();
-        let bad_name = |column| {
-            move |source| CorruptRow::Name {
-                row: row(),
-                column,
-                source,
-            }
-        };
-        let name = ItemName::parse(&self.name).map_err(bad_name("name"))?;
-        let title =
-            Title::parse(&self.title).map_err(|source| CorruptRow::Title { row: row(), source })?;
+        let row = self.name.as_str();
+        let name = ItemName::parse(row).map_err(bad_name(row, "name"))?;
+        let title = Title::parse(&self.title).map_err(|source| CorruptRow::Title {
+            row: row.to_owned(),
+            source,
+        })?;
         let task = match &self.verifies {
             None => Task::Work,
-            Some(work) => Task::Verify(ItemName::parse(work).map_err(bad_name("verifies"))?),
+            Some(work) => Task::Verify(ItemName::parse(work).map_err(bad_name(row, "verifies"))?),
         };
         let tags = self
             .tags
             .split_whitespace()
             .map(Tag::parse)
             .collect::<Result<BTreeSet<_>, _>>()
-            .map_err(bad_name("tags"))?;
-        let missing = |column| CorruptRow::Missing { row: row(), column };
-        let plume = || {
-            self.plume
-                .as_deref()
-                .ok_or_else(|| missing("plume"))
-                .and_then(|raw| PlumeName::parse(raw).map_err(bad_name("plume")))
-        };
-        let millis =
-            |value: Option<i64>, column| value.map(UnixMillis::new).ok_or_else(|| missing(column));
-        let state = match self.state.as_str() {
-            "open" => ItemState::Open,
-            "claimed" => ItemState::Claimed(Claim {
-                plume: plume()?,
-                claimed_at: millis(self.claimed_at, "claimed_at")?,
-                renewed_at: millis(self.renewed_at, "renewed_at")?,
-                expires_at: millis(self.expires_at, "expires_at")?,
-            }),
-            "done" => ItemState::Done(Completion {
-                by: plume()?,
-                at: millis(self.done_at, "done_at")?,
-            }),
-            other => {
-                return Err(CorruptRow::State {
-                    row: row(),
-                    state: other.to_owned(),
-                });
-            }
-        };
-        let revision = u64::try_from(self.revision)
-            .map_err(|source| CorruptRow::Revision { row: row(), source })?;
+            .map_err(bad_name(row, "tags"))?;
+        let revision = u64::try_from(self.revision).map_err(|source| CorruptRow::Revision {
+            row: row.to_owned(),
+            source,
+        })?;
         Ok(Stored {
             item: Item {
                 name,
                 title,
                 task,
                 tags,
+                brief: self.brief()?,
+                links: self.links()?,
                 added_at: UnixMillis::new(self.added_at),
-                state,
+                state: self.state()?,
             },
             revision: Revision(revision),
         })
+    }
+
+    fn brief(&self) -> Result<Brief, CorruptRow> {
+        let row = self.name.as_str();
+        Ok(Brief {
+            outcome: optional(self.outcome.as_deref(), Outcome::parse)
+                .map_err(bad_text(row, "outcome"))?,
+            why: optional(self.why.as_deref(), Prose::parse).map_err(bad_text(row, "why"))?,
+            repo: optional(self.repo.as_deref(), RepoName::parse).map_err(bad_text(row, "repo"))?,
+            base_commit: optional(self.base_commit.as_deref(), CommitId::parse)
+                .map_err(bad_commit(row, "base_commit"))?,
+            paths: lines(&self.paths, Line::parse).map_err(bad_text(row, "paths"))?,
+            out_of_scope: lines(&self.out_of_scope, Line::parse)
+                .map_err(bad_text(row, "out_of_scope"))?,
+            checks: lines(&self.checks, CheckCommand::parse).map_err(bad_text(row, "checks"))?,
+            judge: lines(&self.judge, Line::parse).map_err(bad_text(row, "judge"))?,
+        })
+    }
+
+    fn links(&self) -> Result<Links, CorruptRow> {
+        let row = self.name.as_str();
+        Ok(Links {
+            parent: optional(self.parent.as_deref(), ItemName::parse)
+                .map_err(bad_name(row, "parent"))?,
+            needs: self
+                .needs
+                .split_whitespace()
+                .map(ItemName::parse)
+                .collect::<Result<_, _>>()
+                .map_err(bad_name(row, "needs"))?,
+            reworks: optional(self.reworks.as_deref(), ItemName::parse)
+                .map_err(bad_name(row, "reworks"))?,
+            decision: optional(self.decision.as_deref(), Line::parse)
+                .map_err(bad_text(row, "decision"))?,
+        })
+    }
+
+    fn state(&self) -> Result<ItemState, CorruptRow> {
+        let row = self.name.as_str();
+        let missing = |column| CorruptRow::Missing {
+            row: row.to_owned(),
+            column,
+        };
+        let plume = || {
+            self.plume
+                .as_deref()
+                .ok_or_else(|| missing("plume"))
+                .and_then(|raw| PlumeName::parse(raw).map_err(bad_name(row, "plume")))
+        };
+        let millis =
+            |value: Option<i64>, column| value.map(UnixMillis::new).ok_or_else(|| missing(column));
+        match self.state.as_str() {
+            "open" => Ok(ItemState::Open),
+            "claimed" => Ok(ItemState::Claimed(Claim {
+                plume: plume()?,
+                claimed_at: millis(self.claimed_at, "claimed_at")?,
+                renewed_at: millis(self.renewed_at, "renewed_at")?,
+                expires_at: millis(self.expires_at, "expires_at")?,
+            })),
+            "done" => Ok(ItemState::Done(Completion {
+                by: plume()?,
+                at: millis(self.done_at, "done_at")?,
+            })),
+            other => Err(CorruptRow::State {
+                row: row.to_owned(),
+                state: other.to_owned(),
+            }),
+        }
     }
 }

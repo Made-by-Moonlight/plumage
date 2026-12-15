@@ -1,0 +1,43 @@
+---
+source: apps/tui/src/detail.rs
+expression: item_text(&item)
+---
+token-rotation: Rotate plume tokens daily
+tawny, done 20 s ago
+
+Goal
+  outcome        No token lives longer than a day.
+  why            Tokens leak.
+                 Short lives limit it.
+
+Scope
+  repo           made-by-moonlight/plumage
+  base commit    a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  tags           auth
+  paths          crates/auth
+  out of scope   The login page
+
+Done when
+  checks         just check
+                 just test
+  judge          Old tokens stop working
+
+Links
+  parent         auth-overhaul
+  needs          clock-port
+  reworks        old-rotation
+  decision       docs/repo-design.md
+
+Progress
+  tawny, 1 min ago
+    done         Wrote the job.
+    learned      The clock is injected.
+    left         Wire it up.
+    branch       plume/token-rotation
+    commit       a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+
+Result
+  summary        Tokens now rotate.
+  commit         a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
+  check output   just check
+                 ok

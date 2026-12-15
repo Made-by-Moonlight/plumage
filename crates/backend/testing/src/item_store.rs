@@ -3,15 +3,32 @@ use std::future::{Future, ready};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use plumage_backend_app::{InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError};
-use plumage_backend_domain::Item;
+use plumage_backend_app::{
+    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, UpdateError,
+};
+use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
 use plumage_kernel::{Fault, ItemName};
 
 use crate::InjectedFault;
 
+#[derive(Debug)]
+struct Entry {
+    revision: Revision,
+    detail: Detail,
+}
+
+impl Entry {
+    fn stored(&self) -> Stored {
+        Stored {
+            item: self.detail.item.clone(),
+            revision: self.revision,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct InMemoryItemStore {
-    items: Mutex<BTreeMap<ItemName, Stored>>,
+    items: Mutex<BTreeMap<ItemName, Entry>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -29,7 +46,7 @@ impl InMemoryItemStore {
         self.stale_updates.store(count, Ordering::SeqCst);
     }
 
-    fn items(&self) -> MutexGuard<'_, BTreeMap<ItemName, Stored>> {
+    fn items(&self) -> MutexGuard<'_, BTreeMap<ItemName, Entry>> {
         self.items.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -53,14 +70,21 @@ impl InMemoryItemStore {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().get(name).cloned())
+        Ok(self.items().get(name).map(Entry::stored))
+    }
+
+    fn detail_now(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
+        if let Some(fault) = self.fault() {
+            return Err(ItemStoreError::Unavailable(fault));
+        }
+        Ok(self.items().get(name).map(|entry| entry.detail.clone()))
     }
 
     fn list_now(&self) -> Result<Vec<Stored>, ItemStoreError> {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().values().cloned().collect())
+        Ok(self.items().values().map(Entry::stored).collect())
     }
 
     fn insert_now(&self, item: &Item) -> Result<(), InsertError> {
@@ -73,15 +97,24 @@ impl InMemoryItemStore {
         }
         items.insert(
             item.name.clone(),
-            Stored {
-                item: item.clone(),
+            Entry {
                 revision: Revision::FIRST,
+                detail: Detail {
+                    item: item.clone(),
+                    progress: Vec::new(),
+                    result: None,
+                },
             },
         );
         Ok(())
     }
 
-    fn update_now(&self, item: &Item, expected: Revision) -> Result<(), UpdateError> {
+    fn change(
+        &self,
+        name: &ItemName,
+        expected: Revision,
+        apply: impl FnOnce(&mut Detail),
+    ) -> Result<(), UpdateError> {
         if let Some(fault) = self.fault() {
             return Err(UpdateError::Unavailable(fault));
         }
@@ -89,12 +122,10 @@ impl InMemoryItemStore {
             return Err(UpdateError::Stale);
         }
         let mut items = self.items();
-        match items.get_mut(&item.name) {
-            Some(stored) if stored.revision == expected => {
-                *stored = Stored {
-                    item: item.clone(),
-                    revision: expected.next(),
-                };
+        match items.get_mut(name) {
+            Some(entry) if entry.revision == expected => {
+                apply(&mut entry.detail);
+                entry.revision = expected.next();
                 Ok(())
             }
             Some(_) | None => Err(UpdateError::Stale),
@@ -105,6 +136,13 @@ impl InMemoryItemStore {
 impl ItemStore for InMemoryItemStore {
     fn get(&self, name: &ItemName) -> impl Future<Output = Result<Option<Stored>, ItemStoreError>> {
         ready(self.get_now(name))
+    }
+
+    fn detail(
+        &self,
+        name: &ItemName,
+    ) -> impl Future<Output = Result<Option<Detail>, ItemStoreError>> {
+        ready(self.detail_now(name))
     }
 
     fn list(&self) -> impl Future<Output = Result<Vec<Stored>, ItemStoreError>> {
@@ -120,6 +158,30 @@ impl ItemStore for InMemoryItemStore {
         item: &Item,
         expected: Revision,
     ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.update_now(item, expected))
+        ready(self.change(&item.name, expected, |detail| {
+            detail.item = item.clone();
+        }))
+    }
+
+    fn append_progress(
+        &self,
+        name: &ItemName,
+        entry: &ProgressEntry,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        ready(self.change(name, expected, |detail| {
+            detail.progress.push(entry.clone());
+        }))
+    }
+
+    fn record_result(
+        &self,
+        name: &ItemName,
+        result: &WorkResult,
+        expected: Revision,
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        ready(self.change(name, expected, |detail| {
+            detail.result = Some(result.clone());
+        }))
     }
 }

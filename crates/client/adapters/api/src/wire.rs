@@ -1,6 +1,9 @@
-use plumage_client_domain::{Card, CardState};
+use std::fmt::Display;
+
+use plumage_client_domain::{Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult};
 use plumage_kernel::{
-    ItemKind, ItemName, NameError, PlumeName, Tag, Title, TitleError, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
+    NameError, Outcome, PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -18,13 +21,25 @@ pub enum WireError {
     },
     #[error("an item has an invalid title")]
     BadTitle(#[source] TitleError),
+    #[error("`{field}` holds invalid text")]
+    BadText {
+        field: &'static str,
+        #[source]
+        source: TextError,
+    },
+    #[error("`{field}` holds an invalid commit id")]
+    BadCommit {
+        field: &'static str,
+        #[source]
+        source: CommitIdError,
+    },
     #[error("error reason {0:?} is not one this client knows")]
     UnknownReason(String),
     #[error("the error has no reason attached")]
     NoReason,
 }
 
-fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
+pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
@@ -73,13 +88,132 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
     })
 }
 
+fn given<T>(
+    raw: &str,
+    parse: impl Fn(&str) -> Result<T, WireError>,
+) -> Result<Option<T>, WireError> {
+    if raw.is_empty() {
+        Ok(None)
+    } else {
+        parse(raw).map(Some)
+    }
+}
+
+fn each<T>(
+    raw: &[String],
+    parse: impl Fn(&str) -> Result<T, WireError>,
+) -> Result<Vec<T>, WireError> {
+    raw.iter().map(|one| parse(one)).collect()
+}
+
+fn text<T>(
+    field: &'static str,
+    parse: impl Fn(&str) -> Result<T, TextError>,
+) -> impl Fn(&str) -> Result<T, WireError> {
+    move |raw| parse(raw).map_err(|source| WireError::BadText { field, source })
+}
+
+fn commit(field: &'static str) -> impl Fn(&str) -> Result<CommitId, WireError> {
+    move |raw| CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
+}
+
+fn brief(brief: &pb::Brief) -> Result<Brief, WireError> {
+    Ok(Brief {
+        outcome: given(&brief.outcome, text("outcome", Outcome::parse))?,
+        why: given(&brief.why, text("why", Prose::parse))?,
+        repo: given(&brief.repo, text("repo", RepoName::parse))?,
+        base_commit: given(&brief.base_commit, commit("base_commit"))?,
+        paths: each(&brief.paths, text("paths", Line::parse))?,
+        out_of_scope: each(&brief.out_of_scope, text("out_of_scope", Line::parse))?,
+        checks: each(&brief.checks, text("checks", CheckCommand::parse))?,
+        judge: each(&brief.judge, text("judge", Line::parse))?,
+    })
+}
+
+fn links(links: &pb::Links) -> Result<Links, WireError> {
+    Ok(Links {
+        parent: given(&links.parent, |raw| name("parent", raw))?,
+        needs: each(&links.needs, |raw| name("needs", raw))?,
+        reworks: given(&links.reworks, |raw| name("reworks", raw))?,
+        decision: given(&links.decision, text("decision", Line::parse))?,
+    })
+}
+
+fn progress(entry: &pb::ProgressEntry) -> Result<ProgressEntry, WireError> {
+    Ok(ProgressEntry {
+        plume: plume("plume", &entry.plume)?,
+        at: UnixMillis::new(entry.at_ms),
+        done: text("done", Prose::parse)(&entry.done)?,
+        learned: given(&entry.learned, text("learned", Prose::parse))?,
+        left: given(&entry.left, text("left", Prose::parse))?,
+        branch: given(&entry.branch, text("branch", BranchName::parse))?,
+        commit: given(&entry.commit, commit("commit"))?,
+    })
+}
+
+fn result(result: &pb::WorkResult) -> Result<WorkResult, WireError> {
+    Ok(WorkResult {
+        summary: text("summary", Prose::parse)(&result.summary)?,
+        final_commit: given(&result.final_commit, commit("final_commit"))?,
+        check_output: given(
+            &result.check_output,
+            text("check_output", CheckOutput::parse),
+        )?,
+    })
+}
+
+pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
+    Ok(ItemDetail {
+        now: UnixMillis::new(response.now_ms),
+        card: card(response.item.ok_or(WireError::MissingItem)?)?,
+        brief: brief(&response.brief.unwrap_or_default())?,
+        links: links(&response.links.unwrap_or_default())?,
+        progress: response
+            .progress
+            .iter()
+            .map(progress)
+            .collect::<Result<_, _>>()?,
+        result: response.result.as_ref().map(result).transpose()?,
+    })
+}
+
+fn sent<T: Display>(value: Option<&T>) -> String {
+    value.map(ToString::to_string).unwrap_or_default()
+}
+
+fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
+}
+
+pub fn brief_request(brief: &Brief) -> pb::Brief {
+    pb::Brief {
+        outcome: sent(brief.outcome.as_ref()),
+        why: sent(brief.why.as_ref()),
+        repo: sent(brief.repo.as_ref()),
+        base_commit: sent(brief.base_commit.as_ref()),
+        paths: all_sent(&brief.paths),
+        out_of_scope: all_sent(&brief.out_of_scope),
+        checks: all_sent(&brief.checks),
+        judge: all_sent(&brief.judge),
+    }
+}
+
+pub fn links_request(links: &Links) -> pb::Links {
+    pb::Links {
+        parent: sent(links.parent.as_ref()),
+        needs: all_sent(&links.needs),
+        reworks: sent(links.reworks.as_ref()),
+        decision: sent(links.decision.as_ref()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use plumage_client_domain::CardState;
+    use plumage_client_domain::{Brief, CardState, Links};
     use plumage_kernel::ItemKind;
     use plumage_protocol::board::v1 as pb;
 
-    use super::{WireError, card};
+    use super::{WireError, card, detail};
 
     fn item(state: Option<pb::item::State>) -> pb::Item {
         pb::Item {
@@ -107,6 +241,55 @@ mod tests {
         assert!(
             matches!(parsed.state, CardState::Claimed { plume, .. } if plume.as_str() == "tawny")
         );
+    }
+
+    #[test]
+    fn an_item_from_before_briefs_reads_as_empty() {
+        let old = detail(pb::GetItemResponse {
+            now_ms: 9,
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            brief: None,
+            links: None,
+            progress: Vec::new(),
+            result: None,
+        })
+        .unwrap();
+
+        assert_eq!(old.brief, Brief::default());
+        assert_eq!(old.links, Links::default());
+    }
+
+    #[test]
+    fn rejects_details_it_cannot_read() {
+        let full = || pb::GetItemResponse {
+            now_ms: 9,
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            brief: Some(pb::Brief::default()),
+            links: Some(pb::Links::default()),
+            progress: Vec::new(),
+            result: None,
+        };
+        let mut bad = full();
+        bad.item = None;
+        assert!(matches!(detail(bad), Err(WireError::MissingItem)));
+        let mut bad = full();
+        bad.brief.as_mut().unwrap().base_commit = "main".to_owned();
+        assert!(matches!(
+            detail(bad),
+            Err(WireError::BadCommit {
+                field: "base_commit",
+                ..
+            })
+        ));
+        let mut bad = full();
+        bad.result = Some(pb::WorkResult::default());
+        assert!(matches!(
+            detail(bad),
+            Err(WireError::BadText {
+                field: "summary",
+                ..
+            })
+        ));
     }
 
     #[test]

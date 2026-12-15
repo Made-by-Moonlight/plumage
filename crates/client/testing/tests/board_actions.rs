@@ -3,11 +3,11 @@ mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AddItemError, BoardActions, BoardApiError, ClaimAction, ClaimItemError,
-        Draft, LoadBoardError,
+        Draft, LoadBoardError, ShowItemError,
     };
-    use plumage_client_domain::{CardState, ColumnKind};
+    use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemName, PlumeName, Title, UnixMillis};
+    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Title, UnixMillis};
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -23,6 +23,11 @@ mod board_actions {
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: None,
             tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
+                ..Brief::default()
+            },
+            links: Links::default(),
         }
     }
 
@@ -36,6 +41,8 @@ mod board_actions {
             BoardApiError::AlreadyExists,
             BoardApiError::UnknownVerifiedItem,
             BoardApiError::VerifiesAVerification,
+            BoardApiError::MissingOutcome,
+            BoardApiError::UnknownLinkedItem(name("x")),
             BoardApiError::ClaimedByOther { by: tawny() },
             BoardApiError::ItemDone,
             BoardApiError::OwnWork,
@@ -62,6 +69,23 @@ mod board_actions {
         assert_eq!(view.columns[0].kind, ColumnKind::InProgress);
         assert_eq!(view.columns[0].cards[0].name, name("held"));
         assert_eq!(view.columns[1].cards[0].name, name("open-one"));
+    }
+
+    #[test]
+    fn shows_one_item_in_full() {
+        let api = FakeBoardApi::new(UnixMillis::new(1000));
+        let actions = BoardActions { api: &api };
+        let draft = draft("x");
+        block_on(actions.add(&draft)).unwrap();
+
+        let item = block_on(actions.show(&name("x"))).unwrap();
+
+        assert_eq!(item.card.name, draft.name);
+        assert_eq!(item.brief, draft.brief);
+        assert!(matches!(
+            block_on(actions.show(&name("y"))),
+            Err(ShowItemError::NotFound)
+        ));
     }
 
     #[test]
@@ -105,6 +129,37 @@ mod board_actions {
                 "misplaced",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn showing_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.show(&name("x"))) {
+                Err(ShowItemError::NotFound) => placed.push("not found"),
+                Err(ShowItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ShowItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ShowItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ShowItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ShowItemError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "invalid",
                 "unavailable",
                 "unreachable",
                 "bad response"
@@ -123,6 +178,8 @@ mod board_actions {
                 Err(AddItemError::AlreadyExists) => "exists",
                 Err(AddItemError::UnknownVerifiedItem) => "unknown verified",
                 Err(AddItemError::VerifiesAVerification) => "verifies verification",
+                Err(AddItemError::MissingOutcome) => "no outcome",
+                Err(AddItemError::UnknownLinkedItem(_)) => "unknown link",
                 Err(AddItemError::InvalidFields(_)) => "invalid",
                 Err(AddItemError::ServerUnreachable(_)) => "unreachable",
                 Err(AddItemError::BoardUnavailable) => "unavailable",
@@ -138,6 +195,8 @@ mod board_actions {
                 "exists",
                 "unknown verified",
                 "verifies verification",
+                "no outcome",
+                "unknown link",
                 "misplaced",
                 "misplaced",
                 "misplaced",
@@ -177,6 +236,8 @@ mod board_actions {
             seen,
             [
                 "not found",
+                "misplaced",
+                "misplaced",
                 "misplaced",
                 "misplaced",
                 "misplaced",
@@ -222,6 +283,8 @@ mod board_actions {
             seen,
             [
                 "not found",
+                "misplaced",
+                "misplaced",
                 "misplaced",
                 "misplaced",
                 "misplaced",

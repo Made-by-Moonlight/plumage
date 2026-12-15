@@ -53,6 +53,14 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::ItemAlreadyExists => BoardApiError::AlreadyExists,
         ErrorReason::UnknownVerifiedItem => BoardApiError::UnknownVerifiedItem,
         ErrorReason::VerifiesAVerification => BoardApiError::VerifiesAVerification,
+        ErrorReason::MissingOutcome => BoardApiError::MissingOutcome,
+        ErrorReason::UnknownLinkedItem => {
+            let item = info.metadata.get("item").map_or("", String::as_str);
+            match wire::name("item", item) {
+                Ok(item) => BoardApiError::UnknownLinkedItem(item),
+                Err(error) => bad(error),
+            }
+        }
         ErrorReason::ClaimedByOther => {
             let holder = info.metadata.get("plume").map_or("", String::as_str);
             match wire::plume("plume", holder) {
@@ -113,6 +121,19 @@ mod tests {
         assert!(matches!(error, BoardApiError::ClaimedByOther { by } if by.as_str() == "tawny"));
         assert!(matches!(
             into_api_error(with_reason(ErrorReason::ClaimedByOther.as_str_name(), &[])),
+            BoardApiError::BadResponse(_)
+        ));
+    }
+
+    #[test]
+    fn reads_the_unknown_link_from_metadata() {
+        let reason = ErrorReason::UnknownLinkedItem.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("item", "missing")])),
+            BoardApiError::UnknownLinkedItem(item) if item.as_str() == "missing"
+        ));
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[])),
             BoardApiError::BadResponse(_)
         ));
     }

@@ -3,6 +3,11 @@
 mod board;
 mod port;
 
-pub use board::{ActOnClaimError, AddItemError, BoardActions, ClaimItemError, LoadBoardError};
-pub use plumage_client_domain::{BoardView, Card, CardState, Column, ColumnKind, age_label};
+pub use board::{
+    ActOnClaimError, AddItemError, BoardActions, ClaimItemError, LoadBoardError, ShowItemError,
+};
+pub use plumage_client_domain::{
+    BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, ProgressEntry,
+    WorkResult, age_label,
+};
 pub use port::{BoardApi, BoardApiError, ClaimAction, Draft, Snapshot};

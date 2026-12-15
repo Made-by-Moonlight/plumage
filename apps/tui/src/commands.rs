@@ -1,11 +1,13 @@
 use std::error::Error;
 use std::process::ExitCode;
 
-use plumage_client_app::{BoardActions, BoardApi, ClaimAction, Draft};
-use plumage_client_app::{BoardView, Card};
+use plumage_client_app::{
+    BoardActions, BoardApi, BoardView, Brief, Card, ClaimAction, Draft, Links,
+};
 use plumage_kernel::Title;
 
-use crate::Command;
+use crate::detail::item_text;
+use crate::{AddArgs, Command};
 
 pub fn report(error: &dyn Error) -> String {
     let mut text = error.to_string();
@@ -53,6 +55,31 @@ pub fn board_text(view: &BoardView) -> String {
         .collect()
 }
 
+fn draft(args: AddArgs, title: Title) -> Draft {
+    Draft {
+        name: args.name,
+        title,
+        verifies: args.verifies,
+        tags: args.tags,
+        brief: Brief {
+            outcome: args.outcome,
+            why: args.why,
+            repo: args.repo,
+            base_commit: args.base_commit,
+            paths: args.paths,
+            out_of_scope: args.out_of_scope,
+            checks: args.checks,
+            judge: args.judge,
+        },
+        links: Links {
+            parent: args.parent,
+            needs: args.needs,
+            reworks: args.reworks,
+            decision: args.decision,
+        },
+    }
+}
+
 pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
     let actions = BoardActions { api };
     match command {
@@ -66,23 +93,18 @@ pub async fn run<A: BoardApi>(api: &A, command: Command) -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Add {
-            name,
-            title,
-            verifies,
-            tags,
-        } => match Title::parse(&title) {
-            Ok(title) => finish(
-                actions
-                    .add(&Draft {
-                        name,
-                        title,
-                        verifies,
-                        tags,
-                    })
-                    .await,
-                "added",
-            ),
+        Command::Show { name } => match actions.show(&name).await {
+            Ok(item) => {
+                print!("{}", item_text(&item));
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("plumage: {}", report(&error));
+                ExitCode::FAILURE
+            }
+        },
+        Command::Add(args) => match Title::parse(&args.title) {
+            Ok(title) => finish(actions.add(&draft(*args, title)).await, "added"),
             Err(error) => {
                 eprintln!("plumage: --title: {error}");
                 ExitCode::FAILURE

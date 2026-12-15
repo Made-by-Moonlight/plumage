@@ -6,12 +6,12 @@ mod board {
     use futures_executor::block_on;
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, ClaimAction, ClaimItem, ClaimItemError,
-        InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError, NewItem, Revision,
-        UpdateError,
+        GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
+        NewItem, Revision, UpdateError,
     };
-    use plumage_backend_domain::{ItemState, Lease, Task};
+    use plumage_backend_domain::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
-    use plumage_kernel::{ItemName, PlumeName, Title, UnixMillis};
+    use plumage_kernel::{CheckCommand, ItemName, Outcome, PlumeName, RepoName, Title, UnixMillis};
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
@@ -31,12 +31,35 @@ mod board {
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             task,
             tags: BTreeSet::new(),
+            brief: brief(),
+            links: Links::default(),
         }
+    }
+
+    fn brief() -> Brief {
+        Brief {
+            outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
+            ..Brief::default()
+        }
+    }
+
+    fn stored_item() -> Item {
+        Item::new(
+            name("a"),
+            Title::parse("t").unwrap(),
+            Task::Work,
+            BTreeSet::new(),
+            brief(),
+            Links::default(),
+            UnixMillis::new(0),
+        )
+        .unwrap()
     }
 
     struct World {
         store: InMemoryItemStore,
         clock: FixedClock,
+        default_checks: DefaultChecks,
     }
 
     impl World {
@@ -44,15 +67,29 @@ mod board {
             Self {
                 store: InMemoryItemStore::new(),
                 clock: FixedClock::at(UnixMillis::new(0)),
+                default_checks: DefaultChecks::default(),
             }
         }
 
         fn add(&self, raw: &str, task: Task) -> Result<(), AddItemError> {
+            self.add_new(new_item(raw, task)).map(|_| ())
+        }
+
+        fn add_new(&self, new: NewItem) -> Result<Item, AddItemError> {
             let add = AddItem {
                 store: &self.store,
                 clock: &self.clock,
+                default_checks: &self.default_checks,
             };
-            block_on(add.run(new_item(raw, task))).map(|_| ())
+            block_on(add.run(new))
+        }
+
+        fn get(&self, raw: &str) -> Result<Item, GetItemError> {
+            let get = GetItem {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(get.run(&name(raw))).map(|view| view.detail.item)
         }
 
         fn claim(&self, raw: &str, who: &str) -> Result<(), ClaimItemError> {
@@ -100,15 +137,13 @@ mod board {
     fn the_fake_store_injects_faults() {
         let store = InMemoryItemStore::new();
         store.set_unavailable(true);
-        let item = plumage_backend_domain::Item::new(
-            name("a"),
-            Title::parse("t").unwrap(),
-            Task::Work,
-            BTreeSet::new(),
-            UnixMillis::new(0),
-        );
+        let item = stored_item();
         assert!(matches!(
             block_on(store.get(&item.name)),
+            Err(ItemStoreError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(store.detail(&item.name)),
             Err(ItemStoreError::Unavailable(_))
         ));
         assert!(matches!(
@@ -124,13 +159,7 @@ mod board {
     #[test]
     fn the_fake_store_refuses_duplicates_and_stale_writes() {
         let store = InMemoryItemStore::new();
-        let item = plumage_backend_domain::Item::new(
-            name("a"),
-            Title::parse("t").unwrap(),
-            Task::Work,
-            BTreeSet::new(),
-            UnixMillis::new(0),
-        );
+        let item = stored_item();
         block_on(store.insert(&item)).unwrap();
 
         assert!(matches!(
@@ -162,6 +191,109 @@ mod board {
                 ("verify-token-rotation".to_owned(), ItemState::Open),
             ]
         );
+    }
+
+    #[test]
+    fn work_without_an_outcome_is_refused() {
+        let world = World::new();
+        let without = |raw, task| NewItem {
+            brief: Brief::default(),
+            ..new_item(raw, task)
+        };
+        assert!(matches!(
+            world.add_new(without("x", Task::Work)),
+            Err(AddItemError::MissingOutcome)
+        ));
+        assert_eq!(world.board().unwrap(), []);
+
+        world.add("x", Task::Work).unwrap();
+        world
+            .add_new(without("verify-x", Task::Verify(name("x"))))
+            .unwrap();
+    }
+
+    #[test]
+    fn every_linked_item_must_exist() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        let linked = |raw, links| NewItem {
+            links,
+            ..new_item(raw, Task::Work)
+        };
+        let missing = || Some(name("missing"));
+        for links in [
+            Links {
+                parent: missing(),
+                ..Links::default()
+            },
+            Links {
+                needs: [name("x"), name("missing")].into(),
+                ..Links::default()
+            },
+            Links {
+                reworks: missing(),
+                ..Links::default()
+            },
+        ] {
+            assert!(matches!(
+                world.add_new(linked("y", links)),
+                Err(AddItemError::UnknownLinkedItem(item)) if item == name("missing")
+            ));
+        }
+        assert!(matches!(
+            world.add_new(linked("y", Links { parent: Some(name("y")), ..Links::default() })),
+            Err(AddItemError::UnknownLinkedItem(item)) if item == name("y")
+        ));
+
+        let links = Links {
+            parent: Some(name("x")),
+            needs: [name("x")].into(),
+            reworks: Some(name("x")),
+            decision: None,
+        };
+        let added = world.add_new(linked("y", links.clone())).unwrap();
+        assert_eq!(added.links, links);
+    }
+
+    #[test]
+    fn work_takes_its_repos_default_checks_when_it_names_none() {
+        let mut world = World::new();
+        let repo = RepoName::parse("plumage").unwrap();
+        let check = CheckCommand::parse("just check").unwrap();
+        world.default_checks.add(repo.clone(), check.clone());
+        let in_repo = |raw, task| NewItem {
+            brief: Brief {
+                repo: Some(repo.clone()),
+                ..brief()
+            },
+            ..new_item(raw, task)
+        };
+
+        world.add_new(in_repo("x", Task::Work)).unwrap();
+        world
+            .add_new(in_repo("verify-x", Task::Verify(name("x"))))
+            .unwrap();
+
+        assert_eq!(world.get("x").unwrap().brief.checks, [check]);
+        assert_eq!(world.get("verify-x").unwrap().brief.checks, []);
+    }
+
+    #[test]
+    fn reads_one_item_as_of_now() {
+        let world = World::new();
+        assert!(matches!(world.get("x"), Err(GetItemError::NotFound)));
+
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        assert!(matches!(
+            world.get("x").unwrap().state,
+            ItemState::Claimed(_)
+        ));
+        world.clock.advance(Duration::from_secs(61));
+        assert_eq!(world.get("x").unwrap().state, ItemState::Open);
+
+        world.store.set_unavailable(true);
+        assert!(matches!(world.get("x"), Err(GetItemError::Unavailable(_))));
     }
 
     #[test]

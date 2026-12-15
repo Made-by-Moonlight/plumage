@@ -1,10 +1,13 @@
+mod repo_check;
+
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
-use plumage_backend_domain::Lease;
+use plumage_backend_domain::{DefaultChecks, Lease};
 use plumage_server::{AnyStore, OpenStoreError, SystemClock};
+use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
 
 #[derive(Debug, Parser)]
@@ -20,6 +23,12 @@ struct Args {
     database: String,
     #[arg(long, default_value_t = 60, value_name = "SECONDS")]
     lease: u64,
+    #[arg(
+        long = "default-check",
+        value_name = "REPO=COMMAND",
+        help = "A check given to new work in REPO that names no checks of its own; repeat for more"
+    )]
+    default_checks: Vec<RepoCheck>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -74,7 +83,11 @@ fn serve(args: &Args) -> Result<(), ServeError> {
         let lease = Lease {
             ttl: Duration::from_secs(args.lease),
         };
-        plumage_server::serve(incoming, store, SystemClock, lease)
+        let mut default_checks = DefaultChecks::default();
+        for RepoCheck { repo, check } in &args.default_checks {
+            default_checks.add(repo.clone(), check.clone());
+        }
+        plumage_server::serve(incoming, store, SystemClock, lease, default_checks)
             .await
             .map_err(ServeError::Transport)
     })

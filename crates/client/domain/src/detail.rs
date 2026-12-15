@@ -1,0 +1,54 @@
+use plumage_kernel::{
+    BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
+    RepoName, UnixMillis,
+};
+
+use crate::Card;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Brief {
+    pub outcome: Option<Outcome>,
+    pub why: Option<Prose>,
+    pub repo: Option<RepoName>,
+    pub base_commit: Option<CommitId>,
+    pub paths: Vec<Line>,
+    pub out_of_scope: Vec<Line>,
+    pub checks: Vec<CheckCommand>,
+    pub judge: Vec<Line>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Links {
+    pub parent: Option<ItemName>,
+    pub needs: Vec<ItemName>,
+    pub reworks: Option<ItemName>,
+    pub decision: Option<Line>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgressEntry {
+    pub plume: PlumeName,
+    pub at: UnixMillis,
+    pub done: Prose,
+    pub learned: Option<Prose>,
+    pub left: Option<Prose>,
+    pub branch: Option<BranchName>,
+    pub commit: Option<CommitId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkResult {
+    pub summary: Prose,
+    pub final_commit: Option<CommitId>,
+    pub check_output: Option<CheckOutput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemDetail {
+    pub now: UnixMillis,
+    pub card: Card,
+    pub brief: Brief,
+    pub links: Links,
+    pub progress: Vec<ProgressEntry>,
+    pub result: Option<WorkResult>,
+}

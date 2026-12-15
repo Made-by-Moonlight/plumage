@@ -1,0 +1,6 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"GetItemError::NotFound\", super::get(&GetItemError::NotFound)),\n(\"GetItemError::Unavailable\",\nsuper::get(&GetItemError::Unavailable(fault()))),])"
+---
+GetItemError::NotFound                 NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+GetItemError::Unavailable              Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
