@@ -15,7 +15,7 @@ tonic.workspace = true
 tonic-types.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
+tokio = { workspace = true, features = ["net"] }
 
 [lints]
 workspace = true

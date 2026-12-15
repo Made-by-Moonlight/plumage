@@ -49,6 +49,7 @@ impl Default for Identity {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    pub first_answer: Duration,
     pub network: Duration,
     pub local: Duration,
     pub lock: Duration,
@@ -58,6 +59,7 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
+            first_answer: Duration::from_secs(30),
             network: Duration::from_mins(5),
             local: Duration::from_mins(10),
             lock: Duration::from_mins(15),

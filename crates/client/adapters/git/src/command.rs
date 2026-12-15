@@ -73,6 +73,7 @@ pub struct Call<'a> {
     config: Vec<(String, OsString)>,
     input: Option<Vec<u8>>,
     remote: Option<&'a RemoteAddress>,
+    brief: bool,
 }
 
 #[derive(Debug)]
@@ -120,6 +121,7 @@ impl<'a> Call<'a> {
             config: Vec::new(),
             input: None,
             remote: None,
+            brief: false,
         }
     }
 
@@ -163,6 +165,11 @@ impl<'a> Call<'a> {
         self.config
             .push((format!("remote.{REMOTE}.url"), remote.as_str().into()));
         self.remote = Some(remote);
+        self
+    }
+
+    pub fn briefly(mut self) -> Self {
+        self.brief = true;
         self
     }
 
@@ -212,7 +219,9 @@ impl Git {
     pub async fn ask(&self, call: Call<'_>) -> Result<Answer, Trouble> {
         self.steps.next().await;
         let command = call.name();
-        let limit = if call.remote.is_some() {
+        let limit = if call.brief {
+            self.limits.first_answer
+        } else if call.remote.is_some() {
             self.limits.network
         } else {
             self.limits.local
@@ -220,7 +229,8 @@ impl Git {
         match timeout(limit, self.launch(&call, &command)).await {
             Ok(answer) => answer,
             Err(_elapsed) if call.remote.is_some() => Err(Trouble::Remote(format!(
-                "git {command} had no answer within {limit:?}"
+                "git {command} had no answer within {limit:?}; the server may be down, or the login may be \
+                 waiting to be unlocked"
             ))),
             Err(_elapsed) => Err(Trouble::Broken(Broken::TimedOut { command, limit })),
         }
