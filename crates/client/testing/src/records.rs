@@ -1,0 +1,109 @@
+use std::collections::BTreeMap;
+use std::panic::resume_unwind;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError};
+use plumage_kernel::{Fault, PlumeName};
+
+use crate::InjectedFault;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kill {
+    BeforeWriting(usize),
+    AfterWriting(usize),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Killed;
+
+#[derive(Debug, Default)]
+struct State {
+    records: BTreeMap<PlumeName, PlumeRecord>,
+    damaged: Option<String>,
+    failures: usize,
+    writes: usize,
+    kill: Option<Kill>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FakeRecords(Arc<Mutex<State>>);
+
+impl FakeRecords {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn damage(&self, why: &str) {
+        self.state().damaged = Some(why.to_owned());
+    }
+
+    pub fn fail_next_writes(&self, count: usize) {
+        self.state().failures = count;
+    }
+
+    pub fn kill_the_roost(&self, kill: Option<Kill>) {
+        self.state().kill = kill;
+    }
+
+    pub fn writes(&self) -> usize {
+        self.state().writes
+    }
+
+    pub fn get(&self, plume: &PlumeName) -> Option<PlumeRecord> {
+        self.state().records.get(plume).cloned()
+    }
+
+    fn write(
+        &self,
+        change: impl FnOnce(&mut BTreeMap<PlumeName, PlumeRecord>),
+    ) -> Result<(), SaveRecordError> {
+        let mut state = self.state();
+        if state.failures > 0 {
+            state.failures -= 1;
+            return Err(SaveRecordError::Unavailable(Fault::new(InjectedFault)));
+        }
+        let number = state.writes;
+        state.writes += 1;
+        let kill = state.kill;
+        if kill == Some(Kill::BeforeWriting(number)) {
+            drop(state);
+            resume_unwind(Box::new(Killed));
+        }
+        change(&mut state.records);
+        if kill == Some(Kill::AfterWriting(number)) {
+            drop(state);
+            resume_unwind(Box::new(Killed));
+        }
+        Ok(())
+    }
+}
+
+impl PlumeRecords for FakeRecords {
+    fn load(&self) -> Result<Vec<PlumeRecord>, LoadRecordError> {
+        let state = self.state();
+        match &state.damaged {
+            Some(why) => Err(LoadRecordError::Damaged {
+                path: PathBuf::from("/records"),
+                why: why.clone(),
+            }),
+            None => Ok(state.records.values().cloned().collect()),
+        }
+    }
+
+    fn store(&self, record: &PlumeRecord) -> Result<(), SaveRecordError> {
+        self.write(|records| {
+            records.insert(record.setup.plume.clone(), record.clone());
+        })
+    }
+
+    fn remove(&self, plume: &PlumeName) -> Result<(), SaveRecordError> {
+        self.write(|records| {
+            records.remove(plume);
+        })
+    }
+}

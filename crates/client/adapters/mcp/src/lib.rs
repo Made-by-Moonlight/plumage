@@ -7,8 +7,9 @@ mod token;
 mod tools;
 mod wire;
 
-pub use admission::{AdmitError, Admitted};
+pub use admission::Admitted;
 pub use door::{Door, OpenDoorError};
+pub use folder::{PrivateFolder, PrivateSocket};
 pub use relay::{Relay, RelayError};
 
 const SOCKET_VARIABLE: &str = "PLUMAGE_RELAY_SOCKET";

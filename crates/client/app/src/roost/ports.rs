@@ -1,0 +1,65 @@
+use std::future::Future;
+use std::time::Duration;
+
+use plumage_kernel::{Fault, UnixMillis};
+
+use crate::{
+    AgentSession, BoardApi, HarnessDefinition, Harnesses, McpServer, Pace, PlumeRecords, Standing,
+    Workspaces,
+};
+
+/// The time on this machine. It may jump, for example when the machine wakes up.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> UnixMillis;
+
+    fn sleep(&self, duration: Duration) -> impl Future<Output = ()> + Send;
+}
+
+/// A session could not be given its tools.
+#[derive(Debug, thiserror::Error)]
+pub enum AdmitError {
+    #[error("no token could be made")]
+    NoToken(#[source] Fault),
+}
+
+/// Where agents' tool calls come in. Implemented over a private socket in `client/adapters/mcp`.
+pub trait AgentDoor<B, W>: Send + Sync {
+    type Admitted: Admittance<B, W>;
+
+    /// Lets one agent call the tools of this session.
+    fn admit(&self, session: AgentSession<B, W>) -> Result<Self::Admitted, AdmitError>;
+}
+
+/// One agent's way in. Its calls are refused once this is ended or dropped, but one that is being
+/// answered then still runs to its end.
+pub trait Admittance<B, W>: Send + Sync {
+    /// The tools, for the harness to start.
+    fn mcp_server(&self) -> &McpServer;
+
+    /// How the session stood after its last answered call.
+    fn standing(&self) -> Standing;
+
+    /// Closes the way in, waits for a call that is being answered, and hands the session back.
+    /// `None` if it was handed back before.
+    fn end(self) -> impl Future<Output = Option<AgentSession<B, W>>> + Send;
+}
+
+/// Everything a roost needs from the outside, chosen by its composition root.
+pub trait RoostPorts: Send + Sync + 'static {
+    type Board: BoardApi + Clone + 'static;
+    type Workspaces: Workspaces + Clone + 'static;
+    type Harnesses: Harnesses;
+    type Records: PlumeRecords;
+    type Door: AgentDoor<Self::Board, Self::Workspaces>;
+    type Clock: Clock;
+
+    fn board(&self) -> &Self::Board;
+    fn workspaces(&self) -> &Self::Workspaces;
+    fn harnesses(&self) -> &Self::Harnesses;
+    fn records(&self) -> &Self::Records;
+    fn door(&self) -> &Self::Door;
+    fn clock(&self) -> &Self::Clock;
+    /// Every harness a plume can run on.
+    fn definitions(&self) -> &[HarnessDefinition];
+    fn pace(&self) -> &Pace;
+}

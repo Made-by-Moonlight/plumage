@@ -14,6 +14,7 @@ use crate::{BoardApi, Leftovers, ProgressNote, SavedKind, Workspaces};
 
 const MOST_NOTES: usize = 20;
 const MOST_LEFTOVER_LINES: usize = 100;
+const MOST_OF_A_PROBLEM: usize = 2_000;
 
 const END: &str = "End your turn now.";
 const OVER: &str = "You're done: this session had one item and it is finished with. Do not do anything else. \
@@ -152,6 +153,11 @@ fn introduce(whoami: &Whoami) -> String {
         Whoami::WorkspaceFailed(item) => format!(
             "The files for {item} could not be made ready, so you cannot work on it. That is not \
              your fault and not yours to fix. {END}"
+        ),
+        Whoami::RemoteUnreachable(item) => format!(
+            "The files for {item} could not be fetched, because the repo's server cannot be \
+             reached. The item stays yours, and Plumage will start you on it again once it can. \
+             {END}"
         ),
         Whoami::Done => OVER.to_owned(),
     }
@@ -360,6 +366,23 @@ pub(super) fn giving_up(why: &Prose) -> Handoff {
             .unwrap_or_else(|_too_long| why.clone()),
         learned: None,
         left: None,
+    }
+}
+
+pub(super) fn gave_back(problem: &str) -> Option<Handoff> {
+    let problem: String = problem
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .take(MOST_OF_A_PROBLEM)
+        .collect();
+    let done = format!("Gave this item back, because its files could not be made ready: {problem}");
+    match Prose::parse(&done) {
+        Ok(done) => Some(Handoff {
+            done,
+            learned: None,
+            left: None,
+        }),
+        Err(_not_prose) => None,
     }
 }
 

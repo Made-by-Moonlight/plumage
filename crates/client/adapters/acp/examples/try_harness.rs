@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_app::{
@@ -46,7 +47,7 @@ async fn main() -> ExitCode {
         permissions: PermissionPolicy::AllowOnly(vec![ToolKind::Execute]),
         resume: None,
     };
-    let session = match AcpHarnesses::default().start(&launch).await {
+    let session = match AcpHarnesses::default().start(&launch, Arc::new(())).await {
         Ok(session) => session,
         Err(error) => {
             eprintln!("{error:?}");

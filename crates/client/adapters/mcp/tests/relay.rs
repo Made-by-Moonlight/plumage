@@ -5,7 +5,8 @@ mod relay {
     use std::time::Duration;
 
     use plumage_client_app::{
-        AgentSession, BoardApi, Draft, EnvVar, McpServer, RemoteAddress, RepoSource, Seat, Standing,
+        Admittance, AgentDoor, AgentSession, BoardApi, Draft, EnvVar, McpServer, RemoteAddress,
+        RepoSource, Seat, Standing,
     };
     use plumage_client_domain::{Brief, CardState, Links};
     use plumage_client_mcp::{Admitted, Door};
@@ -329,7 +330,7 @@ mod relay {
                     !failed && text.contains(&format!("You are {who},")),
                     "{text}"
                 );
-                let Standing::Working { item } = guest.standing() else {
+                let Standing::Working { item, .. } = guest.standing() else {
                     panic!("{:?}", guest.standing());
                 };
                 item.to_string()

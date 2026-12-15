@@ -214,7 +214,7 @@ mod agent_session {
 
         assert!(world.is_held("token-rotation", "tawny"));
         assert!(
-            matches!(session.standing(), Standing::Working { item } if item == name("token-rotation"))
+            matches!(session.standing(), Standing::Working { item, unheard: None } if item == name("token-rotation"))
         );
         assert_eq!(assignment.workspace, session.folder());
         assert_eq!(assignment.parent.unwrap().name, name("auth"));
@@ -479,12 +479,19 @@ mod agent_session {
             item,
             problem,
             not_released: None,
+            not_logged: None,
         } = session.standing()
         else {
             panic!("got {:?}", session.standing());
         };
         assert_eq!(item, name(raw));
-        assert_eq!(world.item(raw).card.state, CardState::Open);
+        let left = world.item(raw);
+        assert_eq!(left.card.state, CardState::Open);
+        let noted = left.progress.last().unwrap().done.to_string();
+        assert!(
+            noted.starts_with("Gave this item back, because its files"),
+            "{noted}"
+        );
         let problem = match &*problem {
             WorkspaceProblem::NotResumed(_) => WorkspaceProblem::NotResumed(ResumeError::Busy),
             WorkspaceProblem::NotPrepared(_) => WorkspaceProblem::NotPrepared(PrepareError::Busy),
@@ -507,7 +514,6 @@ mod agent_session {
 
         for error in [
             PrepareError::NotSaved(SaveError::Busy),
-            PrepareError::RemoteUnreachable("no route".to_owned()),
             PrepareError::UnknownBranch(BranchName::for_item(&name("a"))),
         ] {
             let world = World::with_item("a");
@@ -547,7 +553,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut session = world.open("tawny");
         world.files.fail_next_prepare(PrepareError::Busy);
-        world.board.fail_after(3, unreachable());
+        world.board.fail_after(4, unreachable());
 
         assert!(matches!(
             block_on(session.whoami()),
@@ -561,6 +567,113 @@ mod agent_session {
         ));
         assert!(world.is_held("a", "tawny"));
         assert_over(&mut session);
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_is_never_the_items_fault() {
+        let no_route = || "no route".to_owned();
+        let builder = World::with_item("a");
+        builder
+            .files
+            .fail_next_prepare(PrepareError::RemoteUnreachable(no_route()));
+        let verifier = World::with_item("a");
+        let commit = verifier.land("feature", "done");
+        verifier.finish("a", "x", Some(commit));
+        verifier.add("verify-a", Some("a"), Links::default());
+        verifier
+            .files
+            .fail_next_review(ReviewError::RemoteUnreachable(no_route()));
+
+        for (world, raw) in [(builder, "a"), (verifier, "verify-a")] {
+            let mut session = world.open("tawny");
+            let text = say(&mut session, AgentCall::Whoami).text;
+            assert!(text.contains("The item stays yours"), "{text}");
+            assert!(text.ends_with("End your turn now."));
+            assert!(matches!(
+                session.standing(),
+                Standing::RemoteUnreachable { item, why } if item == name(raw) && why == "no route"
+            ));
+            assert_over(&mut session);
+            assert!(world.is_held(raw, "tawny"));
+            assert_eq!(
+                (world.count("release"), world.item(raw).progress.len()),
+                (0, 0)
+            );
+
+            let mut again = world.open("tawny");
+            assert_eq!(assigned(&mut again).item.card.name, name(raw));
+        }
+    }
+
+    #[test]
+    fn a_server_that_fails_the_agents_last_call_is_in_the_standing() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+        world.board.fail_next(unreachable());
+        block_on(session.whoami()).unwrap_err();
+        assert!(
+            matches!(session.standing(), Standing::Unanswered { why } if why.contains("fault injected"))
+        );
+        assigned(&mut session);
+
+        for call in [
+            AgentCall::Whoami,
+            AgentCall::SaveHandoff(handoff("x")),
+            AgentCall::Submit {
+                summary: prose("x"),
+            },
+            AgentCall::Release { why: prose("x") },
+        ] {
+            world.board.fail_next(unreachable());
+            assert!(say(&mut session, call).failed);
+            assert!(
+                matches!(
+                    session.standing(),
+                    Standing::Working {
+                        unheard: Some(_),
+                        ..
+                    }
+                ),
+                "{:?}",
+                session.standing()
+            );
+            assigned(&mut session);
+            assert!(matches!(
+                session.standing(),
+                Standing::Working { unheard: None, .. }
+            ));
+        }
+        world
+            .board
+            .fail_next(BoardApiError::InvalidFields(vec!["summary".to_owned()]));
+        assert!(
+            say(
+                &mut session,
+                AgentCall::Submit {
+                    summary: prose("x")
+                }
+            )
+            .failed
+        );
+        assert!(matches!(
+            session.standing(),
+            Standing::Working { unheard: None, .. }
+        ));
+    }
+
+    #[test]
+    fn a_problem_that_cannot_be_logged_is_in_the_standing() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+        world.files.fail_next_prepare(PrepareError::Busy);
+        world.board.fail_after(3, unreachable());
+        block_on(session.whoami()).unwrap();
+        assert!(matches!(
+            session.standing(),
+            Standing::WorkspaceFailed { not_released: None, not_logged: Some(error), .. }
+                if matches!(*error, SaveProgressError::ServerUnreachable(_))
+        ));
+        assert_eq!(world.item("a").card.state, CardState::Open);
     }
 
     #[test]
@@ -606,7 +719,7 @@ mod agent_session {
                 },
                 "{failed:?}"
             );
-            assert!(matches!(session.standing(), Standing::NothingAsked));
+            assert!(matches!(session.standing(), Standing::Unanswered { .. }));
             world.board.fail_next(unreachable());
             let answer = say(&mut session, AgentCall::Whoami);
             assert!(answer.failed && answer.text.contains("Make the same call again"));
@@ -626,7 +739,7 @@ mod agent_session {
             block_on(session.whoami()),
             Err(WhoamiError::Renewing(ActOnClaimError::LeaseExpired))
         ));
-        assert!(matches!(session.standing(), Standing::NothingAsked));
+        assert!(matches!(session.standing(), Standing::Unanswered { .. }));
     }
 
     #[test]

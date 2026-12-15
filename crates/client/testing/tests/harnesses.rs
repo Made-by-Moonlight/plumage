@@ -1,14 +1,18 @@
 #[cfg(test)]
 mod harnesses {
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, PermissionPolicy,
-        PromptError, SessionLaunch, StartSessionError, StopSessionError, TurnEnd,
+        HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
+        PermissionPolicy, PromptError, SaveRecordError, SessionLaunch, SessionMarker,
+        SessionWitness, StartSessionError, StopSessionError, TurnEnd,
     };
-    use plumage_client_testing::{FakeEnding, FakeHarnesses, FakeTurn, harness_contract};
-    use plumage_kernel::UnixMillis;
+    use plumage_client_testing::{
+        FakeEnding, FakeHarnesses, FakeTurn, InjectedFault, harness_contract,
+    };
+    use plumage_kernel::{Fault, UnixMillis};
 
     fn launch() -> SessionLaunch {
         SessionLaunch {
@@ -49,7 +53,7 @@ mod harnesses {
         let harnesses = FakeHarnesses::new();
         harnesses.fail_next_start(StartSessionError::LoginRequired);
         assert!(matches!(
-            block_on(harnesses.start(&launch())),
+            block_on(harnesses.start(&launch(), Arc::new(()))),
             Err(StartSessionError::LoginRequired)
         ));
 
@@ -60,7 +64,7 @@ mod harnesses {
                 ending: FakeEnding::Fails("overloaded".to_owned()),
             },
         );
-        let session = block_on(harnesses.start(&launch())).unwrap();
+        let session = block_on(harnesses.start(&launch(), Arc::new(()))).unwrap();
         assert!(matches!(
             block_on(session.prompt("go")),
             Err(PromptError::Failed(reason)) if reason == "overloaded"
@@ -79,7 +83,7 @@ mod harnesses {
     #[test]
     fn records_what_the_caller_did_and_when() {
         let harnesses = FakeHarnesses::new();
-        let session = block_on(harnesses.start(&launch())).unwrap();
+        let session = block_on(harnesses.start(&launch(), Arc::new(()))).unwrap();
         harnesses.set_now(UnixMillis::new(5_000));
         assert_eq!(session.last_activity(), UnixMillis::new(0));
         assert!(matches!(
@@ -89,5 +93,23 @@ mod harnesses {
         assert_eq!(session.last_activity(), UnixMillis::new(5_000));
         assert_eq!(harnesses.prompts(), ["hello"]);
         assert_eq!(harnesses.launches(), [launch()]);
+    }
+
+    struct FullDisk;
+
+    impl SessionWitness for FullDisk {
+        fn starting(&self, _marker: &SessionMarker) -> Result<(), SaveRecordError> {
+            Err(SaveRecordError::Unavailable(Fault::new(InjectedFault)))
+        }
+
+        fn running(&self, _processes: &[KnownProcess]) -> Result<(), SaveRecordError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_session_nobody_could_find_again_is_not_started() {
+        let started = block_on(FakeHarnesses::new().start(&launch(), Arc::new(FullDisk)));
+        assert!(matches!(started, Err(StartSessionError::NotRecorded(_))));
     }
 }

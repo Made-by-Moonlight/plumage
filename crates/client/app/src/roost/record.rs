@@ -1,0 +1,107 @@
+use std::path::PathBuf;
+
+use plumage_kernel::{Fault, ItemName, PlumeName, Tag};
+
+use crate::{RepoSource, SessionTrace, Submission};
+
+/// What a person decides about a plume when adding it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlumeSetup {
+    pub plume: PlumeName,
+    /// The name of a harness definition.
+    pub harness: String,
+    /// `None` for the harness's own default.
+    pub model: Option<String>,
+    pub repo: RepoSource,
+    pub tags: Vec<Tag>,
+}
+
+/// What a plume has to do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Duty {
+    Free,
+    Working {
+        item: ItemName,
+        /// What was submitted for the item before this plume took it. Anything else found there
+        /// later is this plume's own.
+        submitted_before: Option<Submission>,
+    },
+    /// Its work is offered and has to be checked. It keeps the item and starts nothing.
+    Submitted {
+        item: ItemName,
+    },
+}
+
+/// Sessions in a row that came to nothing, for knowing when to stop trying.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Ended without calling `whoami`.
+    pub never_asked: u32,
+    /// Ended without submitting or releasing the item they had.
+    pub unfinished: u32,
+    /// Items the roost gave back for the plume after too many unfinished sessions.
+    pub given_back: u32,
+    /// Found that their claim was gone.
+    pub lost: u32,
+    /// Could not work because their files could not be made ready.
+    pub no_files: u32,
+}
+
+/// Everything a roost has to remember about one plume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlumeRecord {
+    pub setup: PlumeSetup,
+    /// Set from before a session starts until nothing of it is left.
+    pub session: Option<SessionTrace>,
+    pub duty: Duty,
+    pub tally: Tally,
+    /// Why nothing more is started for the plume until a person steps in.
+    pub faulty: Option<String>,
+    /// What a person should know, oldest first.
+    pub notices: Vec<String>,
+}
+
+impl PlumeRecord {
+    pub fn new(setup: PlumeSetup) -> Self {
+        Self {
+            setup,
+            session: None,
+            duty: Duty::Free,
+            tally: Tally::default(),
+            faulty: None,
+            notices: Vec::new(),
+        }
+    }
+}
+
+/// The plumes could not be read. Starting without them could leave processes running, or lose
+/// track of work, so nothing is replaced and nothing starts.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadRecordError {
+    #[error("the record {} is damaged ({why}); nothing was changed", path.display())]
+    Damaged { path: PathBuf, why: String },
+    #[error("the records could not be read")]
+    Unavailable(#[source] Fault),
+}
+
+/// A record could not be written. The one written before it still stands.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveRecordError {
+    #[error("the record could not be written")]
+    Unavailable(#[source] Fault),
+}
+
+/// Remembers the plumes of this machine across crashes. Implemented as files in
+/// `client/adapters/records`.
+///
+/// The calls block, for as long as one small file takes to reach the disk: a caller that must
+/// write something down before it acts has nothing else to do.
+pub trait PlumeRecords: Send + Sync {
+    fn load(&self) -> Result<Vec<PlumeRecord>, LoadRecordError>;
+
+    /// Replaces what is remembered of the plume, entirely or not at all.
+    fn store(&self, record: &PlumeRecord) -> Result<(), SaveRecordError>;
+
+    /// Forgets the plume. It is fine if it was not known.
+    fn remove(&self, plume: &PlumeName) -> Result<(), SaveRecordError>;
+}
