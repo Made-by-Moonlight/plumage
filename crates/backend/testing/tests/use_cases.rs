@@ -5,12 +5,12 @@ mod board {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ActOnClaim, ActOnClaimError, AddItem, AddItemError, ClaimAction, ClaimItem, ClaimItemError,
-        ClaimNext, ClaimNextError, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError,
-        ListBoard, ListBoardError, NewItem, Revision, TakeError, UpdateError,
+        ActOnClaim, ActOnClaimError, AddItem, AddItemError, AssignItem, AssignItemError,
+        ClaimAction, ClaimItem, ClaimItemError, GetItem, GetItemError, InsertError, ItemStore,
+        ItemStoreError, ListBoard, ListBoardError, NewItem, Revision, TakeError, UpdateError,
     };
     use plumage_backend_domain::{
-        Brief, DefaultChecks, Item, ItemState, Lease, Links, Seeker, Task,
+        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
@@ -117,18 +117,18 @@ mod board {
             .unwrap();
         }
 
-        fn next(&self, who: &str) -> Result<Option<String>, ClaimNextError> {
-            let next = ClaimNext {
+        fn assign(&self, who: &str) -> Result<Option<String>, AssignItemError> {
+            let assign = AssignItem {
                 store: &self.store,
                 clock: &self.clock,
                 lease: LEASE,
             };
-            let seeker = Seeker {
+            let assignee = Assignee {
                 plume: plume(who),
                 repo: RepoName::parse("plumage").unwrap(),
                 tags: BTreeSet::new(),
             };
-            block_on(next.run(&seeker)).map(|item| item.map(|item| item.name.to_string()))
+            block_on(assign.run(&assignee)).map(|item| item.map(|item| item.name.to_string()))
         }
 
         fn act(&self, raw: &str, who: &str, action: ClaimAction) -> Result<(), ActOnClaimError> {
@@ -471,67 +471,67 @@ mod board {
     }
 
     #[test]
-    fn asking_for_the_next_item_again_returns_the_same_one() {
+    fn a_plume_that_holds_an_item_is_assigned_the_same_one() {
         let world = World::new();
         world.add_here("a", Task::Work);
         world.add_here("b", Task::Work);
 
-        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("a"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("a"));
         let claimed = world.get("a").unwrap();
         world.clock.advance(Duration::from_secs(30));
-        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("a"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("a"));
         assert_eq!(world.get("a").unwrap(), claimed);
-        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("b"));
-        assert_eq!(world.next("barn").unwrap(), None);
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.assign("barn").unwrap(), None);
     }
 
     #[test]
-    fn a_plume_moves_on_once_it_finishes_or_gives_up() {
+    fn a_finished_or_given_up_item_is_not_assigned_to_the_plume_again() {
         let world = World::new();
         world.add_here("a", Task::Work);
         world.add_here("b", Task::Work);
         world.add_here("verify-a", Task::Verify(name("a")));
 
-        world.next("tawny").unwrap();
+        world.assign("tawny").unwrap();
         world.act("a", "tawny", ClaimAction::Complete).unwrap();
-        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
-        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("verify-a"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("verify-a"));
 
         let split = ClaimAction::Release(ReleaseReason::Split);
         world.act("b", "tawny", split).unwrap();
-        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
 
         let give_up = ClaimAction::Release(ReleaseReason::GaveUp);
         world.act("b", "tawny", give_up).unwrap();
-        assert_eq!(world.next("tawny").unwrap(), None);
+        assert_eq!(world.assign("tawny").unwrap(), None);
         world.claim("b", "tawny").unwrap();
     }
 
     #[test]
-    fn losing_an_item_to_another_plume_moves_on_to_the_next() {
+    fn an_item_lost_to_another_plume_is_passed_over_for_the_rest() {
         let world = World::new();
         world.add_here("a", Task::Work);
         world.add_here("b", Task::Work);
 
         world.store.lose_next_updates(1);
-        assert_eq!(world.next("tawny").unwrap().as_deref(), Some("b"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
         world.store.lose_next_updates(2);
-        assert_eq!(world.next("snowy").unwrap().as_deref(), Some("a"));
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("a"));
     }
 
     #[test]
-    fn asking_for_the_next_item_reports_contention_and_an_unavailable_store() {
+    fn assigning_an_item_reports_contention_and_an_unavailable_store() {
         let world = World::new();
         world.add_here("a", Task::Work);
         world.store.lose_next_updates(3);
         assert!(matches!(
-            world.next("tawny"),
-            Err(ClaimNextError::Contended)
+            world.assign("tawny"),
+            Err(AssignItemError::Contended)
         ));
         world.store.set_unavailable(true);
         assert!(matches!(
-            world.next("tawny"),
-            Err(ClaimNextError::Unavailable(_))
+            world.assign("tawny"),
+            Err(AssignItemError::Unavailable(_))
         ));
     }
 

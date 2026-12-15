@@ -356,9 +356,13 @@ So prose is fixed and small, and enforced by `just check`:
   with `--as`, and the server trusts it.
 - `needs` counts an item as finished once it is done, not once its verification
   passes, and nothing waits for approval or is flagged for a person yet.
-- A plume sends its own repo and tags with every `ClaimNext` call, because
-  nothing registers plumes. Only giving up is recorded from a release; the other
-  reasons are accepted and not kept.
+- The roost, which will call `AssignItem` when a fresh agent session asks
+  `whoami`. One session works on one item, and the roost will enforce that; the
+  server knows nothing of sessions.
+- Plume registration. Until then, the caller of `AssignItem` passes the plume's
+  repo and tags.
+- Keeping every release reason. Only giving up is recorded; the others are
+  accepted and not kept.
 - Writing an item's progress log and result. The rules, stores and protocol
   carry both and `plumage show` prints them, but no call records them yet.
 - Design threads, decisions, the atlas, brains and themes from the design
@@ -391,10 +395,11 @@ So prose is fixed and small, and enforced by `just check`:
   `GetItem` call. `get`, `list` and the board leave them out.
 - Default checks per repo are server flags, copied onto work when it is added.
 
-### Built in the claim next slice
+### Built in the assign item slice
 
-- `ClaimNext` picks a plume's next item and claims it. Which items it may have
-  and in what order are pure rules in `backend/domain` (`Backlog`, `Rank`).
+- `AssignItem` picks an item for a plume and claims it, or returns the one it
+  already holds. Which items it may have and in what order are pure rules in
+  `backend/domain` (`Backlog`, `Rank`).
 - `ItemStore::take` checks that the plume holds nothing live and writes the claim
   in one step: an advisory lock per plume in Postgres, a write transaction in
   SQLite. The contract suite races it in both.

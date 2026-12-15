@@ -1,8 +1,8 @@
 use plumage_backend_app::{
-    ActOnClaim, AddItem, ClaimAction, ClaimItem, ClaimNext, Clock, GetItem, ItemStore, ListBoard,
+    ActOnClaim, AddItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard,
     NewItem,
 };
-use plumage_backend_domain::{DefaultChecks, Item, Lease, Seeker, Task};
+use plumage_backend_domain::{Assignee, DefaultChecks, Item, Lease, Task};
 use plumage_kernel::{ItemName, PlumeName, RepoName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -67,14 +67,14 @@ fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
     }
 }
 
-fn seeker(request: &pb::ClaimNextRequest) -> Result<Seeker, Status> {
+fn assignee(request: &pb::AssignItemRequest) -> Result<Assignee, Status> {
     let mut reader = Reader::default();
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
     let repo = reader.one("repo", RepoName::parse(&request.repo));
     let tags = reader.many("tags", &request.tags, Tag::parse);
     match (plume, repo) {
         (Some(plume), Some(repo)) if reader.violations.is_empty() => {
-            Ok(Seeker { plume, repo, tags })
+            Ok(Assignee { plume, repo, tags })
         }
         _ => Err(status::invalid(&reader.violations)),
     }
@@ -174,20 +174,20 @@ where
         }))
     }
 
-    async fn claim_next(
+    async fn assign_item(
         &self,
-        request: Request<pb::ClaimNextRequest>,
-    ) -> Result<Response<pb::ClaimNextResponse>, Status> {
-        let seeker = seeker(request.get_ref())?;
-        let item = ClaimNext {
+        request: Request<pb::AssignItemRequest>,
+    ) -> Result<Response<pb::AssignItemResponse>, Status> {
+        let assignee = assignee(request.get_ref())?;
+        let item = AssignItem {
             store: &self.store,
             clock: &self.clock,
             lease: self.lease,
         }
-        .run(&seeker)
+        .run(&assignee)
         .await
-        .map_err(|error| status::claim_next(&error))?;
-        Ok(Response::new(pb::ClaimNextResponse {
+        .map_err(|error| status::assign_item(&error))?;
+        Ok(Response::new(pb::AssignItemResponse {
             item: item.as_ref().map(wire::item),
         }))
     }

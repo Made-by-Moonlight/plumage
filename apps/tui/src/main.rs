@@ -75,7 +75,7 @@ struct AddArgs {
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Reason {
-    #[value(help = "You could not do it; it is not offered to you again")]
+    #[value(help = "You could not do it; it is never assigned to you again")]
     GaveUp,
     #[value(help = "The workspace for it could not be prepared")]
     WorkspaceFailed,
@@ -104,18 +104,6 @@ enum Command {
     Add(Box<AddArgs>),
     #[command(about = "Print everything known about one item.")]
     Show { name: ItemName },
-    #[command(about = "Take the item the server picks for you, or get back the one you hold.")]
-    Next {
-        #[arg(long = "as", env = "PLUMAGE_PLUME")]
-        plume: PlumeName,
-        #[arg(long, help = "The repo you work in; only its items are offered")]
-        repo: RepoName,
-        #[arg(
-            long = "tag",
-            help = "An area you work on; items sharing one come first"
-        )]
-        tags: Vec<Tag>,
-    },
     #[command(about = "Take an open item, or renew your claim on it.")]
     Claim {
         name: ItemName,

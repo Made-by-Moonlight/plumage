@@ -23,9 +23,9 @@ pub struct Draft {
     pub links: Links,
 }
 
-/// A plume looking for its next item, and what it can work on.
+/// The plume to assign an item to, and what it can work on.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Seeker {
+pub struct Assignee {
     pub plume: PlumeName,
     /// Only items in this repo are offered.
     pub repo: RepoName,
@@ -37,7 +37,7 @@ pub struct Seeker {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimAction {
     Renew,
-    /// Giving up keeps the item from being offered to the plume again.
+    /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
     Complete,
 }
@@ -96,11 +96,11 @@ pub trait BoardApi: Send + Sync {
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 
-    /// The item the server picked, or the one the plume already holds; `None` when there is
-    /// nothing for it to do now.
-    fn claim_next(
+    /// The item the server picked for the plume, or the one it already holds; `None` when there is
+    /// nothing for it to do now. Called by the roost when a fresh session asks `whoami`.
+    fn assign_item(
         &self,
-        seeker: &Seeker,
+        assignee: &Assignee,
     ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> + Send;
 
     fn act(

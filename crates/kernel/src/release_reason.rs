@@ -1,7 +1,7 @@
 /// Why a plume gives an item back unfinished.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ReleaseReason {
-    /// It could not do the item. The only reason that keeps the item from being offered to it again.
+    /// It could not do the item. The only reason that keeps the item from being assigned to it again.
     GaveUp,
     /// The workspace to do the item in could not be prepared.
     WorkspaceFailed,
