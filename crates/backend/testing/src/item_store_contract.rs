@@ -388,6 +388,21 @@ async fn settles_races<S: ItemStore>(store: &S) -> Result<(), Breach> {
     Ok(())
 }
 
+pub async fn reads_branches_from_before_git_rules<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads branches from before git rules";
+    let old_work = must(store.get(&name("old-work")?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let detail = detail_of(store, &old_work.item, check).await?;
+    let branches: Vec<Option<&str>> = detail
+        .progress
+        .iter()
+        .map(|entry| entry.note.branch.as_ref().map(BranchName::as_str))
+        .collect();
+    ensure(branches == [None, Some("plume/gamma")], check, &detail)
+}
+
 pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let check = "reads items from before briefs";
     let listed = must(store.list().await, check)?;

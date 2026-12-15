@@ -147,7 +147,7 @@ fn progress(entry: &pb::ProgressEntry) -> Result<ProgressEntry, WireError> {
         done: text("done", Prose::parse)(&entry.done)?,
         learned: given(&entry.learned, text("learned", Prose::parse))?,
         left: given(&entry.left, text("left", Prose::parse))?,
-        branch: given(&entry.branch, text("branch", BranchName::parse))?,
+        branch: given(&entry.branch, text("branch", BranchName::parse_stored))?.flatten(),
         commit: given(&entry.commit, commit("commit"))?,
     })
 }
@@ -267,6 +267,22 @@ mod tests {
 
         assert_eq!(old.brief, Brief::default());
         assert_eq!(old.links, Links::default());
+    }
+
+    #[test]
+    fn a_branch_git_refuses_reads_as_none() {
+        let read = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            progress: vec![pb::ProgressEntry {
+                plume: "tawny".to_owned(),
+                done: "Started".to_owned(),
+                branch: "-x".to_owned(),
+                ..pb::ProgressEntry::default()
+            }],
+            ..pb::GetItemResponse::default()
+        })
+        .unwrap();
+        assert_eq!(read.progress[0].branch, None);
     }
 
     #[test]
