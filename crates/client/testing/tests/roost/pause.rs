@@ -557,21 +557,6 @@ fn a_pause_that_cannot_be_written_down_changes_nothing() {
 }
 
 #[test]
-fn a_plume_removed_while_paused_does_not_keep_its_item_for_hours() {
-    let world = World::with_item("a");
-    world.0.harnesses.every_agent(endless([WHOAMI]));
-    world.while_running(async |roost| {
-        world.wait(MINUTE).await;
-        world.pause(roost).await;
-        world.wait(MINUTE).await;
-        assert!(world.paused_until("a").is_some());
-        roost.remove(&plume("tawny")).await.unwrap();
-        world.wait(MINUTE).await;
-        assert_eq!(world.item("a").card.state, CardState::Open);
-    });
-}
-
-#[test]
 fn resuming_goes_on_with_the_same_session_and_has_it_ask_again() {
     let world = World::with_item("a");
     world.0.harnesses.next_agent(drafting());

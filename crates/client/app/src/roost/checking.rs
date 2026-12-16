@@ -5,7 +5,7 @@ use plumage_kernel::{ItemName, ReleaseReason};
 
 use super::keeper::{Hold, Keeper, Rest};
 use super::ledger::Scribe;
-use super::signal::{First, race};
+use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::agent::failing_checks;
 use crate::{
@@ -79,9 +79,9 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Looks after submitted work while its checks have to wait for something.
-    pub(super) async fn news_of_work(&self, paused: bool) {
+    pub(super) async fn news_of_work(&self, order: Order) {
         match self.ledger.record().duty {
-            Duty::Submitted { item } if !paused => {
+            Duty::Submitted { item } if order == Order::Run => {
                 self.until_settled(&item).await;
             }
             Duty::Submitted { .. } | Duty::Working { .. } | Duty::Free => pending().await,
@@ -180,7 +180,7 @@ impl<P: RoostPorts> Keeper<P> {
             };
             if let Rest::For(wait) = self.hold_off(&trouble) {
                 let sleep = self.ports.clock().sleep(wait);
-                race(sleep, ledger.asks.anything_asked(false)).await;
+                race(sleep, ledger.asks.anything_asked(Order::Run)).await;
             }
         }
     }

@@ -1,13 +1,14 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use plumage_kernel::{CommitId, ItemName, Prose, UnixMillis};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
+use super::roster::Known;
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
-use super::signal::{First, race};
+use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::agent::{checks_failed, failed_checks};
 use crate::{
@@ -21,6 +22,8 @@ pub(super) enum Rest {
     No,
     For(Duration),
     UntilAsked,
+    /// The plume was removed. There is nothing left to keep.
+    Gone,
 }
 
 type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostPorts>::Workspaces>;
@@ -56,9 +59,13 @@ pub(super) enum Hold {
 pub struct Keeper<P: RoostPorts> {
     pub(super) ports: Arc<P>,
     pub(super) ledger: Arc<Ledger<P>>,
+    pub(super) known: Arc<Mutex<Known<P>>>,
     ask: Backoff,
     pub(super) retry: Backoff,
     remote_failed: bool,
+    /// The server may have given the plume an item that nobody wrote down yet. A roost that was
+    /// killed cannot tell, so this starts out true for a plume from before.
+    pub(super) may_hold: bool,
     /// When the server will let go of the paused claim, by its own clock.
     pub(super) pause_ends: Option<UnixMillis>,
 }
@@ -70,14 +77,21 @@ impl<P: RoostPorts> Drop for Keeper<P> {
 }
 
 impl<P: RoostPorts> Keeper<P> {
-    pub(super) fn new(ports: Arc<P>, ledger: Arc<Ledger<P>>) -> Self {
+    pub(super) fn new(
+        ports: Arc<P>,
+        ledger: Arc<Ledger<P>>,
+        known: Arc<Mutex<Known<P>>>,
+        may_hold: bool,
+    ) -> Self {
         let (ask, retry) = (ports.pace().ask, ports.pace().retry);
         Self {
             ports,
             ledger,
+            known,
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
             remote_failed: false,
+            may_hold,
             pause_ends: None,
         }
     }
@@ -85,13 +99,16 @@ impl<P: RoostPorts> Keeper<P> {
     /// Runs until asked to stop, and returns once nothing of the plume is running.
     pub async fn run(mut self) {
         let ledger = Arc::clone(&self.ledger);
-        while !ledger.asks.stopping() {
-            let paused = ledger.asks.paused();
-            let stepped = if paused {
-                self.sit_out().await
-            } else {
-                self.pause_ends = None;
-                self.step().await
+        loop {
+            let order = ledger.asks.order();
+            let stepped = match order {
+                Order::Stop => break,
+                Order::Leave => Ok(self.leave().await),
+                Order::Pause => self.sit_out().await,
+                Order::Run => {
+                    self.pause_ends = None;
+                    self.step().await
+                }
             };
             let rest = match stepped {
                 Ok(rest) => rest,
@@ -101,15 +118,13 @@ impl<P: RoostPorts> Keeper<P> {
                 Rest::No => {}
                 Rest::For(wait) => {
                     let sleep = self.ports.clock().sleep(wait);
-                    let news = race(
-                        ledger.asks.anything_asked(paused),
-                        self.news_of_work(paused),
-                    );
+                    let news = race(ledger.asks.anything_asked(order), self.news_of_work(order));
                     if let First::Right(First::Left(())) = race(sleep, news).await {
                         self.retry.reset();
                     }
                 }
-                Rest::UntilAsked => ledger.asks.anything_asked(paused).await,
+                Rest::UntilAsked => ledger.asks.anything_asked(order).await,
+                Rest::Gone => return,
             }
         }
         ledger.show(Doing::Stopped);
@@ -176,7 +191,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Takes the plume's item before any harness starts, so a plume without work costs nothing.
     /// The claim is the server's one atomic step, and `whoami` is answered with the same item.
-    async fn find_work(&self) -> Result<Found<P>, Trouble> {
+    async fn find_work(&mut self) -> Result<Found<P>, Trouble> {
         let mut duty = self.ledger.record().duty;
         if let Duty::Working { item, .. } | Duty::Submitted { item } = &duty {
             match self.keep_hold(item).await? {
@@ -244,11 +259,14 @@ impl<P: RoostPorts> Keeper<P> {
                     repo: setup.repo.name,
                     tags: setup.tags,
                 };
+                self.may_hold = true;
                 let offered = self.board().assign_item(&assignee).await;
                 let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {
+                    self.may_hold = false;
                     return Ok(Found::Nothing);
                 };
                 self.begin(&card.name).await?;
+                self.may_hold = false;
                 let session = match remote_answers {
                     Some(session) => session,
                     None => self.open().await?,
@@ -410,7 +428,8 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let following = self.follow(&running, &admitted, prompt);
         let ending = ledger.asks.unless_halted(following).await;
-        let stopped = if ending.is_none() && ledger.asks.paused() {
+        let hurried = matches!(ledger.asks.order(), Order::Pause | Order::Leave);
+        let stopped = if ending.is_none() && hurried {
             running.stop_now().await
         } else {
             running.stop().await
@@ -640,7 +659,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(error @ (GiveBackError::ReasonNotSaved(_) | GiveBackError::NotReleased(_))) => {
                     if let Rest::For(wait) = self.hold_off(&Trouble::server(&error)) {
                         let sleep = self.ports.clock().sleep(wait);
-                        race(sleep, ledger.asks.anything_asked(false)).await;
+                        race(sleep, ledger.asks.anything_asked(Order::Run)).await;
                     }
                 }
             }
@@ -712,7 +731,7 @@ fn unfinished_because(ending: &Ending) -> String {
     }
 }
 
-fn commits_on(item: &ItemDetail) -> Vec<CommitId> {
+pub(super) fn commits_on(item: &ItemDetail) -> Vec<CommitId> {
     let submitted = item
         .result
         .iter()
@@ -725,7 +744,13 @@ fn commits_on(item: &ItemDetail) -> Vec<CommitId> {
 }
 
 /// `None` if the item already names all there is, as submitted or in its log.
-fn left_behind(leftovers: &Leftovers, known: &[CommitId]) -> Option<String> {
+pub(super) fn left_behind(leftovers: &Leftovers, known: &[CommitId]) -> Option<String> {
+    what_is_left(leftovers, known)
+        .map(|what| format!("work left on {} is not in its log: {what}", leftovers.item))
+}
+
+/// Where everything is that an item left, except for the commits already known.
+pub(super) fn what_is_left(leftovers: &Leftovers, known: &[CommitId]) -> Option<String> {
     let branches: BTreeSet<&str> = leftovers
         .saved
         .iter()
@@ -742,11 +767,5 @@ fn left_behind(leftovers: &Leftovers, known: &[CommitId]) -> Option<String> {
         count => Some(format!("{count} ignored files deleted")),
     };
     let what: Vec<String> = saved.chain(kept).chain(dropped).collect();
-    (!what.is_empty()).then(|| {
-        format!(
-            "work left on {} is not in its log: {}",
-            leftovers.item,
-            what.join(", ")
-        )
-    })
+    (!what.is_empty()).then(|| what.join(", "))
 }

@@ -2,6 +2,7 @@
 mod roost {
     mod checks;
     mod pause;
+    mod removal;
 
     use std::future::{Future, poll_fn};
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -13,9 +14,9 @@ mod roost {
     use plumage_client_app::{
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
-        PrepareError, RemoteAddress, RepoSource, ResumeError, Roost, RoostControlError, RoostPorts,
-        SaveError, SaveRecordError, StartSessionError, StopSessionError, Submission, ToolCall,
-        ToolKind, ToolStatus, TurnEnd,
+        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Roost, RoostControlError,
+        RoostPorts, SaveError, SaveRecordError, StartSessionError, StopSessionError, Submission,
+        ToolCall, ToolKind, ToolStatus, TurnEnd, UnsavedWork,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -992,7 +993,7 @@ mod roost {
                     Err(RoostControlError::OtherAddress)
                 ));
                 assert!(matches!(
-                    roost.remove(&plume("snowy")).await,
+                    roost.remove(&plume("snowy"), UnsavedWork::Keep).await,
                     Err(RoostControlError::UnknownPlume)
                 ));
                 world.0.records.fail_next_writes(1);
@@ -1012,7 +1013,8 @@ mod roost {
                         .collect();
                     assert_eq!(names, [plume("snowy"), plume("tawny")]);
                     for who in ["tawny", "snowy"] {
-                        roost.remove(&plume(who)).await.unwrap();
+                        let gone = roost.remove(&plume(who), UnsavedWork::Keep).await;
+                        assert_eq!(gone.unwrap(), Removed::Gone { notes: Vec::new() });
                     }
                     assert_eq!(world.0.harnesses.running(), 0);
                     assert_eq!(roost.status().plumes, []);
@@ -1021,34 +1023,7 @@ mod roost {
             })
             .unwrap();
         assert_eq!(world.0.records.get(&plume("tawny")), None);
-        assert!(world.is_held("a", "tawny"), "its claim lapses by itself");
-    }
-
-    #[test]
-    fn a_plume_that_cannot_be_ended_is_not_forgotten() {
-        let world = World::with_item("a");
-        world.0.harnesses.every_agent(endless([WHOAMI]));
-        let clock = world.0.clock.clone();
-        clock
-            .run(async {
-                let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
-                let person = async {
-                    clock.sleep(MINUTE).await;
-                    for _ in 0..2 {
-                        let error = StopSessionError::StillRunning(vec![7]);
-                        world.0.harnesses.fail_next_stop(error);
-                    }
-                    assert!(matches!(
-                        roost.remove(&plume("tawny")).await,
-                        Err(RoostControlError::NotEnded(why)) if why.contains("[7]")
-                    ));
-                    assert!(world.record().session.is_some());
-                    roost.remove(&plume("tawny")).await.unwrap();
-                };
-                both(keep(keepers), person).await;
-            })
-            .unwrap();
-        assert_eq!(world.0.records.get(&plume("tawny")), None);
+        assert_eq!(world.item("a").card.state, CardState::Open);
     }
 
     #[test]

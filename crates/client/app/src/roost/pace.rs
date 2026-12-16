@@ -28,6 +28,8 @@ pub struct Pace {
     pub wind_down: Duration,
     /// How long one check may take.
     pub check: Duration,
+    /// How long a person who removes a plume waits for that to finish. It goes on afterwards.
+    pub removal: Duration,
     /// Sessions in a row that may end without calling `whoami`.
     pub never_asked: u32,
     /// Sessions in a row that may end without submitting or releasing their item.
@@ -58,6 +60,7 @@ impl Default for Pace {
             session: Duration::from_hours(6),
             wind_down: Duration::from_secs(10),
             check: Duration::from_hours(1),
+            removal: Duration::from_secs(15),
             never_asked: 2,
             unfinished: 3,
             failed_checks: 3,

@@ -4,24 +4,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use plumage_kernel::{PlumeName, UnixMillis};
 
 use super::ledger::Ledger;
-use super::signal::Rest;
+use super::signal::{Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
-    BoardActions, ClaimAction, Clock as _, Duty, Keeper, LoadRecordError, PlumeRecord,
-    PlumeRecords, PlumeSetup, RoostControlError, RoostPorts, RoostStatus, Tally, full_reason,
+    Clock as _, Doing, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _, PlumeSetup,
+    PlumeStatus, Removal, Removed, RoostControlError, RoostPorts, RoostStatus, Tally, UnsavedWork,
+    full_reason,
 };
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
 
-struct Known<P> {
-    plumes: Plumes<P>,
+/// What a roost knows, shared with its keepers, so that a plume that is gone can be forgotten.
+pub struct Known<P> {
+    pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
 }
 
 /// The plumes of this machine.
 pub struct Roost<P: RoostPorts> {
     ports: Arc<P>,
-    known: Mutex<Known<P>>,
+    known: Arc<Mutex<Known<P>>>,
 }
 
 impl<P: RoostPorts> Roost<P> {
@@ -35,7 +37,9 @@ impl<P: RoostPorts> Roost<P> {
         for record in ports.records().load()? {
             let name = record.setup.plume.clone();
             let ledger = Ledger::new(Arc::clone(&ports), record);
-            if paused.is_some() {
+            if ledger.record().removal.is_some() {
+                ledger.asks.leave();
+            } else if paused.is_some() {
                 ledger.asks.pause();
             }
             plumes.insert(name, Arc::new(ledger));
@@ -45,11 +49,12 @@ impl<P: RoostPorts> Roost<P> {
                 Ok(()) | Err(_) => {}
             }
         }
-        let keepers = plumes
-            .values()
-            .map(|ledger| Keeper::new(Arc::clone(&ports), Arc::clone(ledger)))
+        let ledgers: Vec<Arc<Ledger<P>>> = plumes.values().map(Arc::clone).collect();
+        let known = Arc::new(Mutex::new(Known { plumes, paused }));
+        let keepers = ledgers
+            .into_iter()
+            .map(|ledger| Keeper::new(Arc::clone(&ports), ledger, Arc::clone(&known), true))
             .collect();
-        let known = Mutex::new(Known { plumes, paused });
         Ok((Self { ports, known }, keepers))
     }
 
@@ -72,8 +77,11 @@ impl<P: RoostPorts> Roost<P> {
         let mut known = self.known();
         let paused = known.paused.is_some();
         let plumes = &mut known.plumes;
-        if plumes.contains_key(&setup.plume) {
-            return Err(RoostControlError::AlreadyHere);
+        if let Some(here) = plumes.get(&setup.plume) {
+            return Err(match here.record().removal {
+                Some(_) => RoostControlError::BeingRemoved,
+                None => RoostControlError::AlreadyHere,
+            });
         }
         let elsewhere = plumes.values().any(|ledger| {
             let other = ledger.record().setup.repo;
@@ -92,7 +100,12 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.pause();
         }
         plumes.insert(setup.plume.clone(), Arc::clone(&ledger));
-        Ok(Keeper::new(Arc::clone(&self.ports), ledger))
+        Ok(Keeper::new(
+            Arc::clone(&self.ports),
+            ledger,
+            Arc::clone(&self.known),
+            false,
+        ))
     }
 
     pub fn status(&self) -> RoostStatus {
@@ -153,10 +166,14 @@ impl<P: RoostPorts> Roost<P> {
         set.map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))
     }
 
+    /// A plume that is being removed stays so, and its notices with it. That is tried again now.
     pub fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
         let ledger = self.find(plume)?;
         ledger
             .change(|record| {
+                if record.removal.is_some() {
+                    return;
+                }
                 record.faulty = None;
                 record.tally = Tally::default();
                 record.notices.clear();
@@ -166,44 +183,64 @@ impl<P: RoostPorts> Roost<P> {
         Ok(())
     }
 
-    /// Ends the plume's session and forgets the plume once nothing of it is running.
-    pub async fn remove(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
+    /// Writes down that the plume is to be removed before anything else happens, so that a roost
+    /// killed meanwhile finishes it. The plume's keeper does the work. This waits a short while for
+    /// it, whatever state the plume or the roost is in.
+    pub async fn remove(
+        &self,
+        plume: &PlumeName,
+        unsaved: UnsavedWork,
+    ) -> Result<Removed, RoostControlError> {
         let ledger = self.find(plume)?;
-        ledger.asks.stop();
-        ledger.asks.ended().await;
-        ledger.clear_away().await.map_err(|trouble| match trouble {
-            Trouble::Record(why) => RoostControlError::NotRecorded(why),
-            trouble @ (Trouble::Server(_)
-            | Trouble::Remote(_)
-            | Trouble::Workspace(_)
-            | Trouble::Damaged(_)
-            | Trouble::Harness(_)
-            | Trouble::Checks(_)
-            | Trouble::Processes(_)) => RoostControlError::NotEnded(trouble.words()),
-        })?;
-        if self.known().paused.is_some() {
-            self.let_claim_lapse(&ledger).await;
-        }
-        let mut known = self.known();
-        self.ports
-            .records()
-            .remove(plume)
+        ledger
+            .change(|record| {
+                let asked_before = record.removal.map(|removal| removal.unsaved);
+                record.removal = Some(Removal {
+                    unsaved: match (asked_before, unsaved) {
+                        (Some(UnsavedWork::Delete), _) | (_, UnsavedWork::Delete) => {
+                            UnsavedWork::Delete
+                        }
+                        (Some(UnsavedWork::Keep) | None, UnsavedWork::Keep) => UnsavedWork::Keep,
+                    },
+                });
+            })
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
-        known.plumes.remove(plume);
-        Ok(())
-    }
-
-    /// A paused claim would outlive its plume for hours. Renewing ends the pause, and the claim
-    /// then lapses like that of any removed plume. If the server cannot be told, its limit applies.
-    async fn let_claim_lapse(&self, ledger: &Ledger<P>) {
-        let PlumeRecord { setup, duty, .. } = ledger.record();
-        if let Duty::Working { item, .. } | Duty::Submitted { item } = duty {
-            let board = BoardActions {
-                api: self.ports.board(),
-            };
-            match board.act(&item, &setup.plume, ClaimAction::Renew).await {
-                Ok(_) | Err(_) => {}
-            }
+        ledger.asks.leave();
+        let patience = self.ports.clock().sleep(self.ports.pace().removal);
+        let farewell = race(ledger.asks.farewell(), patience).await;
+        let PlumeStatus { doing, notices, .. } = ledger.status();
+        match farewell {
+            First::Left(Farewell::Gone) => Ok(Removed::Gone { notes: notices }),
+            First::Left(Farewell::Going) => Err(RoostControlError::Stopping),
+            First::Left(Farewell::Stuck(trouble)) => Err(match trouble {
+                Trouble::Unsaved(why) => RoostControlError::NotSaved(why),
+                Trouble::Processes(why) => RoostControlError::NotEnded(why),
+                Trouble::Record(why) => RoostControlError::NotRecorded(why),
+                trouble @ (Trouble::Server(_)
+                | Trouble::Remote(_)
+                | Trouble::Workspace(_)
+                | Trouble::Damaged(_)
+                | Trouble::Harness(_)
+                | Trouble::Checks(_)
+                | Trouble::Deleting(_)) => RoostControlError::NotEnded(trouble.words()),
+            }),
+            First::Right(()) => Ok(Removed::GoesOn {
+                waiting: match doing {
+                    Doing::Removing { waiting } => waiting,
+                    Doing::ClearingUp
+                    | Doing::LookingForWork
+                    | Doing::Idle
+                    | Doing::Starting { .. }
+                    | Doing::Working { .. }
+                    | Doing::AwaitingCheck { .. }
+                    | Doing::Checking { .. }
+                    | Doing::Paused { .. }
+                    | Doing::Held { .. }
+                    | Doing::Faulty { .. }
+                    | Doing::Stopped => None,
+                },
+                notes: notices,
+            }),
         }
     }
 

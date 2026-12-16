@@ -3,6 +3,8 @@ use std::pin::pin;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
+use super::trouble::Trouble;
+
 /// What a pause came to for one plume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rest {
@@ -14,11 +16,23 @@ pub enum Rest {
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-enum Order {
+pub enum Order {
     #[default]
     Run,
     Pause,
+    /// Remove the plume. Only stopping the roost comes before that.
+    Leave,
     Stop,
+}
+
+/// What is known about the removal of a plume.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub enum Farewell {
+    #[default]
+    Going,
+    /// A person has to hear this now. The keeper goes on trying.
+    Stuck(Trouble),
+    Gone,
 }
 
 /// What may be running for the plume, as far as the keeper knows.
@@ -36,6 +50,7 @@ struct State {
     running: Running,
     again: bool,
     ended: bool,
+    farewell: Farewell,
     waiting: Vec<Waker>,
 }
 
@@ -62,6 +77,45 @@ impl Asks {
 
     pub fn try_again(&self) {
         self.change(|state| state.again = true);
+    }
+
+    /// Asking again tries again at once.
+    pub fn leave(&self) {
+        self.change(|state| {
+            if state.order != Order::Stop {
+                state.order = Order::Leave;
+            }
+            if let Farewell::Stuck(_) = state.farewell {
+                state.farewell = Farewell::Going;
+            }
+            state.again = true;
+        });
+    }
+
+    /// Answers every ask so far. One that comes later wants another try.
+    pub fn trying(&self) {
+        self.change(|state| state.again = false);
+    }
+
+    /// A failure does not answer someone who asked after that try began. The next try does.
+    pub fn tell(&self, farewell: Farewell) {
+        self.change(|state| {
+            let is_stale = state.again && farewell != Farewell::Gone;
+            if !is_stale {
+                state.farewell = farewell;
+            }
+        });
+    }
+
+    /// Ready once there is something to say about the removal, or nobody works on it any more.
+    pub async fn farewell(&self) -> Farewell {
+        self.until(|state| state.farewell != Farewell::Going || state.ended)
+            .await;
+        self.state().farewell.clone()
+    }
+
+    pub fn order(&self) -> Order {
+        self.state().order
     }
 
     /// Asking again tries again if something could not be ended.
@@ -114,9 +168,11 @@ impl Asks {
         let state = self.state();
         match (&state.running, state.order) {
             (_, Order::Run) => Rest::Resumed,
-            (Running::Nothing, Order::Pause | Order::Stop) => Rest::Quiet,
-            (Running::Stuck(why), Order::Pause | Order::Stop) => Rest::Stuck(why.clone()),
-            (Running::Unknown, Order::Pause | Order::Stop) => {
+            (Running::Nothing, Order::Pause | Order::Leave | Order::Stop) => Rest::Quiet,
+            (Running::Stuck(why), Order::Pause | Order::Leave | Order::Stop) => {
+                Rest::Stuck(why.clone())
+            }
+            (Running::Unknown, Order::Pause | Order::Leave | Order::Stop) => {
                 Rest::Stuck("its keeper ended unexpectedly".to_owned())
             }
         }
@@ -124,10 +180,6 @@ impl Asks {
 
     pub fn has_ended(&self) {
         self.change(|state| state.ended = true);
-    }
-
-    pub fn stopping(&self) -> bool {
-        self.state().order == Order::Stop
     }
 
     async fn until(&self, ready: impl Fn(&mut State) -> bool + Send) {
@@ -166,18 +218,10 @@ impl Asks {
         }
     }
 
-    /// For a keeper that acts on whether it is paused: ready when that changes, too.
-    pub async fn anything_asked(&self, paused: bool) {
-        self.until(|state| {
-            std::mem::take(&mut state.again)
-                || state.order == Order::Stop
-                || (state.order == Order::Pause) != paused
-        })
-        .await;
-    }
-
-    pub async fn ended(&self) {
-        self.until(|state| state.ended).await;
+    /// For a keeper that acts on this order: ready when there is another one, too.
+    pub async fn anything_asked(&self, known: Order) {
+        self.until(|state| std::mem::take(&mut state.again) || state.order != known)
+            .await;
     }
 }
 
@@ -207,7 +251,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll, Wake, Waker};
 
-    use super::{Asks, First, Rest, race};
+    use super::{Asks, Farewell, First, Order, Rest, Trouble, race};
 
     #[derive(Default)]
     struct Woken(AtomicUsize);
@@ -243,15 +287,15 @@ mod tests {
         let (asks, woken) = (Asks::default(), Arc::new(Woken::default()));
         let waker = Waker::from(woken.clone());
         let mut context = Context::from_waker(&waker);
-        let mut waiting = pin!(asks.anything_asked(false));
+        let mut waiting = pin!(asks.anything_asked(Order::Run));
         assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
         assert_eq!(waiting.as_mut().poll(&mut context), Poll::Pending);
         asks.try_again();
         assert_eq!(woken.0.load(Ordering::SeqCst), 1);
         assert_eq!(waiting.as_mut().poll(&mut context), Poll::Ready(()));
-        assert_eq!(poll(asks.anything_asked(false)), Poll::Pending);
+        assert_eq!(poll(asks.anything_asked(Order::Run)), Poll::Pending);
         asks.stop();
-        assert_eq!(poll(asks.anything_asked(false)), Poll::Ready(()));
+        assert_eq!(poll(asks.anything_asked(Order::Run)), Poll::Ready(()));
         assert_eq!(poll(asks.stop_asked()), Poll::Ready(()));
     }
 
@@ -293,18 +337,49 @@ mod tests {
         asks.stop();
         asks.pause();
         asks.resume();
-        assert!(asks.stopping() && !asks.paused() && !asks.may_start());
+        assert!(asks.order() == Order::Stop && !asks.may_start());
         assert_eq!(poll(asks.rested()), Poll::Pending);
         asks.has_ended();
         assert!(matches!(poll(asks.rested()), Poll::Ready(Rest::Stuck(_))));
     }
 
     #[test]
+    fn leaving_outlasts_a_pause_but_not_a_stop_and_asking_again_wants_a_new_answer() {
+        let asks = Asks::default();
+        assert!(asks.may_start());
+        asks.leave();
+        assert_eq!(poll(asks.anything_asked(Order::Run)), Poll::Ready(()));
+        asks.pause();
+        asks.resume();
+        assert!(asks.order() == Order::Leave && !asks.may_start());
+        assert_eq!(poll(asks.resumed()), Poll::Ready(()));
+        assert_eq!(poll(asks.rested()), Poll::Pending);
+        assert_eq!(poll(asks.farewell()), Poll::Pending);
+        let stuck = Farewell::Stuck(Trouble::Unsaved("no space".to_owned()));
+        asks.leave();
+        asks.tell(stuck.clone());
+        assert_eq!(poll(asks.farewell()), Poll::Pending);
+        asks.trying();
+        asks.tell(stuck.clone());
+        assert_eq!(poll(asks.farewell()), Poll::Ready(stuck));
+        asks.leave();
+        assert_eq!(poll(asks.farewell()), Poll::Pending);
+        asks.cleared(None);
+        assert_eq!(poll(asks.rested()), Poll::Ready(Rest::Quiet));
+        asks.tell(Farewell::Gone);
+        asks.leave();
+        assert_eq!(poll(asks.farewell()), Poll::Ready(Farewell::Gone));
+        asks.stop();
+        asks.leave();
+        assert_eq!(asks.order(), Order::Stop);
+    }
+
+    #[test]
     fn a_keeper_notices_that_it_was_paused_or_resumed_meanwhile() {
         let asks = Asks::default();
         asks.pause();
-        assert_eq!(poll(asks.anything_asked(true)), Poll::Ready(()));
-        assert_eq!(poll(asks.anything_asked(true)), Poll::Pending);
-        assert_eq!(poll(asks.anything_asked(false)), Poll::Ready(()));
+        assert_eq!(poll(asks.anything_asked(Order::Pause)), Poll::Ready(()));
+        assert_eq!(poll(asks.anything_asked(Order::Pause)), Poll::Pending);
+        assert_eq!(poll(asks.anything_asked(Order::Run)), Poll::Ready(()));
     }
 }

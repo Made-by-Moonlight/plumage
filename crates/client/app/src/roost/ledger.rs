@@ -55,11 +55,15 @@ impl<P: RoostPorts> Ledger<P> {
 
     pub fn status(&self) -> PlumeStatus {
         let record = self.record();
+        let doing = match (lock(&self.doing).clone(), record.removal) {
+            (doing @ Doing::Removing { .. }, _) | (doing, None) => doing,
+            (_, Some(_)) => Doing::Removing { waiting: None },
+        };
         PlumeStatus {
             plume: record.setup.plume,
             harness: record.setup.harness,
             repo: record.setup.repo.name,
-            doing: lock(&self.doing).clone(),
+            doing,
             notices: record.notices,
         }
     }

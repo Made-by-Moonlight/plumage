@@ -1,6 +1,7 @@
 use plumage_client_app::{
     Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-    RemoteAddress, RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
+    RemoteAddress, Removal, RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
+    UnsavedWork,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 
@@ -59,6 +60,9 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
         },
         faulty: Some("it never called `whoami`".to_owned()),
         notices: vec!["first".to_owned(), "second".to_owned()],
+        removal: Some(Removal {
+            unsaved: UnsavedWork::Delete,
+        }),
     })
 }
 
@@ -92,6 +96,9 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
             Duty::Free => Duty::Free,
         },
         session: None,
+        removal: Some(Removal {
+            unsaved: UnsavedWork::Keep,
+        }),
         ..snowy
     };
     must(records.store(&submitted), "a record is replaced")?;

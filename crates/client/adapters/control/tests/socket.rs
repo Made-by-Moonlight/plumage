@@ -4,8 +4,8 @@ mod socket {
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        Doing, PlumeSetup, PlumeStatus, RemoteAddress, RepoSource, RoostControl, RoostControlError,
-        RoostStatus, full_reason,
+        Doing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostControl,
+        RoostControlError, RoostStatus, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -60,6 +60,10 @@ mod socket {
             Doing::Faulty {
                 why: "x".to_owned(),
             },
+            Doing::Removing { waiting: None },
+            Doing::Removing {
+                waiting: Some("away".to_owned()),
+            },
             Doing::Stopped,
         ]
         .into_iter()
@@ -99,8 +103,23 @@ mod socket {
             ready(self.answer(format!("retry {plume}"), ()))
         }
 
-        fn remove(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
-            ready(self.answer(format!("remove {plume}"), ()))
+        fn remove(
+            &self,
+            plume: &PlumeName,
+            unsaved: UnsavedWork,
+        ) -> impl Future<Output = Result<Removed, RoostControlError>> {
+            ready(self.answer(format!("remove {plume} {unsaved:?}"), removed(unsaved)))
+        }
+    }
+
+    fn removed(unsaved: UnsavedWork) -> Removed {
+        let notes = vec!["saved on x".to_owned()];
+        match unsaved {
+            UnsavedWork::Keep => Removed::GoesOn {
+                waiting: Some("away".to_owned()),
+                notes,
+            },
+            UnsavedWork::Delete => Removed::Gone { notes },
         }
     }
 
@@ -133,7 +152,10 @@ mod socket {
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
         socket.retry(&tawny).await.unwrap();
-        socket.remove(&tawny).await.unwrap();
+        for unsaved in [UnsavedWork::Keep, UnsavedWork::Delete] {
+            let answer = socket.remove(&tawny, unsaved).await.unwrap();
+            assert_eq!(answer, removed(unsaved));
+        }
         assert_eq!(
             *roost.asked.lock().unwrap(),
             [
@@ -142,7 +164,8 @@ mod socket {
                 "pause".to_owned(),
                 "resume".to_owned(),
                 "retry tawny".to_owned(),
-                "remove tawny".to_owned()
+                "remove tawny Keep".to_owned(),
+                "remove tawny Delete".to_owned()
             ]
         );
     }
@@ -152,6 +175,7 @@ mod socket {
         let (_home, roost, socket) = start();
         for refusal in [
             || RoostControlError::AlreadyHere,
+            || RoostControlError::BeingRemoved,
             || RoostControlError::UnknownPlume,
             || RoostControlError::UnknownHarness {
                 known: vec!["a".to_owned(), "b".to_owned()],
@@ -159,10 +183,11 @@ mod socket {
             || RoostControlError::OtherAddress,
             || RoostControlError::NotRecorded("disk full".to_owned()),
             || RoostControlError::NotEnded("[7]".to_owned()),
+            || RoostControlError::NotSaved("no space".to_owned()),
             || RoostControlError::StillRunning("tawny: [7]".to_owned()),
             || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 9]
+        ] as [fn() -> RoostControlError; 11]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();
@@ -214,6 +239,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 12);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 14);
     }
 }

@@ -3,7 +3,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Keeper, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError, RoostStatus,
+    Clock, Keeper, PlumeSetup, PlumeStatus, Removed, Roost, RoostControl, RoostControlError,
+    RoostStatus, UnsavedWork,
 };
 use plumage_kernel::PlumeName;
 use tokio::task::JoinSet;
@@ -73,6 +74,12 @@ impl Running {
                     }
                 }
             }
+            for gone in last
+                .iter()
+                .filter(|before| !now.iter().any(|one| one.plume == before.plume))
+            {
+                eprintln!("plumage-roost: {}: removed", gone.plume);
+            }
             last = now;
             SystemClock.sleep(every).await;
         }
@@ -100,7 +107,11 @@ impl RoostControl for Running {
         ready(self.roost.retry(plume))
     }
 
-    async fn remove(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
-        self.roost.remove(plume).await
+    async fn remove(
+        &self,
+        plume: &PlumeName,
+        unsaved: UnsavedWork,
+    ) -> Result<Removed, RoostControlError> {
+        self.roost.remove(plume, unsaved).await
     }
 }

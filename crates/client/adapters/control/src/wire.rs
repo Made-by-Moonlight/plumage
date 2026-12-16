@@ -3,9 +3,10 @@ use std::io;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Doing, PlumeSetup, PlumeStatus, RemoteAddress, RepoSource, RoostControlError, full_reason,
+    Doing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostControlError,
+    UnsavedWork, full_reason,
 };
-use plumage_kernel::UnixMillis;
+use plumage_kernel::{PlumeName, UnixMillis};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -43,6 +44,8 @@ pub enum Request {
     },
     Remove {
         plume: String,
+        #[serde(default)]
+        delete_unsaved_work: bool,
     },
 }
 
@@ -54,6 +57,13 @@ pub enum Reply {
         #[serde(default)]
         paused: Option<i64>,
         plumes: Vec<Plume>,
+    },
+    Removed {
+        notes: Vec<String>,
+    },
+    StillRemoving {
+        waiting: Option<String>,
+        notes: Vec<String>,
     },
     Refused {
         refusal: Refusal,
@@ -93,6 +103,9 @@ enum State {
         until: i64,
     },
     Faulty(String),
+    Removing {
+        waiting: Option<String>,
+    },
     Stopped,
 }
 
@@ -100,11 +113,13 @@ enum State {
 #[serde(rename_all = "snake_case")]
 pub enum Refusal {
     AlreadyHere,
+    BeingRemoved,
     UnknownPlume,
     UnknownHarness(Vec<String>),
     OtherAddress,
     NotRecorded(String),
     NotEnded(String),
+    NotSaved(String),
     StillRunning(String),
     ResumedMeanwhile,
     Stopping,
@@ -135,6 +150,30 @@ impl Request {
             repo: setup.repo.name.to_string(),
             remote: setup.repo.remote.as_str().to_owned(),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    pub fn remove(plume: &PlumeName, unsaved: UnsavedWork) -> Self {
+        Self::Remove {
+            plume: plume.to_string(),
+            delete_unsaved_work: unsaved == UnsavedWork::Delete,
+        }
+    }
+}
+
+pub fn unsaved_work(delete: bool) -> UnsavedWork {
+    if delete {
+        UnsavedWork::Delete
+    } else {
+        UnsavedWork::Keep
+    }
+}
+
+impl Reply {
+    pub fn removed(removed: Removed) -> Self {
+        match removed {
+            Removed::Gone { notes } => Self::Removed { notes },
+            Removed::GoesOn { waiting, notes } => Self::StillRemoving { waiting, notes },
         }
     }
 }
@@ -194,6 +233,7 @@ impl Plume {
                     until: until.get(),
                 },
                 Doing::Faulty { why } => State::Faulty(why),
+                Doing::Removing { waiting } => State::Removing { waiting },
                 Doing::Stopped => State::Stopped,
             },
             notices: status.notices,
@@ -241,6 +281,7 @@ impl Plume {
                     until: UnixMillis::new(until),
                 },
                 State::Faulty(why) => Doing::Faulty { why },
+                State::Removing { waiting } => Doing::Removing { waiting },
                 State::Stopped => Doing::Stopped,
             },
             notices: self.notices,
@@ -252,11 +293,13 @@ impl Refusal {
     pub fn of(error: RoostControlError) -> Self {
         match error {
             RoostControlError::AlreadyHere => Self::AlreadyHere,
+            RoostControlError::BeingRemoved => Self::BeingRemoved,
             RoostControlError::UnknownPlume => Self::UnknownPlume,
             RoostControlError::UnknownHarness { known } => Self::UnknownHarness(known),
             RoostControlError::OtherAddress => Self::OtherAddress,
             RoostControlError::NotRecorded(why) => Self::NotRecorded(why),
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
+            RoostControlError::NotSaved(why) => Self::NotSaved(why),
             RoostControlError::StillRunning(why) => Self::StillRunning(why),
             RoostControlError::ResumedMeanwhile => Self::ResumedMeanwhile,
             RoostControlError::Stopping => Self::Stopping,
@@ -269,11 +312,13 @@ impl Refusal {
     pub fn into_error(self) -> RoostControlError {
         match self {
             Self::AlreadyHere => RoostControlError::AlreadyHere,
+            Self::BeingRemoved => RoostControlError::BeingRemoved,
             Self::UnknownPlume => RoostControlError::UnknownPlume,
             Self::UnknownHarness(known) => RoostControlError::UnknownHarness { known },
             Self::OtherAddress => RoostControlError::OtherAddress,
             Self::NotRecorded(why) => RoostControlError::NotRecorded(why),
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
+            Self::NotSaved(why) => RoostControlError::NotSaved(why),
             Self::StillRunning(why) => RoostControlError::StillRunning(why),
             Self::ResumedMeanwhile => RoostControlError::ResumedMeanwhile,
             Self::Stopping => RoostControlError::Stopping,
