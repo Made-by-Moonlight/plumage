@@ -28,16 +28,17 @@ clean_up() {
   set +e
   step "Clean up"
   needed=$(brew deps --union --installed "$tap/plumage-claude" "$tap/plumage-codex")
-  [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost}.log
+  [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost,tray}.log
+  brew services stop "$tap/plumage-tray"
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
   if [[ $(uname) == Darwin ]]; then pkill -x Plumage; fi
   [[ $(uname) != Darwin ]] || brew uninstall --cask --zap --force "$tap/plumage-app"
-  brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-claude" "$tap/plumage-codex"
+  brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
   comm -13 <(sort <<< "$installed_before") <(sort -u <<< "$needed") | xargs -I{} brew uninstall --force --ignore-dependencies {}
   brew untrust "$tap"
   rm -rf "${release%/*}"
-  rm -rf "${taps:?}/${tap%/*}" "$board" "$data" "$settings/plumage.env" "$logs"/plumage-{server,roost}.log
+  rm -rf "${taps:?}/${tap%/*}" "$board" "$data" "$settings/plumage.env" "$logs"/plumage-{server,roost,tray}.log
   exit "$failed"
 }
 
@@ -55,7 +56,7 @@ sums() { find "$(brew --prefix)/opt/plumage-$1/libexec/" -type f -exec shasum -a
 
 installed_before=$(brew list --formula -1)
 trap clean_up EXIT
-version=$(basename "$dist"/plumage-*-aarch64-apple-darwin.tar.gz | cut -d- -f2)
+version=$(basename "$dist"/plumage-[0-9]*-aarch64-apple-darwin.tar.gz | cut -d- -f2)
 tapped=$taps/${tap/\//\/homebrew-}
 release=$(mktemp -d)/v$version
 mkdir -p "$tapped/scripts" "$release"
@@ -68,12 +69,12 @@ brew trust "$tap"
 
 step "Style and audit"
 brew style "$tap"
-brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-claude" "$tap/plumage-codex"
+brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
 [[ $(uname) != Darwin ]] || brew audit --strict --cask "$tap/plumage-app"
 
 step "Install and test"
-brew install --include-test "$tap/plumage" "$tap/plumage-server"
-brew test "$tap/plumage" "$tap/plumage-server"
+brew install --include-test "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray"
+brew test "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray"
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 
@@ -134,6 +135,16 @@ step "Add the other"
 try_harness claude tawny
 last_found "harnesses: claude, codex$"
 says "^coot .*codex is not logged in"
+
+step "Run the top bar entry, which finds the roost and the server"
+brew services run "$tap/plumage-tray"
+until_it_works grep "the roost answers" "$logs/plumage-tray.log"
+until_it_works grep "the board's server answers" "$logs/plumage-tray.log"
+if [[ $(uname) == Darwin ]]; then
+  until_it_works grep "shown in the menu bar" "$logs/plumage-tray.log"
+else
+  until_it_works grep "waits for one\|shown in the desktop's bar\|no session bus" "$logs/plumage-tray.log"
+fi
 
 step "Restart both services with other harnesses and a broken Node on the PATH"
 for service in plumage plumage-server; do brew services stop "$tap/$service"; done
@@ -203,9 +214,9 @@ if [[ $(uname) == Darwin ]]; then
   kill "$(pgrep -x Plumage)"
 fi
 
-brew services stop "$tap/plumage"
-brew services stop "$tap/plumage-server"
-if pgrep -fl 'plumage-(roost|relay|server|claude|codex)'; then
+pgrep -x plumage-tray
+for service in plumage-tray plumage plumage-server; do brew services stop "$tap/$service"; done
+if pgrep -fl 'plumage-(roost|relay|server|tray|claude|codex)'; then
   echo "The programs above still run after their services were stopped" >&2
   exit 1
 fi

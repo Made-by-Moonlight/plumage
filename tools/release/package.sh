@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-programs=(plumage plumage-roost plumage-relay plumage-server)
-packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server)
+programs=(plumage plumage-roost plumage-relay plumage-server plumage-tray)
+packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server -p plumage-tray)
 oldest_glibc=2.17
 
 target=${1:?usage: package.sh x86_64-unknown-linux-gnu|aarch64-apple-darwin}
@@ -38,9 +38,14 @@ for program in "${programs[@]}"; do
   [[ $said == "$program $version" ]] || { echo "package.sh: $program says it is '$said'" >&2; exit 1; }
 done
 
-stem=plumage-$version-$target
-rm -rf "target/release-files/$stem"
-mkdir -p "target/release-files/$stem" target/dist
-cp LICENSE "${programs[@]/#/$built/}" "target/release-files/$stem/"
-COPYFILE_DISABLE=1 tar -C target/release-files -czf "target/dist/$stem.tar.gz" "$stem"
-echo "target/dist/$stem.tar.gz"
+pack() {
+  local stem=$1-$version-$target
+  shift
+  rm -rf "target/release-files/$stem"
+  mkdir -p "target/release-files/$stem" target/dist
+  cp LICENSE "${@/#/$built/}" "target/release-files/$stem/"
+  COPYFILE_DISABLE=1 tar -C target/release-files -czf "target/dist/$stem.tar.gz" "$stem"
+  echo "target/dist/$stem.tar.gz"
+}
+pack plumage plumage plumage-roost plumage-relay plumage-server
+pack plumage-tray plumage-tray
