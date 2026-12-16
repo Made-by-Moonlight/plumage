@@ -1,8 +1,10 @@
 use plumage_backend_app::{
-    ActOnClaim, AddItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard,
-    NewItem, SaveProgress, SubmitItem,
+    ActOnClaim, AddItem, AllowItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore,
+    ListBoard, NewItem, ReportChecks, SaveProgress, Submission, SubmitItem,
 };
-use plumage_backend_domain::{Assignee, ClaimLimits, DefaultChecks, Item, ProgressNote, Task};
+use plumage_backend_domain::{
+    Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
+};
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -111,28 +113,55 @@ fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
     }
 }
 
-struct Submission {
+struct HandedIn {
     item: ItemName,
     plume: PlumeName,
-    summary: Prose,
-    final_commit: Option<CommitId>,
+    submission: Submission,
 }
 
-fn submission(request: &pb::SubmitItemRequest) -> Result<Submission, Status> {
+fn handed_in(request: &pb::SubmitItemRequest) -> Result<HandedIn, Status> {
     let mut reader = Reader::default();
     let item = reader.one("name", ItemName::parse(&request.name));
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
     let summary = reader.one("summary", Prose::parse(&request.summary));
     let final_commit = reader.optional("final_commit", &request.final_commit, CommitId::parse);
-    match (item, plume, summary) {
-        (Some(item), Some(plume), Some(summary)) if reader.violations.is_empty() => {
-            Ok(Submission {
+    let verdict = reader.one("verdict", wire::verdict(request.verdict));
+    match (item, plume, summary, verdict) {
+        (Some(item), Some(plume), Some(summary), Some(verdict)) if reader.violations.is_empty() => {
+            Ok(HandedIn {
                 item,
                 plume,
-                summary,
-                final_commit,
+                submission: Submission {
+                    summary,
+                    final_commit,
+                    verdict,
+                },
             })
         }
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Tested {
+    item: ItemName,
+    plume: PlumeName,
+    commit: Option<CommitId>,
+    runs: CheckRuns,
+}
+
+fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let commit = reader.optional("commit", &request.commit, CommitId::parse);
+    let runs = reader.check_runs(&request.checks);
+    match (item, plume, runs) {
+        (Some(item), Some(plume), Some(runs)) if reader.violations.is_empty() => Ok(Tested {
+            item,
+            plume,
+            commit,
+            runs,
+        }),
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -289,19 +318,6 @@ where
         }))
     }
 
-    async fn complete_item(
-        &self,
-        request: Request<pb::CompleteItemRequest>,
-    ) -> Result<Response<pb::CompleteItemResponse>, Status> {
-        let request = request.into_inner();
-        let item = self
-            .act(&request.name, &request.plume, ClaimAction::Complete)
-            .await?;
-        Ok(Response::new(pb::CompleteItemResponse {
-            item: Some(wire::item(&item)),
-        }))
-    }
-
     async fn save_progress(
         &self,
         request: Request<pb::SaveProgressRequest>,
@@ -321,19 +337,59 @@ where
         &self,
         request: Request<pb::SubmitItemRequest>,
     ) -> Result<Response<pb::SubmitItemResponse>, Status> {
-        let submission = submission(request.get_ref())?;
-        SubmitItem {
+        let HandedIn {
+            item,
+            plume,
+            submission,
+        } = handed_in(request.get_ref())?;
+        let rework = SubmitItem {
             store: &self.store,
             clock: &self.clock,
         }
-        .run(
-            &submission.item,
-            &submission.plume,
-            &submission.summary,
-            submission.final_commit.as_ref(),
-        )
+        .run(&item, &plume, &submission)
         .await
         .map_err(|error| status::submit_item(&error))?;
-        Ok(Response::new(pb::SubmitItemResponse {}))
+        Ok(Response::new(pb::SubmitItemResponse {
+            rework: wire::text(rework.as_ref()),
+        }))
+    }
+
+    async fn report_checks(
+        &self,
+        request: Request<pb::ReportChecksRequest>,
+    ) -> Result<Response<pb::ReportChecksResponse>, Status> {
+        let Tested {
+            item,
+            plume,
+            commit,
+            runs,
+        } = tested(request.get_ref())?;
+        let report = ReportChecks {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&item, &plume, commit.as_ref(), &runs)
+        .await
+        .map_err(|error| status::report_checks(&error))?;
+        Ok(Response::new(pb::ReportChecksResponse {
+            passed: report.passed,
+            failed_tries: report.failed_tries,
+            verification: wire::text(report.verification.as_ref()),
+        }))
+    }
+
+    async fn allow_item(
+        &self,
+        request: Request<pb::AllowItemRequest>,
+    ) -> Result<Response<pb::AllowItemResponse>, Status> {
+        let name = wire::name("name", &request.get_ref().name)
+            .map_err(|violation| status::invalid(&[violation]))?;
+        let item = AllowItem { store: &self.store }
+            .run(&name)
+            .await
+            .map_err(|error| status::allow(&error))?;
+        Ok(Response::new(pb::AllowItemResponse {
+            item: Some(wire::item(&item)),
+        }))
     }
 }
