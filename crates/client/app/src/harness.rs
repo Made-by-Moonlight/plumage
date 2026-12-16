@@ -21,6 +21,32 @@ pub struct HarnessDefinition {
     pub mcp_tools: Vec<McpToolMark>,
     /// Whether a person has seen this harness work with Plumage.
     pub tested: bool,
+    /// The package in which Plumage ships the version it was tested with. It is preferred to one
+    /// that a person installed.
+    pub bundle: Option<String>,
+    /// The shell command that puts it on a machine.
+    pub install: String,
+    /// The shell command that logs in to a harness that is not from [`bundle`](Self::bundle).
+    pub login: String,
+}
+
+/// A harness is not on this machine, or not where the roost looks.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the roost finds no {harness} on this machine; install it with `{install}`")]
+pub struct HarnessMissing {
+    pub harness: String,
+    pub install: String,
+}
+
+/// A harness needs a person to log in to it. Plumage never sees the login itself.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{harness} is not logged in on this machine; run `{login}` here, and then `plumage retry` to \
+     go on at once"
+)]
+pub struct LoginNeeded {
+    pub harness: String,
+    pub login: String,
 }
 
 /// How a harness takes role instructions.
@@ -230,6 +256,8 @@ pub enum TurnEnd {
 pub enum StartSessionError {
     #[error("{} is not an absolute path to a directory", .0.display())]
     BadWorkspace(PathBuf),
+    #[error(transparent)]
+    Missing(HarnessMissing),
     #[error("could not launch {command}")]
     CannotLaunch {
         command: String,
@@ -241,8 +269,8 @@ pub enum StartSessionError {
     Exited { last_words: String },
     #[error("the harness did not answer in time while starting")]
     TimedOut,
-    #[error("the harness is not logged in")]
-    LoginRequired,
+    #[error(transparent)]
+    LoginRequired(LoginNeeded),
     #[error("this harness cannot resume a session")]
     CannotResume,
     #[error("the harness does not accept the model {model}: {reason}")]
@@ -267,6 +295,9 @@ pub enum PromptError {
     TurnInProgress,
     #[error("the harness is no longer running")]
     HarnessGone,
+    /// Some harnesses say so only now, and a login can run out in the middle of the work.
+    #[error(transparent)]
+    LoginRequired(LoginNeeded),
     #[error("the harness failed the prompt: {0}")]
     Failed(String),
     #[error("the harness answered in a way Plumage does not understand")]
@@ -285,6 +316,9 @@ pub enum StopSessionError {
 /// Runs agent harnesses. Implemented over the Agent Client Protocol in `client/adapters/acp`.
 pub trait Harnesses: Send + Sync {
     type Session: HarnessSession;
+
+    /// Whether the harness is on this machine now. It may be installed or removed at any time.
+    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing>;
 
     /// Starts a new harness process for one session. If this fails or is dropped, everything it
     /// started is killed.

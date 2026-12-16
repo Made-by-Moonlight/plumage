@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
-use crate::{PlumeSetup, UnsavedWork, age_label};
+use crate::{HarnessMissing, PlumeSetup, UnsavedWork, age_label};
 
 /// What a plume is busy with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +109,8 @@ pub struct RoostStatus {
     /// Since when every plume here is paused, or `None` if they are not.
     pub paused: Option<UnixMillis>,
     pub plumes: Vec<PlumeStatus>,
+    /// What a person should know about the machine itself.
+    pub advice: Vec<String>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -142,6 +144,9 @@ pub enum RoostControlError {
     UnknownPlume,
     #[error("there is no such harness; choose one of {}", known.join(", "))]
     UnknownHarness { known: Vec<String> },
+    /// The plume would only wait, so it is not added.
+    #[error(transparent)]
+    HarnessMissing(HarnessMissing),
     /// Plumes on one repo share this machine's copy of it.
     #[error("another plume here reaches this repo at a different address")]
     OtherAddress,

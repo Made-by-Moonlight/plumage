@@ -5,6 +5,9 @@ instructions = { channel = "system-prompt" }
 mode = "auto"
 mcp_tools = [{ at = "/name", is = "mcp__{server}__{tool}" }]
 tested = true
+bundle = "plumage-claude"
+install = "brew install made-by-moonlight/tap/plumage-claude"
+login = "claude auth login"
 
 [[harness]]
 name = "codex"
@@ -13,6 +16,9 @@ instructions = { channel = "system-prompt" }
 mode = "agent"
 mcp_tools = [{ at = "/rawInput/server", is = "{server}" }]
 tested = true
+bundle = "plumage-codex"
+install = "brew install made-by-moonlight/tap/plumage-codex"
+login = "codex login"
 
 [[harness]]
 name = "opencode"
@@ -22,6 +28,8 @@ instructions = { channel = "system-prompt" }
 mode = "build"
 mcp_tools = [{ at = "/name", is = "{server}_{tool}" }]
 tested = false
+install = "brew install opencode"
+login = "opencode auth login"
 
 [[harness]]
 name = "antigravity"
@@ -31,3 +39,5 @@ instructions = { channel = "meta-extension", vendor = "antigravity" }
 mode = "auto"
 mcp_tools = [{ at = "/name", is = "mcp_{server}_{tool}" }]
 tested = true
+install = "brew install --cask antigravity-cli"
+login = "agy login"

@@ -25,6 +25,7 @@ fn plumes_text(roost: &RoostStatus, now: UnixMillis) -> String {
         )
     });
     let mut lines: Vec<String> = paused.into_iter().collect();
+    lines.extend(roost.advice.iter().cloned());
     if roost.plumes.is_empty() {
         lines.push("no plumes here yet; add one with `plumage spawn`".to_owned());
     }
@@ -199,13 +200,18 @@ mod tests {
         let running = RoostStatus {
             paused: None,
             plumes,
+            advice: Vec::new(),
         };
         insta::assert_snapshot!(plumes_text(&running, UnixMillis::new(1_000)));
         let empty = RoostStatus {
             paused: None,
             plumes: Vec::new(),
+            advice: vec!["no harness is here".to_owned()],
         };
-        insta::assert_snapshot!(plumes_text(&empty, UnixMillis::new(0)), @"no plumes here yet; add one with `plumage spawn`");
+        insta::assert_snapshot!(plumes_text(&empty, UnixMillis::new(0)), @r"
+        no harness is here
+        no plumes here yet; add one with `plumage spawn`
+        ");
     }
 
     #[test]
@@ -224,6 +230,7 @@ mod tests {
         let paused = |plumes| RoostStatus {
             paused: since,
             plumes,
+            advice: Vec::new(),
         };
         let plumes = vec![
             plume("snowy", None, None),

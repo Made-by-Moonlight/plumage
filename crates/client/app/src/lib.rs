@@ -22,10 +22,10 @@ pub use board::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use harness::{
-    EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
-    KnownProcess, McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
-    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, ToolCall,
-    ToolKind, ToolStatus, TurnEnd,
+    EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
+    InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
+    PromptError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
+    StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
     BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind, ItemDetail, Links,

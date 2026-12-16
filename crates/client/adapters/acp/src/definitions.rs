@@ -24,6 +24,9 @@ struct Definition {
     mode: Option<String>,
     mcp_tools: Vec<Mark>,
     tested: bool,
+    bundle: Option<String>,
+    install: String,
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +65,9 @@ impl From<Definition> for HarnessDefinition {
                 })
                 .collect(),
             tested: definition.tested,
+            bundle: definition.bundle,
+            install: definition.install,
+            login: definition.login,
         }
     }
 }

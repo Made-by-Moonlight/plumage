@@ -28,6 +28,12 @@ struct Args {
         help = "The plumage-relay program; the one beside this if left out"
     )]
     relay: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "The folder with Homebrew's packages; a harness that Plumage packages is taken \
+                from there before the PATH is searched"
+    )]
+    packages: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +77,11 @@ fn start(args: Args) -> Result<(), StartError> {
         server: args.server,
         home: std::path::absolute(home).map_err(StartError::Path)?,
         relay: std::path::absolute(relay).map_err(StartError::Path)?,
+        packages: args
+            .packages
+            .map(std::path::absolute)
+            .transpose()
+            .map_err(StartError::Path)?,
         definitions: shipped_definitions().map_err(StartError::Definitions)?,
         pace: Pace::default(),
     };

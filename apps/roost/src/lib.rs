@@ -6,7 +6,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_client_acp::{AcpHarnesses, ShellChecks};
+use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost};
 use plumage_client_control::{SOCKET, run_folder, serve};
@@ -16,13 +16,14 @@ use plumage_client_records::RecordFiles;
 
 use ports::{Outside, SystemClock};
 use running::Running;
-use surroundings::Surroundings;
+use surroundings::{Surroundings, ssh_agent};
 
 #[derive(Debug, Clone)]
 pub struct Options {
     pub server: String,
     pub home: PathBuf,
     pub relay: PathBuf,
+    pub packages: Option<PathBuf>,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
 }
@@ -50,6 +51,7 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         server,
         home,
         relay,
+        packages,
         definitions,
         pace,
     } = options;
@@ -70,18 +72,18 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let programs = Programs::new(packages);
     let surroundings = Surroundings {
+        programs: programs.clone(),
         definitions: definitions.clone(),
         relay: relay.clone(),
     };
-    for line in surroundings.report() {
-        eprintln!("plumage-roost: {line}");
-    }
+    eprintln!("plumage-roost: {}", ssh_agent());
     let look = pace.look;
     let outside = Outside {
         board,
         workspaces,
-        harnesses: AcpHarnesses::default(),
+        harnesses: AcpHarnesses::default().with_programs(programs),
         checks: ShellChecks::default(),
         records: RecordFiles::new(home.join("records")),
         door,

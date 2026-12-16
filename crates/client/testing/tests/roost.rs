@@ -22,7 +22,7 @@ mod roost {
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{
         FakeAgent, FakeCheck, FakeEnding, FakeRecords, FakeRoostPorts, FakeStep, InjectedFault,
-        Kill, Killed, records_contract,
+        Kill, Killed, login_needed, records_contract,
     };
     use plumage_kernel::{
         Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title, Verdict,
@@ -749,13 +749,52 @@ mod roost {
         world
             .0
             .harnesses
-            .fail_next_start(StartSessionError::LoginRequired);
+            .fail_next_start(StartSessionError::LoginRequired(login_needed()));
         let status = world.doing_after(Duration::from_secs(8));
         assert!(
-            held_because(&status).contains("not logged in"),
+            held_because(&status).contains("run `log in to fake`"),
             "{status:?}"
         );
         let status = world.doing_after(HOUR);
+        world.has_finished("a", &status.doing);
+    }
+
+    #[test]
+    fn a_login_that_is_missing_or_runs_out_never_counts_against_the_item() {
+        for steps in [vec![], vec![WHOAMI]] {
+            let world = World::with_item("a");
+            world.0.harnesses.every_agent(FakeAgent {
+                ending: FakeEnding::LoggedOut,
+                ..agent(steps)
+            });
+            let status = world.doing_after(HOUR * 6);
+            assert!(
+                held_because(&status).contains("run `log in to fake`"),
+                "{status:?}"
+            );
+            assert!(world.sessions() > 10);
+            assert_eq!(world.record().tally, plumage_client_app::Tally::default());
+            assert_eq!(world.item("a").progress, []);
+            world.0.harnesses.every_agent(builder());
+            let status = world.doing_after(HOUR);
+            world.has_finished("a", &status.doing);
+        }
+    }
+
+    #[test]
+    fn a_plume_without_its_harness_takes_no_item_until_it_is_installed() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world.0.harnesses.set_missing(true);
+        let status = world.doing_after(HOUR);
+        assert!(
+            held_because(&status).contains("install it with `install fake`"),
+            "{status:?}"
+        );
+        assert_eq!(world.item("a").card.state, CardState::Open);
+        assert_eq!(world.sessions(), 0);
+        world.0.harnesses.set_missing(false);
+        let status = world.doing_after(MINUTE);
         world.has_finished("a", &status.doing);
     }
 
@@ -986,6 +1025,12 @@ mod roost {
                     roost.add(&other).map(|_| ()),
                     Err(RoostControlError::UnknownHarness { known }) if known == ["fake"]
                 ));
+                world.0.harnesses.set_missing(true);
+                assert!(matches!(
+                    roost.add(&setup("snowy")).map(|_| ()),
+                    Err(RoostControlError::HarnessMissing(missing)) if missing.harness == "fake"
+                ));
+                world.0.harnesses.set_missing(false);
                 other = setup("snowy");
                 other.repo.remote = RemoteAddress::new("elsewhere");
                 assert!(matches!(

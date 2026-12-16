@@ -10,7 +10,7 @@ mod harnesses {
         SessionWitness, StartSessionError, StopSessionError, TurnEnd,
     };
     use plumage_client_testing::{
-        FakeEnding, FakeHarnesses, FakeTurn, InjectedFault, harness_contract,
+        FakeEnding, FakeHarnesses, FakeTurn, InjectedFault, harness_contract, login_needed,
     };
     use plumage_kernel::{Fault, UnixMillis};
 
@@ -24,6 +24,9 @@ mod harnesses {
                 mode: None,
                 mcp_tools: Vec::new(),
                 tested: true,
+                bundle: None,
+                install: "install fake".to_owned(),
+                login: "log in to fake".to_owned(),
             },
             workspace: PathBuf::from("/workspace"),
             mcp_servers: Vec::new(),
@@ -51,10 +54,10 @@ mod harnesses {
     #[test]
     fn failures_can_be_injected() {
         let harnesses = FakeHarnesses::new();
-        harnesses.fail_next_start(StartSessionError::LoginRequired);
+        harnesses.fail_next_start(StartSessionError::LoginRequired(login_needed()));
         assert!(matches!(
             block_on(harnesses.start(&launch(), Arc::new(()))),
-            Err(StartSessionError::LoginRequired)
+            Err(StartSessionError::LoginRequired(_))
         ));
 
         harnesses.on_prompt(

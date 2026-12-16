@@ -60,6 +60,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             return Ok(Reply::Plumes {
                 paused: status.paused.map(UnixMillis::get),
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
+                advice: status.advice,
             });
         }
         Request::Pause => roost.pause().await?,

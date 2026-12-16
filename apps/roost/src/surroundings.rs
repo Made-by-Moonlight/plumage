@@ -3,77 +3,49 @@ use std::ffi::OsStr;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
-use plumage_client_acp::{NotOnPath, find_command};
+use plumage_client_acp::Programs;
 use plumage_client_app::{HarnessDefinition, RoostStatus};
 
 const AGENT: &str = "SSH_AUTH_SOCK";
 
 pub struct Surroundings {
+    pub programs: Programs,
     pub definitions: Vec<HarnessDefinition>,
     pub relay: PathBuf,
 }
 
 impl Surroundings {
-    pub fn report(&self) -> Vec<String> {
-        let agent = var_os(AGENT).filter(|socket| !socket.is_empty());
-        let mut lines = self.harnesses(find_command);
-        lines.push(ssh_agent(agent.as_deref()));
+    pub fn harnesses(&self) -> Vec<String> {
+        let (found, missing): (Vec<_>, Vec<_>) = self
+            .definitions
+            .iter()
+            .partition(|harness| self.programs.find(harness).is_ok());
+        if found.is_empty() {
+            return none_installed(&missing);
+        }
+        let names: Vec<&str> = found.iter().map(|harness| harness.name.as_str()).collect();
+        let mut lines = vec![format!("found these harnesses: {}", names.join(", "))];
+        if !missing.is_empty() {
+            let missing: Vec<String> = missing
+                .iter()
+                .map(|harness| format!("{} (`{}`)", harness.name, harness.install))
+                .collect();
+            lines.push(format!("not on this machine: {}", missing.join(", ")));
+        }
         lines
     }
 
-    fn harnesses(&self, find: impl Fn(&str) -> Result<(), NotOnPath>) -> Vec<String> {
-        let mut found = Vec::new();
-        let mut missing = Vec::new();
-        let mut searched = None;
-        for harness in &self.definitions {
-            match find(&harness.command) {
-                Ok(()) => found.push(harness.name.clone()),
-                Err(NotOnPath { path }) => {
-                    missing.push(format!("{} (`{}`)", harness.name, harness.command));
-                    searched = Some(path);
-                }
-            }
+    pub fn explain(&self, mut status: RoostStatus) -> RoostStatus {
+        let nothing_found = !self
+            .definitions
+            .iter()
+            .any(|harness| self.programs.find(harness).is_ok());
+        if nothing_found {
+            let missing: Vec<&HarnessDefinition> = self.definitions.iter().collect();
+            status.advice.extend(none_installed(&missing));
         }
-        let summary = if found.is_empty() {
-            "found no harness, so no plume can work".to_owned()
-        } else {
-            format!("found these harnesses: {}", found.join(", "))
-        };
-        let missing = searched.map(|path| {
-            format!(
-                "plumes cannot use these, whose programs are in no folder of the roost's PATH: {}; \
-                 its PATH is {}",
-                missing.join(", "),
-                path.to_string_lossy()
-            )
-        });
-        std::iter::once(summary).chain(missing).collect()
-    }
-
-    pub fn explain(&self, status: RoostStatus) -> RoostStatus {
-        self.explain_with(status, find_command)
-    }
-
-    fn explain_with(
-        &self,
-        mut status: RoostStatus,
-        find: impl Fn(&str) -> Result<(), NotOnPath>,
-    ) -> RoostStatus {
-        let relay_is_gone = !self.relay.is_file();
-        for plume in &mut status.plumes {
-            let harness = self
-                .definitions
-                .iter()
-                .find(|harness| harness.name == plume.harness);
-            if let Some(harness) = harness
-                && let Err(why) = find(&harness.command)
-            {
-                plume.notices.push(format!(
-                    "its harness cannot start, because its command is `{}`: {why}",
-                    harness.command
-                ));
-            }
-            if relay_is_gone {
+        if !self.relay.is_file() {
+            for plume in &mut status.plumes {
                 plume.notices.push(format!(
                     "it cannot work until the roost is restarted: {} is gone, which happens when \
                      Plumage is upgraded",
@@ -85,7 +57,29 @@ impl Surroundings {
     }
 }
 
-fn ssh_agent(socket: Option<&OsStr>) -> String {
+fn none_installed(missing: &[&HarnessDefinition]) -> Vec<String> {
+    let path = var_os("PATH").unwrap_or_default();
+    let first = "no harness is installed on this machine, so no plume can work; install one, and \
+                 the roost finds it without a restart:";
+    let commands = missing
+        .iter()
+        .map(|harness| format!("    {:<12} {}", harness.name, harness.install));
+    let last = format!(
+        "a harness you installed yourself must be on the roost's PATH, which is {}",
+        path.to_string_lossy()
+    );
+    std::iter::once(first.to_owned())
+        .chain(commands)
+        .chain([last])
+        .collect()
+}
+
+pub fn ssh_agent() -> String {
+    let agent = var_os(AGENT).filter(|socket| !socket.is_empty());
+    ssh_agent_at(agent.as_deref())
+}
+
+fn ssh_agent_at(socket: Option<&OsStr>) -> String {
     let Some(socket) = socket else {
         return format!("{AGENT} is not set, so git cannot use an SSH agent");
     };
@@ -98,80 +92,85 @@ fn ssh_agent(socket: Option<&OsStr>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{Permissions, create_dir_all, set_permissions, write};
+    use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
+    use std::path::Path;
 
-    use plumage_client_acp::{NotOnPath, find_command, shipped_definitions};
-    use plumage_client_app::{Doing, PlumeStatus, RoostStatus};
+    use plumage_client_acp::{Programs, shipped_definitions};
+    use plumage_client_app::{Doing, HarnessDefinition, PlumeStatus, RoostStatus};
 
-    use super::{Surroundings, ssh_agent};
+    use super::{Surroundings, ssh_agent_at};
 
-    fn surroundings() -> Surroundings {
+    fn surroundings(packages: &Path) -> Surroundings {
+        let definitions = shipped_definitions().unwrap().into_iter();
         Surroundings {
-            definitions: shipped_definitions().unwrap(),
+            programs: Programs::new(Some(packages.to_owned())),
+            definitions: definitions
+                .map(|harness| HarnessDefinition {
+                    command: format!("no-such-{}", harness.command),
+                    ..harness
+                })
+                .collect(),
             relay: std::env::current_exe().unwrap(),
         }
     }
 
-    fn only_codex(command: &str) -> Result<(), NotOnPath> {
-        if command == "codex-acp" {
-            Ok(())
-        } else {
-            find_command("no-such-harness")
-        }
+    fn install_codex(packages: &Path) {
+        let folder = packages.join("plumage-codex/libexec");
+        create_dir_all(&folder).unwrap();
+        let program = folder.join("no-such-codex-acp");
+        write(&program, "").unwrap();
+        set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
     }
 
-    fn notices(surroundings: &Surroundings, harness: &str) -> Vec<String> {
-        let status = RoostStatus {
+    fn status() -> RoostStatus {
+        RoostStatus {
             paused: None,
             plumes: vec![PlumeStatus {
                 plume: "tawny".parse().unwrap(),
-                harness: harness.to_owned(),
+                harness: "codex".to_owned(),
                 repo: "plumage".parse().unwrap(),
                 doing: Doing::Idle,
                 notices: Vec::new(),
             }],
-        };
-        let explained = surroundings.explain_with(status, only_codex);
-        explained
-            .plumes
-            .into_iter()
-            .flat_map(|plume| plume.notices)
-            .collect()
+            advice: Vec::new(),
+        }
     }
 
     #[test]
-    fn names_each_harness_it_can_and_cannot_find() {
-        let lines = surroundings().harnesses(only_codex);
+    fn says_how_to_install_a_harness_until_there_is_one() {
+        let home = tempfile::tempdir().unwrap();
+        let surroundings = surroundings(home.path());
+        let nothing = surroundings.harnesses();
+        assert!(nothing[0].starts_with("no harness is installed"));
+        assert!(nothing[1].ends_with("brew install made-by-moonlight/tap/plumage-claude"));
+        assert_eq!(surroundings.explain(status()).advice, nothing);
+
+        install_codex(home.path());
+        let lines = surroundings.harnesses();
         assert_eq!(lines[0], "found these harnesses: codex");
-        assert_eq!(lines.len(), 2);
-        assert!(lines[1].contains("claude (`claude-agent-acp`), opencode"));
-        assert!(lines[1].contains("its PATH is "), "{}", lines[1]);
-        let nothing = surroundings().harnesses(|_| find_command("no-such-harness"));
-        assert_eq!(nothing[0], "found no harness, so no plume can work");
+        assert!(lines[1].contains("opencode (`brew install opencode`)"));
+        assert_eq!(surroundings.explain(status()), status());
     }
 
     #[test]
-    fn a_plume_says_why_it_cannot_work_before_it_has_any_work() {
-        let mut surroundings = surroundings();
-        assert_eq!(notices(&surroundings, "codex"), Vec::<String>::new());
-        let [missing] = &notices(&surroundings, "claude")[..] else {
-            panic!("expected one notice");
-        };
-        assert!(missing.contains("`claude-agent-acp`"), "{missing}");
+    fn a_plume_says_that_the_roost_must_be_restarted_after_an_upgrade() {
+        let home = tempfile::tempdir().unwrap();
+        let mut surroundings = surroundings(home.path());
         surroundings.relay = "/gone/plumage-relay".into();
-        let [gone] = &notices(&surroundings, "codex")[..] else {
-            panic!("expected one notice");
-        };
-        assert!(gone.contains("until the roost is restarted"), "{gone}");
+        let explained = surroundings.explain(status());
+        let notice = &explained.plumes[0].notices[0];
+        assert!(notice.contains("until the roost is restarted"), "{notice}");
     }
 
     #[test]
     fn says_whether_an_ssh_agent_answers() {
         let home = tempfile::tempdir().unwrap();
         let socket = home.path().join("agent");
-        assert!(ssh_agent(None).contains("not set"));
-        assert!(ssh_agent(Some(socket.as_os_str())).starts_with("git cannot use"));
+        assert!(ssh_agent_at(None).contains("not set"));
+        assert!(ssh_agent_at(Some(socket.as_os_str())).starts_with("git cannot use"));
         let _listener = UnixListener::bind(&socket).unwrap();
-        assert!(ssh_agent(Some(socket.as_os_str())).starts_with("found the SSH agent"));
+        assert!(ssh_agent_at(Some(socket.as_os_str())).starts_with("found the SSH agent"));
     }
 }

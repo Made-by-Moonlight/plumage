@@ -71,6 +71,9 @@ ci: check test
 package target:
     tools/release/package.sh {{target}}
 
+package-harnesses:
+    tools/release/package-harnesses.sh
+
 package-app:
     tools/release/package-app.sh
 

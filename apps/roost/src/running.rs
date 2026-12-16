@@ -65,11 +65,20 @@ impl Running {
     pub async fn report_changes(&self, every: Duration) {
         let mut last: Vec<PlumeStatus> = Vec::new();
         let mut was_paused = false;
+        let mut harnesses = Vec::new();
         loop {
             let RoostStatus {
                 paused,
                 plumes: now,
+                advice: _,
             } = self.status_here();
+            let harnesses_now = self.surroundings.harnesses();
+            if harnesses != harnesses_now {
+                for line in &harnesses_now {
+                    eprintln!("plumage-roost: {line}");
+                }
+                harnesses = harnesses_now;
+            }
             if paused.is_some() != was_paused {
                 was_paused = paused.is_some();
                 let what = if was_paused { "paused" } else { "resumed" };

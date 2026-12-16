@@ -8,8 +8,9 @@ use super::keeper::{Hold, Keeper};
 use super::pace::Watch;
 use super::signal::{First, race};
 use crate::{
-    Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, PermissionPolicy,
-    RoostPorts, SessionId, Standing, ToolKind, ToolStatus, TurnEnd, full_reason,
+    Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, LoginNeeded,
+    PermissionPolicy, PromptError, RoostPorts, SessionId, Standing, ToolKind, ToolStatus, TurnEnd,
+    full_reason,
 };
 
 /// For a session that was cut short and is carried on.
@@ -43,6 +44,7 @@ pub enum Ending {
     /// The agent ended its turn, or ran out of room. Holds the end of what it said.
     Turn(String),
     Failed(String),
+    LoggedOut(LoginNeeded),
     /// Its item is behind it, but it did not end its turn.
     Lingered,
     Quiet,
@@ -145,6 +147,9 @@ impl<P: RoostPorts> Keeper<P> {
                     }
                     let last_words = seen.last_words.split_whitespace().collect::<Vec<_>>();
                     return Ending::Turn(last_words.join(" "));
+                }
+                First::Left(Err(PromptError::LoginRequired(needed))) => {
+                    return Ending::LoggedOut(needed);
                 }
                 First::Left(Err(error)) => return Ending::Failed(full_reason(&error)),
                 First::Right(()) => {}
