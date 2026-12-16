@@ -102,6 +102,7 @@ enum Busy {
 struct Seen {
     roost: Option<Result<RoostStatus, Absent>>,
     server: Option<Result<(), ServerTrouble>>,
+    window: Option<Window>,
     busy: Option<Busy>,
     trouble: Option<(String, UnixMillis)>,
 }
@@ -113,17 +114,15 @@ pub struct TopBar<R, B, C> {
     roost: R,
     board: B,
     clock: C,
-    window: Option<Window>,
     seen: Mutex<Seen>,
 }
 
 impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
-    pub fn new(roost: R, board: B, clock: C, window: Option<Window>) -> Self {
+    pub fn new(roost: R, board: B, clock: C) -> Self {
         Self {
             roost,
             board,
             clock,
-            window,
             seen: Mutex::default(),
         }
     }
@@ -179,6 +178,11 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
         };
         let before = self.seen().server.replace(now);
         (before != Some(now)).then_some(news)
+    }
+
+    /// Says what can be opened now. It may be installed or removed at any time.
+    pub fn can_open(&self, window: Option<Window>) {
+        self.seen().window = window;
     }
 
     /// Says straight away that a choice is being carried out, so that the menu can show it. Returns
@@ -246,7 +250,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
             Some(Err(trouble)) => format!("Board server: {}", trouble.words()),
         }));
         menu.push(Entry::Line);
-        menu.extend(choices(&seen, self.window));
+        menu.extend(choices(&seen));
         Panel {
             look,
             at_work,
@@ -297,7 +301,7 @@ fn plume_line(plume: &PlumeStatus, now: UnixMillis) -> String {
     format!("{}: {doing}{notes}", plume.plume)
 }
 
-fn choices(seen: &Seen, window: Option<Window>) -> Vec<Entry> {
+fn choices(seen: &Seen) -> Vec<Entry> {
     let entry = |choice, label: &str, enabled| Entry::Choice {
         choice,
         label: label.to_owned(),
@@ -314,7 +318,7 @@ fn choices(seen: &Seen, window: Option<Window>) -> Vec<Entry> {
             None => entry(Choice::Pause, "Pause all plumes", true),
         });
     }
-    if let Some(window) = window {
+    if let Some(window) = seen.window {
         let label = match window {
             Window::App => "Open Plumage",
             Window::Terminal => "Open Plumage in a terminal",

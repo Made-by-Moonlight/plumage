@@ -40,12 +40,13 @@ mod top_bar {
     fn scene(plumes: Vec<PlumeStatus>) -> Scene {
         let roost = FakeRoostControl::with(plumes);
         let (board, clock) = (FakeBoardApi::default(), FakeClock::default());
-        let window = Some(Window::App);
+        let bar = TopBar::new(roost.clone(), board.clone(), clock.clone());
+        bar.can_open(Some(Window::App));
         Scene {
-            bar: TopBar::new(roost.clone(), board.clone(), clock.clone(), window),
             roost,
             board,
             clock,
+            bar,
         }
     }
 
@@ -311,7 +312,7 @@ mod top_bar {
         let roost = FakeRoostControl::default();
         roost.advise("no harness is installed on this machine");
         let board = FakeBoardApi::default();
-        let bar = TopBar::new(roost, board, FakeClock::default(), None);
+        let bar = TopBar::new(roost, board, FakeClock::default());
         block_on(bar.ask_roost());
         assert_eq!(bar.panel().look, Look::Problem);
         assert_eq!(
@@ -338,8 +339,8 @@ mod top_bar {
             FakeRoostControl::default(),
             FakeBoardApi::default(),
             FakeClock::default(),
-            Some(Window::Terminal),
         );
+        bar.can_open(Some(Window::Terminal));
         assert!(has(&bar.panel(), "[Open Plumage in a terminal]"));
         assert!(bar.accept(Choice::Open));
         assert_eq!(block_on(bar.carry_out(Choice::Open)), Next::Open);
