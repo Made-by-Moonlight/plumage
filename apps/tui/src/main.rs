@@ -12,7 +12,8 @@ use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
+    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
+    Tag, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -106,6 +107,21 @@ impl From<Reason> for ReleaseReason {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum VerdictArg {
+    Pass,
+    Fail,
+}
+
+impl From<VerdictArg> for Verdict {
+    fn from(verdict: VerdictArg) -> Self {
+        match verdict {
+            VerdictArg::Pass => Verdict::Pass,
+            VerdictArg::Fail => Verdict::Fail,
+        }
+    }
+}
+
 #[derive(Debug, ClapArgs)]
 struct SpawnArgs {
     name: PlumeName,
@@ -184,12 +200,52 @@ enum BoardCommand {
         #[arg(long, value_enum, default_value = "gave-up")]
         reason: Reason,
     },
-    #[command(about = "Mark an item you hold as done.")]
+    #[command(about = "Hand in the work you hold, to be checked.")]
+    Submit {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+        #[arg(long, help = "What is now true")]
+        summary: Prose,
+        #[arg(
+            long,
+            help = "The full id of the commit to check; work in a repo needs one"
+        )]
+        commit: Option<CommitId>,
+    },
+    #[command(
+        about = "Say that every check of the work you submitted passed, which closes it and opens \
+                 its verification."
+    )]
     Done {
         name: ItemName,
         #[arg(long = "as", env = "PLUMAGE_PLUME")]
         plume: PlumeName,
     },
+    #[command(about = "Say which checks of the work you submitted failed; the rest passed.")]
+    ChecksFailed {
+        name: ItemName,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+        #[arg(
+            long = "check",
+            required = true,
+            help = "A check that failed, worded as the item words it; repeat for more"
+        )]
+        checks: Vec<CheckCommand>,
+    },
+    #[command(about = "Close the verification you hold: its work passes or fails.")]
+    Verdict {
+        name: ItemName,
+        #[arg(value_enum)]
+        verdict: VerdictArg,
+        #[arg(long = "as", env = "PLUMAGE_PLUME")]
+        plume: PlumeName,
+        #[arg(long, help = "Why, for each point that was to be judged")]
+        reasons: Prose,
+    },
+    #[command(about = "Let plumes take an item that waits for a person.")]
+    Allow { name: ItemName },
 }
 
 #[derive(Debug, thiserror::Error)]
