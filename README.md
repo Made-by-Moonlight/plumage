@@ -28,8 +28,8 @@ brew services run plumage         # the roost, which runs this machine's plumes
 ```
 
 `brew info plumage` says how to show the roost your `PATH`, so that it finds your harnesses, and
-how to stop, upgrade and uninstall. Your data stays: the board in `$(brew --prefix)/var/plumage-server`,
-plumes and their work in `~/.local/share/plumage`.
+how to stop, upgrade (the server before the roost) and uninstall. Your data stays: the board in
+`$(brew --prefix)/var/plumage-server`, plumes and their work in `~/.local/share/plumage`.
 
 ## Run plumes
 
@@ -39,6 +39,7 @@ plumage add fix-login --title "Fix the login redirect" --repo my-repo \
 plumage spawn tawny --harness claude --repo my-repo --remote git@host:me/my-repo.git
 plumage         # watch the board; `plumage plumes` says what each plume is doing
 plumage pause   # ends every session at once; `plumage resume` carries on
+plumage remove tawny  # saves its work, gives its item back and deletes its files
 ```
 
 Work needs an outcome; `plumage add --help` lists what else an item can carry. `plumage-server`

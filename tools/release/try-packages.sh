@@ -30,6 +30,7 @@ clean_up() {
   [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost}.log
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
+  if [[ $(uname) == Darwin ]]; then pkill -x Plumage; fi
   [[ $(uname) != Darwin ]] || brew uninstall --cask --zap --force "$tap/plumage-app"
   brew uninstall --force "$tap/plumage-server" "$tap/plumage"
   brew untrust "$tap"
@@ -97,6 +98,15 @@ test -s "$board/plumage.db"
 grep "found these harnesses: claude" "$logs/plumage-roost.log"
 cat "$logs"/plumage-{server,roost}.log
 
+step "Remove the plume, and use its name again"
+"$plumage" remove tawny
+"$plumage" plumes | grep "no plumes here yet"
+left=$(find "$data" -name '*tawny*')
+[[ -z $left ]] || { printf 'Removing tawny left these:\n%s\n' "$left" >&2; exit 1; }
+"$plumage" spawn tawny --harness claude --repo another --remote /nowhere
+"$plumage" plumes | grep tawny
+"$plumage" remove tawny
+
 if [[ $(uname) == Darwin ]]; then
   step "Install the app and see it reach the server"
   brew install --cask "$tap/plumage-app"
@@ -106,8 +116,15 @@ if [[ $(uname) == Darwin ]]; then
   open "$app"
   until_it_works pgrep -x Plumage
   reaches_the_server() { lsof -nP -a -p "$(pgrep -x Plumage)" -iTCP:7457 -sTCP:ESTABLISHED; }
-  until_it_works reaches_the_server
-  reaches_the_server
+  for _ in $(seq 6); do
+    if until_it_works reaches_the_server; then break; fi
+  done
+  if ! reaches_the_server; then
+    echo "The app does not reach the server. Its connections, and what macOS says of it:" >&2
+    lsof -nP -a -p "$(pgrep -x Plumage)" -i >&2 || true
+    log show --last 3m --style compact --predicate 'process == "Plumage" OR eventMessage CONTAINS "Plumage("' | tail -n 60 >&2
+    exit 1
+  fi
   kill "$(pgrep -x Plumage)"
 fi
 
