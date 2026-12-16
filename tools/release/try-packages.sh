@@ -13,7 +13,8 @@ unset XDG_DATA_HOME PLUMAGE_HOME PLUMAGE_SERVER
 taps=$(brew --repository)/Library/Taps
 board=$(brew --prefix)/var/plumage-server
 logs=$(brew --prefix)/var/log
-for there in "$data" "$board" "$taps/${tap%/*}" "$(brew --prefix)"/opt/plumage*; do
+if [[ -n ${XDG_CONFIG_HOME:-} ]]; then settings=$XDG_CONFIG_HOME/homebrew/services; else settings=$HOME/.homebrew/services; fi
+for there in "$data" "$settings/plumage.env" "$board" "$taps/${tap%/*}" "$(brew --prefix)"/opt/plumage*; do
   if [[ -e $there ]]; then
     echo "try-packages.sh: $there exists, and this would change or remove it" >&2
     exit 1
@@ -33,7 +34,7 @@ clean_up() {
   brew uninstall --force "$tap/plumage-server" "$tap/plumage"
   brew untrust "$tap"
   rm -rf "${release%/*}"
-  rm -rf "${taps:?}/${tap%/*}" "$board" "$data" "$logs"/plumage-{server,roost}.log
+  rm -rf "${taps:?}/${tap%/*}" "$board" "$data" "$settings/plumage.env" "$logs"/plumage-{server,roost}.log
   exit "$failed"
 }
 
@@ -65,7 +66,7 @@ brew audit --strict --formula "$tap/plumage" "$tap/plumage-server"
 step "Install and test"
 brew install --include-test "$tap/plumage" "$tap/plumage-server"
 brew test "$tap/plumage" "$tap/plumage-server"
-started=$(brew services list | grep -E '^plumage' | grep -vw none || true)
+started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 
 step "Run both services, restart them, and stop them"
@@ -81,12 +82,19 @@ if [[ $(uname) == Linux ]] && systemctl --user is-enabled sh.brew.plumage sh.bre
   exit 1
 fi
 for service in plumage plumage-server; do brew services stop "$tap/$service"; done
+grep "found no harness" "$logs/plumage-roost.log"
+harnesses=${release%/*}/harnesses
+mkdir -p "$settings" "$harnesses"
+install -m 755 /dev/null "$harnesses/claude-agent-acp"
+printf 'PATH=%s\n' "$harnesses:$PATH" > "$settings/plumage.env"
+chmod 600 "$settings/plumage.env"
 for service in plumage-server plumage; do brew services run "$tap/$service"; done
 until_it_works "$plumage" board
 until_it_works "$plumage" plumes
 "$plumage" show try-it | grep "It was tried"
 "$plumage" plumes | tee /dev/stderr | grep "tawny.*another"
 test -s "$board/plumage.db"
+grep "found these harnesses: claude" "$logs/plumage-roost.log"
 cat "$logs"/plumage-{server,roost}.log
 
 if [[ $(uname) == Darwin ]]; then
