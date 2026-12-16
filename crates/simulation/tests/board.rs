@@ -9,12 +9,13 @@ mod board {
         UpdateError,
     };
     use plumage_backend_domain::{
-        DefaultChecks, Item, Lease, ProgressEntry, ProgressNote, WorkResult,
+        ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressEntry, ProgressNote,
+        WorkResult,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{Assignee, BoardActions, BoardApi, BoardApiError, ClaimAction, Draft};
-    use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
+    use plumage_client_domain::{Brief, CardState, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
         Title, UnixMillis,
@@ -152,8 +153,11 @@ mod board {
                     race: Arc::clone(&race),
                 },
                 Shared(Arc::clone(&clock)),
-                Lease {
-                    ttl: Duration::from_secs(60),
+                ClaimLimits {
+                    lease: Lease {
+                        ttl: Duration::from_secs(60),
+                    },
+                    pause: PauseLimit::default(),
                 },
                 default_checks,
             ));
@@ -395,6 +399,7 @@ mod board {
             (ReleaseReason::WorkspaceFailed, Some("a".to_owned())),
             (ReleaseReason::Split, Some("a".to_owned())),
             (ReleaseReason::AskedQuestion, Some("a".to_owned())),
+            (ReleaseReason::PausedTooLong, Some("a".to_owned())),
         ] {
             let world = World::start();
             world.add_here("a").await;
@@ -405,6 +410,48 @@ mod board {
 
             assert_eq!(world.assign("tawny").await, again, "{reason:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_paused_claim_is_kept_for_its_plume_until_the_limit() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.assign("tawny").await.unwrap();
+        let started = world.clock.now();
+        world.act("a", "tawny", ClaimAction::Pause).await.unwrap();
+        assert!(matches!(
+            world.act("a", "snowy", ClaimAction::Pause).await,
+            Err(BoardApiError::ClaimedByOther { .. })
+        ));
+
+        world.clock.advance(Duration::from_hours(7));
+        world.act("a", "tawny", ClaimAction::Pause).await.unwrap();
+        let detail = world.api.detail(&"a".parse().unwrap()).await.unwrap();
+        let pausing = Pausing {
+            since: started,
+            until: started.plus(Duration::from_hours(8)),
+        };
+        assert!(
+            matches!(&detail.card.state, CardState::Claimed { paused: Some(now), .. } if *now == pausing)
+        );
+        assert_eq!(detail.card.when(detail.now), "paused 7 h ago");
+        assert_eq!(world.assign("snowy").await, None);
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("a"));
+
+        world.clock.advance(Duration::from_hours(1));
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("a"));
+    }
+
+    #[tokio::test]
+    async fn renewing_ends_a_pause() {
+        let world = World::start();
+        world.add_here("a").await;
+        world.assign("tawny").await.unwrap();
+        world.act("a", "tawny", ClaimAction::Pause).await.unwrap();
+        world.clock.advance(Duration::from_hours(1));
+        world.act("a", "tawny", ClaimAction::Renew).await.unwrap();
+        world.clock.advance(Duration::from_mins(1));
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("a"));
     }
 
     #[tokio::test]

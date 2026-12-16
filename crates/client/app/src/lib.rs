@@ -25,8 +25,8 @@ pub use harness::{
     ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
-    BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, ProgressEntry,
-    WorkResult, age_label,
+    BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, Pausing,
+    ProgressEntry, WorkResult, age_label,
 };
 pub use port::{
     Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,

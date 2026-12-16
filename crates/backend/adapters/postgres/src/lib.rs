@@ -33,7 +33,7 @@ macro_rules! select {
         concat!(
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-             expires_at, done_at, revision, given_up_by FROM items ",
+             expires_at, done_at, revision, given_up_by, paused_at FROM items ",
             $rest
         )
     };
@@ -113,6 +113,7 @@ fn bind<'q>(
         .bind(c.done_at)
         .bind(row::revision_column(revision))
         .bind(c.given_up_by)
+        .bind(c.paused_at)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
@@ -121,7 +122,8 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> 
             "UPDATE items SET title = $2, verifies = $3, tags = $4, outcome = $5, why = $6, repo = $7, base_commit = $8, \
                  paths = $9, out_of_scope = $10, checks = $11, judge = $12, parent = $13, needs = $14, \
                  reworks = $15, decision = $16, added_at = $17, state = $18, plume = $19, claimed_at = $20, \
-                 renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, revision = revision + 1 \
+                 renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, paused_at = $26, \
+                 revision = revision + 1 \
                  WHERE name = $1 AND revision = $24",
         ),
         item,
@@ -189,9 +191,9 @@ impl ItemStore for PgItemStore {
             sqlx::query(
                 "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-                 expires_at, done_at, revision, given_up_by) \
+                 expires_at, done_at, revision, given_up_by, paused_at) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24, $25)",
+                 $21, $22, $23, $24, $25, $26)",
             ),
             item,
             Revision::FIRST,

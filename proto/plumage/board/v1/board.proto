@@ -19,6 +19,9 @@ service BoardService {
   // plumes are assigned theirs by AssignItem.
   rpc ClaimItem(ClaimItemRequest) returns (ClaimItemResponse);
   rpc RenewClaim(RenewClaimRequest) returns (RenewClaimResponse);
+  // Keeps an item the plume holds although nobody works on it, for at most the server's limit, counted
+  // from when the claim was first paused. Renewing or claiming it again ends the pause.
+  rpc PauseClaim(PauseClaimRequest) returns (PauseClaimResponse);
   // Gives a held item back to the board, unfinished.
   rpc ReleaseClaim(ReleaseClaimRequest) returns (ReleaseClaimResponse);
   rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
@@ -50,7 +53,10 @@ message Claimed {
   string plume = 1;
   int64 claimed_at_ms = 2;
   int64 renewed_at_ms = 3;
+  // When the claim lapses: at the end of its lease or, while it is paused, at the pause's limit.
   int64 expires_at_ms = 4;
+  // Only set while the claim is paused.
+  optional int64 paused_at_ms = 5;
 }
 
 message Done {
@@ -171,6 +177,15 @@ message RenewClaimResponse {
   Item item = 1;
 }
 
+message PauseClaimRequest {
+  string name = 1;
+  string plume = 2;
+}
+
+message PauseClaimResponse {
+  Item item = 1;
+}
+
 enum ReleaseReason {
   // Taken as giving up, as from clients older than reasons.
   RELEASE_REASON_UNSPECIFIED = 0;
@@ -182,6 +197,8 @@ enum ReleaseReason {
   RELEASE_REASON_SPLIT = 3;
   // The plume cannot go on until a person answers a question.
   RELEASE_REASON_ASKED_QUESTION = 4;
+  // The claim was paused and the pause reached the server's limit.
+  RELEASE_REASON_PAUSED_TOO_LONG = 5;
 }
 
 message ReleaseClaimRequest {

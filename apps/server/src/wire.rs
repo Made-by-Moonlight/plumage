@@ -1,7 +1,9 @@
 use std::fmt::Display;
 
 use plumage_backend_app::ItemView;
-use plumage_backend_domain::{Brief, Item, ItemState, Links, ProgressEntry, Task, WorkResult};
+use plumage_backend_domain::{
+    Brief, Item, ItemState, Links, ProgressEntry, Task, Term, WorkResult,
+};
 use plumage_kernel::{
     CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
 };
@@ -14,7 +16,11 @@ pub fn item(item: &Item) -> pb::Item {
             plume: claim.plume.to_string(),
             claimed_at_ms: claim.claimed_at.get(),
             renewed_at_ms: claim.renewed_at.get(),
-            expires_at_ms: claim.expires_at.get(),
+            expires_at_ms: claim.lapses_at().get(),
+            paused_at_ms: match claim.term {
+                Term::Leased { .. } => None,
+                Term::Paused { since, .. } => Some(since.get()),
+            },
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
@@ -124,6 +130,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::WorkspaceFailed => ReleaseReason::WorkspaceFailed,
             pb::ReleaseReason::Split => ReleaseReason::Split,
             pb::ReleaseReason::AskedQuestion => ReleaseReason::AskedQuestion,
+            pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
         })
         .map_err(|error| violation(field, &error))
 }

@@ -2,7 +2,7 @@ use plumage_backend_app::{
     ActOnClaim, AddItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore, ListBoard,
     NewItem, SaveProgress, SubmitItem,
 };
-use plumage_backend_domain::{Assignee, DefaultChecks, Item, Lease, ProgressNote, Task};
+use plumage_backend_domain::{Assignee, ClaimLimits, DefaultChecks, Item, ProgressNote, Task};
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -14,16 +14,16 @@ use crate::{status, wire};
 pub struct BoardHandler<S, C> {
     store: S,
     clock: C,
-    lease: Lease,
+    limits: ClaimLimits,
     default_checks: DefaultChecks,
 }
 
 impl<S, C> BoardHandler<S, C> {
-    pub fn new(store: S, clock: C, lease: Lease, default_checks: DefaultChecks) -> Self {
+    pub fn new(store: S, clock: C, limits: ClaimLimits, default_checks: DefaultChecks) -> Self {
         Self {
             store,
             clock,
-            lease,
+            limits,
             default_checks,
         }
     }
@@ -147,7 +147,8 @@ where
         ActOnClaim {
             store: &self.store,
             clock: &self.clock,
-            lease: self.lease,
+            lease: self.limits.lease,
+            pause_limit: self.limits.pause,
         }
         .run(&name, &plume, action)
         .await
@@ -221,7 +222,7 @@ where
         let item = ClaimItem {
             store: &self.store,
             clock: &self.clock,
-            lease: self.lease,
+            lease: self.limits.lease,
         }
         .run(&name, &plume)
         .await
@@ -239,7 +240,7 @@ where
         let item = AssignItem {
             store: &self.store,
             clock: &self.clock,
-            lease: self.lease,
+            lease: self.limits.lease,
         }
         .run(&assignee)
         .await
@@ -258,6 +259,17 @@ where
             .act(&request.name, &request.plume, ClaimAction::Renew)
             .await?;
         Ok(Response::new(pb::RenewClaimResponse {
+            item: Some(wire::item(&item)),
+        }))
+    }
+
+    async fn pause_claim(
+        &self,
+        request: Request<pb::PauseClaimRequest>,
+    ) -> Result<Response<pb::PauseClaimResponse>, Status> {
+        let pb::PauseClaimRequest { name, plume } = request.get_ref();
+        let item = self.act(name, plume, ClaimAction::Pause).await?;
+        Ok(Response::new(pb::PauseClaimResponse {
             item: Some(wire::item(&item)),
         }))
     }
