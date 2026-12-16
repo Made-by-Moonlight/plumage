@@ -2177,6 +2177,7 @@ dependencies = [
  "plumage-client-app",
  "plumage-client-testing",
  "plumage-kernel",
+ "rustix",
  "serde",
  "serde_json",
  "sysinfo",

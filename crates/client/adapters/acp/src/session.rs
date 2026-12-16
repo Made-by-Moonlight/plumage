@@ -1,29 +1,25 @@
-use std::collections::{BTreeSet, VecDeque};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    HarnessEvent, HarnessSession, Harnesses, KnownProcess, PromptError, SessionId, SessionLaunch,
-    SessionTrace, SessionWitness, StartSessionError, StopSessionError, TurnEnd,
+    HarnessEvent, HarnessSession, Harnesses, PromptError, SessionId, SessionLaunch, SessionTrace,
+    SessionWitness, StartSessionError, StopSessionError, TurnEnd,
 };
 use plumage_kernel::{Fault, UnixMillis};
 use serde_json::{Value, json};
-use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
-use tokio::sync::Notify;
 use tokio::task::JoinSet;
-use tokio::time::{interval, sleep, timeout};
+use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
+use crate::leash::{IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail};
 use crate::permission::Gatekeeper;
-use crate::process::{Marker, ProcessTree, Survivors};
+use crate::process::{ProcessTree, Survivors};
 use crate::wire::{self, Capabilities, Choice, WireError};
 
 const LAST_WORDS: usize = 4096;
-const TIME_TO_DRAIN: Duration = Duration::from_millis(500);
-const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -54,52 +50,12 @@ impl AcpHarnesses {
 }
 
 #[derive(Debug)]
-struct Leash(Arc<ProcessTree>);
-
-impl Drop for Leash {
-    fn drop(&mut self) {
-        drop(self.0.kill());
-    }
-}
-
-#[derive(Debug)]
 struct Harness {
     leash: Leash,
     connection: Arc<Connection>,
     last_words: Arc<Tail>,
     _tasks: JoinSet<()>,
 }
-
-#[derive(Debug, Default)]
-struct Tail {
-    bytes: Mutex<VecDeque<u8>>,
-    ended: Notify,
-}
-
-impl Tail {
-    async fn keep(&self, mut output: impl AsyncRead + Unpin) {
-        let mut chunk = [0; 1024];
-        while let Ok(read @ 1..) = output.read(&mut chunk).await {
-            let mut bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
-            bytes.extend(chunk.iter().take(read));
-            let excess = bytes.len().saturating_sub(LAST_WORDS);
-            bytes.drain(..excess);
-        }
-        self.ended.notify_one();
-    }
-
-    async fn read(&self) -> String {
-        drop(timeout(TIME_TO_DRAIN, self.ended.notified()).await);
-        let mut bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
-        String::from_utf8_lossy(bytes.make_contiguous())
-            .trim()
-            .to_owned()
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-#[error("the harness started without its input, output or process number")]
-struct IncompleteChild;
 
 impl Harness {
     fn launch(
@@ -110,30 +66,18 @@ impl Harness {
             command: launch.harness.command.clone(),
             source,
         };
-        let marker = Marker::unique();
-        witness
-            .starting(marker.recorded())
-            .map_err(StartSessionError::NotRecorded)?;
-        let mut child = Command::new(&launch.harness.command)
+        let mut command = Command::new(&launch.harness.command);
+        command
             .args(&launch.harness.args)
             .current_dir(&launch.workspace)
-            .env(marker.name(), Marker::VALUE)
-            .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| cannot(Fault::new(error)))?;
-        let root = child
-            .id()
-            .ok_or_else(|| cannot(Fault::new(IncompleteChild)))?;
-        let leash = Leash(Arc::new(ProcessTree::new(root, marker)));
-        leash.0.look().map_err(|error| cannot(Fault::new(error)))?;
-        let known = leash.0.known();
-        witness
-            .running(&Vec::from_iter(known.iter().copied()))
-            .map_err(StartSessionError::NotRecorded)?;
+            .stderr(Stdio::piped());
+        let (leash, mut child, lookout) =
+            Leash::launch(&mut command, witness).map_err(|error| match error {
+                LaunchError::Cannot(source) => cannot(source),
+                LaunchError::NotRecorded(error) => StartSessionError::NotRecorded(error),
+            })?;
         let (Some(input), Some(output), Some(errors)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {
@@ -141,7 +85,7 @@ impl Harness {
         };
 
         let (connection, sending) = Connection::new(Gatekeeper::new(launch));
-        let last_words = Arc::new(Tail::default());
+        let last_words = Arc::new(Tail::of(LAST_WORDS));
         let mut tasks = JoinSet::new();
         tasks.spawn(read_messages(Arc::clone(&connection), output));
         tasks.spawn(write_messages(Arc::clone(&connection), sending, input));
@@ -150,12 +94,13 @@ impl Harness {
             async move { last_words.keep(errors).await }
         });
         tasks.spawn(close_on_exit(Arc::clone(&connection), child));
-        tasks.spawn(keep_looking(
-            Arc::clone(&leash.0),
-            Arc::clone(&connection),
-            witness,
-            known,
-        ));
+        tasks.spawn({
+            let connection = Arc::clone(&connection);
+            async move {
+                lookout.keep_looking().await;
+                connection.close();
+            }
+        });
         Ok(Self {
             leash,
             connection,
@@ -199,19 +144,16 @@ impl Harness {
 
     async fn exited(&self) -> StartSessionError {
         StartSessionError::Exited {
-            last_words: self.last_words.read().await,
+            last_words: String::from_utf8_lossy(&self.last_words.read().await)
+                .trim()
+                .to_owned(),
         }
     }
 
     async fn end(&self, grace: Duration) -> Result<(), StopSessionError> {
-        let tree = Arc::clone(&self.leash.0);
-        let ended = tokio::task::spawn_blocking(move || tree.end(grace)).await;
+        let ended = self.leash.end(grace).await;
         self.connection.close();
-        let ended = match ended {
-            Ok(ended) => ended,
-            Err(_) => self.leash.0.kill(),
-        };
-        ended.map_err(|Survivors(pids)| StopSessionError::StillRunning(pids))
+        ended
     }
 }
 
@@ -219,36 +161,6 @@ async fn close_on_exit(connection: Arc<Connection>, mut child: Child) {
     drop(child.wait().await);
     sleep(TIME_TO_DRAIN).await;
     connection.close();
-}
-
-async fn keep_looking(
-    tree: Arc<ProcessTree>,
-    connection: Arc<Connection>,
-    witness: Arc<dyn SessionWitness>,
-    mut written: BTreeSet<KnownProcess>,
-) {
-    let mut ticks = interval(LOOK_EVERY);
-    loop {
-        ticks.tick().await;
-        let (tree, witness) = (Arc::clone(&tree), Arc::clone(&witness));
-        let before = std::mem::take(&mut written);
-        let looked = tokio::task::spawn_blocking(move || {
-            drop(tree.look_without_marks());
-            let known = tree.known();
-            let recorded = known == before
-                || witness
-                    .running(&Vec::from_iter(known.iter().copied()))
-                    .is_ok();
-            if !recorded {
-                drop(tree.kill());
-            }
-            recorded.then_some(known)
-        });
-        match looked.await {
-            Ok(Some(known)) => written = known,
-            Ok(None) | Err(_) => return connection.close(),
-        }
-    }
 }
 
 #[derive(Debug)]
