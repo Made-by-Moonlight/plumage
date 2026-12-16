@@ -1,5 +1,9 @@
-use plumage_backend_domain::{ProgressEntry, ProgressNote, WorkResult};
-use plumage_kernel::{BranchName, CheckOutput, CommitId, PlumeName, Prose, UnixMillis};
+use plumage_backend_domain::{
+    CheckRun, CheckRuns, Checked, ProgressEntry, ProgressNote, WorkResult,
+};
+use plumage_kernel::{
+    BranchName, CheckCommand, CheckOutput, CommitId, PlumeName, Prose, UnixMillis,
+};
 
 use crate::row::{CorruptRow, bad_commit, bad_name, bad_text, optional};
 
@@ -38,22 +42,60 @@ impl ProgressRow {
 }
 
 #[derive(Debug, sqlx::FromRow)]
+pub struct CheckRunRow {
+    item: String,
+    command: String,
+    passed: bool,
+    output: Option<String>,
+}
+
+impl CheckRunRow {
+    fn into_run(self) -> Result<CheckRun, CorruptRow> {
+        let row = self.item.as_str();
+        Ok(CheckRun {
+            command: CheckCommand::parse(&self.command).map_err(bad_text(row, "command"))?,
+            passed: self.passed,
+            output: optional(self.output.as_deref(), CheckOutput::parse)
+                .map_err(bad_text(row, "output"))?,
+        })
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
 pub struct ResultRow {
     name: String,
+    result_by: Option<String>,
     result_summary: String,
     result_commit: Option<String>,
-    result_check_output: Option<String>,
+    result_checked_at: Option<i64>,
 }
 
 impl ResultRow {
-    pub fn into_result(self) -> Result<WorkResult, CorruptRow> {
+    pub fn into_result(self, runs: Vec<CheckRunRow>) -> Result<WorkResult, CorruptRow> {
         let row = self.name.as_str();
+        let checked = match self.result_checked_at {
+            None => None,
+            Some(at) => {
+                let runs = runs
+                    .into_iter()
+                    .map(CheckRunRow::into_run)
+                    .collect::<Result<_, _>>()?;
+                Some(Checked {
+                    at: UnixMillis::new(at),
+                    runs: CheckRuns::new(runs).map_err(|source| CorruptRow::CheckRuns {
+                        row: row.to_owned(),
+                        source,
+                    })?,
+                })
+            }
+        };
         Ok(WorkResult {
+            by: optional(self.result_by.as_deref(), PlumeName::parse)
+                .map_err(bad_name(row, "result_by"))?,
             summary: Prose::parse(&self.result_summary).map_err(bad_text(row, "result_summary"))?,
             final_commit: optional(self.result_commit.as_deref(), CommitId::parse)
                 .map_err(bad_commit(row, "result_commit"))?,
-            check_output: optional(self.result_check_output.as_deref(), CheckOutput::parse)
-                .map_err(bad_text(row, "result_check_output"))?,
+            checked,
         })
     }
 }

@@ -107,7 +107,7 @@ text_type!(
     10_000
 );
 text_type!(
-    /// What an item's checks printed, without terminal colours, at most 100,000 characters.
+    /// What one of an item's checks printed, without terminal colours, at most 100,000 characters.
     CheckOutput,
     Shape::Prose,
     100_000
@@ -185,10 +185,24 @@ impl fmt::Display for BranchName {
     }
 }
 
+impl CheckOutput {
+    /// Stands in for the output of a check that a person reported on, so it cannot be taken for
+    /// one Plumage ran.
+    pub fn by_hand() -> Self {
+        Self("Reported by a person, not run by Plumage.".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BranchName, CheckCommand, CheckOutput, Line, Outcome, Prose, RepoName, TextError};
     use crate::ItemName;
+
+    #[test]
+    fn what_stands_in_for_output_is_valid_output() {
+        let by_hand = CheckOutput::by_hand();
+        assert_eq!(CheckOutput::parse(by_hand.as_str()), Ok(by_hand));
+    }
 
     #[test]
     fn trims_and_keeps_text() {

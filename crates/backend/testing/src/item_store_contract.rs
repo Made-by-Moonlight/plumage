@@ -6,15 +6,15 @@ use std::task::Poll;
 use std::time::Duration;
 
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
+    Change, Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
 };
 use plumage_backend_domain::{
-    Brief, Claim, Item, ItemState, Lease, Links, PauseLimit, ProgressEntry, ProgressNote, Task,
-    Term, WorkResult,
+    Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
+    PauseLimit, ProgressEntry, ProgressNote, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
-    RepoName, Tag, TextError, Title, UnixMillis,
+    RepoName, Tag, TextError, Title, UnixMillis, Verdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -45,6 +45,8 @@ fn must<T, E: Debug>(result: Result<T, E>, check: &'static str) -> Result<T, Bre
 const LEASE: Lease = Lease {
     ttl: Duration::from_secs(60),
 };
+
+const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
 
 fn name(raw: &str) -> Result<ItemName, Breach> {
     must(ItemName::parse(raw), "fixture names are valid")
@@ -105,6 +107,31 @@ fn entry(done: &str, at: i64) -> Result<ProgressEntry, Breach> {
     })
 }
 
+fn checked() -> Result<Checked, Breach> {
+    let run = |command, passed, output: Option<&str>| -> Result<CheckRun, Breach> {
+        Ok(CheckRun {
+            command: text(CheckCommand::parse(command))?,
+            passed,
+            output: match output {
+                Some(raw) => Some(text(CheckOutput::parse(raw))?),
+                None => None,
+            },
+        })
+    };
+    let runs = vec![
+        run("just test && echo 'fine'", true, None)?,
+        run(
+            "just check",
+            false,
+            Some("just check\n\t\"broken\" \\ \u{1f989}"),
+        )?,
+    ];
+    Ok(Checked {
+        at: UnixMillis::new(30),
+        runs: must(CheckRuns::new(runs), "fixture runs are valid")?,
+    })
+}
+
 fn item(raw_name: &str, task: Task, at: UnixMillis) -> Result<Item, Breach> {
     let tags = ["auth", "sessions"]
         .into_iter()
@@ -156,6 +183,41 @@ async fn detail_of<S: ItemStore>(
     })
 }
 
+fn with_result(item: &Item, result: &WorkResult, at: Revision) -> Change {
+    Change {
+        result: Some(result.clone()),
+        ..Change::to(item.clone(), Some(at))
+    }
+}
+
+async fn replaces_results<S: ItemStore>(
+    store: &S,
+    item: &Item,
+    handed_in: &WorkResult,
+    from: Revision,
+) -> Result<Revision, Breach> {
+    let mut at = from;
+    let result = WorkResult {
+        checked: Some(checked()?),
+        ..handed_in.clone()
+    };
+    let empty = WorkResult {
+        checked: Some(Checked {
+            at: UnixMillis::new(31),
+            runs: CheckRuns::default(),
+        }),
+        ..handed_in.clone()
+    };
+    for recorded in [&result, handed_in, &empty, &result] {
+        let check = "replaces the result";
+        must(store.apply(&[with_result(item, recorded, at)]).await, check)?;
+        let detail = detail_of(store, item, check).await?;
+        ensure(detail.result.as_ref() == Some(recorded), check, &detail)?;
+        at = at.next();
+    }
+    Ok(at)
+}
+
 async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let missing = must(store.detail(&name("missing")?).await, "has no missing item")?;
     ensure(missing.is_none(), "has no missing item", &missing)?;
@@ -183,50 +245,53 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     last_entry.note.left = Some(text(Prose::parse("Update the docs."))?);
     last_entry.note.branch = Some(text(BranchName::parse("plume/gamma"))?);
     last_entry.note.commit = Some(commit()?);
+    let with_entry = |entry: &ProgressEntry, at| Change {
+        progress: Some(entry.clone()),
+        ..Change::to(gamma.clone(), Some(at))
+    };
     let append = "appends progress";
+    let first_change = with_entry(&first_entry, Revision::FIRST);
     must(
-        store
-            .append_progress(&gamma.name, &first_entry, Revision::FIRST)
-            .await,
+        store.apply(std::slice::from_ref(&first_change)).await,
         append,
     )?;
-    let stale = store
-        .append_progress(&gamma.name, &first_entry, Revision::FIRST)
-        .await;
+    let stale = store.apply(&[first_change]).await;
     ensure(
         matches!(stale, Err(UpdateError::Stale)),
         "refuses progress at an old revision",
         &stale,
     )?;
     must(
-        store
-            .append_progress(&gamma.name, &last_entry, second)
-            .await,
+        store.apply(&[with_entry(&last_entry, second)]).await,
         append,
     )?;
 
-    let result = WorkResult {
+    let handed_in = WorkResult {
+        by: Some(plume("tawny")?),
         summary: text(Prose::parse("Tokens now rotate."))?,
         final_commit: Some(commit()?),
-        check_output: Some(text(CheckOutput::parse("just check\n\tok"))?),
+        checked: None,
     };
-    let stale = store.record_result(&gamma.name, &result, second).await;
+    let result = WorkResult {
+        checked: Some(checked()?),
+        ..handed_in.clone()
+    };
+    let stale = store.apply(&[with_result(&gamma, &result, second)]).await;
     ensure(
         matches!(stale, Err(UpdateError::Stale)),
         "refuses a result at an old revision",
         &stale,
     )?;
-    must(
-        store.record_result(&gamma.name, &result, third).await,
-        "records a result",
-    )?;
+    let at = replaces_results(store, &gamma, &handed_in, third).await?;
     let released = Item {
         tags: BTreeSet::new(),
         given_up_by: [plume("snowy")?, plume("tawny")?].into(),
+        built_by: [plume("barn")?, plume("tawny")?].into(),
+        needs_person: true,
         ..gamma
     };
     must(
-        store.update(&released, third.next()).await,
+        store.update(&released, at).await,
         "updates at the expected revision",
     )?;
 
@@ -243,6 +308,84 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     )
 }
 
+async fn applies_all_or_nothing<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let built = item("built", Task::Work, UnixMillis::new(0))?;
+    must(store.insert(&built).await, "inserts")?;
+    let closed = Item {
+        state: ItemState::Done(Completion {
+            by: plume("tawny")?,
+            at: UnixMillis::new(1),
+            verdict: None,
+        }),
+        ..built.clone()
+    };
+    let result = WorkResult {
+        by: Some(plume("tawny")?),
+        summary: text(Prose::parse("Built it."))?,
+        final_commit: Some(commit()?),
+        checked: Some(checked()?),
+    };
+    let close = |at| Change {
+        progress: None,
+        result: Some(result.clone()),
+        ..Change::to(closed.clone(), Some(at))
+    };
+    let verify = item(
+        "verify-built",
+        Task::Verify(name("built")?),
+        UnixMillis::new(1),
+    )?;
+    let opened = Change {
+        progress: Some(entry("Opened it.", 1)?),
+        ..Change::to(verify.clone(), None)
+    };
+
+    let taken_name = Change::to(item("alpha", Task::Work, UnixMillis::new(0))?, None);
+    let gone = Change::to(
+        item("never-inserted", Task::Work, UnixMillis::new(0))?,
+        Some(Revision::FIRST),
+    );
+    let second = Revision::FIRST.next();
+    for changes in [
+        vec![opened.clone(), close(second)],
+        vec![close(Revision::FIRST), opened.clone(), taken_name],
+        vec![close(Revision::FIRST), opened.clone(), gone],
+    ] {
+        let refused = store.apply(&changes).await;
+        let check = "makes none of the changes when one cannot be made";
+        ensure(matches!(refused, Err(UpdateError::Stale)), check, &refused)?;
+        let stored = read_back(store, &built, check).await?;
+        ensure(stored.revision == Revision::FIRST, check, stored.revision)?;
+        let detail = detail_of(store, &built, check).await?;
+        ensure(detail.result.is_none(), check, &detail)?;
+        let absent = must(store.get(&verify.name).await, check)?;
+        ensure(absent.is_none(), check, &absent)?;
+    }
+
+    let check = "two who finish one item at once do it once";
+    let (one, two) = (
+        [opened.clone(), close(Revision::FIRST)],
+        [close(Revision::FIRST), opened],
+    );
+    let outcomes = both(store.apply(&one), store.apply(&two)).await;
+    ensure(
+        matches!(
+            outcomes,
+            (Ok(()), Err(UpdateError::Stale)) | (Err(UpdateError::Stale), Ok(()))
+        ),
+        check,
+        &outcomes,
+    )?;
+    let stored = read_back(store, &closed, check).await?;
+    ensure(stored.revision == second, check, stored.revision)?;
+    let detail = detail_of(store, &closed, check).await?;
+    ensure(detail.result.as_ref() == Some(&result), check, &detail)?;
+    let stored = read_back(store, &verify, check).await?;
+    ensure(stored.revision == Revision::FIRST, check, stored.revision)?;
+    let detail = detail_of(store, &verify, check).await?;
+    ensure(detail.progress.len() == 1, check, &detail)
+}
+
 async fn taken<S: ItemStore>(
     store: &S,
     item: &str,
@@ -256,7 +399,7 @@ async fn taken<S: ItemStore>(
     })?;
     let claimed = stored
         .item
-        .claim(&plume(by)?, UnixMillis::new(now), LEASE, None);
+        .claim(&plume(by)?, UnixMillis::new(now), LEASE, &NOBODY);
     Ok((must(claimed, check)?, stored.revision))
 }
 
@@ -450,6 +593,7 @@ pub async fn reads_claims_from_before_pauses<S: ItemStore>(store: &S) -> Result<
         term: Term::Leased {
             expires_at: UnixMillis::new(30),
         },
+        failed_tries: 0,
     });
     ensure(held.item.state == expected, check, &held)?;
     let paused = must(
@@ -461,6 +605,39 @@ pub async fn reads_claims_from_before_pauses<S: ItemStore>(store: &S) -> Result<
     read_back(store, &paused, "pauses claims from before pauses")
         .await
         .map(|_| ())
+}
+
+pub async fn reads_submissions_from_before_verdicts<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads submissions from before verdicts";
+    let expected = |raw: &str| -> Result<WorkResult, Breach> {
+        Ok(WorkResult {
+            by: None,
+            summary: text(Prose::parse(raw))?,
+            final_commit: Some(commit()?),
+            checked: None,
+        })
+    };
+    for (raw, summary) in [("old-claim", "Done."), ("old-verify", "PASS. All good.")] {
+        let stored = must(store.get(&name(raw)?).await, check)?.ok_or(Breach {
+            check,
+            detail: "item missing".to_owned(),
+        })?;
+        ensure(
+            stored.item.built_by.is_empty() && !stored.item.needs_person,
+            check,
+            &stored,
+        )?;
+        let detail = detail_of(store, &stored.item, check).await?;
+        ensure(detail.result == Some(expected(summary)?), check, &detail)?;
+        match &stored.item.state {
+            ItemState::Done(done) => ensure(done.verdict.is_none(), check, &stored)?,
+            ItemState::Claimed(claim) => ensure(claim.failed_tries == 0, check, &stored)?,
+            ItemState::Open => ensure(false, check, &stored)?,
+        }
+        must(store.update(&stored.item, stored.revision).await, check)?;
+        read_back(store, &stored.item, check).await?;
+    }
+    Ok(())
 }
 
 pub async fn reads_branches_from_before_git_rules<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -505,11 +682,39 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
     let claimed = must(
         verify
             .item
-            .claim(&plume("snowy")?, UnixMillis::new(10), LEASE, None),
+            .claim(&plume("snowy")?, UnixMillis::new(10), LEASE, &NOBODY),
         "fixture claim",
     )?;
     must(store.update(&claimed, verify.revision).await, check)?;
     read_back(store, &claimed, "claims items from before briefs").await?;
+    Ok(())
+}
+
+async fn keeps_verdicts<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let verify = item(
+        "verify-beta",
+        Task::Verify(name("beta")?),
+        UnixMillis::new(1),
+    )?;
+    must(store.insert(&verify).await, "inserts")?;
+    read_back(store, &verify, "keeps what a verification verifies").await?;
+    let mut at = Revision::FIRST;
+    for verdict in [None, Some(Verdict::Pass), Some(Verdict::Fail)] {
+        let done = Item {
+            state: ItemState::Done(Completion {
+                by: plume("snowy")?,
+                at: UnixMillis::new(3),
+                verdict,
+            }),
+            ..verify.clone()
+        };
+        must(
+            store.update(&done, at).await,
+            "updates at the expected revision",
+        )?;
+        read_back(store, &done, "keeps a completion and its verdict").await?;
+        at = at.next();
+    }
     Ok(())
 }
 
@@ -537,10 +742,13 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
 
     let beta = item("beta", Task::Work, UnixMillis::new(0))?;
     must(store.insert(&beta).await, "inserts")?;
-    let claimed = must(
-        beta.claim(&plume("tawny")?, UnixMillis::new(10), LEASE, None),
+    let mut claimed = must(
+        beta.claim(&plume("tawny")?, UnixMillis::new(10), LEASE, &NOBODY),
         "fixture claim",
     )?;
+    if let ItemState::Claimed(claim) = &mut claimed.state {
+        claim.failed_tries = 2;
+    }
     must(
         store.update(&claimed, Revision::FIRST).await,
         "updates at the expected revision",
@@ -569,29 +777,9 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
         stored.revision,
     )?;
 
-    let verify = item(
-        "verify-beta",
-        Task::Verify(name("beta")?),
-        UnixMillis::new(1),
-    )?;
-    must(store.insert(&verify).await, "inserts")?;
-    read_back(store, &verify, "keeps what a verification verifies").await?;
-    let snowy = plume("snowy")?;
-    let done = must(
-        verify.claim(&snowy, UnixMillis::new(2), LEASE, None),
-        "fixture claim",
-    )?;
-    let done = must(
-        done.complete(&snowy, UnixMillis::new(3)),
-        "fixture completion",
-    )?;
-    must(
-        store.update(&done, Revision::FIRST).await,
-        "updates at the expected revision",
-    )?;
-    read_back(store, &done, "keeps a completion").await?;
-
+    keeps_verdicts(store).await?;
     keeps_history(store).await?;
+    Box::pin(applies_all_or_nothing(store)).await?;
     takes_one_item_per_plume(store).await?;
     keeps_pauses(store).await?;
     Box::pin(settles_races(store)).await?;
@@ -603,10 +791,12 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
             == [
                 "alpha",
                 "beta",
+                "built",
                 "gamma",
                 "race-one",
                 "race-two",
                 "verify-beta",
+                "verify-built",
             ],
         "lists every item in name order",
         names,

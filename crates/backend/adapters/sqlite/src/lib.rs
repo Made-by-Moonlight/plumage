@@ -5,7 +5,8 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
+    UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
 use plumage_kernel::{
@@ -13,9 +14,9 @@ use plumage_kernel::{
 };
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::{Sqlite, SqlitePool, migrate::MigrateError};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
-use history::{ProgressRow, ResultRow};
+use history::{CheckRunRow, ProgressRow, ResultRow};
 use row::{Columns, CorruptRow, ItemRow};
 
 #[derive(Debug, thiserror::Error)]
@@ -42,7 +43,8 @@ macro_rules! select {
         concat!(
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-             expires_at, done_at, revision, given_up_by, paused_at FROM items ",
+             expires_at, done_at, revision, given_up_by, paused_at, built_by, \
+             needs_person, failed_tries, verdict FROM items ",
             $rest
         )
     };
@@ -131,6 +133,10 @@ fn bind<'q>(
         .bind(row::revision_column(revision))
         .bind(c.given_up_by)
         .bind(c.paused_at)
+        .bind(c.built_by)
+        .bind(c.needs_person)
+        .bind(c.failed_tries)
+        .bind(c.verdict)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments> {
@@ -140,12 +146,108 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments
                  paths = ?9, out_of_scope = ?10, checks = ?11, judge = ?12, parent = ?13, needs = ?14, \
                  reworks = ?15, decision = ?16, added_at = ?17, state = ?18, plume = ?19, claimed_at = ?20, \
                  renewed_at = ?21, expires_at = ?22, done_at = ?23, given_up_by = ?25, paused_at = ?26, \
-                 revision = revision + 1 \
+                 built_by = ?27, needs_person = ?28, failed_tries = ?29, verdict = ?30, revision = revision + 1 \
                  WHERE name = ?1 AND revision = ?24",
         ),
         item,
         expected,
     )
+}
+
+fn add(item: &Item) -> Query<'_, Sqlite, SqliteArguments> {
+    bind(
+        sqlx::query(
+            "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
+                 judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
+                 expires_at, done_at, revision, given_up_by, paused_at, \
+                 built_by, needs_person, failed_tries, verdict) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
+                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+        ),
+        item,
+        Revision::FIRST,
+    )
+}
+
+fn is_taken(error: &sqlx::Error) -> bool {
+    matches!(error, sqlx::Error::Database(db) if db.is_unique_violation())
+}
+
+async fn write_item(connection: &mut SqliteConnection, change: &Change) -> Result<(), UpdateError> {
+    let written = match change.expected {
+        None => add(&change.item).execute(connection).await,
+        Some(expected) => replace(&change.item, expected).execute(connection).await,
+    };
+    match written {
+        Ok(done) => applied(done.rows_affected()),
+        Err(error) if change.expected.is_none() && is_taken(&error) => Err(UpdateError::Stale),
+        Err(error) => Err(unwritable(error)),
+    }
+}
+
+async fn write_progress(
+    connection: &mut SqliteConnection,
+    name: &ItemName,
+    entry: &ProgressEntry,
+    revision: Revision,
+) -> Result<(), sqlx::Error> {
+    let note = &entry.note;
+    sqlx::query(
+        "INSERT INTO item_progress (item, revision, plume, logged_at, done, learned, remaining, branch, commit_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+    )
+    .bind(name.as_str())
+    .bind(row::revision_column(revision))
+    .bind(entry.by.as_str())
+    .bind(entry.at.get())
+    .bind(note.done.as_str())
+    .bind(note.learned.as_ref().map(Prose::as_str))
+    .bind(note.left.as_ref().map(Prose::as_str))
+    .bind(note.branch.as_ref().map(BranchName::as_str))
+    .bind(note.commit.as_ref().map(CommitId::as_str))
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
+async fn write_result(
+    connection: &mut SqliteConnection,
+    name: &ItemName,
+    result: &WorkResult,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE items SET result_by = ?2, result_summary = ?3, result_commit = ?4, result_checked_at = ?5 \
+         WHERE name = ?1",
+    )
+    .bind(name.as_str())
+    .bind(result.by.as_ref().map(PlumeName::as_str))
+    .bind(result.summary.as_str())
+    .bind(result.final_commit.as_ref().map(CommitId::as_str))
+    .bind(result.checked.as_ref().map(|checked| checked.at.get()))
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query("DELETE FROM item_check_runs WHERE item = ?1")
+        .bind(name.as_str())
+        .execute(&mut *connection)
+        .await?;
+    let runs = result
+        .checked
+        .iter()
+        .flat_map(|checked| checked.runs.as_slice());
+    for (position, run) in (0_i64..).zip(runs) {
+        sqlx::query(
+            "INSERT INTO item_check_runs (item, position, command, passed, output) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .bind(name.as_str())
+        .bind(position)
+        .bind(run.command.as_str())
+        .bind(run.passed)
+        .bind(run.output.as_ref().map(CheckOutput::as_str))
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
 }
 
 impl ItemStore for SqliteItemStore {
@@ -159,7 +261,13 @@ impl ItemStore for SqliteItemStore {
     }
 
     async fn detail(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
-        let Some(stored) = self.get(name).await? else {
+        let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
+        let row: Option<ItemRow> = sqlx::query_as(select!("WHERE name = ?1"))
+            .bind(name.as_str())
+            .fetch_optional(&mut *snapshot)
+            .await
+            .map_err(unreadable)?;
+        let Some(row) = row else {
             return Ok(None);
         };
         let progress: Vec<ProgressRow> = sqlx::query_as(
@@ -167,26 +275,34 @@ impl ItemStore for SqliteItemStore {
              FROM item_progress WHERE item = ?1 ORDER BY revision",
         )
         .bind(name.as_str())
-        .fetch_all(&self.pool)
+        .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
         let result: Option<ResultRow> = sqlx::query_as(
-            "SELECT name, result_summary, result_commit, result_check_output \
+            "SELECT name, result_by, result_summary, result_commit, result_checked_at \
              FROM items WHERE name = ?1 AND result_summary IS NOT NULL",
         )
         .bind(name.as_str())
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *snapshot)
         .await
         .map_err(unreadable)?;
+        let runs: Vec<CheckRunRow> = sqlx::query_as(
+            "SELECT item, command, passed, output FROM item_check_runs WHERE item = ?1 ORDER BY position",
+        )
+        .bind(name.as_str())
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
+        snapshot.commit().await.map_err(unreadable)?;
         Ok(Some(Detail {
-            item: stored.item,
+            item: row.into_stored().map_err(corrupt)?.item,
             progress: progress
                 .into_iter()
                 .map(ProgressRow::into_entry)
                 .collect::<Result<_, _>>()
                 .map_err(corrupt)?,
             result: result
-                .map(ResultRow::into_result)
+                .map(|row| row.into_result(runs))
                 .transpose()
                 .map_err(corrupt)?,
         }))
@@ -204,29 +320,17 @@ impl ItemStore for SqliteItemStore {
     }
 
     async fn insert(&self, item: &Item) -> Result<(), InsertError> {
-        bind(
-            sqlx::query(
-                "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
-                 judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
-                 expires_at, done_at, revision, given_up_by, paused_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-                 ?21, ?22, ?23, ?24, ?25, ?26)",
-            ),
-            item,
-            Revision::FIRST,
-        )
-        .execute(&self.pool)
-        .await
-        .map(|_| ())
-        .map_err(|error| {
-            if let sqlx::Error::Database(db) = &error
-                && db.is_unique_violation()
-            {
-                InsertError::AlreadyExists
-            } else {
-                InsertError::Unavailable(fault(error))
-            }
-        })
+        add(item)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|error| {
+                if is_taken(&error) {
+                    InsertError::AlreadyExists
+                } else {
+                    InsertError::Unavailable(fault(error))
+                }
+            })
     }
 
     async fn update(&self, item: &Item, expected: Revision) -> Result<(), UpdateError> {
@@ -270,60 +374,27 @@ impl ItemStore for SqliteItemStore {
         transaction.commit().await.map_err(untakeable)
     }
 
-    async fn append_progress(
-        &self,
-        name: &ItemName,
-        entry: &ProgressEntry,
-        expected: Revision,
-    ) -> Result<(), UpdateError> {
-        let note = &entry.note;
-        let mut transaction = self.pool.begin().await.map_err(unwritable)?;
-        let bumped = sqlx::query(
-            "UPDATE items SET revision = revision + 1 WHERE name = ?1 AND revision = ?2",
-        )
-        .bind(name.as_str())
-        .bind(row::revision_column(expected))
-        .execute(&mut *transaction)
-        .await
-        .map_err(unwritable)?;
-        applied(bumped.rows_affected())?;
-        sqlx::query(
-            "INSERT INTO item_progress (item, revision, plume, logged_at, done, learned, remaining, branch, commit_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        )
-        .bind(name.as_str())
-        .bind(row::revision_column(expected.next()))
-        .bind(entry.by.as_str())
-        .bind(entry.at.get())
-        .bind(note.done.as_str())
-        .bind(note.learned.as_ref().map(Prose::as_str))
-        .bind(note.left.as_ref().map(Prose::as_str))
-        .bind(note.branch.as_ref().map(BranchName::as_str))
-        .bind(note.commit.as_ref().map(CommitId::as_str))
-        .execute(&mut *transaction)
-        .await
-        .map_err(unwritable)?;
+    async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unwritable)?;
+        for change in changes {
+            write_item(&mut transaction, change).await?;
+            let name = &change.item.name;
+            if let Some(entry) = &change.progress {
+                let revision = change.expected.map_or(Revision::FIRST, Revision::next);
+                write_progress(&mut transaction, name, entry, revision)
+                    .await
+                    .map_err(unwritable)?;
+            }
+            if let Some(result) = &change.result {
+                write_result(&mut transaction, name, result)
+                    .await
+                    .map_err(unwritable)?;
+            }
+        }
         transaction.commit().await.map_err(unwritable)
-    }
-
-    async fn record_result(
-        &self,
-        name: &ItemName,
-        result: &WorkResult,
-        expected: Revision,
-    ) -> Result<(), UpdateError> {
-        sqlx::query(
-            "UPDATE items SET result_summary = ?3, result_commit = ?4, result_check_output = ?5, \
-             revision = revision + 1 WHERE name = ?1 AND revision = ?2",
-        )
-        .bind(name.as_str())
-        .bind(row::revision_column(expected))
-        .bind(result.summary.as_str())
-        .bind(result.final_commit.as_ref().map(CommitId::as_str))
-        .bind(result.check_output.as_ref().map(CheckOutput::as_str))
-        .execute(&self.pool)
-        .await
-        .map_err(unwritable)
-        .and_then(|done| applied(done.rows_affected()))
     }
 }

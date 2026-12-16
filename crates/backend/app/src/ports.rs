@@ -37,6 +37,29 @@ pub struct Detail {
     pub result: Option<WorkResult>,
 }
 
+/// One of the writes [`ItemStore::apply`] makes together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub item: Item,
+    /// The revision the item must still be at, or `None` for a new item, whose name must be free.
+    pub expected: Option<Revision>,
+    /// Goes at the end of the item's progress log. Nothing changes or removes an entry.
+    pub progress: Option<ProgressEntry>,
+    /// Takes the place of the item's result.
+    pub result: Option<WorkResult>,
+}
+
+impl Change {
+    pub fn to(item: Item, expected: Option<Revision>) -> Self {
+        Self {
+            item,
+            expected,
+            progress: None,
+            result: None,
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ItemStoreError {
     #[error("the item store is unavailable")]
@@ -53,7 +76,7 @@ pub enum InsertError {
 
 #[derive(Debug, thiserror::Error)]
 pub enum UpdateError {
-    /// Someone else wrote the item since it was read, or it is gone.
+    /// Someone else wrote the item since it was read, it is gone, or the name of a new one is taken.
     #[error("the item changed since it was read")]
     Stale,
     #[error("the item store is unavailable")]
@@ -110,21 +133,7 @@ pub trait ItemStore: Send + Sync {
         expected: Revision,
     ) -> impl Future<Output = Result<(), TakeError>> + Send;
 
-    /// Adds to the end of the item's progress log only if the item is still at `expected`, and
-    /// moves it to the next revision. Nothing changes or removes an entry.
-    fn append_progress(
-        &self,
-        name: &ItemName,
-        entry: &ProgressEntry,
-        expected: Revision,
-    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
-
-    /// Replaces the item's result only if the item is still at `expected`, and moves it to the
-    /// next revision.
-    fn record_result(
-        &self,
-        name: &ItemName,
-        result: &WorkResult,
-        expected: Revision,
-    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+    /// Makes every change, or none of them if any cannot be made. One call is one transaction, so
+    /// nobody ever sees some of the changes without the others.
+    fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }

@@ -78,9 +78,58 @@ name_type!(
     Tag
 );
 
+impl ItemName {
+    /// What the verification of a piece of work is called: `verify-x`, then `verify-x-2`. A name
+    /// that would be too long loses the end of the work's own.
+    pub fn for_verification(work: &Self, number: u32) -> Self {
+        let suffix = match number {
+            0 | 1 => String::new(),
+            more => format!("-{more}"),
+        };
+        Self::around("verify-", work, &suffix)
+    }
+
+    /// What an item that puts a piece of work right is called: `x-rework-1`, then `x-rework-2`.
+    pub fn for_rework(work: &Self, number: u32) -> Self {
+        Self::around("", work, &format!("-rework-{number}"))
+    }
+
+    fn around(prefix: &str, name: &Self, suffix: &str) -> Self {
+        let room = MAX_NAME_LEN.saturating_sub(prefix.len() + suffix.len());
+        let name: String = name.0.chars().take(room).collect();
+        Self(format!("{prefix}{name}{suffix}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{ItemName, NameError, PlumeName, Tag};
+
+    #[test]
+    fn names_made_from_another_are_valid() {
+        let work = ItemName::parse("token-rotation").unwrap();
+        let names = [
+            ItemName::for_verification(&work, 1),
+            ItemName::for_verification(&work, 2),
+            ItemName::for_rework(&work, 1),
+        ];
+        assert_eq!(
+            names.map(|name| name.to_string()),
+            [
+                "verify-token-rotation",
+                "verify-token-rotation-2",
+                "token-rotation-rework-1"
+            ]
+        );
+        let longest = ItemName::parse(&"a".repeat(64)).unwrap();
+        for name in [
+            ItemName::for_verification(&longest, u32::MAX),
+            ItemName::for_rework(&longest, u32::MAX),
+        ] {
+            assert_eq!(name.as_str().len(), 64);
+            assert_eq!(ItemName::parse(name.as_str()), Ok(name));
+        }
+    }
 
     #[test]
     fn accepts_lowercase_slugs() {
