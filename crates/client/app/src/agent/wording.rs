@@ -386,6 +386,35 @@ pub(super) fn gave_back(problem: &str) -> Option<Handoff> {
     }
 }
 
+/// For an item given back because its plume was paused for longer than the server allows.
+pub(crate) fn paused_too_long(
+    saved: Option<&Leftovers>,
+    unsaved: Option<&str>,
+    plume: &PlumeName,
+) -> Option<ProgressNote> {
+    let note = saved.and_then(|saved| leftovers_note(saved, plume));
+    let files = match unsaved {
+        Some(_) => {
+            format!("Its files could not be saved and are only in the workspace of {plume}.")
+        }
+        None if note.as_ref().is_some_and(|note| note.branch.is_some()) => {
+            "Its unfinished work was saved first.".to_owned()
+        }
+        None => "There was no unsaved work.".to_owned(),
+    };
+    let done = format!("Gave this item back, because {plume} was paused for too long. {files}");
+    match Prose::parse(&done) {
+        Ok(done) => Some(ProgressNote {
+            done,
+            learned: None,
+            left: note.as_ref().and_then(|note| note.left.clone()),
+            branch: note.as_ref().and_then(|note| note.branch.clone()),
+            commit: note.as_ref().and_then(|note| note.commit.clone()),
+        }),
+        Err(_not_prose) => None,
+    }
+}
+
 pub(super) fn leftovers_note(leftovers: &Leftovers, plume: &PlumeName) -> Option<ProgressNote> {
     let mut work = None;
     let mut lines = Vec::new();

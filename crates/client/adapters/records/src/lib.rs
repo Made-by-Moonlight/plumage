@@ -7,9 +7,13 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError};
-use plumage_kernel::{Fault, PlumeName};
+use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
-use stored::Stored;
+use serde::Serialize;
+
+use stored::{Stored, StoredPause};
+
+pub const PAUSED: &str = "_paused.json";
 
 #[derive(Debug, Clone)]
 pub struct RecordFiles {
@@ -40,6 +44,22 @@ impl RecordFiles {
 
     fn path(&self, plume: &PlumeName) -> PathBuf {
         self.folder.join(format!("{plume}.json"))
+    }
+
+    fn write(&self, path: &Path, content: &impl Serialize) -> Result<(), SaveRecordError> {
+        let content = serde_json::to_vec_pretty(content)
+            .map_err(|error| SaveRecordError::Unavailable(Fault::new(error)))?;
+        self.replace(path, &content)
+            .map_err(|error| SaveRecordError::Unavailable(unusable(path, error)))?;
+        self.sync_folder()
+    }
+
+    fn delete(&self, path: &Path) -> Result<(), SaveRecordError> {
+        match fs::remove_file(path) {
+            Ok(()) => self.sync_folder(),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(SaveRecordError::Unavailable(unusable(path, error))),
+        }
     }
 
     fn sync_folder(&self) -> Result<(), SaveRecordError> {
@@ -94,26 +114,42 @@ impl PlumeRecords for RecordFiles {
             .into_iter()
             .map(|entry| entry.path())
             .filter(|path| path.extension() == Some(OsStr::new("json")))
+            .filter(|path| path.file_name() != Some(OsStr::new(PAUSED)))
             .collect();
         paths.sort();
         paths.iter().map(|path| read(path)).collect()
     }
 
     fn store(&self, record: &PlumeRecord) -> Result<(), SaveRecordError> {
-        let path = self.path(&record.setup.plume);
-        let content = serde_json::to_vec_pretty(&Stored::of(record))
-            .map_err(|error| SaveRecordError::Unavailable(Fault::new(error)))?;
-        self.replace(&path, &content)
-            .map_err(|error| SaveRecordError::Unavailable(unusable(&path, error)))?;
-        self.sync_folder()
+        self.write(&self.path(&record.setup.plume), &Stored::of(record))
     }
 
     fn remove(&self, plume: &PlumeName) -> Result<(), SaveRecordError> {
-        let path = self.path(plume);
-        match fs::remove_file(&path) {
-            Ok(()) => self.sync_folder(),
-            Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(SaveRecordError::Unavailable(unusable(&path, error))),
+        self.delete(&self.path(plume))
+    }
+
+    fn paused_since(&self) -> Result<Option<UnixMillis>, LoadRecordError> {
+        let path = self.folder.join(PAUSED);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredPause =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        let since = stored.parse().map_err(|error| damaged(error.to_string()))?;
+        Ok(Some(since))
+    }
+
+    fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(PAUSED);
+        match since {
+            Some(since) => self.write(&path, &StoredPause::of(since)),
+            None => self.delete(&path),
         }
     }
 }

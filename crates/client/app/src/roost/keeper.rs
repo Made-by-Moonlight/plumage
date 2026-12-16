@@ -2,21 +2,21 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plumage_kernel::{CommitId, ItemName, Prose};
+use plumage_kernel::{CommitId, ItemName, Prose, UnixMillis};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
-use super::session::{Ending, permissions};
+use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     ClaimAction, ClaimItemError, Clock as _, Doing, Duty, FilesKept, GiveBackError,
-    HarnessSession as _, Harnesses as _, ItemDetail, Leftovers, PlumeRecord, RoostPorts, Seat,
+    HarnessSession as _, Harnesses, ItemDetail, Leftovers, PlumeRecord, RoostPorts, Seat,
     SessionLaunch, Standing, StartSessionError, Submission, Tally, full_reason,
 };
 
-enum Rest {
+pub(super) enum Rest {
     No,
     For(Duration),
     UntilAsked,
@@ -39,8 +39,10 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) ports: Arc<P>,
     pub(super) ledger: Arc<Ledger<P>>,
     ask: Backoff,
-    retry: Backoff,
+    pub(super) retry: Backoff,
     remote_failed: bool,
+    /// When the server will let go of the paused claim, by its own clock.
+    pub(super) pause_ends: Option<UnixMillis>,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -49,7 +51,7 @@ impl<P: RoostPorts> Drop for Keeper<P> {
     }
 }
 
-fn submission_on(item: &ItemDetail) -> Option<Submission> {
+pub(super) fn submission_on(item: &ItemDetail) -> Option<Submission> {
     item.result.as_ref().map(|result| Submission {
         summary: result.summary.clone(),
         final_commit: result.final_commit.clone(),
@@ -65,6 +67,7 @@ impl<P: RoostPorts> Keeper<P> {
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
             remote_failed: false,
+            pause_ends: None,
         }
     }
 
@@ -72,19 +75,29 @@ impl<P: RoostPorts> Keeper<P> {
     pub async fn run(mut self) {
         let ledger = Arc::clone(&self.ledger);
         while !ledger.asks.stopping() {
-            let rest = match self.step().await {
+            let paused = ledger.asks.paused();
+            let stepped = if paused {
+                self.sit_out().await
+            } else {
+                self.pause_ends = None;
+                self.step().await
+            };
+            let rest = match stepped {
                 Ok(rest) => rest,
                 Err(trouble) => self.hold_off(&trouble),
             };
             match rest {
                 Rest::No => {}
                 Rest::For(wait) => {
-                    let asked = race(self.ports.clock().sleep(wait), ledger.asks.anything_asked());
+                    let asked = race(
+                        self.ports.clock().sleep(wait),
+                        ledger.asks.anything_asked(paused),
+                    );
                     if let First::Right(()) = asked.await {
                         self.retry.reset();
                     }
                 }
-                Rest::UntilAsked => ledger.asks.anything_asked().await,
+                Rest::UntilAsked => ledger.asks.anything_asked(paused).await,
             }
         }
         ledger.show(Doing::Stopped);
@@ -118,10 +131,10 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::UntilAsked);
         }
         let ledger = Arc::clone(&self.ledger);
-        let found = match race(self.find_work(), ledger.asks.stop_asked()).await {
-            First::Left(found) => found?,
-            First::Right(()) => return Ok(Rest::No),
+        let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
+            return Ok(Rest::No);
         };
+        let found = found?;
         self.remote_failed = false;
         match found {
             Found::Nothing => {
@@ -141,7 +154,7 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
-    fn board(&self) -> BoardActions<'_, P::Board> {
+    pub(super) fn board(&self) -> BoardActions<'_, P::Board> {
         BoardActions {
             api: self.ports.board(),
         }
@@ -198,7 +211,7 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
-    async fn read(&self, item: &ItemName) -> Result<ItemDetail, Trouble> {
+    pub(super) async fn read(&self, item: &ItemName) -> Result<ItemDetail, Trouble> {
         let shown = self.board().show(item).await;
         shown.map_err(|error| Trouble::server(&error))
     }
@@ -209,6 +222,7 @@ impl<P: RoostPorts> Keeper<P> {
         self.ledger.change(|record| {
             record.tally.unfinished = 0;
             record.tally.broken_off = 0;
+            record.conversation = None;
             record.duty = Duty::Working {
                 item: item.clone(),
                 submitted_before,
@@ -268,7 +282,11 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     async fn work(&mut self, item: ItemName, session: Session<P>) -> Result<Rest, Trouble> {
-        let PlumeRecord { setup, .. } = self.ledger.record();
+        let PlumeRecord {
+            setup,
+            conversation,
+            ..
+        } = self.ledger.record();
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
             let why = format!("this roost knows no harness called {}", setup.harness);
@@ -276,7 +294,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
-        let launch = SessionLaunch {
+        let mut launch = SessionLaunch {
             harness: harness.clone(),
             workspace,
             mcp_servers: vec![admitted.mcp_server().clone()],
@@ -284,15 +302,22 @@ impl<P: RoostPorts> Keeper<P> {
             model: setup.model,
             mode: None,
             permissions: permissions(),
-            resume: None,
+            resume: conversation
+                .filter(|cut_short| cut_short.item == item)
+                .map(|cut_short| cut_short.session),
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item });
-        let scribe = Arc::new(Scribe::new(Arc::clone(&ledger)));
-        let starting = self.ports.harnesses().start(&launch, scribe);
-        let running = match race(starting, ledger.asks.stop_asked()).await {
-            First::Left(Ok(running)) => running,
-            First::Left(Err(error)) => {
+        let mut started = self.launch(&launch).await;
+        if launch.resume.is_some() && matches!(started, Some(Err(_))) {
+            ledger.clear_away().await?;
+            ledger.change(|record| record.conversation = None)?;
+            launch.resume = None;
+            started = self.launch(&launch).await;
+        }
+        let running = match started {
+            Some(Ok(running)) => running,
+            Some(Err(error)) => {
                 ledger.clear_away().await?;
                 return Err(match error {
                     StartSessionError::NotRecorded(error) => error.into(),
@@ -308,20 +333,52 @@ impl<P: RoostPorts> Keeper<P> {
                     | StartSessionError::Misbehaved(_)) => Trouble::harness(&error),
                 });
             }
-            First::Right(()) => return ledger.clear_away().await.map(|()| Rest::No),
+            None => return ledger.clear_away().await.map(|()| Rest::No),
         };
-        let ending = race(self.follow(&running, &admitted), ledger.asks.stop_asked()).await;
-        let stopped = running.stop().await;
+        let carried_on = launch.resume.is_some();
+        let prompt = if carried_on { PROMPT_AGAIN } else { PROMPT };
+        let following = self.follow(&running, &admitted, prompt);
+        let ending = ledger.asks.unless_halted(following).await;
+        let stopped = if ending.is_none() && ledger.asks.paused() {
+            running.stop_now().await
+        } else {
+            running.stop().await
+        };
         drop(running);
         stopped?;
         ledger.clear_away().await?;
-        let First::Left(ending) = ending else {
-            return Ok(Rest::No);
-        };
-        match race(admitted.end(), ledger.asks.stop_asked()).await {
-            First::Left(Some(session)) => self.settle(ending, session).await,
-            First::Left(None) | First::Right(()) => Ok(Rest::No),
+        if ending.is_some() {
+            ledger.change(|record| record.conversation = None)?;
+        } else if ledger.asks.paused() {
+            self.show_paused(None);
         }
+        let handed_back = race(admitted.end(), ledger.asks.stop_asked()).await;
+        match (ending, handed_back) {
+            (_, First::Left(None) | First::Right(())) => Ok(Rest::No),
+            (None, First::Left(Some(session))) => {
+                self.surface(&session).await?;
+                Ok(Rest::No)
+            }
+            (Some(_), First::Left(Some(session)))
+                if carried_on && matches!(session.standing(), Standing::NothingAsked) =>
+            {
+                Ok(Rest::No)
+            }
+            (Some(ending), First::Left(Some(session))) => self.settle(ending, session).await,
+        }
+    }
+
+    /// `None` if the roost was asked to pause or stop meanwhile.
+    async fn launch(
+        &self,
+        launch: &SessionLaunch,
+    ) -> Option<Result<<P::Harnesses as Harnesses>::Session, StartSessionError>> {
+        if !self.ledger.asks.may_start() {
+            return None;
+        }
+        let scribe = Arc::new(Scribe::new(Arc::clone(&self.ledger)));
+        let starting = self.ports.harnesses().start(launch, scribe);
+        self.ledger.asks.unless_halted(starting).await
     }
 
     /// Decides what a session that ended means for the plume. Nothing of it is running any more.
@@ -402,11 +459,12 @@ impl<P: RoostPorts> Keeper<P> {
     async fn surface(&self, session: &Session<P>) -> Result<(), Trouble> {
         let mut notices = Vec::new();
         for leftovers in session.unrecorded_leftovers() {
-            let submitted = match self.read(&leftovers.item).await {
-                Ok(item) => item.result.and_then(|result| result.final_commit),
-                Err(_) => None,
+            let reading = self.read(&leftovers.item);
+            let known = match self.ledger.asks.unless_halted(reading).await {
+                Some(Ok(item)) => commits_on(&item),
+                Some(Err(_)) | None => Vec::new(),
             };
-            notices.extend(left_behind(leftovers, submitted.as_ref()));
+            notices.extend(left_behind(leftovers, &known));
         }
         if let Standing::WorkspaceFailed {
             item,
@@ -475,8 +533,8 @@ impl<P: RoostPorts> Keeper<P> {
         );
         let reason = Prose::parse(&reason).map_err(|error| Trouble::harness(&error))?;
         loop {
-            let released = race(session.release(reason.clone()), ledger.asks.stop_asked()).await;
-            let First::Left(released) = released else {
+            let releasing = session.release(reason.clone());
+            let Some(released) = ledger.asks.unless_halted(releasing).await else {
                 return Ok(Rest::No);
             };
             match released {
@@ -498,7 +556,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(error @ (GiveBackError::ReasonNotSaved(_) | GiveBackError::NotReleased(_))) => {
                     if let Rest::For(wait) = self.hold_off(&Trouble::server(&error)) {
                         let sleep = self.ports.clock().sleep(wait);
-                        race(sleep, ledger.asks.anything_asked()).await;
+                        race(sleep, ledger.asks.anything_asked(false)).await;
                     }
                 }
             }
@@ -535,12 +593,24 @@ fn unfinished_because(ending: &Ending) -> String {
     }
 }
 
-/// `None` if all there is was submitted, because the item then names it.
-fn left_behind(leftovers: &Leftovers, submitted: Option<&CommitId>) -> Option<String> {
+fn commits_on(item: &ItemDetail) -> Vec<CommitId> {
+    let submitted = item
+        .result
+        .iter()
+        .filter_map(|result| result.final_commit.clone());
+    let logged = item
+        .progress
+        .iter()
+        .filter_map(|entry| entry.commit.clone());
+    submitted.chain(logged).collect()
+}
+
+/// `None` if the item already names all there is, as submitted or in its log.
+fn left_behind(leftovers: &Leftovers, known: &[CommitId]) -> Option<String> {
     let branches: BTreeSet<&str> = leftovers
         .saved
         .iter()
-        .filter(|saved| Some(&saved.commit) != submitted)
+        .filter(|saved| !known.contains(&saved.commit))
         .map(|saved| saved.branch.as_str())
         .collect();
     let saved = branches.iter().map(|branch| format!("saved on {branch}"));

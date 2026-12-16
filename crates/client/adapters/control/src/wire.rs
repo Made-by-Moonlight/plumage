@@ -36,6 +36,8 @@ pub enum Request {
         tags: Vec<String>,
     },
     Plumes,
+    Pause,
+    Resume,
     Retry {
         plume: String,
     },
@@ -48,8 +50,14 @@ pub enum Request {
 #[serde(tag = "answer", rename_all = "snake_case")]
 pub enum Reply {
     Done,
-    Plumes { plumes: Vec<Plume> },
-    Refused { refusal: Refusal },
+    Plumes {
+        #[serde(default)]
+        paused: Option<i64>,
+        plumes: Vec<Plume>,
+    },
+    Refused {
+        refusal: Refusal,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,7 +78,14 @@ enum State {
     Starting(String),
     Working(String),
     AwaitingCheck(String),
-    Held { why: String, until: i64 },
+    Paused {
+        item: Option<String>,
+        untold: Option<String>,
+    },
+    Held {
+        why: String,
+        until: i64,
+    },
     Faulty(String),
     Stopped,
 }
@@ -84,6 +99,8 @@ pub enum Refusal {
     OtherAddress,
     NotRecorded(String),
     NotEnded(String),
+    StillRunning(String),
+    ResumedMeanwhile,
     Stopping,
     Failed(String),
 }
@@ -151,6 +168,10 @@ impl Plume {
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
+                Doing::Paused { item, untold } => State::Paused {
+                    item: item.map(|item| item.to_string()),
+                    untold,
+                },
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -180,6 +201,13 @@ impl Plume {
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,
                 },
+                State::Paused { item, untold } => Doing::Paused {
+                    item: match item {
+                        None => None,
+                        Some(item) => Some(parse("item", &item)?),
+                    },
+                    untold,
+                },
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),
@@ -201,6 +229,8 @@ impl Refusal {
             RoostControlError::OtherAddress => Self::OtherAddress,
             RoostControlError::NotRecorded(why) => Self::NotRecorded(why),
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
+            RoostControlError::StillRunning(why) => Self::StillRunning(why),
+            RoostControlError::ResumedMeanwhile => Self::ResumedMeanwhile,
             RoostControlError::Stopping => Self::Stopping,
             error @ (RoostControlError::NotRunning | RoostControlError::Unavailable(_)) => {
                 Self::Failed(full_reason(&error))
@@ -216,6 +246,8 @@ impl Refusal {
             Self::OtherAddress => RoostControlError::OtherAddress,
             Self::NotRecorded(why) => RoostControlError::NotRecorded(why),
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
+            Self::StillRunning(why) => RoostControlError::StillRunning(why),
+            Self::ResumedMeanwhile => RoostControlError::ResumedMeanwhile,
             Self::Stopping => RoostControlError::Stopping,
             Self::Failed(why) => {
                 RoostControlError::Unavailable(plumage_kernel::Fault::new(Said(why)))

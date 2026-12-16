@@ -67,6 +67,13 @@ impl<P: RoostPorts> Ledger<P> {
     /// Ends what is left of the plume's last session. Until this works, nothing may touch its
     /// workspace.
     pub async fn clear_away(&self) -> Result<(), Trouble> {
+        let cleared = self.end_traced().await;
+        self.asks
+            .cleared(cleared.as_ref().err().map(Trouble::words));
+        cleared
+    }
+
+    async fn end_traced(&self) -> Result<(), Trouble> {
         if let Some(trace) = self.record().session {
             self.show(Doing::ClearingUp);
             self.ports.harnesses().end_traced(&trace).await?;

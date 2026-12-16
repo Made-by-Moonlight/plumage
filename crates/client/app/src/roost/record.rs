@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{Fault, ItemName, PlumeName, Tag};
+use plumage_kernel::{Fault, ItemName, PlumeName, Tag, UnixMillis};
 
-use crate::{RepoSource, SessionTrace, Submission};
+use crate::{RepoSource, SessionId, SessionTrace, Submission};
 
 /// What a person decides about a plume when adding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,14 @@ pub enum Duty {
     },
 }
 
+/// A session whose agent was told its item and has not ended its turn. If it is cut short, the
+/// next session on the same item carries it on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversation {
+    pub session: SessionId,
+    pub item: ItemName,
+}
+
 /// Sessions in a row that came to nothing, for knowing when to stop trying.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
@@ -57,6 +65,7 @@ pub struct PlumeRecord {
     /// Set from before a session starts until nothing of it is left.
     pub session: Option<SessionTrace>,
     pub duty: Duty,
+    pub conversation: Option<Conversation>,
     pub tally: Tally,
     /// Why nothing more is started for the plume until a person steps in.
     pub faulty: Option<String>,
@@ -70,6 +79,7 @@ impl PlumeRecord {
             setup,
             session: None,
             duty: Duty::Free,
+            conversation: None,
             tally: Tally::default(),
             faulty: None,
             notices: Vec::new(),
@@ -94,7 +104,7 @@ pub enum SaveRecordError {
     Unavailable(#[source] Fault),
 }
 
-/// Remembers the plumes of this machine across crashes. Implemented as files in
+/// Remembers the plumes of this machine, and whether they are paused, across crashes. Implemented as files in
 /// `client/adapters/records`.
 ///
 /// The calls block, for as long as one small file takes to reach the disk: a caller that must
@@ -107,4 +117,9 @@ pub trait PlumeRecords: Send + Sync {
 
     /// Forgets the plume. It is fine if it was not known.
     fn remove(&self, plume: &PlumeName) -> Result<(), SaveRecordError>;
+
+    /// Since when the whole roost is paused, or `None` if it is not.
+    fn paused_since(&self) -> Result<Option<UnixMillis>, LoadRecordError>;
+
+    fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), SaveRecordError>;
 }

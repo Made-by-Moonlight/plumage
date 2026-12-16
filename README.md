@@ -50,6 +50,7 @@ checks to new work in a repo that names none of its own.
 ```sh
 cargo run -p plumage-tui -- spawn tawny --harness claude --repo my-repo --remote git@host:me/my-repo.git
 cargo run -p plumage-tui -- plumes
+cargo run -p plumage-tui -- pause   # ends every session at once; `resume` carries on
 ```
 
 ## Work on it

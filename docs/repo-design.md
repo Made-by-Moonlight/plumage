@@ -358,8 +358,8 @@ So prose is fixed and small, and enforced by `just check`:
   passes, and nothing waits for approval or is flagged for a person yet.
 - Publishing: the roost does not push, so finished work and saved branches stay
   on the machine that made them.
-- Pausing a plume, starting the roost at login, and limits on what an agent may
-  reach. An agent runs with everything its user can do.
+- Pausing one plume alone, starting the roost at login, and limits on what an agent
+  may reach. An agent runs with everything its user can do.
 - Acting on a submission: running its checks, marking the item done or sending
   it back. A submitted item stays claimed until someone does, or its lease ends.
 - Plume registration on the server. A roost knows its own plumes, and passes the
@@ -511,3 +511,24 @@ So prose is fixed and small, and enforced by `just check`:
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
   would offer finished work to another plume. The plume starts nothing meanwhile.
 - `crates/simulation/tests/roost.rs` kills a real roost process and restarts it.
+
+### Built in the pause slice
+
+- `plumage pause` and `plumage resume` act on every plume of the machine through
+  `RoostControl`. Pausing asks the agent nothing and waits for no turn: resuming
+  takes the same path as a restart after a crash.
+- `Roost::pause` writes the pause down before it stops anything, in a file next to
+  the plume records, so a killed roost comes back paused. Each keeper then ends its
+  own session, and the server is told afterwards. Commands get 3 seconds to end by
+  themselves before they are killed.
+- On the server a claim's `Term` is `Leased` or `Paused`. A paused claim lasts until
+  `--pause-limit`, 8 hours unless set, counted from the first pause. Only its holder
+  can pause it. Renewing or claiming it again ends the pause.
+- Shortly before the limit the roost saves the work and releases the item with
+  `PausedTooLong`, without a harness. If the roost is off, the claim just lapses and
+  resuming treats it like any lapsed claim.
+- Submitted work is paused anew at the limit instead of released, because it is
+  done. With the roost off its claim lapses like any other.
+- A session cut short after `whoami`, by a pause, a stop or a crash, is continued if
+  its harness can; its first prompt says so and has it call `whoami` again. If that
+  fails in any way, a fresh session follows and nothing is counted.

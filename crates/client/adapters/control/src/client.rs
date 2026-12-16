@@ -2,8 +2,8 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use plumage_client_app::{PlumeSetup, PlumeStatus, RoostControl, RoostControlError};
-use plumage_kernel::{Fault, PlumeName};
+use plumage_client_app::{PlumeSetup, RoostControl, RoostControlError, RoostStatus};
+use plumage_kernel::{Fault, PlumeName, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
 use tokio::time::{error::Elapsed, timeout};
@@ -69,14 +69,25 @@ impl RoostControl for RoostSocket {
         self.order(&Request::spawn(setup)).await
     }
 
-    async fn plumes(&self) -> Result<Vec<PlumeStatus>, RoostControlError> {
+    async fn status(&self) -> Result<RoostStatus, RoostControlError> {
         match self.ask(&Request::Plumes).await? {
-            Reply::Plumes { plumes } => plumes
-                .into_iter()
-                .map(|plume| plume.parse().map_err(failed))
-                .collect(),
+            Reply::Plumes { paused, plumes } => Ok(RoostStatus {
+                paused: paused.map(UnixMillis::new),
+                plumes: plumes
+                    .into_iter()
+                    .map(|plume| plume.parse().map_err(failed))
+                    .collect::<Result<_, _>>()?,
+            }),
             Reply::Done | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
+    }
+
+    async fn pause(&self) -> Result<(), RoostControlError> {
+        self.order(&Request::Pause).await
+    }
+
+    async fn resume(&self) -> Result<(), RoostControlError> {
+        self.order(&Request::Resume).await
     }
 
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {

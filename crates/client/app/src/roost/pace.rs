@@ -13,6 +13,11 @@ pub struct Pace {
     pub ask: (Duration, Duration),
     /// Between tries after something went wrong, doubling from the first to the second.
     pub retry: (Duration, Duration),
+    /// Between looks at the claim of a paused plume.
+    pub look_while_paused: Duration,
+    /// How long before a pause reaches its limit the work is saved and the item given back, or a
+    /// tenth of the limit if that is shorter.
+    pub before_pause_ends: Duration,
     /// How long an agent may do nothing at all.
     pub quiet: Duration,
     /// How long an agent may show nothing while a tool call is open, such as a build.
@@ -42,6 +47,8 @@ impl Default for Pace {
             renew: Duration::from_secs(15),
             ask: (Duration::from_secs(2), Duration::from_secs(30)),
             retry: (Duration::from_secs(5), Duration::from_mins(10)),
+            look_while_paused: Duration::from_mins(5),
+            before_pause_ends: Duration::from_mins(2),
             quiet: Duration::from_mins(5),
             quiet_in_a_tool: Duration::from_hours(1),
             session: Duration::from_hours(6),

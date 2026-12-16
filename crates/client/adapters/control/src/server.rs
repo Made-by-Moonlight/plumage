@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plumage_client_app::{RoostControl, RoostControlError};
-use plumage_kernel::Fault;
+use plumage_kernel::{Fault, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
 use tokio::time::{sleep, timeout};
@@ -56,11 +56,14 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             roost.spawn(&setup.map_err(misread)?).await?;
         }
         Request::Plumes => {
-            let plumes = roost.plumes().await?;
+            let status = roost.status().await?;
             return Ok(Reply::Plumes {
-                plumes: plumes.into_iter().map(Plume::of).collect(),
+                paused: status.paused.map(UnixMillis::get),
+                plumes: status.plumes.into_iter().map(Plume::of).collect(),
             });
         }
+        Request::Pause => roost.pause().await?,
+        Request::Resume => roost.resume().await?,
         Request::Retry { plume } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             roost.retry(&plume).await?;

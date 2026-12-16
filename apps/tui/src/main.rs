@@ -133,6 +133,13 @@ enum PlumeCommand {
     Spawn(SpawnArgs),
     #[command(about = "Print what each plume on this machine is doing.")]
     Plumes,
+    #[command(
+        about = "End every session on this machine at once and start none until `plumage resume`; \
+                 items are kept for a while and files stay as they are."
+    )]
+    Pause,
+    #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
+    Resume,
     #[command(about = "Clear a plume's faults and notices, and have it try again now.")]
     Retry { name: PlumeName },
     #[command(
