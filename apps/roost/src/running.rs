@@ -10,14 +10,20 @@ use plumage_kernel::PlumeName;
 use tokio::task::JoinSet;
 
 use crate::ports::{Outside, SystemClock};
+use crate::surroundings::Surroundings;
 
 pub struct Running {
     roost: Roost<Outside>,
     keepers: Mutex<Option<JoinSet<()>>>,
+    surroundings: Surroundings,
 }
 
 impl Running {
-    pub fn start(roost: Roost<Outside>, keepers: Vec<Keeper<Outside>>) -> Self {
+    pub fn start(
+        roost: Roost<Outside>,
+        keepers: Vec<Keeper<Outside>>,
+        surroundings: Surroundings,
+    ) -> Self {
         let mut running = JoinSet::new();
         for keeper in keepers {
             running.spawn(keeper.run());
@@ -25,7 +31,12 @@ impl Running {
         Self {
             roost,
             keepers: Mutex::new(Some(running)),
+            surroundings,
         }
+    }
+
+    fn status_here(&self) -> RoostStatus {
+        self.surroundings.explain(self.roost.status())
     }
 
     fn keepers(&self) -> MutexGuard<'_, Option<JoinSet<()>>> {
@@ -58,7 +69,7 @@ impl Running {
             let RoostStatus {
                 paused,
                 plumes: now,
-            } = self.roost.status();
+            } = self.status_here();
             if paused.is_some() != was_paused {
                 was_paused = paused.is_some();
                 let what = if was_paused { "paused" } else { "resumed" };
@@ -92,7 +103,7 @@ impl RoostControl for Running {
     }
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
-        ready(Ok(self.roost.status()))
+        ready(Ok(self.status_here()))
     }
 
     async fn pause(&self) -> Result<(), RoostControlError> {

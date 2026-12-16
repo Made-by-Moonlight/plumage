@@ -11,6 +11,7 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 #[derive(Debug, Parser)]
 #[command(
     name = "plumage-roost",
+    version,
     about = "Runs this machine's plumes until it is stopped"
 )]
 struct Args {
