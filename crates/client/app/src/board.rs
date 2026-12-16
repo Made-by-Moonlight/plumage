@@ -1,7 +1,10 @@
-use plumage_client_domain::{BoardView, Card, ItemDetail};
-use plumage_kernel::{Fault, ItemName, PlumeName};
+use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail};
+use plumage_kernel::{CheckCommand, CheckOutput, CommitId, Fault, ItemName, PlumeName};
 
-use crate::{Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Submission};
+use crate::{
+    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement, ProgressNote,
+    Submission,
+};
 
 /// Loading the board failed.
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +66,8 @@ pub enum ClaimItemError {
     AlreadyDone,
     #[error("a plume cannot verify work it built")]
     OwnWork,
+    #[error("this item waits for a person to allow it")]
+    NeedsPerson,
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -152,6 +157,93 @@ pub enum SubmitItemError {
     LeaseExpired,
     #[error("this item is done")]
     AlreadyDone,
+    #[error("a verification is submitted with a verdict: pass or fail")]
+    MissingVerdict,
+    #[error("work in a repo is submitted with the commit to check")]
+    MissingCommit,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Giving a verdict failed.
+#[derive(Debug, thiserror::Error)]
+pub enum JudgeItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("only a verification has a verdict")]
+    VerdictOnWork,
+    #[error("the work to verify is not built yet")]
+    WorkNotBuilt,
+    #[error("that is not the commit in question")]
+    OtherCommit,
+    #[error("a plume cannot verify work it built")]
+    OwnWork,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Reporting how the checks of an item went failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReportChecksError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("a verification is finished by its verdict and has no checks")]
+    ChecksOnVerification,
+    #[error("the plume has not submitted this item")]
+    NotSubmitted,
+    #[error("that is not the commit in question")]
+    OtherCommit,
+    #[error("the results are not for exactly the checks this item names")]
+    ChecksDiffer,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Allowing plumes to take an item failed.
+#[derive(Debug, thiserror::Error)]
+pub enum AllowItemError {
+    #[error("there is no item with this name")]
+    NotFound,
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -187,7 +279,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
             | BoardApiError::Contended
-            | BoardApiError::InvalidFields(_) => LoadBoardError::ServerMisbehaved(None),
+            | BoardApiError::InvalidFields(_)
+            | BoardApiError::NeedsPerson
+            | BoardApiError::MissingVerdict
+            | BoardApiError::VerdictOnWork
+            | BoardApiError::MissingCommit
+            | BoardApiError::WorkNotBuilt
+            | BoardApiError::OtherCommit
+            | BoardApiError::ChecksOnVerification
+            | BoardApiError::NotSubmitted
+            | BoardApiError::ChecksDiffer => LoadBoardError::ServerMisbehaved(None),
         })?;
         Ok(BoardView::arrange(snapshot.now, snapshot.cards))
     }
@@ -209,7 +310,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OwnWork
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
-            | BoardApiError::Contended => ShowItemError::ServerMisbehaved(None),
+            | BoardApiError::Contended
+            | BoardApiError::NeedsPerson
+            | BoardApiError::MissingVerdict
+            | BoardApiError::VerdictOnWork
+            | BoardApiError::MissingCommit
+            | BoardApiError::WorkNotBuilt
+            | BoardApiError::OtherCommit
+            | BoardApiError::ChecksOnVerification
+            | BoardApiError::NotSubmitted
+            | BoardApiError::ChecksDiffer => ShowItemError::ServerMisbehaved(None),
         })
     }
 
@@ -230,7 +340,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OwnWork
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
-            | BoardApiError::Contended => AddItemError::ServerMisbehaved(None),
+            | BoardApiError::Contended
+            | BoardApiError::NeedsPerson
+            | BoardApiError::MissingVerdict
+            | BoardApiError::VerdictOnWork
+            | BoardApiError::MissingCommit
+            | BoardApiError::WorkNotBuilt
+            | BoardApiError::OtherCommit
+            | BoardApiError::ChecksOnVerification
+            | BoardApiError::NotSubmitted
+            | BoardApiError::ChecksDiffer => AddItemError::ServerMisbehaved(None),
         })
     }
 
@@ -243,6 +362,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::ClaimedByOther { by } => ClaimItemError::ClaimedByOther { by },
                 BoardApiError::ItemDone => ClaimItemError::AlreadyDone,
                 BoardApiError::OwnWork => ClaimItemError::OwnWork,
+                BoardApiError::NeedsPerson => ClaimItemError::NeedsPerson,
                 BoardApiError::Contended => ClaimItemError::Contended,
                 BoardApiError::InvalidFields(fields) => ClaimItemError::InvalidFields(fields),
                 BoardApiError::Unreachable(fault) => ClaimItemError::ServerUnreachable(fault),
@@ -254,7 +374,15 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::NotClaimed
-                | BoardApiError::LeaseExpired => ClaimItemError::ServerMisbehaved(None),
+                | BoardApiError::LeaseExpired
+                | BoardApiError::MissingVerdict
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::MissingCommit
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => ClaimItemError::ServerMisbehaved(None),
             })
     }
 
@@ -278,7 +406,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::ItemDone
                 | BoardApiError::OwnWork
                 | BoardApiError::NotClaimed
-                | BoardApiError::LeaseExpired => AssignItemError::ServerMisbehaved(None),
+                | BoardApiError::LeaseExpired
+                | BoardApiError::NeedsPerson
+                | BoardApiError::MissingVerdict
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::MissingCommit
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => AssignItemError::ServerMisbehaved(None),
             })
     }
 
@@ -307,7 +444,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork => ActOnClaimError::ServerMisbehaved(None),
+                | BoardApiError::OwnWork
+                | BoardApiError::NeedsPerson
+                | BoardApiError::MissingVerdict
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::MissingCommit
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => ActOnClaimError::ServerMisbehaved(None),
             })
     }
 
@@ -338,7 +484,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork => SaveProgressError::ServerMisbehaved(None),
+                | BoardApiError::OwnWork
+                | BoardApiError::NeedsPerson
+                | BoardApiError::MissingVerdict
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::MissingCommit
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => SaveProgressError::ServerMisbehaved(None),
             })
     }
 
@@ -357,6 +512,8 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::ClaimedByOther { by } => SubmitItemError::ClaimedByOther { by },
                 BoardApiError::LeaseExpired => SubmitItemError::LeaseExpired,
                 BoardApiError::ItemDone => SubmitItemError::AlreadyDone,
+                BoardApiError::MissingVerdict => SubmitItemError::MissingVerdict,
+                BoardApiError::MissingCommit => SubmitItemError::MissingCommit,
                 BoardApiError::Contended => SubmitItemError::Contended,
                 BoardApiError::InvalidFields(fields) => SubmitItemError::InvalidFields(fields),
                 BoardApiError::Unreachable(fault) => SubmitItemError::ServerUnreachable(fault),
@@ -367,7 +524,151 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork => SubmitItemError::ServerMisbehaved(None),
+                | BoardApiError::OwnWork
+                | BoardApiError::NeedsPerson
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => SubmitItemError::ServerMisbehaved(None),
             })
+    }
+
+    pub async fn judge(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        judgement: &Judgement,
+    ) -> Result<Option<ItemName>, JudgeItemError> {
+        self.api
+            .judge(name, plume, judgement)
+            .await
+            .map_err(|error| match error {
+                BoardApiError::NotFound => JudgeItemError::NotFound,
+                BoardApiError::NotClaimed => JudgeItemError::NotClaimed,
+                BoardApiError::ClaimedByOther { by } => JudgeItemError::ClaimedByOther { by },
+                BoardApiError::LeaseExpired => JudgeItemError::LeaseExpired,
+                BoardApiError::ItemDone => JudgeItemError::AlreadyDone,
+                BoardApiError::VerdictOnWork => JudgeItemError::VerdictOnWork,
+                BoardApiError::WorkNotBuilt => JudgeItemError::WorkNotBuilt,
+                BoardApiError::OtherCommit => JudgeItemError::OtherCommit,
+                BoardApiError::OwnWork => JudgeItemError::OwnWork,
+                BoardApiError::Contended => JudgeItemError::Contended,
+                BoardApiError::InvalidFields(fields) => JudgeItemError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => JudgeItemError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => JudgeItemError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => JudgeItemError::ServerMisbehaved(Some(fault)),
+                BoardApiError::AlreadyExists
+                | BoardApiError::UnknownVerifiedItem
+                | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
+                | BoardApiError::NeedsPerson
+                | BoardApiError::MissingVerdict
+                | BoardApiError::MissingCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer => JudgeItemError::ServerMisbehaved(None),
+            })
+    }
+
+    pub async fn report_checks(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        commit: Option<&CommitId>,
+        runs: &[CheckRun],
+    ) -> Result<CheckReport, ReportChecksError> {
+        let reported = self.api.report_checks(name, plume, commit, runs).await;
+        reported.map_err(checks_not_reported)
+    }
+
+    /// Reports on the latest submission for somebody who ran its checks by hand: all passed but
+    /// the ones named. The results say that a person reported them.
+    pub async fn report_checks_by_hand(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        failed: &[CheckCommand],
+    ) -> Result<CheckReport, ReportChecksError> {
+        let item = self.api.detail(name).await.map_err(checks_not_reported)?;
+        let commit = item.result.and_then(|result| result.final_commit);
+        let unknown = failed
+            .iter()
+            .filter(|check| !item.brief.checks.contains(check));
+        let runs: Vec<CheckRun> = item
+            .brief
+            .checks
+            .iter()
+            .chain(unknown)
+            .map(|command| CheckRun {
+                command: command.clone(),
+                passed: !failed.contains(command),
+                output: Some(CheckOutput::by_hand()),
+            })
+            .collect();
+        self.report_checks(name, plume, commit.as_ref(), &runs)
+            .await
+    }
+
+    pub async fn allow(&self, name: &ItemName) -> Result<Card, AllowItemError> {
+        self.api.allow(name).await.map_err(|error| match error {
+            BoardApiError::NotFound => AllowItemError::NotFound,
+            BoardApiError::Contended => AllowItemError::Contended,
+            BoardApiError::InvalidFields(fields) => AllowItemError::InvalidFields(fields),
+            BoardApiError::Unreachable(fault) => AllowItemError::ServerUnreachable(fault),
+            BoardApiError::BoardUnavailable => AllowItemError::BoardUnavailable,
+            BoardApiError::BadResponse(fault) => AllowItemError::ServerMisbehaved(Some(fault)),
+            BoardApiError::AlreadyExists
+            | BoardApiError::UnknownVerifiedItem
+            | BoardApiError::VerifiesAVerification
+            | BoardApiError::MissingOutcome
+            | BoardApiError::UnknownLinkedItem(_)
+            | BoardApiError::ClaimedByOther { .. }
+            | BoardApiError::ItemDone
+            | BoardApiError::OwnWork
+            | BoardApiError::NeedsPerson
+            | BoardApiError::MissingVerdict
+            | BoardApiError::VerdictOnWork
+            | BoardApiError::MissingCommit
+            | BoardApiError::WorkNotBuilt
+            | BoardApiError::OtherCommit
+            | BoardApiError::ChecksOnVerification
+            | BoardApiError::NotSubmitted
+            | BoardApiError::ChecksDiffer
+            | BoardApiError::NotClaimed
+            | BoardApiError::LeaseExpired => AllowItemError::ServerMisbehaved(None),
+        })
+    }
+}
+
+fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
+    match error {
+        BoardApiError::NotFound => ReportChecksError::NotFound,
+        BoardApiError::NotClaimed => ReportChecksError::NotClaimed,
+        BoardApiError::ClaimedByOther { by } => ReportChecksError::ClaimedByOther { by },
+        BoardApiError::LeaseExpired => ReportChecksError::LeaseExpired,
+        BoardApiError::ItemDone => ReportChecksError::AlreadyDone,
+        BoardApiError::ChecksOnVerification => ReportChecksError::ChecksOnVerification,
+        BoardApiError::NotSubmitted => ReportChecksError::NotSubmitted,
+        BoardApiError::OtherCommit => ReportChecksError::OtherCommit,
+        BoardApiError::ChecksDiffer => ReportChecksError::ChecksDiffer,
+        BoardApiError::Contended => ReportChecksError::Contended,
+        BoardApiError::InvalidFields(fields) => ReportChecksError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => ReportChecksError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => ReportChecksError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => ReportChecksError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt => ReportChecksError::ServerMisbehaved(None),
     }
 }

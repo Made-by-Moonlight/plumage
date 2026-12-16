@@ -15,8 +15,9 @@ pub use agent::{
     SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
 };
 pub use board::{
-    ActOnClaimError, AddItemError, AssignItemError, BoardActions, ClaimItemError, LoadBoardError,
-    SaveProgressError, ShowItemError, SubmitItemError,
+    ActOnClaimError, AddItemError, AllowItemError, AssignItemError, BoardActions, ClaimItemError,
+    JudgeItemError, LoadBoardError, ReportChecksError, SaveProgressError, ShowItemError,
+    SubmitItemError,
 };
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
@@ -25,11 +26,12 @@ pub use harness::{
     ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
-    BoardView, Brief, Card, CardState, Column, ColumnKind, ItemDetail, Links, Pausing,
-    ProgressEntry, WorkResult, age_label,
+    BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind, ItemDetail, Links,
+    Pausing, ProgressEntry, WorkResult, age_label,
 };
 pub use port::{
-    Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement, ProgressNote,
+    Snapshot, Submission,
 };
 pub use reason::full_reason;
 pub use roost::{

@@ -315,3 +315,40 @@ async fn an_ignored_file_the_next_item_tracks_is_named() {
     assert_eq!(only(&next.leftovers).dropped, [Path::new("settings")]);
     assert_eq!(bench.read(&path, "settings").as_deref(), Some("shared"));
 }
+
+#[tokio::test]
+async fn every_kind_of_open_merge_is_told_until_it_is_over() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    let is_open = async || {
+        let saved = Workspaces::save(&bench.workspaces, &bench.place()).await;
+        saved.unwrap().merge_open
+    };
+    git(&path, &["branch", "theirs"]);
+    bench.write(&path, "readme", "ours");
+    bench.commit(&path);
+    git(&path, &["switch", "theirs"]);
+    bench.write(&path, "readme", "theirs");
+    bench.commit(&path);
+    assert!(!is_open().await);
+
+    for (begin, abort) in [
+        (["merge", "@{-1}"], ["merge", "--abort"]),
+        (["rebase", "@{-1}"], ["rebase", "--abort"]),
+        (["cherry-pick", "@{-1}"], ["cherry-pick", "--abort"]),
+    ] {
+        assert!(!raw_git(&path, &begin).status.success(), "{begin:?}");
+        assert!(is_open().await, "{begin:?}");
+        git(&path, &abort);
+        assert!(!is_open().await, "{abort:?}");
+    }
+
+    bench.write(&path, "readme", "put aside");
+    git(&path, &["stash"]);
+    bench.write(&path, "readme", "moved on");
+    bench.commit(&path);
+    assert!(!raw_git(&path, &["stash", "pop"]).status.success());
+    assert!(is_open().await, "a stash that clashed");
+    git(&path, &["add", "readme"]);
+    assert!(!is_open().await);
+}

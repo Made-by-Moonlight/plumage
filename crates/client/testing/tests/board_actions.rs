@@ -2,13 +2,17 @@
 mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
-        ActOnClaimError, AddItemError, AssignItemError, Assignee, BoardActions, BoardApiError,
-        ClaimAction, ClaimItemError, Draft, LoadBoardError, ProgressNote, SaveProgressError,
-        ShowItemError, Submission, SubmitItemError,
+        ActOnClaimError, AddItemError, AllowItemError, AssignItemError, Assignee, BoardActions,
+        BoardApiError, ClaimAction, ClaimItemError, Draft, JudgeItemError, Judgement,
+        LoadBoardError, ProgressNote, ReportChecksError, SaveProgressError, ShowItemError,
+        Submission, SubmitItemError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
-    use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis};
+    use plumage_kernel::{
+        CheckCommand, CheckOutput, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
+        ReleaseReason, RepoName, Title, UnixMillis, Verdict,
+    };
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -47,6 +51,15 @@ mod board_actions {
             BoardApiError::ClaimedByOther { by: tawny() },
             BoardApiError::ItemDone,
             BoardApiError::OwnWork,
+            BoardApiError::NeedsPerson,
+            BoardApiError::MissingVerdict,
+            BoardApiError::VerdictOnWork,
+            BoardApiError::MissingCommit,
+            BoardApiError::WorkNotBuilt,
+            BoardApiError::OtherCommit,
+            BoardApiError::ChecksOnVerification,
+            BoardApiError::NotSubmitted,
+            BoardApiError::ChecksDiffer,
             BoardApiError::NotClaimed,
             BoardApiError::LeaseExpired,
             BoardApiError::Contended,
@@ -96,9 +109,10 @@ mod board_actions {
         block_on(actions.add(&draft("x"))).unwrap();
         block_on(actions.claim(&name("x"), &tawny())).unwrap();
 
-        let done = block_on(actions.act(&name("x"), &tawny(), ClaimAction::Complete)).unwrap();
+        let release = ClaimAction::Release(ReleaseReason::Split);
+        let released = block_on(actions.act(&name("x"), &tawny(), release)).unwrap();
 
-        assert!(matches!(done.state, CardState::Done { .. }));
+        assert_eq!(released.state, CardState::Open);
     }
 
     fn assignee() -> Assignee {
@@ -189,6 +203,15 @@ mod board_actions {
                 "misplaced",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "unavailable",
                 "unreachable",
                 "bad response"
@@ -261,6 +284,15 @@ mod board_actions {
                 "misplaced",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "invalid",
                 "unavailable",
                 "unreachable",
@@ -281,6 +313,7 @@ mod board_actions {
                 Err(ClaimItemError::ClaimedByOther { .. }) => "held",
                 Err(ClaimItemError::AlreadyDone) => "done",
                 Err(ClaimItemError::OwnWork) => "own work",
+                Err(ClaimItemError::NeedsPerson) => "needs a person",
                 Err(ClaimItemError::Contended) => "contended",
                 Err(ClaimItemError::InvalidFields(_)) => "invalid",
                 Err(ClaimItemError::ServerUnreachable(_)) => "unreachable",
@@ -302,6 +335,15 @@ mod board_actions {
                 "held",
                 "done",
                 "own work",
+                "needs a person",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced",
                 "misplaced",
                 "contended",
@@ -348,6 +390,15 @@ mod board_actions {
                 "misplaced",
                 "held",
                 "done",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced",
                 "not claimed",
                 "expired",
@@ -433,6 +484,15 @@ mod board_actions {
                 "held",
                 "done",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "not claimed",
                 "expired",
                 "contended",
@@ -458,6 +518,8 @@ mod board_actions {
                     Err(SubmitItemError::ClaimedByOther { .. }) => "held",
                     Err(SubmitItemError::LeaseExpired) => "expired",
                     Err(SubmitItemError::AlreadyDone) => "done",
+                    Err(SubmitItemError::MissingVerdict) => "no verdict",
+                    Err(SubmitItemError::MissingCommit) => "no commit",
                     Err(SubmitItemError::Contended) => "contended",
                     Err(SubmitItemError::InvalidFields(_)) => "invalid",
                     Err(SubmitItemError::ServerUnreachable(_)) => "unreachable",
@@ -480,6 +542,15 @@ mod board_actions {
                 "held",
                 "done",
                 "misplaced",
+                "misplaced",
+                "no verdict",
+                "misplaced",
+                "no commit",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "not claimed",
                 "expired",
                 "contended",
@@ -488,6 +559,204 @@ mod board_actions {
                 "unreachable",
                 "bad response"
             ]
+        );
+    }
+
+    fn commit() -> CommitId {
+        CommitId::parse(&"a1".repeat(20)).unwrap()
+    }
+
+    fn judgement(verdict: Verdict) -> Judgement {
+        Judgement {
+            verdict,
+            reasons: Prose::parse("Old tokens still work.").unwrap(),
+            commit: Some(commit()),
+        }
+    }
+
+    #[test]
+    fn judging_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.judge(&name("x"), &tawny(), &judgement(Verdict::Pass))) {
+                Err(JudgeItemError::NotFound) => placed.push("not found"),
+                Err(JudgeItemError::ClaimedByOther { .. }) => placed.push("held"),
+                Err(JudgeItemError::AlreadyDone) => placed.push("done"),
+                Err(JudgeItemError::OwnWork) => placed.push("own work"),
+                Err(JudgeItemError::VerdictOnWork) => placed.push("work"),
+                Err(JudgeItemError::WorkNotBuilt) => placed.push("not built"),
+                Err(JudgeItemError::OtherCommit) => placed.push("other commit"),
+                Err(JudgeItemError::NotClaimed) => placed.push("not claimed"),
+                Err(JudgeItemError::LeaseExpired) => placed.push("expired"),
+                Err(JudgeItemError::Contended) => placed.push("contended"),
+                Err(JudgeItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(JudgeItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(JudgeItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(JudgeItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(JudgeItemError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "held",
+                "done",
+                "own work",
+                "work",
+                "not built",
+                "other commit",
+                "not claimed",
+                "expired",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn reporting_checks_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.report_checks(&name("x"), &tawny(), None, &[])) {
+                Err(ReportChecksError::NotFound) => placed.push("not found"),
+                Err(ReportChecksError::ClaimedByOther { .. }) => placed.push("held"),
+                Err(ReportChecksError::AlreadyDone) => placed.push("done"),
+                Err(ReportChecksError::OtherCommit) => placed.push("other commit"),
+                Err(ReportChecksError::ChecksOnVerification) => placed.push("verification"),
+                Err(ReportChecksError::NotSubmitted) => placed.push("not submitted"),
+                Err(ReportChecksError::ChecksDiffer) => placed.push("differ"),
+                Err(ReportChecksError::NotClaimed) => placed.push("not claimed"),
+                Err(ReportChecksError::LeaseExpired) => placed.push("expired"),
+                Err(ReportChecksError::Contended) => placed.push("contended"),
+                Err(ReportChecksError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ReportChecksError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ReportChecksError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ReportChecksError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ReportChecksError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "held",
+                "done",
+                "other commit",
+                "verification",
+                "not submitted",
+                "differ",
+                "not claimed",
+                "expired",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn allowing_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.allow(&name("x"))) {
+                Err(AllowItemError::NotFound) => placed.push("not found"),
+                Err(AllowItemError::Contended) => placed.push("contended"),
+                Err(AllowItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(AllowItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(AllowItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(AllowItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(AllowItemError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_verdict_closes_a_verification_and_a_failed_one_names_its_rework() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        for (raw, verdict) in [("x", Verdict::Pass), ("y", Verdict::Fail)] {
+            block_on(actions.add(&draft(raw))).unwrap();
+            block_on(actions.claim(&name(raw), &tawny())).unwrap();
+            let judged =
+                block_on(actions.judge(&name(raw), &tawny(), &judgement(verdict))).unwrap();
+            assert_eq!(judged.is_some(), verdict == Verdict::Fail);
+            let card = block_on(actions.show(&name(raw))).unwrap().card;
+            assert!(
+                matches!(card.state, CardState::Done { verdict: Some(given), .. } if given == verdict)
+            );
+        }
+    }
+
+    #[test]
+    fn a_person_reports_the_submitted_commit_and_every_check() {
+        let api = FakeBoardApi::new(UnixMillis::new(9));
+        let actions = BoardActions { api: &api };
+        let x = name("x");
+        let check = |raw: &str| CheckCommand::parse(raw).unwrap();
+        let mut new = draft("x");
+        new.brief.checks = vec![check("just check"), check("just test")];
+        block_on(actions.add(&new)).unwrap();
+        block_on(actions.claim(&x, &tawny())).unwrap();
+        block_on(actions.submit(&x, &tawny(), &submission())).unwrap();
+        let reported = |failed: &[CheckCommand]| {
+            let report = block_on(actions.report_checks_by_hand(&x, &tawny(), failed)).unwrap();
+            let result = block_on(actions.show(&x)).unwrap().result.unwrap();
+            let runs: Vec<(String, bool)> = result
+                .checked
+                .unwrap()
+                .runs
+                .into_iter()
+                .inspect(|run| assert_eq!(run.output, Some(CheckOutput::by_hand())))
+                .map(|run| (run.command.to_string(), run.passed))
+                .collect();
+            (report.passed, runs)
+        };
+        let run = |raw: &str, passed| (raw.to_owned(), passed);
+
+        assert_eq!(
+            reported(&[check("just test")]),
+            (
+                false,
+                vec![run("just check", true), run("just test", false)]
+            )
+        );
+        assert_eq!(
+            reported(&[check("make")]).1.last(),
+            Some(&run("make", false)),
+            "a check the item does not name is sent too, for the server to refuse"
+        );
+        assert_eq!(
+            reported(&[]),
+            (true, vec![run("just check", true), run("just test", true)])
         );
     }
 }

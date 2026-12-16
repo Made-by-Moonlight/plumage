@@ -3,15 +3,36 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Assignee, BoardApi, BoardApiError, ClaimAction, Clock as _, Draft, ProgressNote, Snapshot,
-    Submission,
+    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _, Draft, Judgement,
+    ProgressNote, Snapshot, Submission,
 };
-use plumage_client_domain::{Card, CardState, ItemDetail, Pausing, ProgressEntry, WorkResult};
-use plumage_kernel::{Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis};
+use plumage_client_domain::{
+    Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry, WorkResult,
+};
+use plumage_kernel::{
+    CommitId, Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis, Verdict,
+};
 
 use crate::{FakeClock, InjectedFault};
 
 pub const PAUSE_LIMIT: Duration = Duration::from_hours(8);
+
+fn claimed(plume: &PlumeName, now: UnixMillis) -> CardState {
+    CardState::Claimed {
+        plume: plume.clone(),
+        renewed_at: now,
+        paused: None,
+        failed_tries: 0,
+    }
+}
+
+fn done(plume: &PlumeName, now: UnixMillis, verdict: Option<Verdict>) -> CardState {
+    CardState::Done {
+        plume: plume.clone(),
+        at: now,
+        verdict,
+    }
+}
 
 fn paused(now: UnixMillis, state: &CardState) -> CardState {
     match state {
@@ -19,9 +40,11 @@ fn paused(now: UnixMillis, state: &CardState) -> CardState {
             plume,
             renewed_at,
             paused: None,
+            failed_tries,
         } => CardState::Claimed {
             plume: plume.clone(),
             renewed_at: *renewed_at,
+            failed_tries: *failed_tries,
             paused: Some(Pausing {
                 since: now,
                 until: now.plus(PAUSE_LIMIT),
@@ -119,6 +142,18 @@ impl FakeBoardApi {
             ..State::default()
         };
         Self(Arc::new(Mutex::new(state)))
+    }
+
+    pub fn finish(&self, name: &ItemName) {
+        let mut state = self.state();
+        let now = state.clock.now();
+        for item in &mut state.items {
+            if &item.card.name == name
+                && let CardState::Claimed { plume, .. } = &item.card.state
+            {
+                item.card.state = done(plume, now, None);
+            }
+        }
     }
 
     pub fn submissions(&self) -> usize {
@@ -222,6 +257,7 @@ impl FakeBoardApi {
             tags: draft.tags.clone(),
             added_at: state.clock.now(),
             state: CardState::Open,
+            needs_person: false,
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
@@ -281,11 +317,7 @@ impl FakeBoardApi {
             Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
             Err(error) => Err(error),
         };
-        self.change("claim", name, free, |now, _| CardState::Claimed {
-            plume: plume.clone(),
-            renewed_at: now,
-            paused: None,
-        })
+        self.change("claim", name, free, |now, _| claimed(plume, now))
     }
 
     fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
@@ -315,11 +347,7 @@ impl FakeBoardApi {
                     && !given_up.contains(&(seen.name.clone(), plume.clone()))
             })
             .map(|(item, _)| {
-                item.card.state = CardState::Claimed {
-                    plume: plume.clone(),
-                    renewed_at: now,
-                    paused: None,
-                };
+                item.card.state = claimed(plume, now);
                 item.card.clone()
             }))
     }
@@ -334,21 +362,12 @@ impl FakeBoardApi {
             ClaimAction::Renew => "renew",
             ClaimAction::Pause => "pause",
             ClaimAction::Release(_) => "release",
-            ClaimAction::Complete => "complete",
         };
         let held = |state: &State| state.check_hold(name, plume);
         let card = self.change(call, name, held, |now, state| match action {
-            ClaimAction::Renew => CardState::Claimed {
-                plume: plume.clone(),
-                renewed_at: now,
-                paused: None,
-            },
+            ClaimAction::Renew => claimed(plume, now),
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
-            ClaimAction::Complete => CardState::Done {
-                plume: plume.clone(),
-                at: now,
-            },
         })?;
         if action == ClaimAction::Release(ReleaseReason::GaveUp) {
             self.state().given_up.push((name.clone(), plume.clone()));
@@ -424,12 +443,65 @@ impl BoardApi for FakeBoardApi {
             item.result = Some(WorkResult {
                 summary: submission.summary.clone(),
                 final_commit: submission.final_commit.clone(),
-                check_output: None,
+                checked: None,
             });
         });
         if submitted.is_ok() {
             self.state().submissions += 1;
         }
         submitted
+    }
+
+    async fn judge(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        judgement: &Judgement,
+    ) -> Result<Option<ItemName>, BoardApiError> {
+        self.answering().await;
+        self.record("judge", name, plume, |item, now| {
+            item.card.state = done(plume, now, Some(judgement.verdict));
+            item.result = Some(WorkResult {
+                summary: judgement.reasons.clone(),
+                final_commit: judgement.commit.clone(),
+                checked: None,
+            });
+        })?;
+        Ok(match judgement.verdict {
+            Verdict::Pass => None,
+            Verdict::Fail => Some(ItemName::for_rework(name, 1)),
+        })
+    }
+
+    async fn report_checks(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        _commit: Option<&CommitId>,
+        runs: &[CheckRun],
+    ) -> Result<CheckReport, BoardApiError> {
+        self.answering().await;
+        let passed = runs.iter().all(|run| run.passed);
+        self.record("report_checks", name, plume, |item, now| {
+            if let Some(result) = &mut item.result {
+                result.checked = Some(Checked {
+                    at: now,
+                    runs: runs.to_vec(),
+                });
+            }
+            if passed {
+                item.card.state = done(plume, now, None);
+            }
+        })?;
+        Ok(CheckReport {
+            passed,
+            failed_tries: u32::from(!passed),
+            verification: passed.then(|| ItemName::for_verification(name, 1)),
+        })
+    }
+
+    async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.change("allow", name, |_| Ok(()), |_, state| state.clone())
     }
 }

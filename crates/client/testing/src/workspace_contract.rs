@@ -224,11 +224,20 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "a conflict is a normal answer",
             &clash,
         )?;
+        self.is_merge_open(true).await?;
         self.hands.write(&clash.path, "base", "both");
+        self.is_merge_open(true).await?;
         self.commit(&clash.path)?;
+        self.is_merge_open(false).await?;
         self.prepare("between", StartFrom::DefaultBranch)
             .await
             .map(|_prepared| ())
+    }
+
+    async fn is_merge_open(&self, expected: bool) -> Result<(), Breach> {
+        let check = "saving tells whether a merge is still open";
+        let saved = must(self.workspaces.save(&self.place()).await, check)?;
+        ensure(saved.merge_open == expected, check, &saved)
     }
 
     async fn saving_leaves_the_workspace_alone(&self) -> Result<(), Breach> {

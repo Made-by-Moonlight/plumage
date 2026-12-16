@@ -37,10 +37,23 @@ pub struct ProgressEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckRun {
+    pub command: CheckCommand,
+    pub passed: bool,
+    pub output: Option<CheckOutput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    pub at: UnixMillis,
+    pub runs: Vec<CheckRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkResult {
     pub summary: Prose,
     pub final_commit: Option<CommitId>,
-    pub check_output: Option<CheckOutput>,
+    pub checked: Option<Checked>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

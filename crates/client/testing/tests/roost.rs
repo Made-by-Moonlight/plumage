@@ -13,8 +13,8 @@ mod roost {
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
         PrepareError, RemoteAddress, RepoSource, ResumeError, Roost, RoostControlError, RoostPorts,
-        SaveError, SaveRecordError, StartSessionError, StopSessionError, ToolCall, ToolKind,
-        ToolStatus, TurnEnd,
+        SaveError, SaveRecordError, StartSessionError, StopSessionError, Submission, ToolCall,
+        ToolKind, ToolStatus, TurnEnd,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -22,7 +22,9 @@ mod roost {
         FakeAgent, FakeEnding, FakeRecords, FakeRoostPorts, FakeStep, InjectedFault, Kill, Killed,
         records_contract,
     };
-    use plumage_kernel::{Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title};
+    use plumage_kernel::{
+        Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title, Verdict,
+    };
 
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);
@@ -65,6 +67,7 @@ mod roost {
     fn submit() -> FakeStep {
         FakeStep::Call(AgentCall::Submit {
             summary: prose("Done."),
+            verdict: None,
         })
     }
 
@@ -165,10 +168,14 @@ mod roost {
         }
 
         fn add(&self, raw: &str) {
+            self.add_verification(raw, None);
+        }
+
+        fn add_verification(&self, raw: &str, verifies: Option<&str>) {
             let draft = Draft {
                 name: name(raw),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
-                verifies: None,
+                verifies: verifies.map(name),
                 tags: Vec::new(),
                 brief: Brief {
                     outcome: Some("It works.".parse().unwrap()),
@@ -283,13 +290,7 @@ mod roost {
             ["You are a plume. Call `whoami` and follow what it returns."]
         );
 
-        block_on(
-            world
-                .0
-                .board
-                .act(&name("a"), &plume("tawny"), ClaimAction::Complete),
-        )
-        .unwrap();
+        world.0.board.finish(&name("a"));
         let status = world.doing_after(HOUR);
         assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
         assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
@@ -319,6 +320,46 @@ mod roost {
         let status = world.doing_after(MINUTE / 2);
         assert_eq!(status.doing, Doing::Idle);
         assert_eq!(world.record().duty, Duty::Free);
+    }
+
+    #[test]
+    fn a_verifier_that_gave_its_verdict_is_free_for_other_work() {
+        for verdict in [Verdict::Pass, Verdict::Fail] {
+            let world = World::with_item("a");
+            let workspaces = &world.0.workspaces;
+            let commit = workspaces
+                .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+                .unwrap();
+            let barn = plume("barn");
+            let submission = Submission {
+                summary: prose("Done."),
+                final_commit: Some(commit),
+            };
+            block_on(world.0.board.claim(&name("a"), &barn)).unwrap();
+            block_on(world.0.board.submit(&name("a"), &barn, &submission)).unwrap();
+            world.0.board.finish(&name("a"));
+            world.add_verification("verify-a", Some("a"));
+            let judge = FakeStep::Call(AgentCall::Submit {
+                summary: prose("Seen it."),
+                verdict: Some(verdict),
+            });
+            world.0.harnesses.next_agent(agent([WHOAMI, judge]));
+            world.0.harnesses.next_agent(builder());
+
+            let status = world.doing_after(MINUTE);
+
+            assert_eq!(status.doing, Doing::Idle);
+            assert_eq!(world.record().duty, Duty::Free);
+            assert_eq!(world.count("judge"), 1);
+            assert!(
+                matches!(world.item("verify-a").card.state, CardState::Done { verdict: Some(given), .. } if given == verdict)
+            );
+
+            world.add("b");
+            let status = world.doing_after(HOUR);
+            assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
+            assert_eq!(world.sessions(), 2);
+        }
     }
 
     #[test]
@@ -738,13 +779,7 @@ mod roost {
             .harnesses
             .every_agent(agent([WHOAMI, submit(), late]));
         world.doing_after(MINUTE);
-        block_on(
-            world
-                .0
-                .board
-                .act(&name("a"), &plume("tawny"), ClaimAction::Complete),
-        )
-        .unwrap();
+        world.0.board.finish(&name("a"));
         let status = world.doing_after(MINUTE);
         assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
         assert_eq!(status.notices.len(), 1);

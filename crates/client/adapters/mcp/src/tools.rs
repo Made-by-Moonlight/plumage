@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use plumage_client_app::{AgentCall, Handoff};
-use plumage_kernel::{Prose, TextError};
+use plumage_kernel::{Prose, TextError, Verdict};
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,6 +11,7 @@ const WHOAMI: &str = "whoami";
 const SAVE_HANDOFF: &str = "save_handoff";
 const SUBMIT: &str = "submit";
 const RELEASE: &str = "release";
+const VERDICT: &str = "verdict";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
@@ -39,6 +40,14 @@ struct HandoffArguments {
 #[serde(deny_unknown_fields)]
 struct SubmitArguments {
     summary: String,
+    verdict: Option<VerdictArgument>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum VerdictArgument {
+    Pass,
+    Fail,
 }
 
 #[derive(Deserialize)]
@@ -63,9 +72,13 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             }))
         }
         SUBMIT => {
-            let SubmitArguments { summary } = read(arguments)?;
+            let SubmitArguments { summary, verdict } = read(arguments)?;
             Ok(AgentCall::Submit {
                 summary: prose("summary", &summary)?,
+                verdict: verdict.map(|verdict| match verdict {
+                    VerdictArgument::Pass => Verdict::Pass,
+                    VerdictArgument::Fail => Verdict::Fail,
+                }),
             })
         }
         RELEASE => {
@@ -117,13 +130,16 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             SUBMIT,
             "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
-             This ends your work: end your turn afterwards.",
+             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
             &[(
                 "summary",
-                "Builder: what is now true, and how you know. Verifier: PASS or FAIL, then the \
-                 reason for each point.",
+                "Builder: what is now true, and how you know. Verifier: the reason for each point.",
             )],
-            &[],
+            &[(
+                VERDICT,
+                "Verifier only, and then it must be given: whether the outcome is true. A builder \
+                 leaves it out.",
+            )],
         ),
         tool(
             RELEASE,
@@ -148,7 +164,11 @@ fn tool(
         .iter()
         .chain(optional)
         .map(|(field, meaning)| {
-            let schema = json!({"type": "string", "description": meaning});
+            let schema = if *field == VERDICT {
+                json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
+            } else {
+                json!({"type": "string", "description": meaning})
+            };
             ((*field).to_owned(), schema)
         })
         .collect();
@@ -166,6 +186,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
+    use plumage_kernel::Verdict;
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -197,6 +218,11 @@ mod tests {
             ("submit", json!({"summary": 7}), "expected a string"),
             ("submit", json!({"summary": " "}), "`summary` is wrong"),
             (
+                "submit",
+                json!({"summary": "x", "verdict": "PASS"}),
+                "expected `pass` or `fail`",
+            ),
+            (
                 "save_handoff",
                 json!({"done": "x", "lft": "y"}),
                 "unknown field `lft`",
@@ -205,6 +231,25 @@ mod tests {
         ] {
             let problem = parse(tool, object(arguments)).unwrap_err().to_string();
             assert!(problem.contains(part), "{problem}");
+        }
+    }
+
+    #[test]
+    fn a_verdict_is_read_from_its_own_field_only() {
+        for (arguments, expected) in [
+            (json!({"summary": "PASS"}), None),
+            (json!({"summary": "x", "verdict": null}), None),
+            (
+                json!({"summary": "FAIL", "verdict": "pass"}),
+                Some(Verdict::Pass),
+            ),
+            (
+                json!({"summary": "x", "verdict": "fail"}),
+                Some(Verdict::Fail),
+            ),
+        ] {
+            let call = parse("submit", object(arguments)).unwrap();
+            assert!(matches!(call, AgentCall::Submit { verdict, .. } if verdict == expected));
         }
     }
 
