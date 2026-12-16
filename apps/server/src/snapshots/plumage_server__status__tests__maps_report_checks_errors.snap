@@ -1,0 +1,15 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ReportChecksError::ClaimedByOther\",\nsuper::report_checks(&ReportChecksError::ClaimedByOther { by: tawny() })),\n(\"ReportChecksError::NotFound\",\nsuper::report_checks(&ReportChecksError::NotFound)),\n(\"ReportChecksError::NotClaimed\",\nsuper::report_checks(&ReportChecksError::NotClaimed)),\n(\"ReportChecksError::LeaseExpired\",\nsuper::report_checks(&ReportChecksError::LeaseExpired)),\n(\"ReportChecksError::AlreadyDone\",\nsuper::report_checks(&ReportChecksError::AlreadyDone)),\n(\"ReportChecksError::ChecksOnVerification\",\nsuper::report_checks(&ReportChecksError::ChecksOnVerification)),\n(\"ReportChecksError::NotSubmitted\",\nsuper::report_checks(&ReportChecksError::NotSubmitted)),\n(\"ReportChecksError::OtherCommit\",\nsuper::report_checks(&ReportChecksError::OtherCommit)),\n(\"ReportChecksError::ChecksDiffer\",\nsuper::report_checks(&ReportChecksError::ChecksDiffer)),\n(\"ReportChecksError::Contended\",\nsuper::report_checks(&ReportChecksError::Contended)),\n(\"ReportChecksError::Unavailable\",\nsuper::report_checks(&ReportChecksError::Unavailable(fault()))),])"
+---
+ReportChecksError::ClaimedByOther      FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+ReportChecksError::NotFound            NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ReportChecksError::NotClaimed          FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+ReportChecksError::LeaseExpired        FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+ReportChecksError::AlreadyDone         FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+ReportChecksError::ChecksOnVerification InvalidArgument      ERROR_REASON_CHECKS_ON_VERIFICATION    []
+ReportChecksError::NotSubmitted        FailedPrecondition   ERROR_REASON_NOT_SUBMITTED             []
+ReportChecksError::OtherCommit         FailedPrecondition   ERROR_REASON_OTHER_COMMIT              []
+ReportChecksError::ChecksDiffer        InvalidArgument      ERROR_REASON_CHECKS_DIFFER             []
+ReportChecksError::Contended           Aborted              ERROR_REASON_CONTENDED                 []
+ReportChecksError::Unavailable         Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

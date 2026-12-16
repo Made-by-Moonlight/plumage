@@ -24,12 +24,19 @@ service BoardService {
   rpc PauseClaim(PauseClaimRequest) returns (PauseClaimResponse);
   // Gives a held item back to the board, unfinished.
   rpc ReleaseClaim(ReleaseClaimRequest) returns (ReleaseClaimResponse);
-  rpc CompleteItem(CompleteItemRequest) returns (CompleteItemResponse);
   // Adds a note to the progress log of an item the plume holds. The lease is left as it was.
   rpc SaveProgress(SaveProgressRequest) returns (SaveProgressResponse);
-  // Records what a plume says it finished, in place of anything it submitted before. The item is
-  // not done and the plume still holds it; its lease is left as it was.
+  // Hands in an item the plume holds. Work is recorded, in place of anything submitted before: it is
+  // not done and the plume still holds it, its lease left as it was, until ReportChecks says its
+  // checks passed. A verification needs a verdict, which closes it at once; if that is a failure, an
+  // item to put the work right is opened in the same step.
   rpc SubmitItem(SubmitItemRequest) returns (SubmitItemResponse);
+  // Says how the checks of submitted work went, for exactly the commit submitted last. If all
+  // passed, the work is closed and its verification opened in the same step. If not, the plume keeps
+  // it and may submit again. The first report on a submission stands; repeating it is safe.
+  rpc ReportChecks(ReportChecksRequest) returns (ReportChecksResponse);
+  // A person lets plumes take an item that needs one. Safe to repeat.
+  rpc AllowItem(AllowItemRequest) returns (AllowItemResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -45,6 +52,8 @@ message Item {
     Claimed claimed = 7;
     Done done = 8;
   }
+  // No plume can take this item until a person allows it, as after too many failed reworks.
+  bool needs_person = 9;
 }
 
 message Open {}
@@ -57,11 +66,21 @@ message Claimed {
   int64 expires_at_ms = 4;
   // Only set while the claim is paused.
   optional int64 paused_at_ms = 5;
+  // How many submissions in a row failed their checks under this claim's plume.
+  uint32 failed_tries = 6;
 }
 
 message Done {
   string plume = 1;
   int64 done_at_ms = 2;
+  // Set for verifications. Unspecified for ones closed before verdicts; those never count as a pass.
+  Verdict verdict = 3;
+}
+
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  VERDICT_PASS = 1;
+  VERDICT_FAIL = 2;
 }
 
 // What whoever added the item wrote about it. Empty strings mean not given.
@@ -102,10 +121,22 @@ message ProgressEntry {
   string commit = 7;
 }
 
+message CheckRun {
+  string command = 1;
+  bool passed = 2;
+  // What it printed, without terminal colours. At most 100,000 characters for all checks together.
+  string output = 3;
+}
+
 message WorkResult {
+  reserved 3;
+  reserved "check_output";
+  // For a verification, the reasons for its verdict.
   string summary = 1;
   string final_commit = 2;
-  string check_output = 3;
+  // Not set until the checks of this submission were reported.
+  optional int64 checked_at_ms = 4;
+  repeated CheckRun checks = 5;
 }
 
 message ListItemsRequest {}
@@ -211,15 +242,6 @@ message ReleaseClaimResponse {
   Item item = 1;
 }
 
-message CompleteItemRequest {
-  string name = 1;
-  string plume = 2;
-}
-
-message CompleteItemResponse {
-  Item item = 1;
-}
-
 message SaveProgressRequest {
   string name = 1;
   string plume = 2;
@@ -238,8 +260,39 @@ message SubmitItemRequest {
   string name = 1;
   string plume = 2;
   string summary = 3;
-  // The commit to check. Empty if the item has none.
+  // The commit to check. Work in a repo needs one. For a verification it may be left out, and must
+  // otherwise be the commit it was asked to verify.
   string final_commit = 4;
+  // Needed for a verification, and refused for work.
+  Verdict verdict = 5;
 }
 
-message SubmitItemResponse {}
+message SubmitItemResponse {
+  // The item opened to put the work right, after a failing verdict.
+  string rework = 1;
+}
+
+message ReportChecksRequest {
+  string name = 1;
+  string plume = 2;
+  // The commit the checks ran on. Empty only if the submission had none.
+  string commit = 3;
+  // One for each check the item names, and no others. Empty if it names none.
+  repeated CheckRun checks = 4;
+}
+
+message ReportChecksResponse {
+  bool passed = 1;
+  // How many submissions in a row failed their checks, this one included. The server has no limit.
+  uint32 failed_tries = 2;
+  // The item that asks another plume to verify the work, if the checks passed.
+  string verification = 3;
+}
+
+message AllowItemRequest {
+  string name = 1;
+}
+
+message AllowItemResponse {
+  Item item = 1;
+}

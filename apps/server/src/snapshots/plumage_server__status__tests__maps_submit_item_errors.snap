@@ -1,11 +1,17 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"SubmitItemError::NotFound\",\nsuper::submit_item(&SubmitItemError::NotFound)),\n(\"SubmitItemError::NotClaimed\",\nsuper::submit_item(&SubmitItemError::NotClaimed)),\n(\"SubmitItemError::ClaimedByOther\",\nsuper::submit_item(&SubmitItemError::ClaimedByOther { by: tawny() }),),\n(\"SubmitItemError::LeaseExpired\",\nsuper::submit_item(&SubmitItemError::LeaseExpired)),\n(\"SubmitItemError::AlreadyDone\",\nsuper::submit_item(&SubmitItemError::AlreadyDone)),\n(\"SubmitItemError::Contended\",\nsuper::submit_item(&SubmitItemError::Contended)),\n(\"SubmitItemError::Unavailable\",\nsuper::submit_item(&SubmitItemError::Unavailable(fault()))),])"
+expression: "table(&[(\"SubmitItemError::NotFound\",\nsuper::submit_item(&SubmitItemError::NotFound)),\n(\"SubmitItemError::NotClaimed\",\nsuper::submit_item(&SubmitItemError::NotClaimed)),\n(\"SubmitItemError::ClaimedByOther\",\nsuper::submit_item(&SubmitItemError::ClaimedByOther { by: tawny() }),),\n(\"SubmitItemError::LeaseExpired\",\nsuper::submit_item(&SubmitItemError::LeaseExpired)),\n(\"SubmitItemError::AlreadyDone\",\nsuper::submit_item(&SubmitItemError::AlreadyDone)),\n(\"SubmitItemError::MissingVerdict\",\nsuper::submit_item(&SubmitItemError::MissingVerdict)),\n(\"SubmitItemError::VerdictOnWork\",\nsuper::submit_item(&SubmitItemError::VerdictOnWork)),\n(\"SubmitItemError::MissingCommit\",\nsuper::submit_item(&SubmitItemError::MissingCommit)),\n(\"SubmitItemError::WorkNotBuilt\",\nsuper::submit_item(&SubmitItemError::WorkNotBuilt)),\n(\"SubmitItemError::OtherCommit\",\nsuper::submit_item(&SubmitItemError::OtherCommit)),\n(\"SubmitItemError::OwnWork\", super::submit_item(&SubmitItemError::OwnWork)),\n(\"SubmitItemError::Contended\",\nsuper::submit_item(&SubmitItemError::Contended)),\n(\"SubmitItemError::Unavailable\",\nsuper::submit_item(&SubmitItemError::Unavailable(fault()))),])"
 ---
 SubmitItemError::NotFound              NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 SubmitItemError::NotClaimed            FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
 SubmitItemError::ClaimedByOther        FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
 SubmitItemError::LeaseExpired          FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
 SubmitItemError::AlreadyDone           FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+SubmitItemError::MissingVerdict        InvalidArgument      ERROR_REASON_MISSING_VERDICT           []
+SubmitItemError::VerdictOnWork         InvalidArgument      ERROR_REASON_VERDICT_ON_WORK           []
+SubmitItemError::MissingCommit         InvalidArgument      ERROR_REASON_MISSING_COMMIT            []
+SubmitItemError::WorkNotBuilt          FailedPrecondition   ERROR_REASON_WORK_NOT_BUILT            []
+SubmitItemError::OtherCommit           FailedPrecondition   ERROR_REASON_OTHER_COMMIT              []
+SubmitItemError::OwnWork               PermissionDenied     ERROR_REASON_OWN_WORK                  []
 SubmitItemError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
 SubmitItemError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

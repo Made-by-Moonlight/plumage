@@ -1,7 +1,8 @@
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
+    UpdateError,
 };
-use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
+use plumage_backend_domain::Item;
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{ItemName, PlumeName, UnixMillis};
@@ -88,27 +89,10 @@ impl ItemStore for AnyStore {
         }
     }
 
-    async fn append_progress(
-        &self,
-        name: &ItemName,
-        entry: &ProgressEntry,
-        expected: Revision,
-    ) -> Result<(), UpdateError> {
+    async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
         match self {
-            AnyStore::Sqlite(store) => store.append_progress(name, entry, expected).await,
-            AnyStore::Postgres(store) => store.append_progress(name, entry, expected).await,
-        }
-    }
-
-    async fn record_result(
-        &self,
-        name: &ItemName,
-        result: &WorkResult,
-        expected: Revision,
-    ) -> Result<(), UpdateError> {
-        match self {
-            AnyStore::Sqlite(store) => store.record_result(name, result, expected).await,
-            AnyStore::Postgres(store) => store.record_result(name, result, expected).await,
+            AnyStore::Sqlite(store) => store.apply(changes).await,
+            AnyStore::Postgres(store) => store.apply(changes).await,
         }
     }
 }
