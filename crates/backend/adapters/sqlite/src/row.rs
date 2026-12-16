@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::num::TryFromIntError;
 
 use plumage_backend_app::{Revision, Stored};
-use plumage_backend_domain::{Brief, Claim, Completion, Item, ItemState, Links, Task};
+use plumage_backend_domain::{Brief, Claim, Completion, Item, ItemState, Links, Task, Term};
 use plumage_kernel::{
     CheckCommand, CommitId, CommitIdError, ItemName, Line, NameError, Outcome, PlumeName, Prose,
     RepoName, Tag, TextError, Title, TitleError, UnixMillis,
@@ -35,6 +35,7 @@ pub struct ItemRow {
     done_at: Option<i64>,
     revision: i64,
     given_up_by: String,
+    paused_at: Option<i64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,6 +104,7 @@ pub struct Columns<'a> {
     pub expires_at: Option<i64>,
     pub done_at: Option<i64>,
     pub given_up_by: String,
+    pub paused_at: Option<i64>,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -145,6 +147,7 @@ impl<'a> Columns<'a> {
             expires_at: None,
             done_at: None,
             given_up_by: joined(item.given_up_by.iter().map(PlumeName::as_str), " "),
+            paused_at: None,
         };
         match &item.state {
             ItemState::Open => base,
@@ -153,7 +156,11 @@ impl<'a> Columns<'a> {
                 plume: Some(claim.plume.as_str()),
                 claimed_at: Some(claim.claimed_at.get()),
                 renewed_at: Some(claim.renewed_at.get()),
-                expires_at: Some(claim.expires_at.get()),
+                expires_at: Some(claim.lapses_at().get()),
+                paused_at: match claim.term {
+                    Term::Leased { .. } => None,
+                    Term::Paused { since, .. } => Some(since.get()),
+                },
                 ..base
             },
             ItemState::Done(done) => Columns {
@@ -302,7 +309,18 @@ impl ItemRow {
                 plume: plume()?,
                 claimed_at: millis(self.claimed_at, "claimed_at")?,
                 renewed_at: millis(self.renewed_at, "renewed_at")?,
-                expires_at: millis(self.expires_at, "expires_at")?,
+                term: {
+                    let lapses_at = millis(self.expires_at, "expires_at")?;
+                    match self.paused_at.map(UnixMillis::new) {
+                        None => Term::Leased {
+                            expires_at: lapses_at,
+                        },
+                        Some(since) => Term::Paused {
+                            since,
+                            until: lapses_at,
+                        },
+                    }
+                },
             })),
             "done" => Ok(ItemState::Done(Completion {
                 by: plume()?,

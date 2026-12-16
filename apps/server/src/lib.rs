@@ -5,7 +5,7 @@ mod store;
 mod wire;
 
 use plumage_backend_app::{Clock, ItemStore};
-use plumage_backend_domain::{DefaultChecks, Lease};
+use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
 use tonic::transport::server::TcpIncoming;
 
@@ -17,7 +17,7 @@ pub async fn serve<S, C>(
     incoming: TcpIncoming,
     store: S,
     clock: C,
-    lease: Lease,
+    limits: ClaimLimits,
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
@@ -28,7 +28,7 @@ where
         .add_service(BoardServiceServer::new(BoardHandler::new(
             store,
             clock,
-            lease,
+            limits,
             default_checks,
         )))
         .serve_with_incoming(incoming)

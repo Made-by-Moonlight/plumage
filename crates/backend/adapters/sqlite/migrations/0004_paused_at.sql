@@ -1,0 +1,1 @@
+ALTER TABLE items ADD COLUMN paused_at INTEGER;

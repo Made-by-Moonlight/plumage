@@ -3,7 +3,7 @@ use std::process::{Command, ExitCode};
 use std::sync::Arc;
 use std::time::Duration;
 
-use plumage_backend_domain::{DefaultChecks, Lease};
+use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
 use plumage_backend_testing::{FixedClock, InMemoryItemStore};
 use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_api::GrpcBoardApi;
@@ -48,7 +48,10 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         incoming,
         InMemoryItemStore::new(),
         FixedClock::at(UnixMillis::new(1_000_000)),
-        Lease { ttl: LONGEST * 2 },
+        ClaimLimits {
+            lease: Lease { ttl: LONGEST * 2 },
+            pause: PauseLimit::default(),
+        },
         DefaultChecks::default(),
     ));
     let author = home.join("author");

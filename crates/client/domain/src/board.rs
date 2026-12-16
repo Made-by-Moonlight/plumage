@@ -4,12 +4,19 @@ use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
 
 use crate::age_label;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pausing {
+    pub since: UnixMillis,
+    pub until: UnixMillis,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardState {
     Open,
     Claimed {
         plume: PlumeName,
         renewed_at: UnixMillis,
+        paused: Option<Pausing>,
     },
     Done {
         plume: PlumeName,
@@ -46,6 +53,10 @@ impl Card {
     pub fn when(&self, now: UnixMillis) -> String {
         match &self.state {
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
+            CardState::Claimed {
+                paused: Some(Pausing { since, .. }),
+                ..
+            } => format!("paused {} ago", age_label(now, *since)),
             CardState::Claimed { renewed_at, .. } => {
                 format!("renewed {} ago", age_label(now, *renewed_at))
             }
@@ -182,6 +193,7 @@ mod tests {
                     CardState::Claimed {
                         plume: tawny(),
                         renewed_at: now,
+                        paused: None,
                     },
                 ),
                 card(
@@ -234,6 +246,7 @@ mod tests {
             CardState::Claimed {
                 plume: tawny(),
                 renewed_at: UnixMillis::new(HOUR - 20_000),
+                paused: None,
             },
         );
         verification.kind = ItemKind::Verification;

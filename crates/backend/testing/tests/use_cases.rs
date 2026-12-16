@@ -11,7 +11,8 @@ mod board {
         SaveProgressError, SubmitItem, SubmitItemError, TakeError, UpdateError,
     };
     use plumage_backend_domain::{
-        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, ProgressNote, Task,
+        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, PauseLimit, ProgressNote,
+        Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
@@ -138,6 +139,7 @@ mod board {
                 store: &self.store,
                 clock: &self.clock,
                 lease: LEASE,
+                pause_limit: PauseLimit::default(),
             };
             block_on(act.run(&name(raw), &plume(who), action)).map(|_| ())
         }
@@ -585,6 +587,26 @@ mod board {
             world.board().unwrap().as_slice(),
             [(_, ItemState::Done(done))] if done.by == plume("snowy")
         ));
+    }
+
+    #[test]
+    fn a_paused_plume_keeps_its_item_until_the_limit() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        world.act("x", "tawny", ClaimAction::Pause).unwrap();
+        world.clock.advance(Duration::from_hours(5));
+        world.act("x", "tawny", ClaimAction::Pause).unwrap();
+        assert!(matches!(
+            world.claim("x", "snowy"),
+            Err(ClaimItemError::ClaimedByOther { .. })
+        ));
+        world.clock.advance(Duration::from_hours(3));
+        assert!(matches!(
+            world.act("x", "tawny", ClaimAction::Pause),
+            Err(ActOnClaimError::LeaseExpired)
+        ));
+        world.claim("x", "snowy").unwrap();
     }
 
     #[test]

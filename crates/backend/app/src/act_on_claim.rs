@@ -1,4 +1,4 @@
-use plumage_backend_domain::{HoldError, Item, Lease};
+use plumage_backend_domain::{HoldError, Item, Lease, PauseLimit};
 use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason};
 
 use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
@@ -8,6 +8,9 @@ use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 pub enum ClaimAction {
     /// Extend the lease, to show it is still working.
     Renew,
+    /// Keep the item although nobody works on it, for at most the server's limit. Renewing or
+    /// claiming it again ends the pause; pausing again does not extend it.
+    Pause,
     /// Give the item back to the board, unfinished. Giving up keeps it from being assigned to the plume again.
     Release(ReleaseReason),
     /// Mark the item done.
@@ -32,11 +35,12 @@ pub enum ActOnClaimError {
     Unavailable(#[source] Fault),
 }
 
-/// A plume renews, releases or completes an item it holds.
+/// A plume renews, pauses, releases or completes an item it holds.
 pub struct ActOnClaim<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
     pub lease: Lease,
+    pub pause_limit: PauseLimit,
 }
 
 impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
@@ -56,6 +60,7 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
             let now = self.clock.now();
             let changed = match action {
                 ClaimAction::Renew => stored.item.renew(plume, now, self.lease),
+                ClaimAction::Pause => stored.item.pause(plume, now, self.pause_limit),
                 ClaimAction::Release(reason) => stored.item.release(plume, now, reason),
                 ClaimAction::Complete => stored.item.complete(plume, now),
             }

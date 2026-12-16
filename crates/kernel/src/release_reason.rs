@@ -9,6 +9,8 @@ pub enum ReleaseReason {
     Split,
     /// It cannot go on until a person answers a question.
     AskedQuestion,
+    /// It was paused for longer than a claim may be.
+    PausedTooLong,
 }
 
 impl ReleaseReason {
@@ -17,7 +19,8 @@ impl ReleaseReason {
             ReleaseReason::GaveUp => true,
             ReleaseReason::WorkspaceFailed
             | ReleaseReason::Split
-            | ReleaseReason::AskedQuestion => false,
+            | ReleaseReason::AskedQuestion
+            | ReleaseReason::PausedTooLong => false,
         }
     }
 }

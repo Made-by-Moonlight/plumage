@@ -4,7 +4,7 @@ mod agent_session {
     use std::process::Command;
     use std::time::Duration;
 
-    use plumage_backend_domain::{DefaultChecks, Lease};
+    use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
@@ -58,8 +58,11 @@ mod agent_session {
                 incoming,
                 InMemoryItemStore::new(),
                 FixedClock::at(UnixMillis::new(1_000_000)),
-                Lease {
-                    ttl: Duration::from_secs(60),
+                ClaimLimits {
+                    lease: Lease {
+                        ttl: Duration::from_secs(60),
+                    },
+                    pause: PauseLimit::default(),
                 },
                 DefaultChecks::default(),
             ));

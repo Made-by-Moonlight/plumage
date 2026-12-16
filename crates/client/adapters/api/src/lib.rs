@@ -155,6 +155,10 @@ impl BoardApi for GrpcBoardApi {
                 .renew_claim(pb::RenewClaimRequest { name, plume })
                 .await
                 .map(|response| response.into_inner().item),
+            ClaimAction::Pause => client
+                .pause_claim(pb::PauseClaimRequest { name, plume })
+                .await
+                .map(|response| response.into_inner().item),
             ClaimAction::Release(reason) => client
                 .release_claim(pb::ReleaseClaimRequest {
                     name,
