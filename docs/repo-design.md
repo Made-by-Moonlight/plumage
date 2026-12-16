@@ -413,6 +413,21 @@ So prose is fixed and small, and enforced by `just check`:
   the system as it is for Apple's own programs. Work handed to another service,
   such as Docker, is not followed. If the roost itself is killed, nothing is
   stopped until it starts again.
+- A definition also says how a person installs the harness and logs in to it. If
+  Plumage packages it, `bundle` names the package, and `bundles/<name>` beside
+  `harnesses.toml` holds its manifest, its lockfile and its programs: the harness
+  and `login`. The release packs those few files, and the Homebrew formula runs
+  `npm ci` on them, so a machine gets the tree that was tested and Plumage
+  redistributes none of it.
+- The version in `bundles/<name>/package.json` is the package's. It is the
+  adapter's, with `-1`, `-2` and so on added if only something else changes. A
+  release fails if published contents change without it.
+- With `--packages`, which the Homebrew service passes, the roost looks in those
+  packages before its `PATH`. It looks again for every session, so nothing needs
+  a restart. The programs start their own Node by its full path and leave `PATH`
+  alone, so agents' commands do not see that Node.
+- A plume whose harness is not installed is not added, and one whose harness was
+  removed takes no item. A missing login never counts against an item or a plume.
 - `cargo run -p plumage-client-acp --example try_harness` runs one turn on a
   real harness. It uses the account that harness is logged in to, so it is
   never part of a test.

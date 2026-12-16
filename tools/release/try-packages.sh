@@ -27,12 +27,14 @@ clean_up() {
   local failed=$?
   set +e
   step "Clean up"
+  needed=$(brew deps --union --installed "$tap/plumage-claude" "$tap/plumage-codex")
   [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost}.log
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
   if [[ $(uname) == Darwin ]]; then pkill -x Plumage; fi
   [[ $(uname) != Darwin ]] || brew uninstall --cask --zap --force "$tap/plumage-app"
-  brew uninstall --force "$tap/plumage-server" "$tap/plumage"
+  brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-claude" "$tap/plumage-codex"
+  comm -13 <(sort <<< "$installed_before") <(sort -u <<< "$needed") | xargs -I{} brew uninstall --force --ignore-dependencies {}
   brew untrust "$tap"
   rm -rf "${release%/*}"
   rm -rf "${taps:?}/${tap%/*}" "$board" "$data" "$settings/plumage.env" "$logs"/plumage-{server,roost}.log
@@ -40,13 +42,18 @@ clean_up() {
 }
 
 until_it_works() {
-  for _ in $(seq 50); do
+  for _ in $(seq 300); do
     if "$@" > /dev/null 2>&1; then return; fi
     sleep 0.2
   done
   "$@"
 }
 
+says() { "$plumage" plumes | tr -s ' ' | grep "$@"; }
+last_found() { grep 'found these harnesses\|no harness is installed' "$logs/plumage-roost.log" | tail -n 1 | grep "$@"; }
+sums() { find "$(brew --prefix)/opt/plumage-$1/libexec/" -type f -exec shasum -a 256 {} + | LC_ALL=C sort; }
+
+installed_before=$(brew list --formula -1)
 trap clean_up EXIT
 version=$(basename "$dist"/plumage-*-aarch64-apple-darwin.tar.gz | cut -d- -f2)
 tapped=$taps/${tap/\//\/homebrew-}
@@ -61,7 +68,7 @@ brew trust "$tap"
 
 step "Style and audit"
 brew style "$tap"
-brew audit --strict --formula "$tap/plumage" "$tap/plumage-server"
+brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-claude" "$tap/plumage-codex"
 [[ $(uname) != Darwin ]] || brew audit --strict --cask "$tap/plumage-app"
 
 step "Install and test"
@@ -70,37 +77,105 @@ brew test "$tap/plumage" "$tap/plumage-server"
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 
-step "Run both services, restart them, and stop them"
+step "Run both services with no harness"
+logins=${release%/*}/logins
+mkdir -p "$settings" "$logins"/{claude,codex}
+surroundings() {
+  printf 'CLAUDE_CONFIG_DIR=%s\nCODEX_HOME=%s\n' "$logins/claude" "$logins/codex" > "$settings/plumage.env"
+  chmod 600 "$settings/plumage.env"
+}
+surroundings
 plumage=$(brew --prefix)/bin/plumage
 brew services run "$tap/plumage-server"
 brew services run "$tap/plumage"
 until_it_works "$plumage" board
 until_it_works "$plumage" plumes
+says "no harness is installed"
+says "brew install made-by-moonlight/tap/plumage-claude"
+until_it_works last_found "no harness is installed"
+if refusal=$("$plumage" spawn tawny --harness claude --repo another --remote /nowhere 2>&1); then
+  echo "A plume was added although its harness is not installed" >&2
+  exit 1
+fi
+grep "brew install made-by-moonlight/tap/plumage-claude" <<< "$refusal"
+says "no plumes here yet"
 "$plumage" add try-it --title "Try it" --outcome "It was tried" --repo one
-"$plumage" spawn tawny --harness claude --repo another --remote /nowhere
 if [[ $(uname) == Linux ]] && systemctl --user is-enabled sh.brew.plumage sh.brew.plumage-server; then
   echo "\`brew services run\` made a service start at every login" >&2
   exit 1
 fi
+
+repo=${release%/*}/repo
+git init --quiet "$repo"
+git -C "$repo" -c user.name=try -c user.email=try@example.invalid commit --quiet --allow-empty -m "Start"
+
+try_harness() {
+  local harness=$1 plume=$2
+  time brew install "$tap/plumage-$harness"
+  brew test "$tap/plumage-$harness"
+  du -shL "$(brew --prefix)/opt/plumage-$harness/libexec/node_modules"
+  if [[ $(uname) == Darwin ]]; then
+    find "$(brew --prefix)/opt/plumage-$harness/libexec/" -type f -perm -100 -print0 |
+      while IFS= read -r -d '' program; do
+        if [[ $(file "$program") == *Mach-O* ]]; then codesign --verify --strict --verbose "$program"; fi
+      done
+  fi
+  sums "$harness" > "${release%/*}/$harness.sums"
+  until_it_works last_found "$harness"
+  "$plumage" add "for-$harness" --title "Try $harness" --outcome "It was tried" --repo "for-$harness"
+  "$plumage" spawn "$plume" --harness "$harness" --repo "for-$harness" --remote "$repo"
+  until_it_works says "^$plume .*$harness is not logged in.*/opt/plumage-$harness/libexec/login"
+}
+
+step "Add one harness while the roost runs, and see it start without a login"
+try_harness codex coot
+last_found "harnesses: codex$"
+step "Add the other"
+try_harness claude tawny
+last_found "harnesses: claude, codex$"
+says "^coot .*codex is not logged in"
+
+step "Restart both services with other harnesses and a broken Node on the PATH"
 for service in plumage plumage-server; do brew services stop "$tap/$service"; done
-grep "found no harness" "$logs/plumage-roost.log"
 harnesses=${release%/*}/harnesses
-mkdir -p "$settings" "$harnesses"
-install -m 755 /dev/null "$harnesses/claude-agent-acp"
-printf 'PATH=%s\n' "$harnesses:$PATH" > "$settings/plumage.env"
-chmod 600 "$settings/plumage.env"
+mkdir -p "$harnesses"
+install -m 755 /dev/null "$harnesses/agy"
+printf '#!/bin/sh\nexit 1\n' > "$harnesses/node"
+chmod 755 "$harnesses/node"
+printf 'PATH=%s\n' "$harnesses:$PATH" >> "$settings/plumage.env"
 for service in plumage-server plumage; do brew services run "$tap/$service"; done
 until_it_works "$plumage" board
 until_it_works "$plumage" plumes
 "$plumage" show try-it | grep "It was tried"
-"$plumage" plumes | tee /dev/stderr | grep "tawny.*another"
 test -s "$board/plumage.db"
-grep "found these harnesses: claude" "$logs/plumage-roost.log"
+until_it_works last_found "harnesses: claude, codex, antigravity$"
+until_it_works says "^coot .*codex is not logged in"
+until_it_works says "^tawny .*claude is not logged in"
+if [[ -n ${CI:-} ]]; then
+  surroundings
+  brew services stop "$tap/plumage"
+  brew services run "$tap/plumage"
+  brew install opencode
+  until_it_works last_found "harnesses: claude, codex, opencode$"
+fi
+
+step "Remove one harness while the roost runs"
+for harness in claude codex; do
+  sums "$harness" | diff "${release%/*}/$harness.sums" - || {
+    echo "$harness changed its own files" >&2
+    exit 1
+  }
+done
+brew uninstall "$tap/plumage-codex"
+until_it_works last_found -v codex
+"$plumage" retry coot
+until_it_works says "^coot .*finds no codex.*brew install made-by-moonlight/tap/plumage-codex"
+"$plumage" remove coot
 cat "$logs"/plumage-{server,roost}.log
 
 step "Remove the plume, and use its name again"
 "$plumage" remove tawny
-"$plumage" plumes | grep "no plumes here yet"
+says "no plumes here yet"
 left=$(find "$data" -name '*tawny*')
 [[ -z $left ]] || { printf 'Removing tawny left these:\n%s\n' "$left" >&2; exit 1; }
 "$plumage" spawn tawny --harness claude --repo another --remote /nowhere
@@ -130,7 +205,7 @@ fi
 
 brew services stop "$tap/plumage"
 brew services stop "$tap/plumage-server"
-if pgrep -fl 'plumage-(roost|relay|server)'; then
+if pgrep -fl 'plumage-(roost|relay|server|claude|codex)'; then
   echo "The programs above still run after their services were stopped" >&2
   exit 1
 fi

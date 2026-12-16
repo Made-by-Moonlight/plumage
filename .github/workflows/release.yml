@@ -7,6 +7,8 @@ on:
     paths:
       - .github/workflows/release.yml
       - apps/gui/macos/**
+      - crates/client/adapters/acp/bundles/**
+      - crates/client/adapters/acp/harnesses.toml
       - Cargo.toml
       - justfile
       - mise.toml
@@ -51,6 +53,7 @@ jobs:
           install_args: just protoc zig cargo-zigbuild
           cache: false
       - run: just package x86_64-unknown-linux-gnu
+      - run: just package-harnesses
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: linux
@@ -92,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Made-by-Moonlight/homebrew-tap
-          ref: 41be9600e827de5d3e9b097928aebff0f5108cae
+          ref: 9d650192ec5729e7ae6ec6fcda68ddfe54a41dfa
           path: target/tap
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -132,6 +135,7 @@ jobs:
             Plumage.app.zip
           )
           cd dist
+          files+=(plumage-claude-*.tar.gz plumage-codex-*.tar.gz)
           sha256sum "${files[@]}" > SHA256SUMS
           files+=(SHA256SUMS)
           draft=$(gh release view "$tag" --json isDraft --jq .isDraft) || draft=none
