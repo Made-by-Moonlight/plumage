@@ -7,8 +7,9 @@ mod files {
         Duty, LoadRecordError, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
         SaveRecordError, full_reason,
     };
-    use plumage_client_records::RecordFiles;
+    use plumage_client_records::{PAUSED, RecordFiles};
     use plumage_client_testing::records_contract;
+    use plumage_kernel::UnixMillis;
     use tempfile::TempDir;
 
     fn record(name: &str) -> PlumeRecord {
@@ -108,6 +109,23 @@ mod files {
         assert_eq!(records.load().unwrap(), [record("tawny")]);
         records.store(&record("tawny")).unwrap();
         assert!(!home.path().join("tawny.draft").exists());
+    }
+
+    #[test]
+    fn a_damaged_pause_is_not_taken_for_a_running_roost() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        records.set_paused(Some(UnixMillis::new(7))).unwrap();
+        let path = home.path().join(PAUSED);
+        let good = fs::read_to_string(&path).unwrap();
+        for bad in [String::new(), good.replace('2', "9"), "{}".to_owned()] {
+            fs::write(&path, &bad).unwrap();
+            let Err(error @ LoadRecordError::Damaged { .. }) = records.paused_since() else {
+                panic!("{bad:?} was believed");
+            };
+            assert!(error.to_string().contains(PAUSED), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
     }
 
     #[test]

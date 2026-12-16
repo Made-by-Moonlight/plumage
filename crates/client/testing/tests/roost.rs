@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod roost {
+    mod pause;
+
     use std::future::{Future, poll_fn};
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::pin::{Pin, pin};
@@ -220,7 +222,7 @@ mod roost {
                     clock.sleep(duration / 2).await;
                     midway(&roost);
                     clock.sleep(duration / 2).await;
-                    let status = roost.statuses().remove(0);
+                    let status = roost.status().plumes.remove(0);
                     roost.stop();
                     status
                 };
@@ -349,7 +351,7 @@ mod roost {
         world.0.harnesses.every_agent(agent(steps));
         let status = world.during(HOUR * 3, |roost| {
             assert_eq!(
-                roost.statuses()[0].doing,
+                roost.status().plumes[0].doing,
                 Doing::Working { item: name("a") }
             );
         });
@@ -372,7 +374,7 @@ mod roost {
 
         world.during(HOUR * 3, |roost| {
             assert!(matches!(
-                roost.statuses()[0].doing,
+                roost.status().plumes[0].doing,
                 Doing::AwaitingCheck { .. }
             ));
         });
@@ -400,7 +402,7 @@ mod roost {
             let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
             let person = async {
                 clock.sleep(MINUTE * 5 + Duration::from_secs(3)).await;
-                assert!(held_because(&roost.statuses()[0]).contains("[7]"));
+                assert!(held_because(&roost.status().plumes[0]).contains("[7]"));
                 roost.stop();
             };
             both(keep(keepers), person).await;
@@ -824,7 +826,8 @@ mod roost {
                 break;
             }
         }
-        assert_eq!(steps, 5, "begin, starting, running, cleared, submitted");
+        let writes = "begin, starting, running, asked, cleared, over, submitted";
+        assert_eq!(steps, 7, "{writes}");
     }
 
     #[test]
@@ -873,7 +876,7 @@ mod roost {
             let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
             let person = async {
                 clock.sleep(Duration::from_secs(8)).await;
-                let status = roost.statuses().remove(0);
+                let status = roost.status().plumes.remove(0);
                 assert_eq!(world.0.workspaces.calls().len(), touched);
                 clock.sleep(MINUTE).await;
                 roost.stop();
@@ -950,7 +953,8 @@ mod roost {
                     clock.sleep(MINUTE).await;
                     assert_eq!(world.0.harnesses.running(), 1);
                     let names: Vec<_> = roost
-                        .statuses()
+                        .status()
+                        .plumes
                         .into_iter()
                         .map(|status| status.plume)
                         .collect();
@@ -959,7 +963,7 @@ mod roost {
                         roost.remove(&plume(who)).await.unwrap();
                     }
                     assert_eq!(world.0.harnesses.running(), 0);
-                    assert_eq!(roost.statuses(), []);
+                    assert_eq!(roost.status().plumes, []);
                 };
                 both(both(keep(keepers), keep(vec![snowy])), person).await;
             })

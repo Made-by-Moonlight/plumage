@@ -8,10 +8,14 @@ use super::keeper::Keeper;
 use super::pace::Watch;
 use super::signal::{First, race};
 use crate::{
-    Admittance, Clock, Doing, Duty, HarnessEvent, HarnessSession, PermissionPolicy, RoostPorts,
-    Standing, ToolKind, ToolStatus, full_reason,
+    Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, PermissionPolicy,
+    RoostPorts, SessionId, Standing, ToolKind, ToolStatus, full_reason,
 };
 
+/// For a session that was cut short and is carried on.
+pub const PROMPT_AGAIN: &str = "You were interrupted. Every command you had running was stopped, and your files are as you \
+     left them. Call `whoami` again before anything else, because your tools were started anew. \
+     Then carry on with the item it returns.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
 
@@ -90,13 +94,13 @@ fn is_over(standing: &Standing) -> bool {
 
 impl<P: RoostPorts> Keeper<P> {
     /// Prompts the agent and follows it until there is a reason to stop it.
-    pub(super) async fn follow<S, A>(&self, running: &S, admitted: &A) -> Ending
+    pub(super) async fn follow<S, A>(&self, running: &S, admitted: &A, prompt: &str) -> Ending
     where
         S: HarnessSession,
         A: Admittance<P::Board, P::Workspaces>,
     {
         let (clock, pace) = (self.ports.clock(), self.ports.pace());
-        let mut turn = pin!(running.prompt(PROMPT));
+        let mut turn = pin!(running.prompt(prompt));
         let mut watch = Watch::start(clock.now(), running.last_activity(), pace.look);
         let mut seen = Seen::default();
         let mut renewed: Option<UnixMillis> = None;
@@ -135,7 +139,7 @@ impl<P: RoostPorts> Keeper<P> {
                 return Ending::Quiet;
             }
             if let Standing::Working { item, .. } = &standing {
-                self.take_note_of(item).await;
+                self.take_note_of(item, running.id()).await;
                 self.ledger.show(Doing::Working { item: item.clone() });
             }
             if renewed.is_none_or(|at| now.since(at) >= pace.renew) {
@@ -162,7 +166,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// The server may have given the agent another item than the one the roost took for it, if
     /// that claim lapsed before the agent asked.
-    async fn take_note_of(&self, given: &ItemName) {
+    async fn take_note_of(&self, given: &ItemName, session: &SessionId) {
         match self.ledger.record().duty {
             Duty::Working { item, .. } if item == *given => {}
             Duty::Working { .. } | Duty::Free | Duty::Submitted { .. } => {
@@ -170,6 +174,15 @@ impl<P: RoostPorts> Keeper<P> {
                     Ok(()) | Err(_) => {}
                 }
             }
+        }
+        let noted = self.ledger.change(|record| {
+            record.conversation = Some(Conversation {
+                session: session.clone(),
+                item: given.clone(),
+            });
+        });
+        match noted {
+            Ok(()) | Err(_) => {}
         }
     }
 }

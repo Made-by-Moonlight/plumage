@@ -1,0 +1,240 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use plumage_kernel::{ItemName, PlumeName, ReleaseReason, UnixMillis};
+
+use super::keeper::{Keeper, Rest, submission_on};
+use super::signal::{First, race};
+use super::trouble::Trouble;
+use crate::agent::paused_too_long;
+use crate::{
+    ActOnClaimError, CardState, ClaimAction, Doing, Duty, ItemDetail, Pausing, Place, RoostPorts,
+    SaveProgressError, Workspaces as _, full_reason,
+};
+
+/// What becomes of the plume's claim for now.
+enum Claim {
+    /// There is none to look after until the roost resumes.
+    NotOurs,
+    /// The server keeps it. Look again after this long.
+    Kept(Duration),
+    /// The pause has reached the server's limit.
+    Overdue(Box<ItemDetail>),
+}
+
+impl<P: RoostPorts> Keeper<P> {
+    /// One round of being paused. What runs is ended first and without asking anyone, so that a
+    /// server that cannot be reached holds nothing up.
+    pub(super) async fn sit_out(&mut self) -> Result<Rest, Trouble> {
+        self.ledger.clear_away().await?;
+        let record = self.ledger.record();
+        if let Some(why) = record.faulty {
+            self.ledger.show(Doing::Faulty { why });
+            return Ok(Rest::UntilAsked);
+        }
+        if !matches!(self.ledger.status().doing, Doing::Paused { .. }) {
+            self.show_paused(None);
+        }
+        let ledger = Arc::clone(&self.ledger);
+        let looking = race(self.look_after_claim(), ledger.asks.resumed()).await;
+        let minded = match looking {
+            First::Right(()) => return Ok(Rest::No),
+            First::Left(Ok(Claim::Overdue(item))) => self.hand_back(&item).await,
+            First::Left(Ok(Claim::NotOurs)) => Ok(Rest::UntilAsked),
+            First::Left(Ok(Claim::Kept(wait))) => Ok(Rest::For(wait)),
+            First::Left(Err(trouble)) => Err(trouble),
+        };
+        match minded {
+            Ok(rest) => {
+                self.retry.reset();
+                self.show_paused(None);
+                Ok(rest)
+            }
+            Err(trouble) => {
+                self.show_paused(Some(trouble.words()));
+                Ok(Rest::For(self.retry.step()))
+            }
+        }
+    }
+
+    pub(super) fn show_paused(&self, untold: Option<String>) {
+        let item = match self.ledger.record().duty {
+            Duty::Free => None,
+            Duty::Working { item, .. } | Duty::Submitted { item } => Some(item),
+        };
+        self.ledger.show(Doing::Paused { item, untold });
+    }
+
+    /// Tells the server about the pause, and finds out how long the claim will last.
+    async fn look_after_claim(&mut self) -> Result<Claim, Trouble> {
+        let (item, submitted) = match self.ledger.record().duty {
+            Duty::Free => return Ok(Claim::NotOurs),
+            Duty::Submitted { item } => (self.read(&item).await?, true),
+            Duty::Working {
+                item,
+                submitted_before,
+            } => {
+                let item = self.read(&item).await?;
+                let submitted = submission_on(&item) != submitted_before;
+                if submitted {
+                    let item = item.card.name.clone();
+                    self.ledger
+                        .change(|record| record.duty = Duty::Submitted { item })?;
+                }
+                (item, submitted)
+            }
+        };
+        let (name, now) = (item.card.name.clone(), item.now);
+        let plume = self.ledger.record().setup.plume;
+        let pausing = match &item.card.state {
+            CardState::Claimed {
+                plume: by,
+                paused: Some(pausing),
+                ..
+            } if *by == plume => Some(*pausing),
+            CardState::Claimed { plume: by, .. } if *by == plume => self.pause(&name).await?,
+            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => {
+                let reached_the_limit = self.pause_ends.is_some_and(|until| until <= now);
+                if submitted {
+                    self.pause_anew(&name).await?
+                } else if reached_the_limit && item.card.state == CardState::Open {
+                    return Ok(Claim::Overdue(Box::new(item)));
+                } else {
+                    None
+                }
+            }
+        };
+        let Some(pausing) = pausing else {
+            return Ok(Claim::NotOurs);
+        };
+        self.pause_ends = Some(pausing.until);
+        match self.time_left(pausing, now) {
+            Some(left) => Ok(Claim::Kept(left)),
+            None if submitted => {
+                let pausing = self.pause_anew(&name).await?;
+                let left = pausing.and_then(|pausing| self.time_left(pausing, now));
+                Ok(left.map_or(Claim::NotOurs, Claim::Kept))
+            }
+            None => Ok(Claim::Overdue(Box::new(item))),
+        }
+    }
+
+    /// Until something has to be done, or `None` if that is now. The last bit before the limit is
+    /// for saving the work and giving the item back while the plume still holds it.
+    fn time_left(&self, pausing: Pausing, now: UnixMillis) -> Option<Duration> {
+        let pace = self.ports.pace();
+        let whole = pausing.until.since(pausing.since);
+        let reserved = pace.before_pause_ends.min(whole / 10);
+        let left = pausing.until.since(now).saturating_sub(reserved);
+        (!left.is_zero()).then(|| left.min(pace.look_while_paused))
+    }
+
+    /// `None` if the plume no longer holds the item, which is dealt with when the roost resumes.
+    async fn pause(&self, item: &ItemName) -> Result<Option<Pausing>, Trouble> {
+        let plume = self.ledger.record().setup.plume;
+        match self.board().act(item, &plume, ClaimAction::Pause).await {
+            Ok(card) => match card.state {
+                CardState::Claimed { paused, .. } => Ok(paused),
+                CardState::Open | CardState::Done { .. } => Ok(None),
+            },
+            Err(
+                ActOnClaimError::NotFound
+                | ActOnClaimError::NotClaimed
+                | ActOnClaimError::ClaimedByOther { .. }
+                | ActOnClaimError::LeaseExpired
+                | ActOnClaimError::AlreadyDone,
+            ) => Ok(None),
+            Err(
+                error @ (ActOnClaimError::Contended
+                | ActOnClaimError::InvalidFields(_)
+                | ActOnClaimError::ServerUnreachable(_)
+                | ActOnClaimError::BoardUnavailable
+                | ActOnClaimError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
+    }
+
+    /// Starts a new pause on submitted work. It is done and only waits to be checked, so the limit
+    /// must not offer it to another plume, who would do it again.
+    async fn pause_anew(&self, item: &ItemName) -> Result<Option<Pausing>, Trouble> {
+        if self.keep_hold(item).await? {
+            self.pause(item).await
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Saves the work and gives the item back, so that a paused machine does not block the board.
+    /// No harness is started for it. It runs to its end even if the roost resumes meanwhile, so
+    /// that the item's log never names a release that did not happen.
+    async fn hand_back(&self, item: &ItemDetail) -> Result<Rest, Trouble> {
+        let name = &item.card.name;
+        if item.card.state == CardState::Open && !self.keep_hold(name).await? {
+            return Ok(Rest::UntilAsked);
+        }
+        let setup = self.ledger.record().setup;
+        let place = Place {
+            plume: setup.plume.clone(),
+            repo: setup.repo.name.clone(),
+        };
+        let saved = match item.card.verifies {
+            Some(_) => Ok(None),
+            None => self.ports.workspaces().save(&place).await.map(|saved| {
+                let from_here = |leftovers: &crate::Leftovers| leftovers.item == *name;
+                saved.leftovers.filter(from_here)
+            }),
+        };
+        let unsaved = saved.as_ref().err().map(|error| full_reason(error));
+        let saved = saved.unwrap_or_default();
+        if let Some(note) = paused_too_long(saved.as_ref(), unsaved.as_deref(), &setup.plume)
+            && !item.progress.iter().any(|entry| {
+                entry.plume == setup.plume && entry.done == note.done && entry.branch == note.branch
+            })
+        {
+            let logged = self.board().save_progress(name, &setup.plume, &note).await;
+            if let Err(
+                error @ (SaveProgressError::Contended
+                | SaveProgressError::ServerUnreachable(_)
+                | SaveProgressError::BoardUnavailable
+                | SaveProgressError::ServerMisbehaved(_)),
+            ) = logged
+            {
+                return Err(Trouble::server(&error));
+            }
+        }
+        self.release(name, &setup.plume).await?;
+        self.ledger.change(|record| {
+            record.duty = Duty::Free;
+            record.conversation = None;
+            if let Some(why) = &unsaved {
+                record.notices.push(format!(
+                    "{name} was given back because it was paused for too long, but its files are \
+                     only in the workspace: {why}"
+                ));
+            }
+        })?;
+        Ok(Rest::UntilAsked)
+    }
+
+    /// An item the plume no longer holds counts as given back.
+    async fn release(&self, item: &ItemName, plume: &PlumeName) -> Result<(), Trouble> {
+        let release = ClaimAction::Release(ReleaseReason::PausedTooLong);
+        match self.board().act(item, plume, release).await {
+            Ok(_)
+            | Err(
+                ActOnClaimError::NotFound
+                | ActOnClaimError::NotClaimed
+                | ActOnClaimError::ClaimedByOther { .. }
+                | ActOnClaimError::LeaseExpired
+                | ActOnClaimError::AlreadyDone,
+            ) => Ok(()),
+            Err(
+                error @ (ActOnClaimError::Contended
+                | ActOnClaimError::InvalidFields(_)
+                | ActOnClaimError::ServerUnreachable(_)
+                | ActOnClaimError::BoardUnavailable
+                | ActOnClaimError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
+        }
+    }
+}

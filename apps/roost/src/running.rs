@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Keeper, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError,
+    Clock, Keeper, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError, RoostStatus,
 };
 use plumage_kernel::PlumeName;
 use tokio::task::JoinSet;
@@ -52,8 +52,17 @@ impl Running {
 
     pub async fn report_changes(&self, every: Duration) {
         let mut last: Vec<PlumeStatus> = Vec::new();
+        let mut was_paused = false;
         loop {
-            let now = self.roost.statuses();
+            let RoostStatus {
+                paused,
+                plumes: now,
+            } = self.roost.status();
+            if paused.is_some() != was_paused {
+                was_paused = paused.is_some();
+                let what = if was_paused { "paused" } else { "resumed" };
+                eprintln!("plumage-roost: {what}");
+            }
             for status in now.iter().filter(|status| !last.contains(status)) {
                 let doing = status.doing.words(SystemClock.now());
                 eprintln!("plumage-roost: {}: {doing}", status.plume);
@@ -75,8 +84,16 @@ impl RoostControl for Running {
         ready(self.add(setup))
     }
 
-    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumeStatus>, RoostControlError>> {
-        ready(Ok(self.roost.statuses()))
+    fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
+        ready(Ok(self.roost.status()))
+    }
+
+    async fn pause(&self) -> Result<(), RoostControlError> {
+        self.roost.pause().await
+    }
+
+    fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.resume())
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

@@ -60,6 +60,7 @@ struct World {
     turns: HashMap<String, FakeTurn>,
     start_failures: VecDeque<StartSessionError>,
     stop_failures: VecDeque<StopSessionError>,
+    start_takes: Duration,
     launches: Vec<SessionLaunch>,
     prompts: Vec<String>,
     known: HashSet<SessionId>,
@@ -108,6 +109,10 @@ impl FakeHarnesses {
 
     pub fn on_prompt(&self, text: &str, turn: FakeTurn) {
         lock(&self.0).turns.insert(text.to_owned(), turn);
+    }
+
+    pub fn start_after(&self, delay: Duration) {
+        lock(&self.0).start_takes = delay;
     }
 
     pub fn fail_next_start(&self, error: StartSessionError) {
@@ -213,12 +218,18 @@ impl FakeHarnesses {
 impl Harnesses for FakeHarnesses {
     type Session = FakeSession;
 
-    fn start(
+    async fn start(
         &self,
         launch: &SessionLaunch,
         witness: Arc<dyn SessionWitness>,
-    ) -> impl Future<Output = Result<FakeSession, StartSessionError>> {
-        ready(self.start_now(launch, &*witness))
+    ) -> Result<FakeSession, StartSessionError> {
+        let started = self.start_now(launch, &*witness);
+        let (clock, delay) = {
+            let world = lock(&self.0);
+            (world.clock.clone(), world.start_takes)
+        };
+        clock.sleep(delay).await;
+        started
     }
 
     fn end_traced(

@@ -2,9 +2,10 @@ use std::fmt::Display;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Duty, KnownProcess, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource, SessionMarker,
-    SessionTrace, Submission, Tally,
+    Conversation, Duty, KnownProcess, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource,
+    SessionId, SessionMarker, SessionTrace, Submission, Tally,
 };
+use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
 
 const VERSION: u32 = 2;
@@ -34,6 +35,8 @@ pub struct Stored {
     tags: Vec<String>,
     session: Option<StoredSession>,
     duty: StoredDuty,
+    #[serde(default)]
+    conversation: Option<StoredConversation>,
     tally: StoredTally,
     faulty: Option<String>,
     notices: Vec<String>,
@@ -71,6 +74,20 @@ enum StoredDuty {
 struct StoredSubmission {
     summary: String,
     final_commit: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredConversation {
+    session: String,
+    item: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredPause {
+    version: u32,
+    paused_since: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,12 +160,30 @@ impl StoredDuty {
     }
 }
 
+impl StoredPause {
+    pub fn of(since: UnixMillis) -> Self {
+        Self {
+            version: VERSION,
+            paused_since: since.get(),
+        }
+    }
+
+    pub fn parse(&self) -> Result<UnixMillis, Nonsense> {
+        if self.version == VERSION {
+            Ok(UnixMillis::new(self.paused_since))
+        } else {
+            Err(Nonsense::Version(self.version))
+        }
+    }
+}
+
 impl Stored {
     pub fn of(record: &PlumeRecord) -> Self {
         let PlumeRecord {
             setup,
             session,
             duty,
+            conversation,
             tally,
             faulty,
             notices,
@@ -173,6 +208,10 @@ impl Stored {
                     .collect(),
             }),
             duty: StoredDuty::of(duty),
+            conversation: conversation.as_ref().map(|cut_short| StoredConversation {
+                session: cut_short.session.as_str().to_owned(),
+                item: cut_short.item.to_string(),
+            }),
             tally: StoredTally {
                 never_asked: tally.never_asked,
                 unfinished: tally.unfinished,
@@ -217,6 +256,13 @@ impl Stored {
                     .collect(),
             }),
             duty: self.duty.parse()?,
+            conversation: match self.conversation {
+                None => None,
+                Some(cut_short) => Some(Conversation {
+                    session: SessionId::new(cut_short.session),
+                    item: parse("item", &cut_short.item)?,
+                }),
+            },
             tally: Tally {
                 never_asked: self.tally.never_asked,
                 unfinished: self.tally.unfinished,

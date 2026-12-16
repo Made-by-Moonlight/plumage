@@ -96,6 +96,10 @@ mod roost {
 
     impl World {
         async fn with_item() -> Self {
+            Self::limiting_pauses_to(PauseLimit::default()).await
+        }
+
+        async fn limiting_pauses_to(pause: PauseLimit) -> Self {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
             let api = GrpcBoardApi::new(&url).unwrap();
@@ -103,7 +107,7 @@ mod roost {
                 lease: Lease {
                     ttl: Duration::from_secs(60),
                 },
-                pause: PauseLimit::default(),
+                pause,
             };
             let checks = DefaultChecks::default();
             let store = InMemoryItemStore::new();
@@ -159,7 +163,7 @@ mod roost {
         async fn start(&self) -> RoostProcess {
             let roost = RoostProcess(self.command().spawn().unwrap());
             until("the roost answers", async || {
-                self.socket.plumes().await.is_ok()
+                self.socket.status().await.is_ok()
             })
             .await;
             roost
@@ -211,7 +215,7 @@ mod roost {
 
         async fn until_submitted(&self) {
             until("the item waits for its check", async || {
-                let plumes = self.socket.plumes().await.unwrap();
+                let plumes = self.socket.status().await.unwrap().plumes;
                 plumes.iter().any(
                     |plume| matches!(&plume.doing, Doing::AwaitingCheck { item: on } if *on == item()),
                 )
@@ -229,6 +233,44 @@ mod roost {
             };
             assert_eq!(show("draft"), "precious");
             assert_eq!(show("finished"), "by the second session");
+        }
+
+        fn begun(&self) -> Vec<String> {
+            let log = std::fs::read_to_string(self.home.path().join("pids/begun")).unwrap();
+            log.lines().map(ToOwned::to_owned).collect()
+        }
+
+        fn draft(&self) -> String {
+            std::fs::read_to_string(self.tree().join("draft")).unwrap()
+        }
+
+        async fn pause(&self) {
+            self.socket.pause().await.unwrap();
+            for pid in self.left_running() {
+                assert!(!is_running(&pid), "{pid} outlived the pause");
+            }
+            assert_eq!(self.draft(), "precious\n");
+        }
+
+        async fn until_the_server_knows_of_the_pause(&self) {
+            until("the claim is paused", async || {
+                let state = self.item().await.card.state;
+                matches!(
+                    state,
+                    CardState::Claimed {
+                        paused: Some(_),
+                        ..
+                    }
+                )
+            })
+            .await;
+        }
+
+        fn mirror(&self) -> PathBuf {
+            let mirrors = self.home.path().join("data/workspaces/mirrors");
+            let entries = std::fs::read_dir(mirrors).unwrap();
+            let mut folders = entries.map(|entry| entry.unwrap().path());
+            folders.find(|path| path.is_dir()).unwrap()
         }
 
         fn tree(&self) -> PathBuf {
@@ -291,9 +333,83 @@ mod roost {
         ));
         let draft = std::fs::read_to_string(world.tree().join("draft")).unwrap();
         assert_eq!(draft, "precious\n");
-        assert!(world.socket.plumes().await.is_err());
+        assert!(world.socket.status().await.is_err());
 
         let _roost = world.start().await;
         world.until_submitted().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pausing_ends_everything_and_lasts_through_a_kill_until_resumed() {
+        let world = World::with_item().await;
+        let roost = world.start().await;
+        world.spawn_plume().await;
+        world.until_everything_is_recorded().await;
+
+        world.pause().await;
+        world.until_the_server_knows_of_the_pause().await;
+        world.socket.pause().await.unwrap();
+
+        roost.signal("-KILL");
+        roost.wait();
+        let roost = world.start().await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let status = world.socket.status().await.unwrap();
+        assert!(status.paused.is_some());
+        assert!(
+            matches!(&status.plumes[0].doing, Doing::Paused { item: Some(on), .. } if *on == item())
+        );
+        assert_eq!(world.begun(), ["session/new none"]);
+        assert_eq!(world.draft(), "precious\n");
+
+        world.socket.resume().await.unwrap();
+        world.until_submitted().await;
+        assert_eq!(world.begun(), ["session/new none"; 2]);
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn resuming_continues_the_session_of_a_harness_that_can() {
+        let world = World::with_item().await;
+        std::fs::write(world.home.path().join("pids/can-resume"), "").unwrap();
+        let _roost = world.start().await;
+        world.spawn_plume().await;
+        world.until_everything_is_recorded().await;
+        let record = world.home.path().join("data/records/tawny.json");
+        until("the session is in the record", async || {
+            let record = std::fs::read_to_string(&record).unwrap();
+            record.contains("\"conversation\": {")
+        })
+        .await;
+
+        world.pause().await;
+        world.socket.resume().await.unwrap();
+
+        world.until_submitted().await;
+        assert_eq!(world.begun(), ["session/new none", "session/resume one"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn at_the_limit_the_work_is_on_a_branch_and_the_item_is_free() {
+        let most = Duration::from_secs(5);
+        let world = World::limiting_pauses_to(PauseLimit { most }).await;
+        let _roost = world.start().await;
+        world.spawn_plume().await;
+        world.until_everything_is_recorded().await;
+
+        world.pause().await;
+        until("the item is given back", async || {
+            world.item().await.card.state == CardState::Open
+        })
+        .await;
+
+        let progress = world.item().await.progress;
+        assert_eq!(progress.len(), 1);
+        let branch = progress[0].branch.as_ref().unwrap();
+        let saved = git(&world.mirror(), &["show", &format!("{branch}:draft")]);
+        assert_eq!(saved, "precious");
+        assert_eq!(world.begun().len(), 1, "no harness was started for it");
+        assert_eq!(world.draft(), "precious\n");
     }
 }

@@ -33,9 +33,9 @@ pub use port::{
 };
 pub use reason::full_reason;
 pub use roost::{
-    AdmitError, Admittance, AgentDoor, Clock, Doing, Duty, Keeper, LoadRecordError, Pace,
-    PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Roost, RoostControl, RoostControlError,
-    RoostPorts, SaveRecordError, Tally,
+    AdmitError, Admittance, AgentDoor, Clock, Conversation, Doing, Duty, Keeper, LoadRecordError,
+    Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Roost, RoostControl,
+    RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
 pub use workspace::{
     DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
