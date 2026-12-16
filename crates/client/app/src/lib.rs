@@ -8,6 +8,7 @@ mod harness;
 mod port;
 mod reason;
 mod roost;
+mod top_bar;
 mod workspace;
 
 pub use agent::{
@@ -41,6 +42,7 @@ pub use roost::{
     Offered, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed, Roost,
     RoostControl, RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
+pub use top_bar::{Choice, Entry, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
     PrepareError, Prepared, PublishError, Published, RemoteAddress, RepoSource, ResumeError,

@@ -1,0 +1,178 @@
+use std::collections::VecDeque;
+use std::future::{Ready, ready};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use plumage_client_app::{
+    Doing, PlumeSetup, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus,
+    UnsavedWork,
+};
+use plumage_kernel::{Fault, PlumeName, UnixMillis};
+
+use crate::InjectedFault;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Presence {
+    #[default]
+    Here,
+    NotRunning,
+    Silent,
+}
+
+impl Presence {
+    fn check(self) -> Result<(), RoostControlError> {
+        match self {
+            Self::Here => Ok(()),
+            Self::NotRunning => Err(RoostControlError::NotRunning),
+            Self::Silent => Err(RoostControlError::Unavailable(Fault::new(InjectedFault))),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    presence: Presence,
+    paused: Option<UnixMillis>,
+    plumes: Vec<PlumeStatus>,
+    advice: Vec<String>,
+    refusals: VecDeque<RoostControlError>,
+    orders: Vec<&'static str>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FakeRoostControl(Arc<Mutex<State>>);
+
+impl FakeRoostControl {
+    pub fn with(plumes: Vec<PlumeStatus>) -> Self {
+        let state = State {
+            plumes,
+            ..State::default()
+        };
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn advise(&self, advice: &str) {
+        self.state().advice.push(advice.to_owned());
+    }
+
+    pub fn leave(&self) {
+        self.state().presence = Presence::NotRunning;
+    }
+
+    pub fn fall_silent(&self) {
+        self.state().presence = Presence::Silent;
+    }
+
+    pub fn come_back(&self) {
+        self.state().presence = Presence::Here;
+    }
+
+    pub fn refuse_next(&self, error: RoostControlError) {
+        self.state().refusals.push_back(error);
+    }
+
+    pub fn orders(&self) -> Vec<&'static str> {
+        self.state().orders.clone()
+    }
+
+    fn status_now(&self) -> Result<RoostStatus, RoostControlError> {
+        let state = self.state();
+        state.presence.check()?;
+        Ok(RoostStatus {
+            paused: state.paused,
+            plumes: state.plumes.clone(),
+            advice: state.advice.clone(),
+        })
+    }
+
+    fn order<T>(
+        &self,
+        order: &'static str,
+        change: impl FnOnce(&mut State) -> Result<T, RoostControlError>,
+    ) -> Ready<Result<T, RoostControlError>> {
+        let mut state = self.state();
+        state.orders.push(order);
+        let refusal = state.refusals.pop_front();
+        let allowed = state.presence.check().and(refusal.map_or(Ok(()), Err));
+        ready(allowed.and_then(|()| change(&mut state)))
+    }
+}
+
+fn known<'a>(
+    state: &'a mut State,
+    name: &PlumeName,
+) -> Result<&'a mut PlumeStatus, RoostControlError> {
+    let mut plumes = state.plumes.iter_mut();
+    plumes
+        .find(|plume| plume.plume == *name)
+        .ok_or(RoostControlError::UnknownPlume)
+}
+
+impl RoostControl for FakeRoostControl {
+    fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("spawn", |state| {
+            if known(state, &setup.plume).is_ok() {
+                return Err(RoostControlError::AlreadyHere);
+            }
+            state.plumes.push(PlumeStatus {
+                plume: setup.plume.clone(),
+                harness: setup.harness.clone(),
+                repo: setup.repo.name.clone(),
+                doing: Doing::LookingForWork,
+                notices: Vec::new(),
+            });
+            Ok(())
+        })
+    }
+
+    fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
+        ready(self.status_now())
+    }
+
+    fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("pause", |state| {
+            state.paused = state.paused.or(Some(UnixMillis::new(0)));
+            for plume in &mut state.plumes {
+                plume.doing = Doing::Paused {
+                    item: None,
+                    untold: None,
+                };
+            }
+            Ok(())
+        })
+    }
+
+    fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("resume", |state| {
+            state.paused = None;
+            for plume in &mut state.plumes {
+                plume.doing = Doing::LookingForWork;
+            }
+            Ok(())
+        })
+    }
+
+    fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("retry", |state| {
+            let plume = known(state, plume)?;
+            plume.doing = Doing::LookingForWork;
+            plume.notices.clear();
+            Ok(())
+        })
+    }
+
+    fn remove(
+        &self,
+        plume: &PlumeName,
+        _unsaved: UnsavedWork,
+    ) -> impl Future<Output = Result<Removed, RoostControlError>> {
+        self.order("remove", |state| {
+            known(state, plume)?;
+            state.plumes.retain(|known| known.plume != *plume);
+            Ok(Removed::Gone { notes: Vec::new() })
+        })
+    }
+}
