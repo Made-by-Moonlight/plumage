@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, File, OpenOptions, Permissions, TryLockError};
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -29,19 +29,12 @@ pub struct Lock {
 
 impl Lock {
     pub async fn take(folder: &Path, name: &str, patience: Duration) -> Result<Self, Trouble> {
-        at(folder, fs::create_dir_all(folder))?;
         let path = folder.join(name);
-        let file = at(
-            &path,
-            OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(false)
-                .open(&path),
-        )?;
+        let mut file = open_lock(folder, &path)?;
         let deadline = Instant::now() + patience;
         loop {
             match file.try_lock() {
+                Ok(()) if !is_still_at(&file, &path)? => file = open_lock(folder, &path)?,
                 Ok(()) => {
                     return Ok(Self {
                         file: Arc::new(file),
@@ -58,12 +51,49 @@ impl Lock {
         }
     }
 
+    pub fn give_up_folder(self) -> Result<(), Trouble> {
+        remove(&self.path)?;
+        remove_if_empty(&self.folder)
+    }
+
     pub fn folder(&self) -> &Path {
         &self.folder
     }
 
     pub fn held_by_child(&self) -> Result<Stdio, Trouble> {
         at(&self.path, self.file.try_clone()).map(Stdio::from)
+    }
+}
+
+fn open_lock(folder: &Path, path: &Path) -> Result<File, Trouble> {
+    at(folder, fs::create_dir_all(folder))?;
+    let mut options = OpenOptions::new();
+    at(
+        path,
+        options.create(true).write(true).truncate(false).open(path),
+    )
+}
+
+fn is_still_at(file: &File, path: &Path) -> Result<bool, Trouble> {
+    let held = at(path, file.metadata())?;
+    match fs::symlink_metadata(path) {
+        Ok(there) => Ok((there.dev(), there.ino()) == (held.dev(), held.ino())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => at(path, Err(error)),
+    }
+}
+
+pub fn remove_if_empty(folder: &Path) -> Result<(), Trouble> {
+    match fs::remove_dir(folder) {
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Ok(())
+        }
+        result => at(folder, result),
     }
 }
 

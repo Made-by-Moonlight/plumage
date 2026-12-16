@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
+    PrepareError, Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -69,6 +70,9 @@ struct World {
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
     checkout_failures: VecDeque<CheckoutError>,
+    pack_failures: VecDeque<SaveError>,
+    discard_failures: VecDeque<DiscardError>,
+    copy_failures: VecDeque<DiscardError>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -307,6 +311,34 @@ impl FakeWorkspaces {
 
     pub fn fail_next_checkout(&self, error: CheckoutError) {
         self.world().checkout_failures.push_back(error);
+    }
+
+    pub fn fail_next_pack_up(&self, error: SaveError) {
+        self.world().pack_failures.push_back(error);
+    }
+
+    pub fn fail_next_discard(&self, error: DiscardError) {
+        self.world().discard_failures.push_back(error);
+    }
+
+    pub fn fail_next_discard_of_a_copy(&self, error: DiscardError) {
+        self.world().copy_failures.push_back(error);
+    }
+
+    pub fn desks(&self) -> usize {
+        self.world().desks.len()
+    }
+
+    pub fn has_copy(&self, repo: &RepoName) -> bool {
+        let world = self.world();
+        let known = world.repos.get(repo);
+        known.is_some_and(|repo| !repo.fetched.is_empty() || !repo.saved.is_empty())
+    }
+
+    pub fn saved_file(&self, repo: &RepoName, branch: &BranchName, file: &str) -> Option<String> {
+        let world = self.world();
+        let tip = world.repos.get(repo)?.saved.get(branch)?;
+        world.files(tip).get(file).cloned()
     }
 
     pub fn checkouts(&self) -> usize {
@@ -585,6 +617,64 @@ impl FakeWorkspaces {
     }
 }
 
+impl FakeWorkspaces {
+    fn pack_up_now(&self, place: &Place) -> Result<Vec<Leftovers>, SaveError> {
+        let mut world = self.world();
+        world.calls.push("pack_up");
+        if let Some(error) = world.pack_failures.pop_front() {
+            return Err(error);
+        }
+        let saved = world.save(place).leftovers;
+        let Some(desk) = world.desks.get_mut(&path_of(&place.plume, &place.repo)) else {
+            return Ok(Vec::new());
+        };
+        desk.leftovers.extend(saved);
+        if let Use::Work(_) = desk.used_for {
+            desk.used_for = Use::Nothing;
+        }
+        Ok(desk.leftovers.clone())
+    }
+
+    fn discard_now(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), DiscardError> {
+        let mut world = self.world();
+        world.calls.push("discard");
+        if let Some(error) = world.discard_failures.pop_front() {
+            return Err(error);
+        }
+        let path = path_of(&place.plume, &place.repo);
+        let used_for = world.desks.get(&path).map(|desk| &desk.used_for);
+        if unsaved == UnsavedWork::Keep && matches!(used_for, Some(Use::Work(_))) {
+            return Err(DiscardError::NotPackedUp);
+        }
+        world.desks.remove(&path);
+        world
+            .checkouts
+            .remove(&checks_of(&place.plume, &place.repo));
+        Ok(())
+    }
+
+    fn discard_copy_now(&self, repo: &RepoName) -> Result<SharedCopy, DiscardError> {
+        let mut world = self.world();
+        world.calls.push("discard_copy");
+        if let Some(error) = world.copy_failures.pop_front() {
+            return Err(error);
+        }
+        let mut folders = world.desks.keys().chain(world.checkouts.keys());
+        if folders.any(|path| path.ends_with(repo.as_str())) {
+            return Ok(SharedCopy::InUse);
+        }
+        let Some(known) = world.repos.get_mut(repo) else {
+            return Ok(SharedCopy::Deleted);
+        };
+        if !known.saved.is_empty() {
+            let place = PathBuf::from(format!("/mirrors/{repo}"));
+            return Ok(SharedCopy::HoldsSavedWork(place));
+        }
+        known.fetched.clear();
+        Ok(SharedCopy::Deleted)
+    }
+}
+
 impl Workspaces for FakeWorkspaces {
     fn open(
         &self,
@@ -657,6 +747,28 @@ impl Workspaces for FakeWorkspaces {
         place: &Place,
     ) -> impl Future<Output = Result<(), CheckoutError>> + Send {
         ready(self.close_checkout_now(place))
+    }
+
+    fn pack_up(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send {
+        ready(self.pack_up_now(place))
+    }
+
+    fn discard(
+        &self,
+        place: &Place,
+        unsaved: UnsavedWork,
+    ) -> impl Future<Output = Result<(), DiscardError>> + Send {
+        ready(self.discard_now(place, unsaved))
+    }
+
+    fn discard_copy(
+        &self,
+        repo: &RepoName,
+    ) -> impl Future<Output = Result<SharedCopy, DiscardError>> + Send {
+        ready(self.discard_copy_now(repo))
     }
 }
 

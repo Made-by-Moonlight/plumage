@@ -16,9 +16,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
+    PrepareError, Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, UnsavedWork, WorkOrder,
+    Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -84,6 +85,8 @@ struct Desk {
 }
 
 const SCRATCH: &str = "scratch-";
+const CHECKS: &str = "checks";
+const KEPT: &str = "kept";
 
 impl GitWorkspaces {
     pub fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
@@ -97,13 +100,16 @@ impl GitWorkspaces {
         })
     }
 
-    async fn desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
-        static COUNT: AtomicU64 = AtomicU64::new(0);
-        let folder = self
-            .root
+    fn folder_of(&self, plume: &PlumeName, repo: &RepoName) -> PathBuf {
+        self.root
             .join("plumes")
             .join(plume.as_str())
-            .join(disk::folder_name(repo.as_str()));
+            .join(disk::folder_name(repo.as_str()))
+    }
+
+    async fn desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        let folder = self.folder_of(plume, repo);
         let lock = Lock::take(&folder, "lock", self.git.limits.lock).await?;
         let sweep = folder.clone();
         disk::aside(&lock, move || {
@@ -125,7 +131,7 @@ impl GitWorkspaces {
         Ok(Desk {
             tree: folder.join("tree"),
             record: folder.join("record.json"),
-            kept: folder.join("kept"),
+            kept: folder.join(KEPT),
             scratch,
             lock,
         })
@@ -333,9 +339,7 @@ impl GitWorkspaces {
         held: Option<Held>,
     ) -> Result<Vec<Leftovers>, Trouble> {
         self.checkout(desk).put_in_repo().await?;
-        record.leftovers.retain(|leftovers| {
-            !leftovers.saved.is_empty() || leftovers.kept.is_some() || !leftovers.dropped.is_empty()
-        });
+        record.leftovers.retain(holds_anything);
         record.hidden.clear();
         record.held = held;
         self.git.steps.next().await;
@@ -565,9 +569,108 @@ impl GitWorkspaces {
 
     async fn checks_desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
         let desk = self.desk(plume, repo).await?;
-        let tree = desk.lock.folder().join("checks");
+        let tree = desk.lock.folder().join(CHECKS);
         disk::wait_for_git_in(&tree, self.git.limits.running_git).await?;
         Ok(Desk { tree, ..desk })
+    }
+
+    fn has_folder(&self, place: &Place) -> Result<bool, Trouble> {
+        let folder = self.folder_of(&place.plume, &place.repo);
+        let mut above: Vec<&Path> = folder.ancestors().take(3).collect();
+        above.reverse();
+        for path in above {
+            if !disk::exists(path)? {
+                return Ok(false);
+            }
+            if !disk::is_folder(path)? {
+                return Err(not_ours(path));
+            }
+        }
+        Ok(true)
+    }
+
+    async fn pack_up(&self, place: &Place) -> Result<Vec<Leftovers>, Trouble> {
+        if !self.has_folder(place)? {
+            return Ok(Vec::new());
+        }
+        let desk = self.ready_desk(&place.plume, &place.repo).await?;
+        let item = Self::load(&desk)?.held.map(|held| held.item);
+        let mirror = self.mirror(&place.repo).await?;
+        let mut record = self
+            .keep_work(&desk, &mirror, &place.plume, item.as_ref())
+            .await?;
+        drop(mirror);
+        if record
+            .leftovers
+            .last()
+            .is_some_and(|left| left.kept.is_none())
+        {
+            let hidden = record.hidden.clone();
+            self.note_dropped(&desk, &mut record, &hidden).await?;
+        }
+        self.tidy(&desk).await?;
+        record.leftovers.retain(holds_anything);
+        Ok(record.leftovers)
+    }
+
+    async fn discard(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), Trouble> {
+        if !self.has_folder(place)? {
+            return Ok(());
+        }
+        let desk = self.ready_desk(&place.plume, &place.repo).await?;
+        let checks = desk.lock.folder().join(CHECKS);
+        disk::wait_for_git_in(&checks, self.git.limits.running_git).await?;
+        if unsaved == UnsavedWork::Keep {
+            let record = Self::load(&desk)?;
+            let holds_work = record.held.is_some() && !record.disposable;
+            if holds_work || record.moving_to.is_some() {
+                return Err(Trouble::NotPackedUp);
+            }
+        }
+        for (doomed, name) in [(&desk.tree, "last-tree"), (&checks, "last-checks")] {
+            if disk::exists(doomed)? {
+                self.git.steps.next().await;
+                disk::move_entry(doomed, &desk.scratch.join(name))?;
+            }
+        }
+        self.git.steps.next().await;
+        disk::remove(&desk.record.with_extension("new"))?;
+        disk::remove(&desk.record)?;
+        self.tidy(&desk).await?;
+        self.git.steps.next().await;
+        desk.lock.give_up_folder()?;
+        disk::remove_if_empty(&self.root.join("plumes").join(place.plume.as_str()))
+    }
+
+    fn is_used(&self, repo: &RepoName) -> Result<bool, Trouble> {
+        let name = disk::folder_name(repo.as_str());
+        for plume in disk::entries(&self.root.join("plumes"))? {
+            let folder = plume.path().join(&name);
+            let entries = disk::entries(&folder)?;
+            if entries.iter().any(|entry| entry.file_name() != KEPT) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn discard_copy(&self, repo: &RepoName) -> Result<SharedCopy, Trouble> {
+        let mirrors = self.root.join("mirrors");
+        if !disk::exists(&mirrors)? {
+            return Ok(SharedCopy::Deleted);
+        }
+        if !disk::is_folder(&mirrors)? {
+            return Err(not_ours(&mirrors));
+        }
+        let mirror = self.mirror(repo).await?;
+        if self.is_used(repo)? {
+            return Ok(SharedCopy::InUse);
+        }
+        if mirror.holds_saved_work().await? {
+            return Ok(SharedCopy::HoldsSavedWork(mirror.dir().to_owned()));
+        }
+        mirror.discard().await?;
+        Ok(SharedCopy::Deleted)
     }
 
     async fn remove_tree(&self, desk: &Desk) -> Result<(), Trouble> {
@@ -610,6 +713,17 @@ impl GitWorkspaces {
         self.remove_tree(&desk).await?;
         self.tidy(&desk).await
     }
+}
+
+fn not_ours(path: &Path) -> Trouble {
+    Trouble::Damaged(format!(
+        "{} is not a folder that the roost made",
+        path.display()
+    ))
+}
+
+fn holds_anything(leftovers: &Leftovers) -> bool {
+    !leftovers.saved.is_empty() || leftovers.kept.is_some() || !leftovers.dropped.is_empty()
 }
 
 fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
@@ -692,5 +806,19 @@ impl Workspaces for GitWorkspaces {
         self.close_checkout(place)
             .await
             .map_err(trouble::checking_out)
+    }
+
+    async fn pack_up(&self, place: &Place) -> Result<Vec<Leftovers>, SaveError> {
+        self.pack_up(place).await.map_err(trouble::saving)
+    }
+
+    async fn discard(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), DiscardError> {
+        self.discard(place, unsaved)
+            .await
+            .map_err(trouble::discarding)
+    }
+
+    async fn discard_copy(&self, repo: &RepoName) -> Result<SharedCopy, DiscardError> {
+        self.discard_copy(repo).await.map_err(trouble::discarding)
     }
 }
