@@ -18,6 +18,7 @@ const SHA1_LENGTH: usize = 40;
 pub struct Mirror<'a> {
     git: &'a Git,
     dir: PathBuf,
+    doomed: PathBuf,
     lock: Lock,
 }
 
@@ -41,13 +42,20 @@ impl<'a> Mirror<'a> {
         let name = disk::folder_name(repo.as_str());
         let lock = Lock::take(&folder, &format!("{name}.lock"), git.limits.lock).await?;
         let dir = folder.join(format!("{name}.git"));
-        let stale = dir.clone();
+        let doomed = folder.join(format!("{name}.doomed"));
+        let (stale, leavings) = (dir.clone(), doomed.clone());
         disk::aside(&lock, move || {
+            disk::remove(&leavings)?;
             disk::remove_locks(&stale)?;
             disk::remove_unfinished_packs(&stale)
         })
         .await?;
-        Ok(Self { git, dir, lock })
+        Ok(Self {
+            git,
+            dir,
+            doomed,
+            lock,
+        })
     }
 
     pub fn dir(&self) -> &Path {
@@ -58,6 +66,24 @@ impl<'a> Mirror<'a> {
         Call::new(&self.lock, args)
             .in_repo(&self.dir)
             .configured("core.fsync", "all")
+    }
+
+    pub async fn holds_saved_work(&self) -> Result<bool, Trouble> {
+        if !disk::exists(&self.dir.join("plumage-ready"))? {
+            return Ok(false);
+        }
+        let saved = self.call(&["for-each-ref", "--count=1", "refs/heads"]);
+        Ok(!self.git.run(saved).await?.output.is_empty())
+    }
+
+    pub async fn discard(self) -> Result<(), Trouble> {
+        if !disk::exists(&self.dir)? {
+            return Ok(());
+        }
+        self.git.steps.next().await;
+        disk::move_to(&self.dir, &self.doomed)?;
+        self.git.steps.next().await;
+        disk::aside(&self.lock, move || disk::remove(&self.doomed)).await
     }
 
     pub async fn create(&self, format: &str) -> Result<(), Trouble> {

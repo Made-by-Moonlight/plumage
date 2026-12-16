@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
-    Prepared, PublishError, RepoSource, ResumeError, Review, ReviewError, ReviewOrder, SavedKind,
-    StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
+    PrepareError, Prepared, PublishError, RepoSource, ResumeError, Review, ReviewError,
+    ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -83,7 +83,13 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.a_start_must_exist().await?;
     scene.a_review_is_exact_and_separate().await?;
     scene.a_session_stays_in_one_folder().await?;
-    scene.checks_run_on_exactly_one_commit().await
+    scene.checks_run_on_exactly_one_commit().await?;
+    scene
+        .a_workspace_is_packed_up_before_it_is_discarded()
+        .await?;
+    scene
+        .the_copy_goes_with_the_last_workspace_unless_it_holds_work()
+        .await
 }
 
 impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
@@ -601,5 +607,118 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "checks do not touch the workspace",
             &held,
         )
+    }
+
+    async fn discard(&self, unsaved: UnsavedWork) -> Result<(), DiscardError> {
+        self.workspaces.discard(&self.place(), unsaved).await
+    }
+
+    async fn pack_up(&self) -> Result<Vec<Leftovers>, Breach> {
+        let packed = self.workspaces.pack_up(&self.place()).await;
+        must(packed, "a workspace is packed up")
+    }
+
+    async fn a_workspace_is_packed_up_before_it_is_discarded(&self) -> Result<(), Breach> {
+        let held = self.prepare("leaving", StartFrom::DefaultBranch).await?;
+        let held_item = item("leaving")?;
+        self.hands.write(&held.path, "draft", "precious");
+        let refused = self.discard(UnsavedWork::Keep).await;
+        ensure(
+            matches!(refused, Err(DiscardError::NotPackedUp))
+                && self.hands.read(&held.path, "draft").is_some(),
+            "work that was not saved is not deleted",
+            &refused,
+        )?;
+        let packed = self.pack_up().await?;
+        let its_own = packed.iter().filter(|left| left.item == held_item);
+        let (branch, commit) = work_of(&its_own.cloned().collect::<Vec<_>>())?;
+        ensure(
+            self.pack_up().await? == packed,
+            "packing up twice gives the same answer",
+            &packed,
+        )?;
+        must(
+            self.check_out(&commit, false).await,
+            "a commit is checked out",
+        )?;
+        for _ in 0..2 {
+            must(
+                self.discard(UnsavedWork::Keep).await,
+                "a workspace can be discarded twice",
+            )?;
+        }
+        ensure(
+            self.hands.read(&held.path, "readme").is_none() && self.pack_up().await?.is_empty(),
+            "nothing is left of a discarded workspace",
+            &held,
+        )?;
+
+        let review = must(
+            self.review(&self.plume, &commit).await,
+            "a review is opened in the plume's folder",
+        )?;
+        self.hands.write(&review.path, "scribble", "x");
+        let packed = self.pack_up().await?;
+        ensure(packed.is_empty(), "a review is not saved", &packed)?;
+        must(
+            self.discard(UnsavedWork::Keep).await,
+            "a review is thrown away",
+        )?;
+
+        let fresh = self.prepare("leaving", StartFrom::Saved(branch)).await?;
+        ensure(
+            fresh.leftovers.is_empty()
+                && self.hands.read(&fresh.path, "draft").as_deref() == Some("precious"),
+            "saved work outlives the workspace, and the next one starts fresh",
+            &fresh,
+        )?;
+        self.hands.write(&fresh.path, "draft", "worthless");
+        must(
+            self.discard(UnsavedWork::Delete).await,
+            "unsaved work is deleted if a person says so",
+        )
+    }
+
+    async fn the_copy_goes_with_the_last_workspace_unless_it_holds_work(
+        &self,
+    ) -> Result<(), Breach> {
+        let copy = async || {
+            must(
+                self.workspaces.discard_copy(&self.repo.name).await,
+                "the copy of a repo is looked at",
+            )
+        };
+        let used = copy().await?;
+        ensure(
+            used == SharedCopy::InUse,
+            "the copy stays while another plume uses it",
+            &used,
+        )?;
+        let other = Place {
+            plume: self.other.clone(),
+            repo: self.repo.name.clone(),
+        };
+        must(
+            self.workspaces.discard(&other, UnsavedWork::Keep).await,
+            "the other workspace is discarded",
+        )?;
+        let holding = copy().await?;
+        ensure(
+            matches!(holding, SharedCopy::HoldsSavedWork(_)),
+            "the copy stays while it holds saved work",
+            &holding,
+        )?;
+        let unknown = must(
+            RepoName::parse("unheard-of"),
+            "the contract's names are valid",
+        )?;
+        for _ in 0..2 {
+            let gone = must(
+                self.workspaces.discard_copy(&unknown).await,
+                "a copy that is not there can be discarded",
+            )?;
+            ensure(gone == SharedCopy::Deleted, "there is no copy left", &gone)?;
+        }
+        Ok(())
     }
 }

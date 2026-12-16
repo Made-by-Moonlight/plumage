@@ -270,6 +270,43 @@ pub enum ReviewError {
     Unavailable(#[source] Fault),
 }
 
+/// What to do with work that cannot be saved when its workspace is to be deleted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UnsavedWork {
+    /// Delete nothing.
+    #[default]
+    Keep,
+    /// Delete it for good. Only a person may choose this.
+    Delete,
+}
+
+/// A workspace was not deleted, or not completely. Trying again carries on.
+#[derive(Debug, thiserror::Error)]
+pub enum DiscardError {
+    /// [`Workspaces::pack_up`] comes first.
+    #[error("it still holds work that was not saved")]
+    NotPackedUp,
+    #[error("git is still running in it, as processes {0:?}")]
+    InUse(Vec<u32>),
+    #[error("another operation is still using the workspace or repo")]
+    Busy,
+    /// Trying again will not help; a person has to look.
+    #[error("the workspace cannot be read: {0}")]
+    Damaged(String),
+    #[error("it could not be deleted")]
+    Unavailable(#[source] Fault),
+}
+
+/// What became of this machine's own copy of a repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SharedCopy {
+    Deleted,
+    /// It stays, because another plume's workspace needs it.
+    InUse,
+    /// It stays, because saved branches exist only there.
+    HoldsSavedWork(PathBuf),
+}
+
 /// Submitted work to run checks on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckoutOrder {
@@ -378,6 +415,31 @@ pub trait Workspaces: Send + Sync {
         &self,
         place: &Place,
     ) -> impl Future<Output = Result<(), CheckoutError>> + Send;
+
+    /// Saves whatever the workspace holds, as [`prepare`](Self::prepare) does, and has it let go of
+    /// its item, so that it can be deleted. Works without the remote. Returns everything an item
+    /// left here, whether it was reported before or not, and the same again until
+    /// [`discard`](Self::discard) is called. A review is not saved.
+    fn pack_up(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send;
+
+    /// Deletes the plume's workspace and its folder for checks, and forgets what they held. What
+    /// was moved out of the way for a person, and the saved branches, stay. It is fine if there is
+    /// no workspace. Nothing may be running in it.
+    fn discard(
+        &self,
+        place: &Place,
+        unsaved: UnsavedWork,
+    ) -> impl Future<Output = Result<(), DiscardError>> + Send;
+
+    /// Deletes this machine's own copy of the repo, unless a workspace needs it or it holds saved
+    /// work. It is fine if there is none.
+    fn discard_copy(
+        &self,
+        repo: &RepoName,
+    ) -> impl Future<Output = Result<SharedCopy, DiscardError>> + Send;
 }
 
 #[cfg(test)]

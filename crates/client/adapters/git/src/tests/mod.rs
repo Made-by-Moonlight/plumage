@@ -1,6 +1,7 @@
 mod attacks;
 mod bench;
 mod checkout;
+mod leaving;
 mod leftovers;
 mod recovery;
 mod remote;

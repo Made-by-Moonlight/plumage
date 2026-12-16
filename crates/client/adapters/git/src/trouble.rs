@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckoutError, DeleteBranchError, PrepareError, PublishError, ResumeError, ReviewError,
-    SaveError,
+    CheckoutError, DeleteBranchError, DiscardError, PrepareError, PublishError, ResumeError,
+    ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -53,6 +53,7 @@ pub enum Trouble {
     UnknownBranch(BranchName),
     NotHeld(Option<ItemName>),
     NotSaved(Box<Trouble>),
+    NotPackedUp,
     Broken(Broken),
 }
 
@@ -78,6 +79,7 @@ pub fn saving(trouble: Trouble) -> SaveError {
         Trouble::Busy => SaveError::Busy,
         Trouble::InUse(pids) => SaveError::InUse(pids),
         Trouble::Damaged(what) => SaveError::Damaged(what),
+        Trouble::NotSaved(why) => saving(*why),
         Trouble::Broken(broken) => SaveError::Unavailable(fault(broken)),
         other @ (Trouble::Remote(_)
         | Trouble::Refused(_)
@@ -85,7 +87,7 @@ pub fn saving(trouble: Trouble) -> SaveError {
         | Trouble::NoDefaultBranch
         | Trouble::UnknownCommit(_)
         | Trouble::UnknownBranch(_)
-        | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => SaveError::Unavailable(unexpected(&other)),
     }
 }
@@ -102,9 +104,10 @@ pub fn preparing(trouble: Trouble) -> PrepareError {
             PrepareError::NotSaved(saving(blocked))
         }
         Trouble::NotSaved(why) => PrepareError::NotSaved(saving(*why)),
-        other @ (Trouble::Refused(_) | Trouble::RemoteMoved(_) | Trouble::NotHeld(_)) => {
-            PrepareError::Unavailable(unexpected(&other))
-        }
+        other @ (Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NotPackedUp
+        | Trouble::NotHeld(_)) => PrepareError::Unavailable(unexpected(&other)),
     }
 }
 
@@ -121,6 +124,7 @@ pub fn resuming(trouble: Trouble) -> ResumeError {
         | Trouble::NoDefaultBranch
         | Trouble::UnknownCommit(_)
         | Trouble::UnknownBranch(_)
+        | Trouble::NotPackedUp
         | Trouble::NotSaved(_)) => ResumeError::Unavailable(unexpected(&other)),
     }
 }
@@ -137,6 +141,7 @@ pub fn publishing(trouble: Trouble) -> PublishError {
         Trouble::Broken(broken) => PublishError::Unavailable(fault(broken)),
         other @ (Trouble::InUse(_)
         | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
         | Trouble::NoDefaultBranch
         | Trouble::UnknownCommit(_)) => PublishError::Unavailable(unexpected(&other)),
     }
@@ -156,6 +161,7 @@ pub fn deleting(trouble: Trouble) -> DeleteBranchError {
         | Trouble::UnknownCommit(_)
         | Trouble::UnknownBranch(_)
         | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => DeleteBranchError::Unavailable(unexpected(&other)),
     }
 }
@@ -174,6 +180,7 @@ pub fn reviewing(trouble: Trouble) -> ReviewError {
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
         | Trouble::UnknownBranch(_)
+        | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => ReviewError::Unavailable(unexpected(&other)),
     }
 }
@@ -191,6 +198,25 @@ pub fn checking_out(trouble: Trouble) -> CheckoutError {
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
         | Trouble::UnknownBranch(_)
+        | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => CheckoutError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn discarding(trouble: Trouble) -> DiscardError {
+    match trouble {
+        Trouble::Busy => DiscardError::Busy,
+        Trouble::InUse(pids) => DiscardError::InUse(pids),
+        Trouble::Damaged(what) => DiscardError::Damaged(what),
+        Trouble::NotPackedUp => DiscardError::NotPackedUp,
+        Trouble::Broken(broken) => DiscardError::Unavailable(fault(broken)),
+        other @ (Trouble::Remote(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotHeld(_)) => DiscardError::Unavailable(unexpected(&other)),
     }
 }
