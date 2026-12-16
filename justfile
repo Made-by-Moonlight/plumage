@@ -6,6 +6,7 @@ mod server 'apps/server/justfile'
 mod worker 'apps/worker/justfile'
 mod tui 'apps/tui/justfile'
 mod roost 'apps/roost/justfile'
+mod tray 'apps/tray/justfile'
 mod gui 'apps/gui/justfile'
 
 default:
