@@ -224,7 +224,7 @@ mod agent_session {
 
         assert!(world.is_held("token-rotation", "tawny"));
         assert!(
-            matches!(session.standing(), Standing::Working { item, unheard: None } if item == name("token-rotation"))
+            matches!(session.standing(), Standing::Working { item, unheard: None, handed_off: false } if item == name("token-rotation"))
         );
         assert_eq!(assignment.workspace, session.folder());
         assert_eq!(assignment.parent.unwrap().name, name("auth"));

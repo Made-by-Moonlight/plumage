@@ -1,6 +1,6 @@
 use plumage_client_app::{
-    Conversation, Duty, KnownProcess, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress,
-    RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
+    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
+    RemoteAddress, RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 
@@ -36,17 +36,22 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
         conversation: Some(Conversation {
             session: SessionId::new("sess-1"),
             item: item.clone(),
+            submitted: true,
         }),
         duty: Duty::Working {
             item,
-            submitted_before: Some(Submission {
-                summary,
-                final_commit: Some(commit),
+            submitted_before: Some(Offered {
+                work: Submission {
+                    summary,
+                    final_commit: Some(commit),
+                },
+                checked: true,
             }),
         },
         tally: Tally {
             never_asked: 1,
             unfinished: 2,
+            failed_checks: 7,
             broken_off: 3,
             given_back: 4,
             lost: 5,

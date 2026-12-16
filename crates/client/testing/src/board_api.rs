@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -10,19 +10,28 @@ use plumage_client_domain::{
     Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry, WorkResult,
 };
 use plumage_kernel::{
-    CommitId, Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis, Verdict,
+    CheckCommand, CommitId, Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis,
+    Verdict,
 };
 
 use crate::{FakeClock, InjectedFault};
 
 pub const PAUSE_LIMIT: Duration = Duration::from_hours(8);
 
-fn claimed(plume: &PlumeName, now: UnixMillis) -> CardState {
+fn claimed(plume: &PlumeName, now: UnixMillis, before: &CardState) -> CardState {
+    let failed_tries = match before {
+        CardState::Claimed {
+            plume: by,
+            failed_tries,
+            ..
+        } if by == plume => *failed_tries,
+        CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => 0,
+    };
     CardState::Claimed {
         plume: plume.clone(),
         renewed_at: now,
         paused: None,
-        failed_tries: 0,
+        failed_tries,
     }
 }
 
@@ -59,6 +68,9 @@ struct State {
     clock: FakeClock,
     lease: Option<Duration>,
     submissions: usize,
+    submitters: HashMap<ItemName, PlumeName>,
+    reports: usize,
+    lost_replies: usize,
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
@@ -158,6 +170,14 @@ impl FakeBoardApi {
 
     pub fn submissions(&self) -> usize {
         self.state().submissions
+    }
+
+    pub fn reports(&self) -> usize {
+        self.state().reports
+    }
+
+    pub fn lose_next_report(&self) {
+        self.state().lost_replies += 1;
     }
 
     pub fn is_lapsed(&self, name: &ItemName) -> bool {
@@ -317,7 +337,7 @@ impl FakeBoardApi {
             Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
             Err(error) => Err(error),
         };
-        self.change("claim", name, free, |now, _| claimed(plume, now))
+        self.change("claim", name, free, |now, state| claimed(plume, now, state))
     }
 
     fn assign_item_now(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
@@ -347,7 +367,7 @@ impl FakeBoardApi {
                     && !given_up.contains(&(seen.name.clone(), plume.clone()))
             })
             .map(|(item, _)| {
-                item.card.state = claimed(plume, now);
+                item.card.state = claimed(plume, now, &item.card.state);
                 item.card.clone()
             }))
     }
@@ -365,7 +385,7 @@ impl FakeBoardApi {
         };
         let held = |state: &State| state.check_hold(name, plume);
         let card = self.change(call, name, held, |now, state| match action {
-            ClaimAction::Renew => claimed(plume, now),
+            ClaimAction::Renew => claimed(plume, now, state),
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
         })?;
@@ -373,6 +393,80 @@ impl FakeBoardApi {
             self.state().given_up.push((name.clone(), plume.clone()));
         }
         Ok(card)
+    }
+}
+
+fn reported(item: &ItemDetail, passed: bool) -> CheckReport {
+    CheckReport {
+        passed,
+        failed_tries: match item.card.state {
+            CardState::Claimed { failed_tries, .. } => failed_tries,
+            CardState::Open | CardState::Done { .. } => 0,
+        },
+        verification: passed.then(|| ItemName::for_verification(&item.card.name, 1)),
+    }
+}
+
+impl FakeBoardApi {
+    fn report_checks_now(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        commit: Option<&CommitId>,
+        runs: &[CheckRun],
+    ) -> Result<CheckReport, BoardApiError> {
+        let mut state = self.state();
+        state.called("report_checks")?;
+        let held = state.check_hold(name, plume);
+        let is_own = state.submitters.get(name).is_none_or(|by| by == plume);
+        let now = state.clock.now();
+        let mut items = state.items.iter_mut();
+        let item = items
+            .find(|item| &item.card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        let own = item.result.as_ref().filter(|_| is_own);
+        if let (CardState::Done { plume: by, .. }, Some(result)) = (&item.card.state, own)
+            && by == plume
+            && result.checked.is_some()
+            && result.final_commit.as_ref() == commit
+        {
+            return Ok(reported(item, true));
+        }
+        held?;
+        let result = own.ok_or(BoardApiError::NotSubmitted)?;
+        if result.final_commit.as_ref() != commit {
+            return Err(BoardApiError::OtherCommit);
+        }
+        if let Some(checked) = &result.checked {
+            return Ok(reported(item, checked.runs.iter().all(|run| run.passed)));
+        }
+        let mut named: Vec<&str> = item.brief.checks.iter().map(CheckCommand::as_str).collect();
+        let mut ran: Vec<&str> = runs.iter().map(|run| run.command.as_str()).collect();
+        named.sort_unstable();
+        ran.sort_unstable();
+        if named != ran {
+            return Err(BoardApiError::ChecksDiffer);
+        }
+        let passed = runs.iter().all(|run| run.passed);
+        if let Some(result) = &mut item.result {
+            result.checked = Some(Checked {
+                at: now,
+                runs: runs.to_vec(),
+            });
+        }
+        match &mut item.card.state {
+            CardState::Claimed { failed_tries, .. } if !passed => *failed_tries += 1,
+            CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => {
+                item.card.state = done(plume, now, None);
+            }
+        }
+        let report = reported(item, passed);
+        state.reports += 1;
+        if state.lost_replies > 0 {
+            state.lost_replies -= 1;
+            return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        }
+        Ok(report)
     }
 }
 
@@ -447,7 +541,9 @@ impl BoardApi for FakeBoardApi {
             });
         });
         if submitted.is_ok() {
-            self.state().submissions += 1;
+            let mut state = self.state();
+            state.submissions += 1;
+            state.submitters.insert(name.clone(), plume.clone());
         }
         submitted
     }
@@ -477,27 +573,11 @@ impl BoardApi for FakeBoardApi {
         &self,
         name: &ItemName,
         plume: &PlumeName,
-        _commit: Option<&CommitId>,
+        commit: Option<&CommitId>,
         runs: &[CheckRun],
     ) -> Result<CheckReport, BoardApiError> {
         self.answering().await;
-        let passed = runs.iter().all(|run| run.passed);
-        self.record("report_checks", name, plume, |item, now| {
-            if let Some(result) = &mut item.result {
-                result.checked = Some(Checked {
-                    at: now,
-                    runs: runs.to_vec(),
-                });
-            }
-            if passed {
-                item.card.state = done(plume, now, None);
-            }
-        })?;
-        Ok(CheckReport {
-            passed,
-            failed_tries: u32::from(!passed),
-            verification: passed.then(|| ItemName::for_verification(name, 1)),
-        })
+        self.report_checks_now(name, plume, commit, runs)
     }
 
     async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {

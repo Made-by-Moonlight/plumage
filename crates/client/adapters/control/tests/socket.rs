@@ -47,6 +47,12 @@ mod socket {
             Doing::Starting { item: item() },
             Doing::Working { item: item() },
             Doing::AwaitingCheck { item: item() },
+            Doing::Checking {
+                item: item(),
+                check: "just test".parse().unwrap(),
+                number: 1,
+                of: 2,
+            },
             Doing::Held {
                 why: "two\nlines".to_owned(),
                 until: UnixMillis::new(7),
@@ -208,6 +214,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 11);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 12);
     }
 }

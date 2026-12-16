@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod roost {
+    mod checks;
     mod pause;
 
     use std::future::{Future, poll_fn};
@@ -19,13 +20,14 @@ mod roost {
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{
-        FakeAgent, FakeEnding, FakeRecords, FakeRoostPorts, FakeStep, InjectedFault, Kill, Killed,
-        records_contract,
+        FakeAgent, FakeCheck, FakeEnding, FakeRecords, FakeRoostPorts, FakeStep, InjectedFault,
+        Kill, Killed, records_contract,
     };
     use plumage_kernel::{
         Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title, Verdict,
     };
 
+    const SECOND: Duration = Duration::from_secs(1);
     const MINUTE: Duration = Duration::from_mins(1);
     const HOUR: Duration = Duration::from_hours(1);
 
@@ -171,7 +173,15 @@ mod roost {
             self.add_verification(raw, None);
         }
 
+        fn add_checked(&self, raw: &str, checks: &[&str]) {
+            self.add_item(raw, None, checks);
+        }
+
         fn add_verification(&self, raw: &str, verifies: Option<&str>) {
+            self.add_item(raw, verifies, &[]);
+        }
+
+        fn add_item(&self, raw: &str, verifies: Option<&str>, checks: &[&str]) {
             let draft = Draft {
                 name: name(raw),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
@@ -180,6 +190,7 @@ mod roost {
                 brief: Brief {
                     outcome: Some("It works.".parse().unwrap()),
                     repo: Some(repo()),
+                    checks: checks.iter().map(|check| check.parse().unwrap()).collect(),
                     ..Brief::default()
                 },
                 links: Links::default(),
@@ -193,6 +204,17 @@ mod roost {
 
         fn is_held(&self, raw: &str, who: &str) -> bool {
             matches!(self.item(raw).card.state, CardState::Claimed { plume: by, .. } if by == plume(who))
+        }
+
+        fn is_done(&self, raw: &str) -> bool {
+            matches!(self.item(raw).card.state, CardState::Done { .. })
+        }
+
+        fn has_finished(&self, raw: &str, doing: &Doing) {
+            self.0.board.answer_after(Duration::ZERO);
+            assert!(self.is_done(raw), "{:?}", self.item(raw).card.state);
+            assert_eq!(*doing, Doing::Idle);
+            assert_eq!(self.record().duty, Duty::Free);
         }
 
         fn record(&self) -> PlumeRecord {
@@ -211,6 +233,31 @@ mod roost {
                 .chain(&files)
                 .filter(|one| **one == call)
                 .count()
+        }
+
+        fn while_running<T>(&self, person: impl AsyncFnOnce(&Roost<FakeRoostPorts>) -> T) -> T {
+            let outcome = self.0.clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                let person = async {
+                    let outcome = person(&roost).await;
+                    roost.stop();
+                    outcome
+                };
+                both(keep(keepers), person).await.1
+            });
+            assert_eq!(self.0.harnesses.running(), 0);
+            outcome.unwrap()
+        }
+
+        async fn wait(&self, duration: Duration) {
+            self.0.clock.sleep(duration).await;
+        }
+
+        async fn give_to_barn(&self, raw: &str) {
+            let (item, barn) = (name(raw), plume("barn"));
+            self.0.board.claim(&item, &barn).await.unwrap();
+            let pause = ClaimAction::Pause;
+            self.0.board.act(&item, &barn, pause).await.unwrap();
         }
 
         fn doing_after(&self, duration: Duration) -> PlumeStatus {
@@ -239,6 +286,10 @@ mod roost {
             assert_eq!(self.record().session, None);
             status.unwrap()
         }
+    }
+
+    fn doing(roost: &Roost<FakeRoostPorts>) -> Doing {
+        roost.status().plumes.remove(0).doing
     }
 
     fn held_because(status: &PlumeStatus) -> &str {
@@ -272,54 +323,27 @@ mod roost {
     }
 
     #[test]
-    fn work_is_done_in_one_session_and_then_waits_for_its_check() {
+    fn work_is_done_in_one_session_for_each_item() {
         let world = World::with_item("a");
         world.add("b");
         world.0.harnesses.every_agent(builder());
 
         let status = world.doing_after(HOUR);
 
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
-        assert_eq!((world.sessions(), world.0.board.submissions()), (1, 1));
-        assert!(world.is_held("a", "tawny"), "its claim is kept for it");
-        assert!(!world.is_held("b", "tawny"));
+        world.has_finished("a", &status.doing);
+        world.has_finished("b", &status.doing);
+        assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
         let launch = &world.0.harnesses.launches()[0];
         assert_eq!(launch.model.as_deref(), Some("small"));
         assert_eq!(
             world.0.harnesses.prompts(),
-            ["You are a plume. Call `whoami` and follow what it returns."]
+            ["You are a plume. Call `whoami` and follow what it returns."; 2]
         );
-
-        world.0.board.finish(&name("a"));
-        let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
-        assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
         assert_eq!(
             status.notices,
             Vec::<String>::new(),
             "submitted work is not a leftover"
         );
-    }
-
-    #[test]
-    fn a_submitted_claim_that_lapsed_while_the_roost_was_off_is_taken_again() {
-        let world = World::with_item("a");
-        world.0.harnesses.every_agent(builder());
-        world.doing_after(MINUTE);
-        world.0.clock.set(world.0.clock.now().plus(HOUR));
-        assert!(world.0.board.is_lapsed(&name("a")));
-
-        let status = world.doing_after(MINUTE);
-
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
-        assert!(world.is_held("a", "tawny"));
-        assert_eq!(world.sessions(), 1);
-
-        world.0.clock.set(world.0.clock.now().plus(HOUR));
-        block_on(world.0.board.claim(&name("a"), &plume("barn"))).unwrap();
-        let status = world.doing_after(MINUTE / 2);
-        assert_eq!(status.doing, Doing::Idle);
-        assert_eq!(world.record().duty, Duty::Free);
     }
 
     #[test]
@@ -357,7 +381,7 @@ mod roost {
 
             world.add("b");
             let status = world.doing_after(HOUR);
-            assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
+            world.has_finished("b", &status.doing);
             assert_eq!(world.sessions(), 2);
         }
     }
@@ -380,7 +404,7 @@ mod roost {
         let world = World::with_item("a");
         world.0.harnesses.every_agent(endless([WHOAMI, submit()]));
         let status = world.doing_after(MINUTE);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!(world.0.harnesses.running(), 0);
     }
 
@@ -396,7 +420,7 @@ mod roost {
                 Doing::Working { item: name("a") }
             );
         });
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!(world.sessions(), 1);
     }
 
@@ -414,10 +438,7 @@ mod roost {
         world.0.harnesses.next_agent(builder());
 
         world.during(HOUR * 3, |roost| {
-            assert!(matches!(
-                roost.status().plumes[0].doing,
-                Doing::AwaitingCheck { .. }
-            ));
+            assert_eq!(roost.status().plumes[0].doing, Doing::Idle);
         });
 
         assert_eq!(world.sessions(), 2);
@@ -487,7 +508,7 @@ mod roost {
 
         world.0.harnesses.every_agent(builder());
         let status = world.during(HOUR, |roost| roost.retry(&plume("tawny")).unwrap());
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
     }
 
     #[test]
@@ -546,7 +567,7 @@ mod roost {
 
         world.0.harnesses.every_agent(builder());
         let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!(world.item("a").progress, []);
     }
 
@@ -600,7 +621,7 @@ mod roost {
         assert_eq!((world.sessions(), world.count("release")), (0, 0));
 
         let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!((world.sessions(), world.count("release")), (1, 0));
         assert_eq!(world.item("a").progress, []);
     }
@@ -616,7 +637,7 @@ mod roost {
                 .fail_next_prepare(PrepareError::RemoteUnreachable("no route".to_owned()));
         }
         let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!(world.count("release"), 0);
         assert_eq!(world.record().tally.unfinished, 0);
     }
@@ -648,7 +669,7 @@ mod roost {
         assert!(held_because(&status).contains("server cannot be used"));
         assert_eq!(world.sessions(), 0);
         let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
         assert_eq!(world.record().faulty, None);
     }
 
@@ -734,7 +755,7 @@ mod roost {
             "{status:?}"
         );
         let status = world.doing_after(HOUR);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &status.doing);
     }
 
     #[test]
@@ -781,7 +802,7 @@ mod roost {
         world.doing_after(MINUTE);
         world.0.board.finish(&name("a"));
         let status = world.doing_after(MINUTE);
-        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("b") });
+        world.has_finished("b", &status.doing);
         assert_eq!(status.notices.len(), 1);
         assert!(
             status.notices[0]
@@ -840,11 +861,7 @@ mod roost {
                 drop((roost, keepers));
 
                 let status = world.doing_after(HOUR);
-                assert_eq!(
-                    status.doing,
-                    Doing::AwaitingCheck { item: name("a") },
-                    "{kill:?}"
-                );
+                assert!(world.is_done("a"), "{kill:?}: {status:?}");
                 assert_eq!(world.0.board.submissions(), 1, "{kill:?}");
                 assert_eq!(status.notices, Vec::<String>::new());
                 let folder = &world.0.harnesses.launches()[0].workspace;
@@ -861,8 +878,8 @@ mod roost {
                 break;
             }
         }
-        let writes = "begin, starting, running, asked, cleared, over, submitted";
-        assert_eq!(steps, 7, "{writes}");
+        let writes = "begin, starting, running, asked, cleared, over, submitted, done";
+        assert_eq!(steps, 8, "{writes}");
     }
 
     #[test]

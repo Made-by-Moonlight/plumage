@@ -4,8 +4,8 @@ use std::time::Duration;
 use plumage_kernel::{Fault, UnixMillis};
 
 use crate::{
-    AgentSession, BoardApi, HarnessDefinition, Harnesses, McpServer, Pace, PlumeRecords, Standing,
-    Workspaces,
+    AgentSession, BoardApi, CheckRunner, HarnessDefinition, Harnesses, McpServer, Pace,
+    PlumeRecords, Standing, Workspaces,
 };
 
 /// The time on this machine. It may jump, for example when the machine wakes up.
@@ -49,6 +49,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     type Board: BoardApi + Clone + 'static;
     type Workspaces: Workspaces + Clone + 'static;
     type Harnesses: Harnesses;
+    type Checks: CheckRunner;
     type Records: PlumeRecords;
     type Door: AgentDoor<Self::Board, Self::Workspaces>;
     type Clock: Clock;
@@ -56,6 +57,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     fn board(&self) -> &Self::Board;
     fn workspaces(&self) -> &Self::Workspaces;
     fn harnesses(&self) -> &Self::Harnesses;
+    fn checks(&self) -> &Self::Checks;
     fn records(&self) -> &Self::Records;
     fn door(&self) -> &Self::Door;
     fn clock(&self) -> &Self::Clock;

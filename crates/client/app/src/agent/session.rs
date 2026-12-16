@@ -40,6 +40,8 @@ pub enum Standing {
         /// Set when the server could not be used for the agent's last call, so a turn that ends
         /// now is not the agent's doing.
         unheard: Option<String>,
+        /// Set when the last thing the agent did was to save a handoff, so that it may stop.
+        handed_off: bool,
     },
     /// The plume still holds the item, which still has to be checked.
     Submitted {
@@ -231,6 +233,7 @@ enum Stage {
     Working {
         assignment: Box<Assignment>,
         unheard: Option<String>,
+        handed_off: bool,
     },
     Over(Standing),
 }
@@ -301,9 +304,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Stage::Working {
                 assignment,
                 unheard,
+                handed_off,
             } => Standing::Working {
                 item: assignment.item.card.name.clone(),
                 unheard: unheard.clone(),
+                handed_off: *handed_off,
             },
         }
     }
@@ -321,7 +326,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Stage::Working {
                 assignment,
                 unheard,
+                handed_off,
             } => {
+                *handed_off = false;
                 let read = BoardActions { api: &self.board }
                     .show(&assignment.item.card.name)
                     .await
@@ -415,6 +422,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         self.stage = Stage::Working {
             assignment: assignment.clone(),
             unheard: None,
+            handed_off: false,
         };
         Ok(Whoami::Assigned(assignment))
     }
@@ -624,8 +632,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     fn heard(&mut self, failure: Option<&(impl Error + 'static)>) {
-        if let Stage::Working { unheard, .. } = &mut self.stage {
+        if let Stage::Working {
+            unheard,
+            handed_off,
+            ..
+        } = &mut self.stage
+        {
             *unheard = failure.map(|error| full_reason(error));
+            *handed_off = false;
         }
     }
 
@@ -659,7 +673,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 .filter(|error| server_failed_a_note(error)),
         );
         match logged {
-            Ok(()) => Ok(files),
+            Ok(()) => {
+                if let Stage::Working { handed_off, .. } = &mut self.stage {
+                    *handed_off = true;
+                }
+                Ok(files)
+            }
             Err(error) if is_lost_to_a_note(&error) => {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
                 Err(SaveHandoffError::ClaimLost)

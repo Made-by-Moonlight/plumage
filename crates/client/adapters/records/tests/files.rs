@@ -4,8 +4,8 @@ mod files {
     use std::os::unix::fs::PermissionsExt;
 
     use plumage_client_app::{
-        Duty, LoadRecordError, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
-        SaveRecordError, full_reason,
+        Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
+        RemoteAddress, RepoSource, SaveRecordError, SessionId, Submission, full_reason,
     };
     use plumage_client_records::{PAUSED, RecordFiles};
     use plumage_client_testing::records_contract;
@@ -53,7 +53,7 @@ mod files {
             (good[..good.len() / 2].to_owned(), "EOF"),
             (String::new(), "EOF"),
             (
-                good.replace("\"version\": 2", "\"version\": 3"),
+                good.replace("\"version\": 3", "\"version\": 4"),
                 "another version",
             ),
             (
@@ -101,6 +101,63 @@ mod files {
     }
 
     #[test]
+    fn records_from_version_2_still_load_with_work_to_check_and_a_pause() {
+        let home = TempDir::new().unwrap();
+        let old = |duty: &str| {
+            format!(
+                r#"{{
+          "version": 2, "plume": "tawny", "harness": "claude", "model": null, "repo": "plumage",
+          "remote": "https://me:s3cret@example.com/x", "tags": [], "session": null,
+          "duty": {duty}, "conversation": {{ "session": "one", "item": "a" }},
+          "tally": {{ "never_asked": 0, "unfinished": 0, "broken_off": 0, "given_back": 1,
+                      "lost": 0, "no_files": 0 }},
+          "faulty": null, "notices": []
+        }}"#
+            )
+        };
+        let records = RecordFiles::new(home.path());
+        let mut expected = record("tawny");
+        expected.tally.given_back = 1;
+        expected.conversation = Some(Conversation {
+            session: SessionId::new("one"),
+            item: "a".parse().unwrap(),
+            submitted: false,
+        });
+        for (duty, meaning) in [
+            (
+                r#"{ "state": "submitted", "item": "a" }"#,
+                Duty::Submitted {
+                    item: "a".parse().unwrap(),
+                },
+            ),
+            (
+                r#"{ "state": "working", "item": "a",
+                     "submitted_before": { "summary": "Done.", "final_commit": null } }"#,
+                Duty::Working {
+                    item: "a".parse().unwrap(),
+                    submitted_before: Some(Offered {
+                        work: Submission {
+                            summary: "Done.".parse().unwrap(),
+                            final_commit: None,
+                        },
+                        checked: false,
+                    }),
+                },
+            ),
+        ] {
+            fs::write(home.path().join("tawny.json"), old(duty)).unwrap();
+            expected.duty = meaning;
+            assert_eq!(records.load().unwrap(), [expected.clone()]);
+        }
+        fs::write(
+            home.path().join(PAUSED),
+            r#"{ "version": 2, "paused_since": 7 }"#,
+        )
+        .unwrap();
+        assert_eq!(records.paused_since().unwrap(), Some(UnixMillis::new(7)));
+    }
+
+    #[test]
     fn a_write_that_was_cut_short_leaves_the_last_record_standing() {
         let home = TempDir::new().unwrap();
         let records = RecordFiles::new(home.path());
@@ -118,7 +175,7 @@ mod files {
         records.set_paused(Some(UnixMillis::new(7))).unwrap();
         let path = home.path().join(PAUSED);
         let good = fs::read_to_string(&path).unwrap();
-        for bad in [String::new(), good.replace('2', "9"), "{}".to_owned()] {
+        for bad in [String::new(), good.replace('3', "9"), "{}".to_owned()] {
             fs::write(&path, &bad).unwrap();
             let Err(error @ LoadRecordError::Damaged { .. }) = records.paused_since() else {
                 panic!("{bad:?} was believed");

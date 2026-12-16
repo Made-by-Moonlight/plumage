@@ -38,7 +38,7 @@ pub use port::{
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, Clock, Conversation, Doing, Duty, Keeper, LoadRecordError,
-    Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Roost, RoostControl,
+    Offered, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Roost, RoostControl,
     RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
 pub use workspace::{

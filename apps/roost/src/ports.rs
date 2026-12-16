@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use plumage_client_acp::AcpHarnesses;
+use plumage_client_acp::{AcpHarnesses, ShellChecks};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{Clock, HarnessDefinition, Pace, RoostPorts};
 use plumage_client_git::GitWorkspaces;
@@ -27,6 +27,7 @@ pub struct Outside {
     pub board: GrpcBoardApi,
     pub workspaces: GitWorkspaces,
     pub harnesses: AcpHarnesses,
+    pub checks: ShellChecks,
     pub records: RecordFiles,
     pub door: Door,
     pub clock: SystemClock,
@@ -38,6 +39,7 @@ impl RoostPorts for Outside {
     type Board = GrpcBoardApi;
     type Workspaces = GitWorkspaces;
     type Harnesses = AcpHarnesses;
+    type Checks = ShellChecks;
     type Records = RecordFiles;
     type Door = Door;
     type Clock = SystemClock;
@@ -52,6 +54,10 @@ impl RoostPorts for Outside {
 
     fn harnesses(&self) -> &AcpHarnesses {
         &self.harnesses
+    }
+
+    fn checks(&self) -> &ShellChecks {
+        &self.checks
     }
 
     fn records(&self) -> &RecordFiles {

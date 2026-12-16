@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use crate::{
-    AdmitError, OpenSessionError, PrepareError, SaveError, SaveRecordError, StopSessionError,
-    full_reason,
+    AdmitError, CheckoutError, OpenSessionError, PrepareError, RunCheckError, SaveError,
+    SaveRecordError, StopSessionError, full_reason,
 };
 
 /// Something in the way that is not the item's fault. Only damage needs a person.
@@ -13,6 +13,8 @@ pub enum Trouble {
     Workspace(String),
     Damaged(String),
     Harness(String),
+    /// Nothing is known about the work itself.
+    Checks(String),
     Processes(String),
     Record(String),
 }
@@ -37,6 +39,7 @@ impl Trouble {
             Self::Workspace(why) => ("its workspace is not ready", why),
             Self::Damaged(why) => ("its workspace is damaged", why),
             Self::Harness(why) => ("its harness did not work", why),
+            Self::Checks(why) => ("its work could not be checked, and nothing is lost", why),
             Self::Processes(why) => ("its last session could not be ended", why),
             Self::Record(why) => ("the roost cannot write down what it does", why),
         };
@@ -60,6 +63,29 @@ impl From<StopSessionError> for Trouble {
 impl From<AdmitError> for Trouble {
     fn from(error: AdmitError) -> Self {
         Self::Harness(full_reason(&error))
+    }
+}
+
+impl From<CheckoutError> for Trouble {
+    fn from(error: CheckoutError) -> Self {
+        match error {
+            CheckoutError::RemoteUnreachable(why) => Self::Remote(why),
+            error @ (CheckoutError::UnknownCommit(_)
+            | CheckoutError::Busy
+            | CheckoutError::Unavailable(_)) => Self::Checks(full_reason(&error)),
+        }
+    }
+}
+
+impl From<RunCheckError> for Trouble {
+    fn from(error: RunCheckError) -> Self {
+        match error {
+            RunCheckError::NotRecorded(error) => error.into(),
+            RunCheckError::NotEnded(error) => error.into(),
+            error @ (RunCheckError::BadFolder(_)
+            | RunCheckError::NoSpace { .. }
+            | RunCheckError::CannotLaunch(_)) => Self::Checks(full_reason(&error)),
+        }
     }
 }
 

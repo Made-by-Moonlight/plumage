@@ -26,10 +26,14 @@ pub struct Pace {
     pub session: Duration,
     /// How long an agent may take to end its turn once its item is behind it.
     pub wind_down: Duration,
+    /// How long one check may take.
+    pub check: Duration,
     /// Sessions in a row that may end without calling `whoami`.
     pub never_asked: u32,
     /// Sessions in a row that may end without submitting or releasing their item.
     pub unfinished: u32,
+    /// Submissions of one item whose checks may fail.
+    pub failed_checks: u32,
     /// Sessions on one item that may break off because the harness failed. A harness that cannot
     /// work at all fails before its agent asks for the item, which is not counted, so only a
     /// failure that keeps coming back in the middle of the work gets this far.
@@ -53,8 +57,10 @@ impl Default for Pace {
             quiet_in_a_tool: Duration::from_hours(1),
             session: Duration::from_hours(6),
             wind_down: Duration::from_secs(10),
+            check: Duration::from_hours(1),
             never_asked: 2,
             unfinished: 3,
+            failed_checks: 3,
             broken_off: 10,
             given_back: 2,
             no_files: 3,

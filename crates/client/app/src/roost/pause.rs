@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use plumage_kernel::{ItemName, PlumeName, ReleaseReason, UnixMillis};
 
-use super::keeper::{Keeper, Rest, submission_on};
+use super::keeper::{Hold, Keeper, Rest};
 use super::signal::{First, race};
 use super::trouble::Trouble;
-use crate::agent::paused_too_long;
+use crate::agent::given_back;
 use crate::{
-    ActOnClaimError, CardState, ClaimAction, Doing, Duty, ItemDetail, Pausing, Place, RoostPorts,
-    SaveProgressError, Workspaces as _, full_reason,
+    ActOnClaimError, CardState, ClaimAction, Doing, Duty, ItemDetail, Offered, Pausing, Place,
+    RoostPorts, SaveProgressError, Workspaces as _, full_reason,
 };
 
 /// What becomes of the plume's claim for now.
@@ -75,7 +75,7 @@ impl<P: RoostPorts> Keeper<P> {
                 submitted_before,
             } => {
                 let item = self.read(&item).await?;
-                let submitted = submission_on(&item) != submitted_before;
+                let submitted = Offered::on(&item) != submitted_before;
                 if submitted {
                     let item = item.card.name.clone();
                     self.ledger
@@ -157,10 +157,9 @@ impl<P: RoostPorts> Keeper<P> {
     /// Starts a new pause on submitted work. It is done and only waits to be checked, so the limit
     /// must not offer it to another plume, who would do it again.
     async fn pause_anew(&self, item: &ItemName) -> Result<Option<Pausing>, Trouble> {
-        if self.keep_hold(item).await? {
-            self.pause(item).await
-        } else {
-            Ok(None)
+        match self.keep_hold(item).await? {
+            Hold::Ours => self.pause(item).await,
+            Hold::Done | Hold::Lost => Ok(None),
         }
     }
 
@@ -169,9 +168,32 @@ impl<P: RoostPorts> Keeper<P> {
     /// that the item's log never names a release that did not happen.
     async fn hand_back(&self, item: &ItemDetail) -> Result<Rest, Trouble> {
         let name = &item.card.name;
-        if item.card.state == CardState::Open && !self.keep_hold(name).await? {
+        if item.card.state == CardState::Open && self.keep_hold(name).await? != Hold::Ours {
             return Ok(Rest::UntilAsked);
         }
+        let plume = self.ledger.record().setup.plume;
+        let because = format!("{plume} was paused for too long");
+        let unsaved = self
+            .part_with(item, &because, None, ReleaseReason::PausedTooLong)
+            .await?;
+        self.ledger.change(|record| {
+            record.duty = Duty::Free;
+            record.conversation = None;
+            record.notices.extend(unsaved);
+        })?;
+        Ok(Rest::UntilAsked)
+    }
+
+    /// Saves the work, says why in the item's log, and gives the item back. Repeating it is safe.
+    /// The notice returned says that the files could not be saved.
+    pub(super) async fn part_with(
+        &self,
+        item: &ItemDetail,
+        because: &str,
+        left: Option<&str>,
+        reason: ReleaseReason,
+    ) -> Result<Option<String>, Trouble> {
+        let name = &item.card.name;
         let setup = self.ledger.record().setup;
         let place = Place {
             plume: setup.plume.clone(),
@@ -186,7 +208,14 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let unsaved = saved.as_ref().err().map(|error| full_reason(error));
         let saved = saved.unwrap_or_default();
-        if let Some(note) = paused_too_long(saved.as_ref(), unsaved.as_deref(), &setup.plume)
+        let note = given_back(
+            because,
+            left,
+            saved.as_ref(),
+            unsaved.as_deref(),
+            &setup.plume,
+        );
+        if let Some(note) = note
             && !item.progress.iter().any(|entry| {
                 entry.plume == setup.plume && entry.done == note.done && entry.branch == note.branch
             })
@@ -202,23 +231,23 @@ impl<P: RoostPorts> Keeper<P> {
                 return Err(Trouble::server(&error));
             }
         }
-        self.release(name, &setup.plume).await?;
-        self.ledger.change(|record| {
-            record.duty = Duty::Free;
-            record.conversation = None;
-            if let Some(why) = &unsaved {
-                record.notices.push(format!(
-                    "{name} was given back because it was paused for too long, but its files are \
-                     only in the workspace: {why}"
-                ));
-            }
-        })?;
-        Ok(Rest::UntilAsked)
+        self.release(name, &setup.plume, reason).await?;
+        Ok(unsaved.map(|why| {
+            format!(
+                "{name} was given back because {because}, but its files are only in the \
+                 workspace: {why}"
+            )
+        }))
     }
 
     /// An item the plume no longer holds counts as given back.
-    async fn release(&self, item: &ItemName, plume: &PlumeName) -> Result<(), Trouble> {
-        let release = ClaimAction::Release(ReleaseReason::PausedTooLong);
+    async fn release(
+        &self,
+        item: &ItemName,
+        plume: &PlumeName,
+        reason: ReleaseReason,
+    ) -> Result<(), Trouble> {
+        let release = ClaimAction::Release(reason);
         match self.board().act(item, plume, release).await {
             Ok(_)
             | Err(
