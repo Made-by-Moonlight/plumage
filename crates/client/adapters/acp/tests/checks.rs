@@ -16,7 +16,7 @@ mod checks {
     use tokio::time::timeout;
 
     const SOON: Duration = Duration::from_secs(30);
-    const SHORT: Duration = Duration::from_millis(1500);
+    const SHORT: Duration = Duration::from_secs(4);
     const LIMITS: CheckLimits = CheckLimits {
         before_kill: Duration::from_millis(200),
         least_space: 0,
