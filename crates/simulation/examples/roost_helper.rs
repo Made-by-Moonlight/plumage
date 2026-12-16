@@ -1,4 +1,4 @@
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ use plumage_roost::{Options, run};
 use serde_json::{Value, json};
 use tokio::signal::unix::{SignalKind, signal};
 
+const CAN_RESUME: &str = "can-resume";
 const LINGER: Duration = Duration::from_mins(2);
 const STUBBORN: &str = "trap '' TERM HUP INT; \"$0\" linger \"$1\" & wait";
 const ORPHAN: &str = "trap '' TERM HUP INT; \"$0\" linger \"$1\" &";
@@ -120,8 +121,18 @@ fn harness(pids: &Path) -> io::Result<()> {
             continue;
         };
         let result = match message.get("method").and_then(Value::as_str) {
+            Some("initialize") if pids.join(CAN_RESUME).exists() => json!({
+                "protocolVersion": 1,
+                "agentCapabilities": { "sessionCapabilities": { "resume": {} } }
+            }),
             Some("initialize") => json!({ "protocolVersion": 1, "agentCapabilities": {} }),
-            Some("session/new") => {
+            Some(begun @ ("session/new" | "session/resume")) => {
+                let session = message.pointer("/params/sessionId");
+                let session = session.and_then(Value::as_str).unwrap_or("none");
+                let started = format!("{begun} {session}\n");
+                let mut log = OpenOptions::new();
+                let mut log = log.create(true).append(true).open(pids.join("begun"))?;
+                log.write_all(started.as_bytes())?;
                 tools = message
                     .pointer("/params/mcpServers/0")
                     .cloned()

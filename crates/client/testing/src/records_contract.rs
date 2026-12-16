@@ -1,8 +1,8 @@
 use plumage_client_app::{
-    Duty, KnownProcess, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
-    SessionMarker, SessionTrace, Submission, Tally,
+    Conversation, Duty, KnownProcess, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress,
+    RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
 };
-use plumage_kernel::{NameError, TextError};
+use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 
 pub use crate::contract::Breach;
 use crate::contract::{ensure, must};
@@ -21,7 +21,7 @@ fn setup(name: &str) -> Result<PlumeSetup, Breach> {
 }
 
 fn full(name: &str) -> Result<PlumeRecord, Breach> {
-    let item = must::<_, NameError>("token-rotation".parse(), "an item has a name")?;
+    let item = must::<ItemName, NameError>("token-rotation".parse(), "an item has a name")?;
     let summary = must::<_, TextError>("Done.\n\"Twice\".".parse(), "a summary has text")?;
     let commit = must::<_, _>("a1".repeat(20).parse(), "a commit has an id")?;
     Ok(PlumeRecord {
@@ -32,6 +32,10 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
                 id: 4_000_000,
                 started: 1_800_000_000,
             }],
+        }),
+        conversation: Some(Conversation {
+            session: SessionId::new("sess-1"),
+            item: item.clone(),
         }),
         duty: Duty::Working {
             item,
@@ -56,6 +60,14 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
 pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     let found = must(records.load(), "a new roost has readable records")?;
     ensure(found.is_empty(), "a new roost knows no plumes", &found)?;
+    let paused = must(records.paused_since(), "a new roost knows if it is paused")?;
+    ensure(paused.is_none(), "a new roost is not paused", paused)?;
+    let since = Some(UnixMillis::new(1_000));
+    must(records.set_paused(since), "a pause is written")?;
+    let paused = must(records.paused_since(), "a pause can be read")?;
+    ensure(paused == since, "a pause comes back", paused)?;
+    let found = must(records.load(), "a paused roost has readable records")?;
+    ensure(found.is_empty(), "a pause is not a plume", &found)?;
 
     let (snowy, tawny) = (full("snowy")?, PlumeRecord::new(setup("tawny")?));
     must(records.store(&tawny), "a record is written")?;
@@ -85,5 +97,15 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
         found == [submitted],
         "only the last version is kept",
         &found,
-    )
+    )?;
+    let paused = must(records.paused_since(), "a pause can be read again")?;
+    ensure(
+        paused == since,
+        "a pause outlives changes to plumes",
+        paused,
+    )?;
+    must(records.set_paused(None), "a pause is ended")?;
+    must(records.set_paused(None), "ending it twice is fine")?;
+    let paused = must(records.paused_since(), "the end of a pause can be read")?;
+    ensure(paused.is_none(), "a pause ends", paused)
 }

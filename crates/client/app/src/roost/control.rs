@@ -22,6 +22,13 @@ pub enum Doing {
     AwaitingCheck {
         item: ItemName,
     },
+    /// The whole roost is paused. Nothing of the plume runs.
+    Paused {
+        /// What it carries on with.
+        item: Option<ItemName>,
+        /// Why the server does not know about the pause yet.
+        untold: Option<String>,
+    },
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -44,6 +51,17 @@ impl Doing {
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
+            Self::Paused { item, untold } => {
+                let keeping = item.as_ref().map(|item| format!(", keeping {item}"));
+                let untold = untold
+                    .as_ref()
+                    .map(|why| format!("; its claim could not be looked after: {why}"));
+                format!(
+                    "paused{}{}",
+                    keeping.unwrap_or_default(),
+                    untold.unwrap_or_default()
+                )
+            }
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -62,6 +80,14 @@ pub struct PlumeStatus {
     pub doing: Doing,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
+}
+
+/// This machine's roost, for a person to look at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoostStatus {
+    /// Since when every plume here is paused, or `None` if they are not.
+    pub paused: Option<UnixMillis>,
+    pub plumes: Vec<PlumeStatus>,
 }
 
 /// The roost did not do what a person asked.
@@ -83,6 +109,11 @@ pub enum RoostControlError {
     /// The plume is stopped but still known, so that asking again can finish the job.
     #[error("the plume's session could not be ended: {0}; try again")]
     NotEnded(String),
+    /// The roost is paused and starts nothing, but this is left over. It goes on trying to end it.
+    #[error("the roost is paused, but some sessions could not be ended: {0}")]
+    StillRunning(String),
+    #[error("the roost was told to resume before everything had ended")]
+    ResumedMeanwhile,
     #[error("the roost is stopping")]
     Stopping,
     #[error("the roost could not be asked")]
@@ -98,7 +129,15 @@ pub trait RoostControl: Send + Sync {
         setup: &PlumeSetup,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
-    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumeStatus>, RoostControlError>> + Send;
+    fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
+
+    /// Ends every session on this machine at once, and starts none until [`resume`](Self::resume).
+    /// Workspaces stay as they are, and so do claims, up to the server's limit. Returns once
+    /// nothing is running. It is fine if the roost was paused already.
+    fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has every plume carry on. It is fine if the roost was not paused.
+    fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Clears a plume's faults and notices, and has it try again now.
     fn retry(

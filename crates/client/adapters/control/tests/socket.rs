@@ -5,7 +5,7 @@ mod socket {
 
     use plumage_client_app::{
         Doing, PlumeSetup, PlumeStatus, RemoteAddress, RepoSource, RoostControl, RoostControlError,
-        full_reason,
+        RoostStatus, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -30,9 +30,17 @@ mod socket {
         }
     }
 
-    fn statuses() -> Vec<PlumeStatus> {
+    fn status() -> RoostStatus {
         let item = || ItemName::parse("a").unwrap();
-        [
+        let plumes = [
+            Doing::Paused {
+                item: Some(item()),
+                untold: None,
+            },
+            Doing::Paused {
+                item: None,
+                untold: Some("away".to_owned()),
+            },
             Doing::ClearingUp,
             Doing::LookingForWork,
             Doing::Idle,
@@ -56,7 +64,11 @@ mod socket {
             doing,
             notices: vec!["look".to_owned()],
         })
-        .collect()
+        .collect();
+        RoostStatus {
+            paused: Some(UnixMillis::new(5)),
+            plumes,
+        }
     }
 
     impl RoostControl for Scripted {
@@ -65,8 +77,16 @@ mod socket {
             ready(self.answer(format!("{setup:?} {remote}"), ()))
         }
 
-        fn plumes(&self) -> impl Future<Output = Result<Vec<PlumeStatus>, RoostControlError>> {
-            ready(self.answer("plumes".to_owned(), statuses()))
+        fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
+            ready(self.answer("plumes".to_owned(), status()))
+        }
+
+        fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer("pause".to_owned(), ()))
+        }
+
+        fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer("resume".to_owned(), ()))
         }
 
         fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
@@ -103,7 +123,9 @@ mod socket {
             tags: vec!["rust".parse().unwrap()],
         };
         socket.spawn(&setup).await.unwrap();
-        assert_eq!(socket.plumes().await.unwrap(), statuses());
+        assert_eq!(socket.status().await.unwrap(), status());
+        socket.pause().await.unwrap();
+        socket.resume().await.unwrap();
         socket.retry(&tawny).await.unwrap();
         socket.remove(&tawny).await.unwrap();
         assert_eq!(
@@ -111,6 +133,8 @@ mod socket {
             [
                 format!("{setup:?} git@example.com:a/b"),
                 "plumes".to_owned(),
+                "pause".to_owned(),
+                "resume".to_owned(),
                 "retry tawny".to_owned(),
                 "remove tawny".to_owned()
             ]
@@ -129,8 +153,10 @@ mod socket {
             || RoostControlError::OtherAddress,
             || RoostControlError::NotRecorded("disk full".to_owned()),
             || RoostControlError::NotEnded("[7]".to_owned()),
+            || RoostControlError::StillRunning("tawny: [7]".to_owned()),
+            || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 7]
+        ] as [fn() -> RoostControlError; 9]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();
@@ -138,7 +164,7 @@ mod socket {
         }
         let fault = RoostControlError::Unavailable(Fault::new(InjectedFault));
         *roost.refusal.lock().unwrap() = Some(fault);
-        let error = socket.plumes().await.unwrap_err();
+        let error = socket.status().await.unwrap_err();
         assert!(full_reason(&error).contains("fault injected"), "{error:?}");
     }
 
@@ -147,14 +173,14 @@ mod socket {
         let home = TempDir::new().unwrap();
         let socket = RoostSocket::of(home.path());
         assert!(matches!(
-            socket.plumes().await,
+            socket.status().await,
             Err(RoostControlError::NotRunning)
         ));
         std::fs::create_dir(run_folder(home.path())).unwrap();
         let path = run_folder(home.path()).join(SOCKET);
         drop(UnixListener::bind(&path).unwrap());
         assert!(matches!(
-            socket.plumes().await,
+            socket.status().await,
             Err(RoostControlError::NotRunning)
         ));
         std::fs::remove_file(&path).unwrap();
@@ -165,7 +191,7 @@ mod socket {
             }
         });
         assert!(matches!(
-            socket.plumes().await,
+            socket.status().await,
             Err(RoostControlError::Unavailable(_))
         ));
     }
@@ -182,6 +208,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.plumes().await.unwrap().len(), 9);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 11);
     }
 }

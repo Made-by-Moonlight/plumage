@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError};
-use plumage_kernel::{Fault, PlumeName};
+use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -20,6 +20,7 @@ pub struct Killed;
 #[derive(Debug, Default)]
 struct State {
     records: BTreeMap<PlumeName, PlumeRecord>,
+    paused: Option<UnixMillis>,
     damaged: Option<String>,
     failures: usize,
     writes: usize,
@@ -58,10 +59,7 @@ impl FakeRecords {
         self.state().records.get(plume).cloned()
     }
 
-    fn write(
-        &self,
-        change: impl FnOnce(&mut BTreeMap<PlumeName, PlumeRecord>),
-    ) -> Result<(), SaveRecordError> {
+    fn write(&self, change: impl FnOnce(&mut State)) -> Result<(), SaveRecordError> {
         let mut state = self.state();
         if state.failures > 0 {
             state.failures -= 1;
@@ -74,7 +72,7 @@ impl FakeRecords {
             drop(state);
             resume_unwind(Box::new(Killed));
         }
-        change(&mut state.records);
+        change(&mut state);
         if kill == Some(Kill::AfterWriting(number)) {
             drop(state);
             resume_unwind(Box::new(Killed));
@@ -96,14 +94,24 @@ impl PlumeRecords for FakeRecords {
     }
 
     fn store(&self, record: &PlumeRecord) -> Result<(), SaveRecordError> {
-        self.write(|records| {
-            records.insert(record.setup.plume.clone(), record.clone());
+        self.write(|state| {
+            state
+                .records
+                .insert(record.setup.plume.clone(), record.clone());
         })
     }
 
     fn remove(&self, plume: &PlumeName) -> Result<(), SaveRecordError> {
-        self.write(|records| {
-            records.remove(plume);
+        self.write(|state| {
+            state.records.remove(plume);
         })
+    }
+
+    fn paused_since(&self) -> Result<Option<UnixMillis>, LoadRecordError> {
+        Ok(self.state().paused)
+    }
+
+    fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), SaveRecordError> {
+        self.write(|state| state.paused = since)
     }
 }

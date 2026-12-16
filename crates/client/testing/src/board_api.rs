@@ -1,5 +1,4 @@
 use std::collections::VecDeque;
-use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -8,9 +7,9 @@ use plumage_client_app::{
     Submission,
 };
 use plumage_client_domain::{Card, CardState, ItemDetail, Pausing, ProgressEntry, WorkResult};
-use plumage_kernel::{ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis};
+use plumage_kernel::{Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis};
 
-use crate::FakeClock;
+use crate::{FakeClock, InjectedFault};
 
 pub const PAUSE_LIMIT: Duration = Duration::from_hours(8);
 
@@ -41,6 +40,8 @@ struct State {
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
     calls: Vec<&'static str>,
+    offline: bool,
+    takes: Duration,
 }
 
 impl State {
@@ -89,6 +90,9 @@ impl State {
 
     fn called(&mut self, call: &'static str) -> Result<(), BoardApiError> {
         self.calls.push(call);
+        if self.offline {
+            return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        }
         match self.planned.pop_front().flatten() {
             Some(error) => Err(error),
             None => Ok(()),
@@ -137,6 +141,24 @@ impl FakeBoardApi {
         let mut state = self.state();
         state.planned.extend((0..calls).map(|_| None));
         state.planned.push_back(Some(error));
+    }
+
+    pub fn go_offline(&self, offline: bool) {
+        self.state().offline = offline;
+    }
+
+    pub fn answer_after(&self, delay: Duration) {
+        self.state().takes = delay;
+    }
+
+    async fn answering(&self) {
+        let (clock, delay) = {
+            let state = self.state();
+            (state.clock.clone(), state.takes)
+        };
+        if !delay.is_zero() {
+            clock.sleep(delay).await;
+        }
     }
 
     pub fn recover(&self) {
@@ -336,49 +358,49 @@ impl FakeBoardApi {
 }
 
 impl BoardApi for FakeBoardApi {
-    fn snapshot(&self) -> impl Future<Output = Result<Snapshot, BoardApiError>> {
-        ready(self.snapshot_now())
+    async fn snapshot(&self) -> Result<Snapshot, BoardApiError> {
+        self.answering().await;
+        self.snapshot_now()
     }
 
-    fn detail(&self, name: &ItemName) -> impl Future<Output = Result<ItemDetail, BoardApiError>> {
-        ready(self.detail_now(name))
+    async fn detail(&self, name: &ItemName) -> Result<ItemDetail, BoardApiError> {
+        self.answering().await;
+        self.detail_now(name)
     }
 
-    fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> {
-        ready(self.add_now(draft))
+    async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.add_now(draft)
     }
 
-    fn claim(
-        &self,
-        name: &ItemName,
-        plume: &PlumeName,
-    ) -> impl Future<Output = Result<Card, BoardApiError>> {
-        ready(self.claim_now(name, plume))
+    async fn claim(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.claim_now(name, plume)
     }
 
-    fn assign_item(
-        &self,
-        assignee: &Assignee,
-    ) -> impl Future<Output = Result<Option<Card>, BoardApiError>> {
-        ready(self.assign_item_now(assignee))
+    async fn assign_item(&self, assignee: &Assignee) -> Result<Option<Card>, BoardApiError> {
+        self.answering().await;
+        self.assign_item_now(assignee)
     }
 
-    fn act(
+    async fn act(
         &self,
         name: &ItemName,
         plume: &PlumeName,
         action: ClaimAction,
-    ) -> impl Future<Output = Result<Card, BoardApiError>> {
-        ready(self.act_now(name, plume, action))
+    ) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.act_now(name, plume, action)
     }
 
-    fn save_progress(
+    async fn save_progress(
         &self,
         name: &ItemName,
         plume: &PlumeName,
         note: &ProgressNote,
-    ) -> impl Future<Output = Result<(), BoardApiError>> {
-        ready(self.record("save_progress", name, plume, |item, now| {
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        self.record("save_progress", name, plume, |item, now| {
             item.progress.push(ProgressEntry {
                 plume: plume.clone(),
                 at: now,
@@ -388,15 +410,16 @@ impl BoardApi for FakeBoardApi {
                 branch: note.branch.clone(),
                 commit: note.commit.clone(),
             });
-        }))
+        })
     }
 
-    fn submit(
+    async fn submit(
         &self,
         name: &ItemName,
         plume: &PlumeName,
         submission: &Submission,
-    ) -> impl Future<Output = Result<(), BoardApiError>> {
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
         let submitted = self.record("submit", name, plume, |item, _now| {
             item.result = Some(WorkResult {
                 summary: submission.summary.clone(),
@@ -407,6 +430,6 @@ impl BoardApi for FakeBoardApi {
         if submitted.is_ok() {
             self.state().submissions += 1;
         }
-        ready(submitted)
+        submitted
     }
 }
