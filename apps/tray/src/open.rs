@@ -1,6 +1,6 @@
 use std::ffi::OsString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitStatus;
 
 use plumage_client_app::Window;
@@ -21,15 +21,16 @@ pub enum OpenError {
     Failed { program: String, status: ExitStatus },
 }
 
-pub struct Surroundings<'a> {
+#[derive(Debug, Default)]
+pub struct Surroundings {
     pub path: Option<OsString>,
     pub applications: Vec<PathBuf>,
     pub is_a_systemd_service: bool,
-    pub server: &'a str,
-    pub home: Option<&'a Path>,
+    pub server: String,
+    pub home: Option<PathBuf>,
 }
 
-impl Surroundings<'_> {
+impl Surroundings {
     fn program(&self, name: &str) -> Option<PathBuf> {
         let folders = std::env::split_paths(self.path.as_ref()?).filter(|one| one.is_absolute());
         folders
@@ -37,7 +38,20 @@ impl Surroundings<'_> {
             .find(|file| file.is_file())
     }
 
-    fn app(&self) -> Option<Opener> {
+    fn linux_app(&self) -> Option<Opener> {
+        let opener = Opener {
+            window: Window::App,
+            program: self.program("plumage-desktop")?,
+            args: vec![self.server_option()],
+        };
+        Some(self.outside_the_service(opener))
+    }
+
+    fn server_option(&self) -> OsString {
+        format!("--server={}", self.server).into()
+    }
+
+    fn mac_app(&self) -> Option<Opener> {
         let mut bundles = self
             .applications
             .iter()
@@ -46,14 +60,14 @@ impl Surroundings<'_> {
         Some(Opener {
             window: Window::App,
             program: self.program("open")?,
-            args: vec![bundle.into()],
+            args: vec![bundle.into(), "--args".into(), self.server_option()],
         })
     }
 
     fn terminal(&self) -> Option<Opener> {
         let mut args: Vec<OsString> = vec![self.program("plumage")?.into()];
-        args.extend(["--server".into(), self.server.into()]);
-        if let Some(home) = self.home {
+        args.extend(["--server".into(), self.server.clone().into()]);
+        if let Some(home) = &self.home {
             args.extend(["--home".into(), home.into()]);
         }
         let opener = Opener {
@@ -85,7 +99,9 @@ impl Surroundings<'_> {
     }
 
     pub fn opener(&self) -> Option<Opener> {
-        self.app().or_else(|| self.terminal())
+        self.mac_app()
+            .or_else(|| self.linux_app())
+            .or_else(|| self.terminal())
     }
 }
 
@@ -120,13 +136,13 @@ mod tests {
 
     use super::{OpenError, Opener, Surroundings};
 
-    fn surroundings(folder: &Path, is_a_systemd_service: bool) -> Surroundings<'_> {
+    fn surroundings(folder: &Path, is_a_systemd_service: bool) -> Surroundings {
         Surroundings {
             path: Some(folder.into()),
             applications: vec![folder.join("Applications")],
             is_a_systemd_service,
-            server: "http://127.0.0.1:1",
-            home: Some(Path::new("/roost")),
+            server: "http://127.0.0.1:1".to_owned(),
+            home: Some("/roost".into()),
         }
     }
 
@@ -162,11 +178,21 @@ mod tests {
         let outside = format!("systemd-run --user --collect --quiet -- {in_a_terminal}");
         assert_eq!(words(&opener, folder), outside);
 
+        install("plumage-desktop");
+        let opener = surroundings(folder, true).opener().unwrap();
+        assert_eq!(opener.window, Window::App);
+        let app = "plumage-desktop --server=http://127.0.0.1:1";
+        let outside = format!("systemd-run --user --collect --quiet -- {app}");
+        assert_eq!(words(&opener, folder), outside);
+
         install("open");
         create_dir_all(folder.join("Applications/Plumage.app")).unwrap();
         let opener = surroundings(folder, true).opener().unwrap();
         assert_eq!(opener.window, Window::App);
-        assert_eq!(words(&opener, folder), "open Applications/Plumage.app");
+        assert_eq!(
+            words(&opener, folder),
+            "open Applications/Plumage.app --args --server=http://127.0.0.1:1"
+        );
     }
 
     #[tokio::test]

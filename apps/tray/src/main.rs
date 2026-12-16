@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 
 use clock::SystemClock;
 use icon::{IconError, Icons};
-use open::{Opener, Surroundings};
+use open::Surroundings;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -57,7 +57,7 @@ type Bar = TopBar<RoostSocket, GrpcBoardApi, SystemClock>;
 
 struct Ready {
     bar: Bar,
-    opener: Option<Opener>,
+    surroundings: Surroundings,
     icons: Icons,
 }
 
@@ -79,20 +79,18 @@ fn start(Args { server, home }: Args) -> Result<(), StartError> {
         path: std::env::var_os("PATH"),
         applications,
         is_a_systemd_service: variable("INVOCATION_ID").is_some(),
-        server: &server,
-        home: home.as_deref(),
+        server: server.clone(),
+        home: home.clone(),
     };
-    let opener = surroundings.opener();
     let home = home
         .or_else(|| default_home(variable))
         .ok_or(StartError::NoHome)?;
     let runtime = Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = GrpcBoardApi::new(&server).map_err(StartError::Server)?;
-    let window = opener.as_ref().map(|opener| opener.window);
     let ready = Ready {
-        bar: TopBar::new(RoostSocket::of(&home), board, SystemClock, window),
-        opener,
+        bar: TopBar::new(RoostSocket::of(&home), board, SystemClock),
+        surroundings,
         icons: Icons::load().map_err(StartError::Icons)?,
     };
     #[cfg(target_os = "linux")]
@@ -104,12 +102,16 @@ fn start(Args { server, home }: Args) -> Result<(), StartError> {
 
 #[cfg(target_os = "linux")]
 fn run(runtime: Runtime, ready: Ready) {
-    let Ready { bar, opener, icons } = ready;
+    let Ready {
+        bar,
+        surroundings,
+        icons,
+    } = ready;
     let (choose, choices) = mpsc::unbounded_channel();
     let (show, panels) = tokio::sync::watch::channel(bar.panel());
     runtime.block_on(async move {
         let shown = linux::show_in_the_bar(icons, panels, choose);
-        let kept = keep::keep(bar, opener, choices, move |panel| {
+        let kept = keep::keep(bar, surroundings, choices, move |panel| {
             drop(show.send_replace(panel));
         });
         tokio::select! {
@@ -122,10 +124,14 @@ fn run(runtime: Runtime, ready: Ready) {
 
 #[cfg(target_os = "macos")]
 fn run(runtime: Runtime, ready: Ready) -> Result<(), macos::BarError> {
-    let Ready { bar, opener, icons } = ready;
+    let Ready {
+        bar,
+        surroundings,
+        icons,
+    } = ready;
     let (choose, choices) = mpsc::unbounded_channel();
     std::thread::spawn(move || {
-        runtime.block_on(keep::keep(bar, opener, choices, move |panel| {
+        runtime.block_on(keep::keep(bar, surroundings, choices, move |panel| {
             macos::show(&icons, panel);
         }));
         std::process::exit(0);

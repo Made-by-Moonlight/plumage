@@ -6,13 +6,14 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
-use crate::open::Opener;
+use crate::open::Surroundings;
 
 const BETWEEN_LOOKS_AT_THE_ROOST: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS_AT_THE_SERVER: Duration = Duration::from_secs(15);
 
 struct Screen<R, B, C, S> {
     bar: TopBar<R, B, C>,
+    surroundings: Surroundings,
     show: S,
     shown: Mutex<Option<Panel>>,
 }
@@ -37,6 +38,8 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: Fn(Panel)> Screen<R, B, C, S> {
 
     async fn watch_the_server(&self) -> Next {
         loop {
+            let opener = self.surroundings.opener();
+            self.bar.can_open(opener.map(|opener| opener.window));
             log(self.bar.ask_server().await);
             self.refresh();
             sleep(BETWEEN_LOOKS_AT_THE_SERVER).await;
@@ -49,8 +52,8 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: Fn(Panel)> Screen<R, B, C, S> {
         next
     }
 
-    async fn open(&self, opener: Option<Opener>) -> Next {
-        if let Some(opener) = opener
+    async fn open(&self) -> Next {
+        if let Some(opener) = self.surroundings.opener()
             && let Err(error) = opener.open().await
         {
             eprintln!("plumage-tray: {error}");
@@ -69,7 +72,7 @@ fn log(news: Option<String>) {
 
 pub async fn keep<R, B, C>(
     bar: TopBar<R, B, C>,
-    opener: Option<Opener>,
+    surroundings: Surroundings,
     mut choices: UnboundedReceiver<Choice>,
     show: impl Fn(Panel) + Send + Sync + 'static,
 ) where
@@ -79,6 +82,7 @@ pub async fn keep<R, B, C>(
 {
     let screen = Arc::new(Screen {
         bar,
+        surroundings,
         show,
         shown: Mutex::new(None),
     });
@@ -102,8 +106,8 @@ pub async fn keep<R, B, C>(
                 Ok(Next::Stay) => {}
                 Ok(Next::Leave) => return,
                 Ok(Next::Open) => {
-                    let (here, opener) = (Arc::clone(&screen), opener.clone());
-                    doing.spawn(async move { here.open(opener).await });
+                    let here = Arc::clone(&screen);
+                    doing.spawn(async move { here.open().await });
                 }
                 Err(error) => {
                     eprintln!("plumage-tray: a task failed: {error}");
@@ -125,6 +129,7 @@ mod tests {
 
     use super::keep;
     use crate::clock::SystemClock;
+    use crate::open::Surroundings;
 
     #[tokio::test]
     async fn shows_what_a_choice_changed_and_ends_when_told_to_quit() {
@@ -135,10 +140,10 @@ mod tests {
             doing: Doing::LookingForWork,
             notices: Vec::new(),
         }]);
-        let bar = TopBar::new(roost.clone(), FakeBoardApi::default(), SystemClock, None);
+        let bar = TopBar::new(roost.clone(), FakeBoardApi::default(), SystemClock);
         let (choose, choices) = mpsc::unbounded_channel();
         let (show, mut shown) = mpsc::unbounded_channel();
-        let kept = tokio::spawn(keep(bar, None, choices, move |panel| {
+        let kept = tokio::spawn(keep(bar, Surroundings::default(), choices, move |panel| {
             drop(show.send(panel));
         }));
         let mut wait_for = async |look| {
