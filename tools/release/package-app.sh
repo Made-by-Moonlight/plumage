@@ -14,6 +14,8 @@ plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
 [[ $(plist CFBundleIdentifier) == com.madebymoonlight.plumage ]]
 test -f "$app/Contents/Resources/AppIcon.icns"
 [[ " $(lipo -archs "$app/Contents/MacOS/Plumage") " == *" arm64 "* ]]
+core=$app/Contents/Frameworks/core_bridge.framework/core_bridge
+[[ $(nm -gU "$core") == *frb_get_rust_content_hash* ]] || { echo "package-app.sh: $core lacks the Rust library" >&2; exit 1; }
 codesign --verify --deep --strict "$app"
 [[ $(codesign --display --entitlements - "$app") == *com.apple.security.network.client* ]]
 
