@@ -286,16 +286,15 @@ mod agent_session {
             rework.progress[0].learned,
             Some(prose("The greeting is too short."))
         );
-        let (started, reworked) = build(&world, "snowy", "hi there").await;
+        assert!(has_no_work(&world, "snowy").await, "it judged the work");
+        let (started, reworked) = build(&world, "tawny", "hi there").await;
         let Job::Build { beginning, .. } = started else {
             panic!("expected a rework");
         };
         assert_eq!(beginning, Beginning::Reworking(failed));
-        world.checks_pass("greeting-rework-1", "snowy").await;
-        for builder in ["tawny", "snowy"] {
-            assert!(has_no_work(&world, builder).await, "{builder} built it");
-        }
-        let reviewed = verify(&world, "barn", Verdict::Pass).await;
+        world.checks_pass("greeting-rework-1", "tawny").await;
+        assert!(has_no_work(&world, "tawny").await, "its own work");
+        let reviewed = verify(&world, "snowy", Verdict::Pass).await;
         assert_eq!(reviewed, (reworked, "hi there".to_owned()));
 
         let (mut tawny, _) = world.session("tawny").await;
