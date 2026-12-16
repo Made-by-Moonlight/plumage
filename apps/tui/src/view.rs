@@ -163,6 +163,7 @@ mod tests {
             tags: vec![Tag::parse("auth").unwrap()],
             added_at: UnixMillis::new(0),
             state,
+            needs_person: false,
         }
     }
 
@@ -186,6 +187,7 @@ mod tests {
                         plume: tawny.clone(),
                         renewed_at: UnixMillis::new(100_000),
                         paused: None,
+                        failed_tries: 0,
                     },
                 ),
                 card(
@@ -199,6 +201,7 @@ mod tests {
                     CardState::Done {
                         plume: tawny,
                         at: UnixMillis::new(60_000),
+                        verdict: None,
                     },
                 ),
             ],
