@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    HarnessEvent, HarnessSession, Harnesses, PromptError, SessionId, SessionLaunch, SessionTrace,
-    SessionWitness, StartSessionError, StopSessionError, TurnEnd,
+    HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses, LoginNeeded,
+    PromptError, SessionId, SessionLaunch, SessionTrace, SessionWitness, StartSessionError,
+    StopSessionError, TurnEnd,
 };
 use plumage_kernel::{Fault, UnixMillis};
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail};
-use crate::lookup::find_command;
+use crate::lookup::{Program, Programs};
 use crate::permission::Gatekeeper;
 use crate::process::{ProcessTree, Survivors};
 use crate::wire::{self, Capabilities, Choice, WireError};
@@ -42,11 +43,20 @@ impl Default for Limits {
 #[derive(Debug, Clone, Default)]
 pub struct AcpHarnesses {
     limits: Limits,
+    programs: Programs,
 }
 
 impl AcpHarnesses {
     pub fn new(limits: Limits) -> Self {
-        Self { limits }
+        Self {
+            limits,
+            programs: Programs::default(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_programs(self, programs: Programs) -> Self {
+        Self { programs, ..self }
     }
 }
 
@@ -61,14 +71,14 @@ struct Harness {
 impl Harness {
     fn launch(
         launch: &SessionLaunch,
+        program: &Path,
         witness: Arc<dyn SessionWitness>,
     ) -> Result<Self, StartSessionError> {
         let cannot = |source| StartSessionError::CannotLaunch {
             command: launch.harness.command.clone(),
             source,
         };
-        find_command(&launch.harness.command).map_err(|error| cannot(Fault::new(error)))?;
-        let mut command = Command::new(&launch.harness.command);
+        let mut command = Command::new(program);
         command
             .args(&launch.harness.args)
             .current_dir(&launch.workspace)
@@ -169,6 +179,7 @@ async fn close_on_exit(connection: Arc<Connection>, mut child: Child) {
 pub struct AcpSession {
     id: SessionId,
     harness: Harness,
+    login: LoginNeeded,
     can_close: bool,
     before_first_prompt: Mutex<Option<String>>,
     limits: Limits,
@@ -198,9 +209,9 @@ fn misbehaved(error: WireError) -> StartSessionError {
     StartSessionError::Misbehaved(Fault::new(error))
 }
 
-fn refused(error: wire::RpcError) -> StartSessionError {
+fn refused(error: wire::RpcError, login: &LoginNeeded) -> StartSessionError {
     if error.is_login_required() {
-        StartSessionError::LoginRequired
+        StartSessionError::LoginRequired(login.clone())
     } else {
         StartSessionError::Refused(error.message)
     }
@@ -209,6 +220,10 @@ fn refused(error: wire::RpcError) -> StartSessionError {
 impl Harnesses for AcpHarnesses {
     type Session = AcpSession;
 
+    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing> {
+        self.programs.find(harness).map(drop)
+    }
+
     async fn start(
         &self,
         launch: &SessionLaunch,
@@ -216,11 +231,19 @@ impl Harnesses for AcpHarnesses {
     ) -> Result<AcpSession, StartSessionError> {
         let workspace = workspace_of(launch)?;
         let limit = self.limits.start_up_call;
-        let harness = Harness::launch(launch, witness)?;
+        let Program { command, login } = self
+            .programs
+            .find(&launch.harness)
+            .map_err(StartSessionError::Missing)?;
+        let login = LoginNeeded {
+            harness: launch.harness.name.clone(),
+            login,
+        };
+        let harness = Harness::launch(launch, &command, witness)?;
         let initialized = harness
             .start_up_call("initialize", &wire::initialize_params(), limit)
             .await?
-            .map_err(refused)?;
+            .map_err(|error| refused(error, &login))?;
         let capabilities = Capabilities::read(&initialized).map_err(misbehaved)?;
         if let Some(session) = &launch.resume {
             if !capabilities.resume {
@@ -233,7 +256,7 @@ impl Harnesses for AcpHarnesses {
         let opened = harness
             .start_up_call(opening.method, &opening.params, limit)
             .await?
-            .map_err(refused)?;
+            .map_err(|error| refused(error, &login))?;
         let id = match &launch.resume {
             Some(session) => session.clone(),
             None => SessionId::new(
@@ -260,6 +283,7 @@ impl Harnesses for AcpHarnesses {
         Ok(AcpSession {
             id,
             harness,
+            login,
             can_close: capabilities.close,
             before_first_prompt: Mutex::new(opening.before_first_prompt),
             limits: self.limits,
@@ -309,6 +333,9 @@ impl HarnessSession for AcpSession {
                 })?;
         let result = match answer.await {
             Ok(Ok(result)) => result,
+            Ok(Err(error)) if error.is_login_required() => {
+                return Err(PromptError::LoginRequired(self.login.clone()));
+            }
             Ok(Err(error)) => return Err(PromptError::Failed(error.message)),
             Err(_) => return Err(PromptError::HarnessGone),
         };

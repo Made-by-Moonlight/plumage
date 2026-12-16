@@ -1,0 +1,10 @@
+{
+  "name": "plumage-claude",
+  "version": "0.118.1",
+  "description": "The Claude harness that Plumage was tested with",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.118.1"
+  }
+}

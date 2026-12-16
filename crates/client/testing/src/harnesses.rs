@@ -6,9 +6,9 @@ use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use plumage_client_app::{
-    AgentCall, Clock as _, HarnessEvent, HarnessSession, Harnesses, KnownProcess, PromptError,
-    SaveRecordError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
-    StartSessionError, StopSessionError, TurnEnd,
+    AgentCall, Clock as _, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession,
+    Harnesses, KnownProcess, LoginNeeded, PromptError, SaveRecordError, SessionId, SessionLaunch,
+    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, TurnEnd,
 };
 use plumage_kernel::UnixMillis;
 
@@ -46,7 +46,15 @@ pub enum FakeEnding {
     Ends(TurnEnd),
     WaitsForCancel,
     Fails(String),
+    LoggedOut,
     Exits,
+}
+
+pub fn login_needed() -> LoginNeeded {
+    LoginNeeded {
+        harness: "fake".to_owned(),
+        login: "log in to fake".to_owned(),
+    }
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +67,7 @@ struct World {
     sessions: Vec<(SessionTrace, Arc<Mutex<State>>)>,
     turns: HashMap<String, FakeTurn>,
     start_failures: VecDeque<StartSessionError>,
+    missing: bool,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
     launches: Vec<SessionLaunch>,
@@ -113,6 +122,10 @@ impl FakeHarnesses {
 
     pub fn start_after(&self, delay: Duration) {
         lock(&self.0).start_takes = delay;
+    }
+
+    pub fn set_missing(&self, missing: bool) {
+        lock(&self.0).missing = missing;
     }
 
     pub fn fail_next_start(&self, error: StartSessionError) {
@@ -229,6 +242,17 @@ impl FakeHarnesses {
 
 impl Harnesses for FakeHarnesses {
     type Session = FakeSession;
+
+    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing> {
+        if lock(&self.0).missing {
+            Err(HarnessMissing {
+                harness: harness.name.clone(),
+                install: harness.install.clone(),
+            })
+        } else {
+            Ok(())
+        }
+    }
 
     async fn start(
         &self,
@@ -404,6 +428,7 @@ impl HarnessSession for FakeSession {
         let end = match ending {
             FakeEnding::Ends(end) => Ok(end),
             FakeEnding::Fails(reason) => Err(PromptError::Failed(reason)),
+            FakeEnding::LoggedOut => Err(PromptError::LoginRequired(login_needed())),
             FakeEnding::WaitsForCancel => self.until_cancelled().await,
             FakeEnding::Exits => {
                 self.exit();

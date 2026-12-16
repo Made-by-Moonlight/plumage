@@ -38,6 +38,9 @@ mod sessions {
                     is: "mcp__{server}__{tool}".to_owned(),
                 }],
                 tested: true,
+                bundle: None,
+                install: "install fake".to_owned(),
+                login: "log in to fake".to_owned(),
             },
             workspace: workspace.path().to_owned(),
             mcp_servers: vec![McpServer {
@@ -229,12 +232,17 @@ mod sessions {
         let workspace = TempDir::new().unwrap();
         let mut launch = launch(&workspace, &[]);
         launch.harness.command = "no-such-harness".to_owned();
+        assert!(matches!(
+            failure(&launch).await,
+            StartSessionError::Missing(missing) if missing.install == "install fake"
+        ));
+        launch.harness.command = "/no/such/harness".to_owned();
         let failure = failure(&launch).await;
         assert!(matches!(
             &failure,
-            StartSessionError::CannotLaunch { command, .. } if command == "no-such-harness"
+            StartSessionError::CannotLaunch { command, .. } if command == "/no/such/harness"
         ));
-        assert!(full_reason(&failure).contains("in any folder of the roost's PATH"));
+        assert!(full_reason(&failure).contains("No such file"));
     }
 
     #[tokio::test]
@@ -287,7 +295,7 @@ mod sessions {
         let workspace = TempDir::new().unwrap();
         assert!(matches!(
             failure(&launch(&workspace, &["logged-out"])).await,
-            StartSessionError::LoginRequired
+            StartSessionError::LoginRequired(needed) if needed.login == "log in to fake"
         ));
         assert!(matches!(
             failure(&launch(&workspace, &["old-protocol"])).await,
@@ -361,6 +369,10 @@ mod sessions {
         assert!(matches!(
             session.prompt("fail quota exceeded").await,
             Err(PromptError::Failed(reason)) if reason == "quota exceeded"
+        ));
+        assert!(matches!(
+            session.prompt("log-out").await,
+            Err(PromptError::LoginRequired(needed)) if needed.harness == "fake"
         ));
         assert!(matches!(session.prompt(WORK).await, Ok(TurnEnd::Finished)));
     }

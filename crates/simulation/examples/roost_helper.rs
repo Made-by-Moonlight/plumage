@@ -59,6 +59,7 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         server: server.to_owned(),
         home: PathBuf::from(home),
         relay: program.clone(),
+        packages: None,
         definitions: [("scripted", "harness"), ("careful", "careful")]
             .map(|(name, behaviour)| HarnessDefinition {
                 name: name.to_owned(),
@@ -68,6 +69,9 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
                 mode: None,
                 mcp_tools: Vec::new(),
                 tested: true,
+                bundle: None,
+                install: "install fake".to_owned(),
+                login: "log in to fake".to_owned(),
             })
             .to_vec(),
         pace: Pace::default(),

@@ -14,8 +14,9 @@ use crate::agent::{checks_failed, failed_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
-    GiveBackError, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered, PlumeRecord,
-    RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally, full_reason,
+    GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered,
+    PlumeRecord, RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally,
+    full_reason,
 };
 
 pub(super) enum Rest {
@@ -157,6 +158,14 @@ impl<P: RoostPorts> Keeper<P> {
             self.ledger.show(Doing::Faulty { why });
             return Ok(Rest::UntilAsked);
         }
+        if let Some(missing) = self.missing_harness() {
+            let wait = self.ask.step();
+            self.ledger.show(Doing::Held {
+                why: missing.to_string(),
+                until: self.ports.clock().now().plus(wait),
+            });
+            return Ok(Rest::For(wait));
+        }
         let ledger = Arc::clone(&self.ledger);
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
@@ -180,6 +189,17 @@ impl<P: RoostPorts> Keeper<P> {
                 self.ask.reset();
                 self.work(item, *session, news).await
             }
+        }
+    }
+
+    /// A plume that could not start on an item takes none, so that another plume can.
+    fn missing_harness(&self) -> Option<HarnessMissing> {
+        let PlumeRecord { setup, duty, .. } = self.ledger.record();
+        let mut definitions = self.ports.definitions().iter();
+        let harness = definitions.find(|known| known.name == setup.harness)?;
+        match duty {
+            Duty::Free => self.ports.harnesses().look_for(harness).err(),
+            Duty::Working { .. } | Duty::Submitted { .. } => None,
         }
     }
 
@@ -410,7 +430,8 @@ impl<P: RoostPorts> Keeper<P> {
                     | StartSessionError::CannotLaunch { .. }
                     | StartSessionError::Exited { .. }
                     | StartSessionError::TimedOut
-                    | StartSessionError::LoginRequired
+                    | StartSessionError::Missing(_)
+                    | StartSessionError::LoginRequired(_)
                     | StartSessionError::CannotResume
                     | StartSessionError::ModelRefused { .. }
                     | StartSessionError::ModeRefused { .. }
@@ -529,6 +550,9 @@ impl<P: RoostPorts> Keeper<P> {
                 if let Some(why) = unheard {
                     return Err(Trouble::Server(why));
                 }
+                if let Ending::LoggedOut(needed) = &ending {
+                    return Err(Trouble::harness(needed));
+                }
                 let broke_off = matches!(ending, Ending::Failed(_));
                 self.ledger.change(|record| {
                     if broke_off {
@@ -606,6 +630,7 @@ impl<P: RoostPorts> Keeper<P> {
     fn never_asked(&self, ending: Ending, limit: u32) -> Result<Rest, Trouble> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
+            Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
             Ending::ClaimLost => return Ok(Rest::No),
             Ending::Turn(last_words) if last_words.is_empty() => "said nothing".to_owned(),
             Ending::Turn(last_words) => format!("ended with {last_words:?}"),
@@ -725,6 +750,7 @@ fn unfinished_because(ending: &Ending) -> String {
             format!("ended its turn without submitting it, saying {last_words:?}")
         }
         Ending::Failed(why) => format!("failed: {why}"),
+        Ending::LoggedOut(needed) => format!("could not go on: {needed}"),
         Ending::Quiet => "went quiet and was stopped".to_owned(),
         Ending::RanTooLong => "ran for too long and was stopped".to_owned(),
         Ending::Lingered | Ending::ClaimLost => "was stopped".to_owned(),

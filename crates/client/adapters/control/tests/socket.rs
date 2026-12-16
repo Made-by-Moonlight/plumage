@@ -4,8 +4,8 @@ mod socket {
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        Doing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostControl,
-        RoostControlError, RoostStatus, UnsavedWork, full_reason,
+        Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource,
+        RoostControl, RoostControlError, RoostStatus, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -78,6 +78,7 @@ mod socket {
         RoostStatus {
             paused: Some(UnixMillis::new(5)),
             plumes,
+            advice: vec!["install one".to_owned()],
         }
     }
 
@@ -180,6 +181,12 @@ mod socket {
             || RoostControlError::UnknownHarness {
                 known: vec!["a".to_owned(), "b".to_owned()],
             },
+            || {
+                RoostControlError::HarnessMissing(HarnessMissing {
+                    harness: "a".to_owned(),
+                    install: "install a".to_owned(),
+                })
+            },
             || RoostControlError::OtherAddress,
             || RoostControlError::NotRecorded("disk full".to_owned()),
             || RoostControlError::NotEnded("[7]".to_owned()),
@@ -187,7 +194,7 @@ mod socket {
             || RoostControlError::StillRunning("tawny: [7]".to_owned()),
             || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 11]
+        ] as [fn() -> RoostControlError; 12]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();

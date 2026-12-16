@@ -1,0 +1,4 @@
+#!/bin/sh
+here=$(dirname "$(realpath "$0")") || exit
+export DISABLE_UPDATES=1
+exec "$here/node" "$here/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js" "$@"

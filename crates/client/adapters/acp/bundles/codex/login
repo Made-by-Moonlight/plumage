@@ -1,0 +1,3 @@
+#!/bin/sh
+here=$(dirname "$(realpath "$0")") || exit
+exec "$here/node" "$here/node_modules/@openai/codex/bin/codex.js" login "$@"

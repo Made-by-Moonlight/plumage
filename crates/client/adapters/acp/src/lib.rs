@@ -10,5 +10,5 @@ mod wire;
 
 pub use checks::{CheckLimits, ShellChecks};
 pub use definitions::{BadDefinitions, parse_definitions, shipped_definitions};
-pub use lookup::{NotOnPath, find_command};
+pub use lookup::Programs;
 pub use session::{AcpHarnesses, AcpSession, Limits};

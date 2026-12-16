@@ -1,0 +1,10 @@
+{
+  "name": "plumage-codex",
+  "version": "2.16.1",
+  "description": "The Codex harness that Plumage was tested with",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.16.1"
+  }
+}

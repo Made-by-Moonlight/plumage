@@ -16,7 +16,9 @@ pub use board_api::{FakeBoardApi, PAUSE_LIMIT};
 pub use checks::{FakeCheck, FakeChecks};
 pub use clock::FakeClock;
 pub use door::{FakeAdmitted, FakeDoor};
-pub use harnesses::{FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn};
+pub use harnesses::{
+    FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn, login_needed,
+};
 pub use records::{FakeRecords, Kill, Killed};
 pub use roost_ports::{FakeRoostPorts, LEASE};
 pub use workspaces::FakeWorkspaces;

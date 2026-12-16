@@ -7,9 +7,9 @@ use super::ledger::Ledger;
 use super::signal::{Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
-    Clock as _, Doing, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _, PlumeSetup,
-    PlumeStatus, Removal, Removed, RoostControlError, RoostPorts, RoostStatus, Tally, UnsavedWork,
-    full_reason,
+    Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
+    PlumeSetup, PlumeStatus, Removal, Removed, RoostControlError, RoostPorts, RoostStatus, Tally,
+    UnsavedWork, full_reason,
 };
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
@@ -70,10 +70,14 @@ impl<P: RoostPorts> Roost<P> {
     /// Adds a plume, paused if the roost is. It does nothing until the keeper returned is run.
     pub fn add(&self, setup: &PlumeSetup) -> Result<Keeper<P>, RoostControlError> {
         let definitions = self.ports.definitions();
-        if !definitions.iter().any(|known| known.name == setup.harness) {
+        let Some(harness) = definitions.iter().find(|one| one.name == setup.harness) else {
             let known = definitions.iter().map(|known| known.name.clone()).collect();
             return Err(RoostControlError::UnknownHarness { known });
-        }
+        };
+        self.ports
+            .harnesses()
+            .look_for(harness)
+            .map_err(RoostControlError::HarnessMissing)?;
         let mut known = self.known();
         let paused = known.paused.is_some();
         let plumes = &mut known.plumes;
@@ -113,6 +117,7 @@ impl<P: RoostPorts> Roost<P> {
         RoostStatus {
             paused: known.paused,
             plumes: known.plumes.values().map(|one| one.status()).collect(),
+            advice: Vec::new(),
         }
     }
 

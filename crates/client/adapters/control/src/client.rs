@@ -79,12 +79,17 @@ impl RoostControl for RoostSocket {
 
     async fn status(&self) -> Result<RoostStatus, RoostControlError> {
         match self.ask(&Request::Plumes).await? {
-            Reply::Plumes { paused, plumes } => Ok(RoostStatus {
+            Reply::Plumes {
+                paused,
+                plumes,
+                advice,
+            } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
                     .into_iter()
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
+                advice,
             }),
             Reply::Done
             | Reply::Removed { .. }

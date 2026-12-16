@@ -3,8 +3,8 @@ use std::io;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Doing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostControlError,
-    UnsavedWork, full_reason,
+    Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource,
+    RoostControlError, UnsavedWork, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 use serde::de::DeserializeOwned;
@@ -57,6 +57,8 @@ pub enum Reply {
         #[serde(default)]
         paused: Option<i64>,
         plumes: Vec<Plume>,
+        #[serde(default)]
+        advice: Vec<String>,
     },
     Removed {
         notes: Vec<String>,
@@ -116,6 +118,7 @@ pub enum Refusal {
     BeingRemoved,
     UnknownPlume,
     UnknownHarness(Vec<String>),
+    HarnessMissing { harness: String, install: String },
     OtherAddress,
     NotRecorded(String),
     NotEnded(String),
@@ -296,6 +299,9 @@ impl Refusal {
             RoostControlError::BeingRemoved => Self::BeingRemoved,
             RoostControlError::UnknownPlume => Self::UnknownPlume,
             RoostControlError::UnknownHarness { known } => Self::UnknownHarness(known),
+            RoostControlError::HarnessMissing(HarnessMissing { harness, install }) => {
+                Self::HarnessMissing { harness, install }
+            }
             RoostControlError::OtherAddress => Self::OtherAddress,
             RoostControlError::NotRecorded(why) => Self::NotRecorded(why),
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
@@ -315,6 +321,9 @@ impl Refusal {
             Self::BeingRemoved => RoostControlError::BeingRemoved,
             Self::UnknownPlume => RoostControlError::UnknownPlume,
             Self::UnknownHarness(known) => RoostControlError::UnknownHarness { known },
+            Self::HarnessMissing { harness, install } => {
+                RoostControlError::HarnessMissing(HarnessMissing { harness, install })
+            }
             Self::OtherAddress => RoostControlError::OtherAddress,
             Self::NotRecorded(why) => RoostControlError::NotRecorded(why),
             Self::NotEnded(why) => RoostControlError::NotEnded(why),

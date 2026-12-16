@@ -227,6 +227,7 @@ impl Fake {
                 spawn_stubborn(kind)?;
                 exit(1)
             }
+            ("log-out", _) => self.refuse(id, -32000, "Authentication required"),
             ("fail", reason) => self.refuse(id, -32603, reason),
             ("end", reason) => self.end_turn(id, reason),
             ("spawn", kinds) => {

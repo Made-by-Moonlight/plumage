@@ -1,0 +1,3 @@
+#!/bin/sh
+here=$(dirname "$(realpath "$0")") || exit
+exec "$here/claude-agent-acp" --cli auth login "$@"
