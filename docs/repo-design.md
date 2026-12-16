@@ -359,9 +359,8 @@ So prose is fixed and small, and enforced by `just check`:
   on the machine that made them.
 - Pausing one plume alone, starting the roost at login, and limits on what an agent
   may reach. An agent runs with everything its user can do.
-- Running the checks of a submission and telling the agent what failed. Until the
-  roost does, a person reports them with `plumage done` or `plumage checks-failed`;
-  a submitted item stays claimed until then, or its lease ends.
+- A sandbox. Checks and agents run as the user, so a check can reach what the user can.
+- Keeping builds warm between submissions. Each one is built from nothing.
 - Plume registration on the server. A roost knows its own plumes, and passes the
   plume's repo and tags to `AssignItem`.
 - Keeping every release reason as data. Only giving up is; the roost and
@@ -509,7 +508,7 @@ So prose is fixed and small, and enforced by `just check`:
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
-  would offer finished work to another plume. The plume starts nothing meanwhile.
+  would offer finished work to another plume. The plume starts no agent meanwhile.
 - `crates/simulation/tests/roost.rs` kills a real roost process and restarts it.
 
 ### Built in the pause slice
@@ -552,3 +551,27 @@ So prose is fixed and small, and enforced by `just check`:
   `plumage allow`.
 - Whoever held or handed in any part of a chain cannot verify any part of it.
 - Work is not submitted while a merge, rebase or cherry-pick is open in the workspace.
+
+### Built in the checks slice
+
+- The roost runs the checks of submitted work, so no agent decides that it is done.
+  `Workspaces::open_checkout` makes a folder next to the plume's workspace hold exactly
+  the submitted commit. The workspace cannot be used: a file git ignores may change a
+  result, and nobody could tell. The folder is emptied for each submission and deleted
+  after the report. Between the checks of one submission ignored files stay, so the
+  second check finds what the first one built.
+- The harness is ended before the checks start and its session is continued if one
+  fails, the way a paused one is. Nothing can then change files or go quiet meanwhile,
+  and there is one way back from every state.
+- `CheckRunner` runs a check with `sh -c`, without input or Plumage's own variables, for
+  an hour at most. Its processes are recorded and ended like a session's.
+- A check that ran and did not exit with 0 in time failed. One that could not run, for
+  lack of disk space or because the roost paused, says nothing about the work and is
+  run again. Results not reported before a crash are run again; the server keeps the
+  first report, and the roost reads what failed from the item.
+- A failure goes back as the next prompt, shortened. `whoami` shows it too, for a
+  harness that cannot continue. After three failures the work is saved, the item is
+  given back with what failed in its log, and this counts towards a faulty plume.
+- An agent that ends its turn with its item open is asked once, in the same session, to
+  submit, hand off or release. A handoff is an answer: a fresh session follows. Both
+  still count as unfinished, so three in a row give the item back.

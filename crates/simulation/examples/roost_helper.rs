@@ -33,7 +33,8 @@ fn main() -> ExitCode {
     {
         [] => relay(),
         ["linger", pid_file] => linger(Path::new(pid_file)).map_err(fault),
-        ["harness", pids] => harness(Path::new(pids)).map_err(fault),
+        ["harness", pids] => harness(Path::new(pids), draft).map_err(fault),
+        ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
     };
@@ -58,15 +59,17 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         server: server.to_owned(),
         home: PathBuf::from(home),
         relay: program.clone(),
-        definitions: vec![HarnessDefinition {
-            name: "scripted".to_owned(),
-            command: program.to_string_lossy().into_owned(),
-            args: vec!["harness".to_owned(), pids.to_owned()],
-            instructions: InstructionChannel::FirstPrompt,
-            mode: None,
-            mcp_tools: Vec::new(),
-            tested: true,
-        }],
+        definitions: [("scripted", "harness"), ("careful", "careful")]
+            .map(|(name, behaviour)| HarnessDefinition {
+                name: name.to_owned(),
+                command: program.to_string_lossy().into_owned(),
+                args: vec![behaviour.to_owned(), pids.to_owned()],
+                instructions: InstructionChannel::FirstPrompt,
+                mode: None,
+                mcp_tools: Vec::new(),
+                tested: true,
+            })
+            .to_vec(),
         pace: Pace::default(),
     };
     let runtime = tokio::runtime::Runtime::new().map_err(fault)?;
@@ -113,7 +116,9 @@ fn send(to: &mut impl Write, message: &Value) -> io::Result<()> {
     to.flush()
 }
 
-fn harness(pids: &Path) -> io::Result<()> {
+type Behaviour = fn(&Value, &Path, &str) -> io::Result<()>;
+
+fn harness(pids: &Path, behave: Behaviour) -> io::Result<()> {
     let mut tools = Value::Null;
     for line in io::stdin().lock().lines() {
         let message: Value = serde_json::from_str(&line?)?;
@@ -130,9 +135,7 @@ fn harness(pids: &Path) -> io::Result<()> {
                 let session = message.pointer("/params/sessionId");
                 let session = session.and_then(Value::as_str).unwrap_or("none");
                 let started = format!("{begun} {session}\n");
-                let mut log = OpenOptions::new();
-                let mut log = log.create(true).append(true).open(pids.join("begun"))?;
-                log.write_all(started.as_bytes())?;
+                note(pids, "begun", &started)?;
                 tools = message
                     .pointer("/params/mcpServers/0")
                     .cloned()
@@ -140,7 +143,9 @@ fn harness(pids: &Path) -> io::Result<()> {
                 json!({ "sessionId": "one" })
             }
             Some("session/prompt") => {
-                work(&tools, pids)?;
+                let prompt = message.pointer("/params/prompt/0/text");
+                let prompt = prompt.and_then(Value::as_str).unwrap_or_default();
+                behave(&tools, pids, prompt)?;
                 json!({ "stopReason": "end_turn" })
             }
             Some(_) | None => json!({}),
@@ -151,7 +156,45 @@ fn harness(pids: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn work(tools: &Value, pids: &Path) -> io::Result<()> {
+fn note(pids: &Path, file: &str, text: &str) -> io::Result<()> {
+    let mut log = OpenOptions::new();
+    let mut log = log.create(true).append(true).open(pids.join(file))?;
+    log.write_all(text.as_bytes())
+}
+
+fn hand_in(plumage: &mut Tools, file: &str, text: &str) -> io::Result<()> {
+    fs::write(file, text)?;
+    git(&["add", "."])?;
+    git(&["commit", "-qm", "Write it"])?;
+    plumage.call("submit", &json!({ "summary": "Wrote it." }))?;
+    Ok(())
+}
+
+fn be_careful(tools: &Value, pids: &Path, prompt: &str) -> io::Result<()> {
+    note(pids, "prompts", &format!("{prompt}\n"))?;
+    let mut plumage = Tools::start(tools)?;
+    let told = plumage.call("whoami", &json!({}))?;
+    note(pids, "told", &told)?;
+    if told.contains(", a verifier.") {
+        let verdict = if Path::new("polish").exists() {
+            json!({ "summary": "It is polished.", "verdict": "pass" })
+        } else {
+            json!({ "summary": "It lacks polish.", "verdict": "fail" })
+        };
+        plumage.call("submit", &verdict)?;
+    } else if told.contains("It lacks polish.") {
+        hand_in(&mut plumage, "polish", "shiny\n")?;
+    } else if prompt.contains("the answer must be right") {
+        hand_in(&mut plumage, "answer", "right\n")?;
+    } else {
+        hand_in(&mut plumage, "answer", "wrong\n")?;
+        fs::write("answer", "right\n")?;
+        fs::write("answer.ignored", "right\n")?;
+    }
+    plumage.process.kill()
+}
+
+fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {
     let mut plumage = Tools::start(tools)?;
     plumage.call("whoami", &json!({}))?;
     let draft = Path::new("draft");
@@ -235,12 +278,13 @@ impl Tools {
         }
     }
 
-    fn call(&mut self, tool: &str, arguments: &Value) -> io::Result<()> {
+    fn call(&mut self, tool: &str, arguments: &Value) -> io::Result<String> {
         let params = json!({ "name": tool, "arguments": arguments });
         let answer = self.ask("tools/call", &params)?;
         if answer.pointer("/result/isError") == Some(&json!(true)) {
             return Err(io::Error::other(answer.to_string()));
         }
-        Ok(())
+        let text = answer.pointer("/result/content/0/text");
+        Ok(text.and_then(Value::as_str).unwrap_or_default().to_owned())
     }
 }

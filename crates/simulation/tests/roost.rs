@@ -12,7 +12,7 @@ mod roost {
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
-    use plumage_kernel::{ItemName, PlumeName, Title};
+    use plumage_kernel::{ItemName, PlumeName, Title, Verdict};
     use plumage_server::SystemClock;
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -100,6 +100,10 @@ mod roost {
         }
 
         async fn limiting_pauses_to(pause: PauseLimit) -> Self {
+            Self::with(pause, &[]).await
+        }
+
+        async fn with(pause: PauseLimit, checks_of_item: &[&str]) -> Self {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
             let api = GrpcBoardApi::new(&url).unwrap();
@@ -124,6 +128,7 @@ mod roost {
             git(at, &["init", "-q", "-b", "main", "author"]);
             let author = at.join("author");
             std::fs::write(author.join("readme"), "hello\n").unwrap();
+            std::fs::write(author.join(".gitignore"), "*.ignored\n").unwrap();
             git(&author, &["add", "."]);
             git(&author, &["commit", "-qm", "Start"]);
             git(&author, &["push", "-q", "../remote", "main"]);
@@ -136,6 +141,10 @@ mod roost {
                 brief: Brief {
                     outcome: Some("The draft is finished.".parse().unwrap()),
                     repo: Some("greeter".parse().unwrap()),
+                    checks: checks_of_item
+                        .iter()
+                        .map(|check| check.parse().unwrap())
+                        .collect(),
                     ..Brief::default()
                 },
                 links: Links::default(),
@@ -170,10 +179,14 @@ mod roost {
         }
 
         async fn spawn_plume(&self) {
+            self.spawn(tawny(), "scripted").await;
+        }
+
+        async fn spawn(&self, plume: PlumeName, harness: &str) {
             let remote = self.home.path().join("remote");
             let setup = PlumeSetup {
-                plume: tawny(),
-                harness: "scripted".to_owned(),
+                plume,
+                harness: harness.to_owned(),
                 model: None,
                 repo: RepoSource {
                     name: "greeter".parse().unwrap(),
@@ -213,18 +226,13 @@ mod roost {
             self.api.detail(&item()).await.unwrap()
         }
 
-        async fn until_submitted(&self) {
-            until("the item waits for its check", async || {
-                let plumes = self.socket.status().await.unwrap().plumes;
-                plumes.iter().any(
-                    |plume| matches!(&plume.doing, Doing::AwaitingCheck { item: on } if *on == item()),
-                )
+        async fn until_done(&self) {
+            until("the item is done", async || {
+                let state = self.item().await.card.state;
+                matches!(state, CardState::Done { plume, .. } if plume == tawny())
             })
             .await;
             let detail = self.item().await;
-            assert!(
-                matches!(&detail.card.state, CardState::Claimed { plume, .. } if *plume == tawny())
-            );
             assert_eq!(detail.progress, [], "it was never given back");
             let commit = detail.result.unwrap().final_commit.unwrap();
             let show = |file: &str| {
@@ -235,8 +243,12 @@ mod roost {
             assert_eq!(show("finished"), "by the second session");
         }
 
+        fn log(&self, file: &str) -> String {
+            std::fs::read_to_string(self.home.path().join("pids").join(file)).unwrap()
+        }
+
         fn begun(&self) -> Vec<String> {
-            let log = std::fs::read_to_string(self.home.path().join("pids/begun")).unwrap();
+            let log = self.log("begun");
             log.lines().map(ToOwned::to_owned).collect()
         }
 
@@ -304,7 +316,7 @@ mod roost {
         for pid in &left {
             assert!(!is_running(pid), "{pid} outlived the restart");
         }
-        world.until_submitted().await;
+        world.until_done().await;
 
         roost.signal("-TERM");
         assert!(roost.wait().success());
@@ -336,7 +348,7 @@ mod roost {
         assert!(world.socket.status().await.is_err());
 
         let _roost = world.start().await;
-        world.until_submitted().await;
+        world.until_done().await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -363,7 +375,7 @@ mod roost {
         assert_eq!(world.draft(), "precious\n");
 
         world.socket.resume().await.unwrap();
-        world.until_submitted().await;
+        world.until_done().await;
         assert_eq!(world.begun(), ["session/new none"; 2]);
         roost.signal("-TERM");
         assert!(roost.wait().success());
@@ -386,7 +398,7 @@ mod roost {
         world.pause().await;
         world.socket.resume().await.unwrap();
 
-        world.until_submitted().await;
+        world.until_done().await;
         assert_eq!(world.begun(), ["session/new none", "session/resume one"]);
     }
 
@@ -411,5 +423,155 @@ mod roost {
         assert_eq!(saved, "precious");
         assert_eq!(world.begun().len(), 1, "no harness was started for it");
         assert_eq!(world.draft(), "precious\n");
+    }
+
+    const ANSWERS: &str = "test ! -e answer.ignored && grep -qx right answer \
+                           || { echo 'the answer must be right'; exit 1; }";
+
+    impl World {
+        async fn card(&self, raw: &str) -> Option<CardState> {
+            let board = self.api.snapshot().await.unwrap();
+            let mut cards = board.cards.into_iter();
+            cards
+                .find(|card| card.name.as_str() == raw)
+                .map(|card| card.state)
+        }
+
+        async fn until_judged(&self, raw: &str, expected: Verdict) -> PlumeName {
+            let verdict_on = async || match self.card(raw).await {
+                Some(CardState::Done { plume, verdict, .. }) => Some((plume, verdict)),
+                Some(CardState::Open | CardState::Claimed { .. }) | None => None,
+            };
+            until("a verdict is given", async || verdict_on().await.is_some()).await;
+            let (judge, verdict) = verdict_on().await.unwrap();
+            assert_eq!(verdict, Some(expected), "{raw}");
+            judge
+        }
+
+        async fn builder_of(&self, raw: &str) -> PlumeName {
+            match self.card(raw).await {
+                Some(CardState::Done { plume, .. }) => plume,
+                other => panic!("{raw} is {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_is_checked_fixed_verified_reworked_and_passed_without_a_person() {
+        let world = World::with(PauseLimit::default(), &[ANSWERS, "touch made-by-a-check"]).await;
+        std::fs::write(world.home.path().join("pids/can-resume"), "").unwrap();
+        let roost = world.start().await;
+        world.spawn(tawny(), "careful").await;
+
+        until("the item is done", async || {
+            matches!(world.card("draft").await, Some(CardState::Done { .. }))
+        })
+        .await;
+        assert_eq!(world.begun(), ["session/new none", "session/resume one"]);
+        let prompts = world.log("prompts");
+        assert!(prompts.contains("try 1 of 3"), "{prompts}");
+        assert!(prompts.contains("| the answer must be right\n| [it exited with 1]"));
+        let told = world.log("told");
+        assert!(told.contains("The checks of the work submitted last failed"));
+        let result = world.item().await.result.unwrap();
+        let commit = result.final_commit.unwrap();
+        let shown = git(&world.mirror(), &["show", &format!("{commit}:answer")]);
+        assert_eq!(shown, "right");
+        assert!(result.checked.unwrap().runs.iter().all(|run| run.passed));
+        assert!(!world.tree().with_file_name("checks").exists());
+
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(
+            world.card("verify-draft").await,
+            Some(CardState::Open),
+            "a plume does not verify what it built"
+        );
+        assert_eq!(world.begun().len(), 2, "and no session was started for it");
+
+        for other in ["snowy", "barn"] {
+            world.spawn(other.parse().unwrap(), "careful").await;
+        }
+        let first_judge = world.until_judged("verify-draft", Verdict::Fail).await;
+        assert_ne!(first_judge, tawny());
+        let second = world
+            .until_judged("verify-draft-rework-1", Verdict::Pass)
+            .await;
+        let reworker = world.builder_of("draft-rework-1").await;
+        assert!(second != tawny() && second != reworker);
+
+        until("every plume is idle", async || {
+            let plumes = world.socket.status().await.unwrap().plumes;
+            plumes.iter().all(|plume| plume.doing == Doing::Idle)
+        })
+        .await;
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn checks_cut_short_by_a_kill_or_a_pause_leave_nothing_and_run_again() {
+        let check = "echo $$ > \"$CHECK_PIDS/check\"; trap '' TERM; \
+                     test -e \"$CHECK_PIDS/go\" || while :; do sleep 1; done";
+        let world = World::with(PauseLimit::default(), &[check]).await;
+        let pids = world.home.path().join("pids");
+        let running = async || {
+            until("the check runs", async || {
+                let is_checking = world
+                    .socket
+                    .status()
+                    .await
+                    .unwrap()
+                    .plumes
+                    .iter()
+                    .any(|plume| {
+                        matches!(
+                            &plume.doing,
+                            Doing::Checking {
+                                number: 1,
+                                of: 1,
+                                ..
+                            }
+                        )
+                    });
+                is_checking
+                    && world
+                        .pid_of("check")
+                        .is_some_and(|pid| pid.ends_with('\n') && is_running(pid.trim()))
+            })
+            .await;
+            world.pid_of("check").unwrap().trim().to_owned()
+        };
+        let start = async || {
+            let mut command = world.command();
+            let roost = RoostProcess(command.env("CHECK_PIDS", &pids).spawn().unwrap());
+            until("the roost answers", async || {
+                world.socket.status().await.is_ok()
+            })
+            .await;
+            roost
+        };
+
+        let roost = start().await;
+        world.spawn(tawny(), "careful").await;
+        let first = running().await;
+        roost.signal("-KILL");
+        roost.wait();
+        assert!(is_running(&first));
+
+        let _roost = start().await;
+        assert!(!is_running(&first), "the check outlived the restart");
+        let second = running().await;
+        assert_ne!(first, second);
+        world.socket.pause().await.unwrap();
+        assert!(!is_running(&second), "the check outlived the pause");
+        assert_eq!(world.item().await.result.unwrap().checked, None);
+
+        std::fs::write(pids.join("go"), "").unwrap();
+        world.socket.resume().await.unwrap();
+        until("the item is done", async || {
+            matches!(world.card("draft").await, Some(CardState::Done { .. }))
+        })
+        .await;
+        assert_eq!(world.begun().len(), 1, "no agent was needed again");
     }
 }
