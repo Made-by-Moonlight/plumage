@@ -19,7 +19,7 @@ With [Homebrew](https://brew.sh), on Linux (x86_64) or macOS (Apple silicon):
 brew trust made-by-moonlight/tap  # Homebrew asks this once for any tap but its own
 brew install made-by-moonlight/tap/plumage made-by-moonlight/tap/plumage-server
 brew install --cask made-by-moonlight/tap/plumage-app  # the macOS desktop app
-brew services run plumage-server && brew services run plumage  # the board, and this machine's roost
+brew services start plumage-server && brew services start plumage  # now, and at every login
 ```
 
 Give the machine the harnesses you want, now or later, and log in to each once:
