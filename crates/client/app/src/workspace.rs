@@ -154,6 +154,8 @@ pub struct Saved {
     pub commit: Option<CommitId>,
     /// What existed only in the workspace. `None` if that was nothing.
     pub leftovers: Option<Leftovers>,
+    /// A merge, rebase, cherry-pick or revert is not finished, so the files may hold conflicts.
+    pub merge_open: bool,
 }
 
 /// A branch that is now on the remote.

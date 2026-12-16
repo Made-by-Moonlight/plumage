@@ -33,6 +33,7 @@ pub struct Taken {
     pub work: Option<CommitId>,
     pub leftovers: Option<Leftovers>,
     pub hidden: Vec<PathBuf>,
+    pub merge_open: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,17 +129,12 @@ impl<'a> Snapshot<'a> {
             return Err(Trouble::Damaged(format!("{head} is not a commit")));
         }
         let indexed = self.indexed(&view, &head).await?;
+        let merge_open = !found.unfinished.is_empty() || self.has_conflicts(&view).await?;
         let staged = self.staged(&view, &indexed).await?;
         let files = self.files(&view, &indexed, &repos).await?;
         let hidden = self.hidden(&view).await?;
         let work = self
-            .work(
-                &view,
-                &head,
-                &staged,
-                &files.tree,
-                !found.unfinished.is_empty(),
-            )
+            .work(&view, &head, &staged, &files.tree, merge_open)
             .await?;
 
         let mut wanted = vec![(work.clone(), SavedKind::Work)];
@@ -173,6 +169,7 @@ impl<'a> Snapshot<'a> {
             work: Some(work),
             leftovers,
             hidden,
+            merge_open,
         })
     }
 
@@ -207,6 +204,13 @@ impl<'a> Snapshot<'a> {
             Some(entries) => Ok(entries),
             None => Err(listed.strange()),
         }
+    }
+
+    async fn has_conflicts(&self, view: &View<'a>) -> Result<bool, Trouble> {
+        let unmerged = view
+            .call(&["ls-files", "--unmerged", "-z"])
+            .with_index(&view.dir.join("their.index"));
+        Ok(!self.git.run(unmerged).await?.output.is_empty())
     }
 
     async fn fill(&self, view: &View<'a>, index: &Path, lines: Vec<u8>) -> Result<(), Trouble> {

@@ -451,6 +451,7 @@ impl GitWorkspaces {
         self.tidy(&desk).await?;
         Ok(Saved {
             commit: taken.work,
+            merge_open: taken.merge_open,
             leftovers: taken.leftovers.map(|leftovers| Leftovers {
                 kept: leftovers.kept.map(|_planned| desk.tree.clone()),
                 ..leftovers

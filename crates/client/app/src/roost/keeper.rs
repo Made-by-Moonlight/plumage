@@ -269,7 +269,8 @@ impl<P: RoostPorts> Keeper<P> {
                 ClaimItemError::NotFound
                 | ClaimItemError::ClaimedByOther { .. }
                 | ClaimItemError::AlreadyDone
-                | ClaimItemError::OwnWork,
+                | ClaimItemError::OwnWork
+                | ClaimItemError::NeedsPerson,
             ) => Ok(false),
             Err(
                 error @ (ClaimItemError::Contended
@@ -394,7 +395,7 @@ impl<P: RoostPorts> Keeper<P> {
                 })?;
                 Ok(Rest::No)
             }
-            Standing::GaveUp { .. } => {
+            Standing::Judged { .. } | Standing::GaveUp { .. } => {
                 self.retry.reset();
                 self.ledger.change(|record| {
                     record.tally = Tally::default();

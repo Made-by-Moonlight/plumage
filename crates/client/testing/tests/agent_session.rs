@@ -4,17 +4,17 @@ mod agent_session {
     use plumage_client_app::{
         ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AssignItemError, Assignee,
         Assignment, Beginning, BoardApi, BoardApiError, ClaimAction, Draft, FilesKept,
-        GiveBackError, Handoff, Job, LoadBoardError, OpenSessionError, PrepareError, ProgressNote,
-        RemoteAddress, RepoSource, ResumeError, ReviewError, SaveError, SaveHandoffError,
-        SaveProgressError, Seat, ShowItemError, Standing, Submission, SubmitItemError,
-        SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+        GiveBackError, Handoff, Job, JudgeItemError, LoadBoardError, OpenSessionError,
+        PrepareError, ProgressNote, RemoteAddress, RepoSource, ResumeError, ReviewError, SaveError,
+        SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing, Submission,
+        SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{FakeBoardApi, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
         BranchName, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title,
-        UnixMillis,
+        UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -72,9 +72,19 @@ mod agent_session {
                 .unwrap()
         }
 
+        fn add_from(&self, raw: &str, links: Links, base_commit: Option<CommitId>) {
+            let mut draft = self.draft(raw, None, links);
+            draft.brief.base_commit = base_commit;
+            block_on(self.board.add(&draft)).unwrap();
+        }
+
         fn add(&self, raw: &str, verifies: Option<&str>, links: Links) {
+            block_on(self.board.add(&self.draft(raw, verifies, links))).unwrap();
+        }
+
+        fn draft(&self, raw: &str, verifies: Option<&str>, links: Links) -> Draft {
             let outcome = format!("The outcome of {raw}.");
-            let draft = Draft {
+            Draft {
                 name: name(raw),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 verifies: verifies.map(name),
@@ -86,8 +96,7 @@ mod agent_session {
                     ..Brief::default()
                 },
                 links,
-            };
-            block_on(self.board.add(&draft)).unwrap();
+            }
         }
 
         fn finish(&self, raw: &str, summary: &str, commit: Option<CommitId>) {
@@ -98,7 +107,7 @@ mod agent_session {
             };
             block_on(self.board.claim(&item, &by)).unwrap();
             block_on(self.board.submit(&item, &by, &submission)).unwrap();
-            block_on(self.board.act(&item, &by, ClaimAction::Complete)).unwrap();
+            self.board.finish(&item);
         }
 
         fn seat(&self, who: &str) -> Seat {
@@ -174,7 +183,7 @@ mod agent_session {
             Err(SaveHandoffError::SessionOver)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"))),
+            block_on(session.submit(prose("x"), None)),
             Err(SubmitWorkError::SessionOver)
         ));
         assert!(matches!(
@@ -186,6 +195,7 @@ mod agent_session {
             AgentCall::SaveHandoff(handoff("x")),
             AgentCall::Submit {
                 summary: prose("x"),
+                verdict: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -307,7 +317,7 @@ mod agent_session {
             Err(SaveHandoffError::NoItemYet)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"))),
+            block_on(session.submit(prose("x"), None)),
             Err(SubmitWorkError::NoItemYet)
         ));
         assert!(matches!(
@@ -318,6 +328,7 @@ mod agent_session {
             &mut session,
             AgentCall::Submit {
                 summary: prose("x"),
+                verdict: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -336,6 +347,7 @@ mod agent_session {
             &mut session,
             AgentCall::Submit {
                 summary: prose("Tokens rotate."),
+                verdict: None,
             },
         );
 
@@ -462,11 +474,176 @@ mod agent_session {
             block_on(session.save_handoff(handoff("Halfway."))),
             Ok(FilesKept::ThrownAway)
         ));
-        block_on(session.submit(prose("PASS"))).unwrap();
+        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass))).unwrap();
         let result = world.item("verify-a").result.unwrap();
         assert_eq!(result.final_commit, Some(reviewed));
         assert_eq!(world.count("save"), 0);
+        assert!(matches!(
+            session.standing(),
+            Standing::Judged { item, verdict: Verdict::Pass } if item == name("verify-a")
+        ));
+        assert!(matches!(
+            world.item("verify-a").card.state,
+            CardState::Done {
+                verdict: Some(Verdict::Pass),
+                ..
+            }
+        ));
         assert_over(&mut session);
+    }
+
+    fn verifying() -> (World, Session) {
+        let world = World::with_item("a");
+        let commit = world.land("feature", "done");
+        world.finish("a", "Tokens rotate.", Some(commit));
+        world.add("verify-a", Some("a"), Links::default());
+        let session = world.working("tawny");
+        (world, session)
+    }
+
+    fn submitting(summary: &str, verdict: Option<Verdict>) -> AgentCall {
+        AgentCall::Submit {
+            summary: prose(summary),
+            verdict,
+        }
+    }
+
+    #[test]
+    fn a_verdict_is_asked_of_verifiers_and_refused_from_builders() {
+        let (world, mut session) = verifying();
+        let answer = say(&mut session, submitting("FAIL: it does not.", None));
+        assert!(
+            answer.failed && answer.text.contains("`verdict` set to `pass` or `fail`"),
+            "{}",
+            answer.text
+        );
+        assert!(matches!(
+            block_on(session.submit(prose("PASS"), None)),
+            Err(SubmitWorkError::VerdictMissing)
+        ));
+        assert!(world.is_held("verify-a", "tawny"));
+        assert!(
+            !say(
+                &mut session,
+                submitting("It does not.", Some(Verdict::Fail))
+            )
+            .failed
+        );
+
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        let answer = say(&mut session, submitting("Done.", Some(Verdict::Pass)));
+        assert!(
+            answer.failed && answer.text.contains("without `verdict`"),
+            "{}",
+            answer.text
+        );
+        assert!(matches!(
+            block_on(session.submit(prose("x"), Some(Verdict::Fail))),
+            Err(SubmitWorkError::VerdictNotYours)
+        ));
+        assert_eq!(world.board.submissions(), 0);
+        assert!(!say(&mut session, submitting("Done.", None)).failed);
+    }
+
+    #[test]
+    fn a_verdict_the_server_does_not_take_says_whether_to_try_again() {
+        let (world, mut session) = verifying();
+        world.board.fail_next(unreachable());
+        assert!(matches!(
+            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            Err(SubmitWorkError::NotJudged(
+                JudgeItemError::ServerUnreachable(_)
+            ))
+        ));
+        assert!(matches!(
+            session.standing(),
+            Standing::Working {
+                unheard: Some(_),
+                ..
+            }
+        ));
+        world.board.fail_next(BoardApiError::OwnWork);
+        assert!(matches!(
+            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            Err(SubmitWorkError::VerdictRefused(JudgeItemError::OwnWork))
+        ));
+        world.board.fail_next(BoardApiError::OwnWork);
+        let answer = say(&mut session, submitting("x", Some(Verdict::Pass)));
+        assert!(answer.text.contains("Call `release`"), "{}", answer.text);
+        world.board.fail_next(BoardApiError::ItemDone);
+        assert!(matches!(
+            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            Err(SubmitWorkError::ClaimLost)
+        ));
+        assert_over(&mut session);
+    }
+
+    #[test]
+    fn work_is_not_submitted_while_a_merge_is_open() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "readme", "mine");
+        block_on(first.release(prose("x"))).unwrap();
+        world.land("readme", "theirs");
+        let mut session = world.working("tawny");
+
+        let answer = say(&mut session, submitting("Done.", None));
+        assert!(
+            answer.failed && answer.text.contains("is still open in your folder"),
+            "{}",
+            answer.text
+        );
+        assert!(matches!(
+            block_on(session.submit(prose("Done."), None)),
+            Err(SubmitWorkError::MergeOpen)
+        ));
+        assert_eq!(world.board.submissions(), 0);
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+
+        world.files.write(session.folder(), "readme", "both");
+        world.files.commit(session.folder()).unwrap();
+        block_on(session.submit(prose("Done."), None)).unwrap();
+    }
+
+    #[test]
+    fn a_rework_starts_from_the_failed_commit_with_the_reasons() {
+        let world = World::with_item("a");
+        let mut first = world.working("barn");
+        world.files.write(first.folder(), "feature", "half right");
+        block_on(first.submit(prose("Done."), None)).unwrap();
+        world.board.finish(&name("a"));
+        let failed = world.item("a").result.unwrap().final_commit.unwrap();
+        world.land("news", "since then");
+        let links = Links {
+            reworks: Some(name("a")),
+            ..Links::default()
+        };
+        world.add_from("a-rework-1", links.clone(), Some(failed.clone()));
+
+        let mut session = world.open("tawny");
+        let assignment = assigned(&mut session);
+
+        assert_eq!(beginning(&assignment), Beginning::Reworking(failed.clone()));
+        let file = |file| world.files.read(session.folder(), file);
+        assert_eq!(file("feature").as_deref(), Some("half right"));
+        assert_eq!(file("news"), None);
+        block_on(session.save_handoff(handoff("Read it."))).unwrap();
+        assert_eq!(
+            beginning(&assigned(&mut session)),
+            Beginning::Resumed,
+            "asking again does not throw away what was done since"
+        );
+
+        world.add_from(
+            "lost",
+            links,
+            Some(CommitId::parse(&"f".repeat(40)).unwrap()),
+        );
+        assert!(matches!(
+            block_on(world.open("snowy").whoami()),
+            Ok(Whoami::WorkspaceFailed(_))
+        ));
     }
 
     fn assert_workspace_failed(world: &World, raw: &str) -> (Session, WorkspaceProblem) {
@@ -621,6 +798,7 @@ mod agent_session {
             AgentCall::SaveHandoff(handoff("x")),
             AgentCall::Submit {
                 summary: prose("x"),
+                verdict: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -650,7 +828,8 @@ mod agent_session {
             say(
                 &mut session,
                 AgentCall::Submit {
-                    summary: prose("x")
+                    summary: prose("x"),
+                    verdict: None,
                 }
             )
             .failed
@@ -779,7 +958,7 @@ mod agent_session {
             let mut session = world.working("tawny");
             world.board.fail_next(lost());
             assert!(matches!(
-                block_on(session.submit(prose("x"))),
+                block_on(session.submit(prose("x"), None)),
                 Err(SubmitWorkError::ClaimLost)
             ));
             assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
@@ -809,14 +988,14 @@ mod agent_session {
         ));
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"))),
+            block_on(session.submit(prose("x"), None)),
             Err(SubmitWorkError::NotRecorded(
                 SubmitItemError::ServerUnreachable(_)
             ))
         ));
         world.files.fail_next_save(SaveError::InUse(vec![7]));
         assert!(matches!(
-            block_on(session.submit(prose("x"))),
+            block_on(session.submit(prose("x"), None)),
             Err(SubmitWorkError::FilesNotSaved(SaveError::InUse(_)))
         ));
         world.board.fail_next(BoardApiError::BoardUnavailable);
@@ -836,7 +1015,7 @@ mod agent_session {
 
         assert!(matches!(session.standing(), Standing::Working { .. }));
         assert!(world.is_held("a", "tawny"));
-        block_on(session.submit(prose("Done."))).unwrap();
+        block_on(session.submit(prose("Done."), None)).unwrap();
     }
 
     #[test]
@@ -870,14 +1049,9 @@ mod agent_session {
     fn leftovers_of_an_item_the_plume_no_longer_holds_go_to_the_caller() {
         let world = World::with_item("a");
         let mut old = world.working("tawny");
-        block_on(old.submit(prose("Done."))).unwrap();
+        block_on(old.submit(prose("Done."), None)).unwrap();
         world.files.write(old.folder(), "late", "precious");
-        block_on(
-            world
-                .board
-                .act(&name("a"), &plume("tawny"), ClaimAction::Complete),
-        )
-        .unwrap();
+        world.board.finish(&name("a"));
         world.add("b", None, Links::default());
 
         let mut session = world.open("tawny");

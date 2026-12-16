@@ -41,6 +41,8 @@ pub enum Beginning {
     Resumed,
     /// Work saved on this branch, brought up to date with the default branch.
     Continued(BranchName),
+    /// The commit a verifier turned down, for the builder to put right.
+    Reworking(CommitId),
     /// The progress log names this branch, but this machine does not have it, so the files are the
     /// default branch's.
     WithoutSavedWork(BranchName),

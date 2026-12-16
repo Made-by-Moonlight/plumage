@@ -1,9 +1,9 @@
 use std::future::Future;
 
-use plumage_client_domain::{Brief, Card, ItemDetail, Links};
+use plumage_client_domain::{Brief, Card, CheckRun, ItemDetail, Links};
 use plumage_kernel::{
     BranchName, CommitId, Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Tag, Title,
-    UnixMillis,
+    UnixMillis, Verdict,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -45,7 +45,6 @@ pub enum ClaimAction {
     Pause,
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
-    Complete,
 }
 
 /// A note for whoever works on an item next.
@@ -59,12 +58,34 @@ pub struct ProgressNote {
     pub commit: Option<CommitId>,
 }
 
-/// What a plume says it finished.
+/// The work a plume says it finished.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Submission {
     pub summary: Prose,
     /// The commit to check, if the item has one.
     pub final_commit: Option<CommitId>,
+}
+
+/// What a verifier found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judgement {
+    pub verdict: Verdict,
+    /// Why, for each point that was to be judged.
+    pub reasons: Prose,
+    /// The commit that was looked at. `None` takes the one the verification names.
+    pub commit: Option<CommitId>,
+}
+
+/// What the board made of the results of an item's checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckReport {
+    /// If so, the work is closed. If not, the plume still holds it and may submit again.
+    pub passed: bool,
+    /// How many submissions in a row failed their checks, this one included. The server has no
+    /// limit of its own.
+    pub failed_tries: u32,
+    /// The item that asks another plume to verify the work, if the checks passed.
+    pub verification: Option<ItemName>,
 }
 
 /// Every answer the board server can give, named by its `ErrorReason`.
@@ -88,6 +109,24 @@ pub enum BoardApiError {
     ItemDone,
     #[error("a plume cannot verify work it built")]
     OwnWork,
+    #[error("this item waits for a person to allow it")]
+    NeedsPerson,
+    #[error("a verification is submitted with a verdict: pass or fail")]
+    MissingVerdict,
+    #[error("only a verification has a verdict")]
+    VerdictOnWork,
+    #[error("work in a repo is submitted with the commit to check")]
+    MissingCommit,
+    #[error("the work to verify is not built yet")]
+    WorkNotBuilt,
+    #[error("that is not the commit in question")]
+    OtherCommit,
+    #[error("a verification is finished by its verdict and has no checks")]
+    ChecksOnVerification,
+    #[error("the plume has not submitted this item")]
+    NotSubmitted,
+    #[error("the results are not for exactly the checks this item names")]
+    ChecksDiffer,
     #[error("nobody holds this item")]
     NotClaimed,
     #[error("the claim lapsed before it was renewed")]
@@ -143,12 +182,36 @@ pub trait BoardApi: Send + Sync {
         note: &ProgressNote,
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
-    /// Records what the plume finished, in place of any earlier submission. The item is not done
-    /// and the plume still holds it.
+    /// Records the work the plume finished, in place of any earlier submission. The item is not
+    /// done and the plume still holds it, until [`report_checks`](Self::report_checks) says its
+    /// checks passed.
     fn submit(
         &self,
         name: &ItemName,
         plume: &PlumeName,
         submission: &Submission,
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+
+    /// Closes the verification the plume holds. A failing verdict also opens an item to put the
+    /// work right, which is returned. Repeating the same verdict is safe.
+    fn judge(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        judgement: &Judgement,
+    ) -> impl Future<Output = Result<Option<ItemName>, BoardApiError>> + Send;
+
+    /// Says how the checks of submitted work went, one run for each check the item names.
+    /// `commit` must be the one submitted last. The first report on a submission stands, so
+    /// repeating it is safe.
+    fn report_checks(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        commit: Option<&CommitId>,
+        runs: &[CheckRun],
+    ) -> impl Future<Output = Result<CheckReport, BoardApiError>> + Send;
+
+    /// Lets plumes take an item that waited for a person. Repeating it is safe.
+    fn allow(&self, name: &ItemName) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
 }

@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, ItemDetail, ProgressEntry, age_label};
-use plumage_kernel::{PlumeName, Prose};
+use plumage_kernel::{PlumeName, Prose, Verdict};
 
 use super::assignment::{Assignment, Beginning, Job};
 use super::session::{
@@ -30,8 +30,14 @@ const TRY_AGAIN: &str = "Nothing is lost. Make the same call again. If it fails 
 pub enum AgentCall {
     Whoami,
     SaveHandoff(Handoff),
-    Submit { summary: Prose },
-    Release { why: Prose },
+    Submit {
+        summary: Prose,
+        /// Only a verifier has one, and it must.
+        verdict: Option<Verdict>,
+    },
+    Release {
+        why: Prose,
+    },
 }
 
 /// Text for the agent, which is a model: it says what to do next.
@@ -70,7 +76,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 Ok(files) => AgentAnswer::done(handoff_saved(&files)),
                 Err(error) => AgentAnswer::failed(handoff_refused(&error)),
             },
-            AgentCall::Submit { summary } => match self.submit(summary).await {
+            AgentCall::Submit { summary, verdict } => match self.submit(summary, verdict).await {
                 Ok(()) => {
                     AgentAnswer::done(format!("Submitted. Plumage takes it from here. {END}"))
                 }
@@ -132,7 +138,24 @@ fn submission_refused(error: &SubmitWorkError) -> String {
              is running, then call `submit` again. If it fails three times in a row, call \
              `release` and say why."
         ),
+        SubmitWorkError::MergeOpen => "Not submitted, because a merge, rebase, cherry-pick or \
+             revert is still open in your folder. Run `git status`. Either resolve the conflicts \
+             and commit, or abort it. Then run the item's checks and call `submit` again."
+            .to_owned(),
+        SubmitWorkError::VerdictMissing => "Not submitted, because you are the verifier and gave \
+             no verdict. Call `submit` again with `verdict` set to `pass` or `fail`, and your \
+             reason for each point in `summary`."
+            .to_owned(),
+        SubmitWorkError::VerdictNotYours => "Not submitted, because you are the builder, and \
+             whether the work is right is for someone else to judge. Call `submit` again without \
+             `verdict`."
+            .to_owned(),
         SubmitWorkError::NotRecorded(why) => because("Not submitted", why),
+        SubmitWorkError::NotJudged(why) => because("Your verdict was not recorded", why),
+        SubmitWorkError::VerdictRefused(why) => format!(
+            "Your verdict was refused: {why}. Calling `submit` again will not help. Call \
+             `release` and say that. Then end your turn."
+        ),
     }
 }
 
@@ -300,6 +323,11 @@ fn build_steps(
              branch. Read the notes so far, then run `git log`, before you carry on."
                 .to_owned()
         }
+        Beginning::Reworking(commit) => format!(
+            "The files are commit {commit}: work that a verifier turned down. Read in the notes \
+             below what was wrong and run `git log`, then put that right. Do not start over, and \
+             leave what was right as it is."
+        ),
         Beginning::WithoutSavedWork(missing) => format!(
             "Earlier work on this item was saved on the branch {missing}, but this machine does \
              not have it. So the files started from the latest default branch, and only the \
@@ -351,8 +379,9 @@ fn review_steps(assignment: &Assignment, commit: &str, work: &str) -> String {
          builder says.\n\
          2. Run its checks, and judge every point listed for the verifier.\n\
          3. Do not fix anything.\n\
-         4. Call `submit` with your verdict. Begin with PASS or FAIL, then give your reason for \
-         each point. Then end your turn.\n\n\
+         4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, its checks pass \
+         and every point holds, and to `fail` otherwise. In `summary`, give your reason for each \
+         point: if it is a fail, the next builder has only that to go by. Then end your turn.\n\n\
          If you cannot reach a verdict, call `release` and say why. Then end your turn.",
         plume = assignment.plume,
         item = assignment.item.card.name,
