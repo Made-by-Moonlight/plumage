@@ -4,7 +4,7 @@ mod files {
     use std::os::unix::fs::PermissionsExt;
 
     use plumage_client_app::{
-        LoadRecordError, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
+        Duty, LoadRecordError, PlumeRecord, PlumeRecords, PlumeSetup, RemoteAddress, RepoSource,
         SaveRecordError, full_reason,
     };
     use plumage_client_records::RecordFiles;
@@ -52,7 +52,7 @@ mod files {
             (good[..good.len() / 2].to_owned(), "EOF"),
             (String::new(), "EOF"),
             (
-                good.replace("\"version\": 1", "\"version\": 2"),
+                good.replace("\"version\": 2", "\"version\": 3"),
                 "another version",
             ),
             (
@@ -74,6 +74,29 @@ mod files {
             assert!(error.to_string().contains("tawny.json"), "{error}");
             assert_eq!(fs::read_to_string(&path).unwrap(), bad);
         }
+    }
+
+    #[test]
+    fn a_record_from_version_1_still_loads() {
+        let home = TempDir::new().unwrap();
+        let old = r#"{
+          "version": 1, "plume": "tawny", "harness": "claude", "model": null, "repo": "plumage",
+          "remote": "https://me:s3cret@example.com/x", "tags": [], "session": null,
+          "duty": { "state": "working", "item": "a", "submitted_before": null },
+          "tally": { "never_asked": 0, "unfinished": 2, "given_back": 0, "lost": 0, "no_files": 0 },
+          "faulty": null, "notices": []
+        }"#;
+        fs::write(home.path().join("tawny.json"), old).unwrap();
+        let records = RecordFiles::new(home.path());
+        let mut expected = record("tawny");
+        expected.tally.unfinished = 2;
+        expected.duty = Duty::Working {
+            item: "a".parse().unwrap(),
+            submitted_before: None,
+        };
+        assert_eq!(records.load().unwrap(), [expected.clone()]);
+        records.store(&expected).unwrap();
+        assert_eq!(records.load().unwrap(), [expected]);
     }
 
     #[test]

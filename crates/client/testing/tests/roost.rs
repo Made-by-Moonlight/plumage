@@ -472,6 +472,59 @@ mod roost {
         assert_eq!(world.item("c").card.state, CardState::Open);
     }
 
+    fn fails(steps: impl IntoIterator<Item = FakeStep>) -> FakeAgent {
+        FakeAgent {
+            ending: FakeEnding::Fails("usage limit reached".to_owned()),
+            ..agent(steps)
+        }
+    }
+
+    #[test]
+    fn a_harness_that_cannot_work_is_waited_for_and_nobody_is_blamed() {
+        let world = World::with_item("a");
+        let draft = FakeStep::Write("draft", "half");
+        world.0.harnesses.next_agent(fails([WHOAMI, draft]));
+        world.0.harnesses.next_agent(FakeAgent {
+            ending: FakeEnding::Exits,
+            ..agent([WHOAMI])
+        });
+        world.0.harnesses.every_agent(fails([]));
+
+        let status = world.doing_after(HOUR * 5);
+
+        assert!(
+            held_because(&status).contains("usage limit reached"),
+            "{status:?}"
+        );
+        assert!(world.sessions() < 45, "{} sessions", world.sessions());
+        assert_eq!(world.count("release"), 0);
+        assert_eq!(world.record().tally.unfinished, 0);
+        assert_eq!(world.record().tally.broken_off, 2);
+
+        world.0.harnesses.every_agent(builder());
+        let status = world.doing_after(HOUR);
+        assert_eq!(status.doing, Doing::AwaitingCheck { item: name("a") });
+        assert_eq!(world.item("a").progress, []);
+    }
+
+    #[test]
+    fn an_item_that_breaks_every_session_does_not_go_on_for_ever() {
+        let world = World::with_item("a");
+        for raw in ["b", "c"] {
+            world.add(raw);
+        }
+        world.0.harnesses.every_agent(fails([WHOAMI]));
+
+        let status = world.doing_after(HOUR * 24);
+
+        assert!(faulty_because(&status).contains("none of its last 2 items"));
+        assert_eq!(world.sessions(), 20);
+        let note = &world.item("a").progress[0];
+        assert!(note.done.as_str().contains("10 sessions in a row"));
+        assert!(note.done.as_str().contains("usage limit reached"));
+        assert_eq!(world.item("c").card.state, CardState::Open);
+    }
+
     #[test]
     fn a_handoff_alone_does_not_count_as_finishing() {
         let world = World::with_item("a");
