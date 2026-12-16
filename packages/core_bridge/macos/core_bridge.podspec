@@ -3,7 +3,7 @@ Pod::Spec.new do |s|
   s.version          = '0.0.0'
   s.summary          = 'Plumage client core, built from crates/client/bridge.'
   s.homepage         = 'https://github.com/Made-by-Moonlight/plumage'
-  s.license          = { :type => 'Proprietary' }
+  s.license          = { :type => 'MIT' }
   s.author           = { 'Made by Moonlight' => 'noreply@github.com' }
   s.module_name      = 'core_bridge'
   s.source           = { :path => '.' }
