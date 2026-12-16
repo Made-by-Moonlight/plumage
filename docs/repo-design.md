@@ -549,7 +549,8 @@ So prose is fixed and small, and enforced by `just check`:
   checks, the failed commit to start from, and the verifier's reasons in its log. The
   fourth rework in a chain needs a person, and no plume gets it before
   `plumage allow`.
-- Whoever held or handed in any part of a chain cannot verify any part of it.
+- Whoever held or handed in any part of a chain cannot verify any part of it. A plume
+  that judged any part of it is not offered its reworks, so two plumes are enough.
 - Work is not submitted while a merge, rebase or cherry-pick is open in the workspace.
 
 ### Built in the checks slice
