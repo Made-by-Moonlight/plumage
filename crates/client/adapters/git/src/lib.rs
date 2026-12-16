@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
-    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
+    Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -562,6 +562,54 @@ impl GitWorkspaces {
             leftovers,
         })
     }
+
+    async fn checks_desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
+        let desk = self.desk(plume, repo).await?;
+        let tree = desk.lock.folder().join("checks");
+        disk::wait_for_git_in(&tree, self.git.limits.running_git).await?;
+        Ok(Desk { tree, ..desk })
+    }
+
+    async fn remove_tree(&self, desk: &Desk) -> Result<(), Trouble> {
+        if disk::exists(&desk.tree)? {
+            self.git.steps.next().await;
+            disk::move_entry(&desk.tree, &desk.scratch.join("last-checks"))?;
+        }
+        Ok(())
+    }
+
+    async fn open_checkout(&self, order: &CheckoutOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.checks_desk(&order.plume, &order.repo.name).await?;
+        let mirror = self.mirror(&order.repo.name).await?;
+        let commit = &order.commit;
+        if mirror.resolve(commit.as_str()).await?.is_none() {
+            mirror.refresh(&order.repo.remote).await?;
+        }
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
+        if !order.keep_ignored || !disk::is_folder(&desk.tree)? {
+            self.remove_tree(&desk).await?;
+        }
+        let checkout = self.checkout(&desk);
+        checkout
+            .create_repo(&mirror, &order.plume, commit, Purpose::Idle)
+            .await?;
+        drop(mirror);
+        checkout.take_out_old_repo().await?;
+        checkout.match_files().await?;
+        let strangers = checkout.strangers().await?;
+        self.remove_strangers(&desk, strangers).await?;
+        checkout.put_in_repo().await?;
+        self.tidy(&desk).await?;
+        Ok(desk.tree)
+    }
+
+    async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
+        let desk = self.checks_desk(&place.plume, &place.repo).await?;
+        self.remove_tree(&desk).await?;
+        self.tidy(&desk).await
+    }
 }
 
 fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
@@ -632,5 +680,17 @@ impl Workspaces for GitWorkspaces {
 
     async fn open_review(&self, order: &ReviewOrder) -> Result<Review, ReviewError> {
         self.open_review(order).await.map_err(trouble::reviewing)
+    }
+
+    async fn open_checkout(&self, order: &CheckoutOrder) -> Result<PathBuf, CheckoutError> {
+        self.open_checkout(order)
+            .await
+            .map_err(trouble::checking_out)
+    }
+
+    async fn close_checkout(&self, place: &Place) -> Result<(), CheckoutError> {
+        self.close_checkout(place)
+            .await
+            .map_err(trouble::checking_out)
     }
 }

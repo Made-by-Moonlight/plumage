@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, RepoSource,
-    ResumeError, Review, ReviewError, ReviewOrder, SavedKind, StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
+    Prepared, PublishError, RepoSource, ResumeError, Review, ReviewError, ReviewOrder, SavedKind,
+    StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -81,7 +82,8 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.merged_branches_are_deleted().await?;
     scene.a_start_must_exist().await?;
     scene.a_review_is_exact_and_separate().await?;
-    scene.a_session_stays_in_one_folder().await
+    scene.a_session_stays_in_one_folder().await?;
+    scene.checks_run_on_exactly_one_commit().await
 }
 
 impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
@@ -541,6 +543,63 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
                 && self.hands.read(&next.path, "draft").as_deref() == Some("unfinished"),
             "nothing carries over from a review",
             &next,
+        )
+    }
+
+    async fn check_out(&self, commit: &CommitId, again: bool) -> Result<PathBuf, CheckoutError> {
+        let order = CheckoutOrder {
+            plume: self.plume.clone(),
+            repo: self.repo.clone(),
+            commit: commit.clone(),
+            keep_ignored: again,
+        };
+        self.workspaces.open_checkout(&order).await
+    }
+
+    async fn checks_run_on_exactly_one_commit(&self) -> Result<(), Breach> {
+        let held = self.prepare("checked", StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, "feature", "submitted");
+        let unseen = self.commit(&held.path)?;
+        let refused = self.check_out(&unseen, false).await;
+        ensure(
+            matches!(&refused, Err(CheckoutError::UnknownCommit(missing)) if *missing == unseen),
+            "only saved or published commits can be checked out",
+            &refused,
+        )?;
+        self.hands.write(&held.path, "loose", "captured by saving");
+        let saved = must(
+            self.workspaces.save(&self.place()).await,
+            "a workspace is saved",
+        )?;
+        let commit = saved.commit.ok_or_else(no_commit)?;
+        self.hands.write(&held.path, "feature", "changed since");
+        for again in [false, true, false] {
+            let path = must(
+                self.check_out(&commit, again).await,
+                "a commit is checked out",
+            )?;
+            let read = |file| self.hands.read(&path, file);
+            ensure(
+                path != held.path
+                    && read("feature").as_deref() == Some("submitted")
+                    && read("loose").as_deref() == Some("captured by saving")
+                    && read("scribble").is_none(),
+                "checks see exactly the commit",
+                &path,
+            )?;
+            self.hands.write(&path, "scribble", "x");
+            self.hands.write(&path, "feature", "changed by a check");
+        }
+        for _ in 0..2 {
+            must(
+                self.workspaces.close_checkout(&self.place()).await,
+                "a checkout can be closed twice",
+            )?;
+        }
+        ensure(
+            self.hands.read(&held.path, "feature").as_deref() == Some("changed since"),
+            "checks do not touch the workspace",
+            &held,
         )
     }
 }

@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
-    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
+    Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -67,10 +67,16 @@ struct World {
     publish_failures: VecDeque<PublishError>,
     delete_failures: VecDeque<DeleteBranchError>,
     review_failures: VecDeque<ReviewError>,
+    checkouts: HashMap<PathBuf, Files>,
+    checkout_failures: VecDeque<CheckoutError>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct FakeWorkspaces(Arc<Mutex<World>>);
+
+fn checks_of(plume: &PlumeName, repo: &RepoName) -> PathBuf {
+    PathBuf::from(format!("/checks/{plume}/{repo}"))
+}
 
 fn path_of(plume: &PlumeName, repo: &RepoName) -> PathBuf {
     PathBuf::from(format!("/plumes/{plume}/{repo}"))
@@ -297,6 +303,14 @@ impl FakeWorkspaces {
 
     pub fn fail_next_review(&self, error: ReviewError) {
         self.world().review_failures.push_back(error);
+    }
+
+    pub fn fail_next_checkout(&self, error: CheckoutError) {
+        self.world().checkout_failures.push_back(error);
+    }
+
+    pub fn checkouts(&self) -> usize {
+        self.world().checkouts.len()
     }
 }
 
@@ -540,6 +554,35 @@ impl FakeWorkspaces {
         );
         Ok(Review { path, leftovers })
     }
+
+    fn open_checkout_now(&self, order: &CheckoutOrder) -> Result<PathBuf, CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("open_checkout");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let (repo, commit) = (&order.repo.name, &order.commit);
+        world.fetch(repo);
+        if !world.knows(repo, commit) {
+            return Err(CheckoutError::UnknownCommit(commit.clone()));
+        }
+        let path = checks_of(&order.plume, repo);
+        let files = world.files(commit);
+        world.checkouts.insert(path.clone(), files);
+        Ok(path)
+    }
+
+    fn close_checkout_now(&self, place: &Place) -> Result<(), CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("close_checkout");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        world
+            .checkouts
+            .remove(&checks_of(&place.plume, &place.repo));
+        Ok(())
+    }
 }
 
 impl Workspaces for FakeWorkspaces {
@@ -601,6 +644,20 @@ impl Workspaces for FakeWorkspaces {
     ) -> impl Future<Output = Result<Review, ReviewError>> + Send {
         ready(self.open_review_now(order))
     }
+
+    fn open_checkout(
+        &self,
+        order: &CheckoutOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(self.open_checkout_now(order))
+    }
+
+    fn close_checkout(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<(), CheckoutError>> + Send {
+        ready(self.close_checkout_now(place))
+    }
 }
 
 impl Hands for FakeWorkspaces {
@@ -609,12 +666,16 @@ impl Hands for FakeWorkspaces {
         let (file, text) = (file.to_owned(), text.to_owned());
         if let Some(desk) = world.desks.get_mut(workspace) {
             desk.files.insert(file, text);
+        } else if let Some(files) = world.checkouts.get_mut(workspace) {
+            files.insert(file, text);
         }
     }
 
     fn read(&self, workspace: &Path, file: &str) -> Option<String> {
         let world = self.world();
-        world.desks.get(workspace)?.files.get(file).cloned()
+        let desk = world.desks.get(workspace).map(|desk| &desk.files);
+        let files = desk.or_else(|| world.checkouts.get(workspace))?;
+        files.get(file).cloned()
     }
 
     fn commit(&self, workspace: &Path) -> Option<CommitId> {

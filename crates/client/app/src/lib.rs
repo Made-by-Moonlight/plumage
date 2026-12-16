@@ -40,7 +40,8 @@ pub use roost::{
     RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
 pub use workspace::{
-    DeleteBranchError, Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published,
-    RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
-    Saved, SavedKind, SavedWork, StartFrom, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, Leftovers, Opening, Place, PrepareError,
+    Prepared, PublishError, Published, RemoteAddress, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, StartFrom, WorkOrder,
+    Workspaces,
 };
