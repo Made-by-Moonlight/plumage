@@ -29,13 +29,17 @@ clean_up() {
   step "Clean up"
   needed=$(brew deps --union --installed "$tap/plumage-claude" "$tap/plumage-codex")
   [[ $failed == 0 ]] || tail -n 40 "$logs"/plumage-{server,roost,tray}.log
-  brew services stop "$tap/plumage-tray"
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
-  if [[ $(uname) == Darwin ]]; then pkill -x Plumage; elif [[ -n ${screen:-} ]]; then kill "$screen"; fi
-  [[ $(uname) == Darwin ]] || brew uninstall --force "$tap/plumage-desktop"
-  [[ $(uname) != Darwin ]] || brew uninstall --cask --zap --force "$tap/plumage-app"
-  brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
+  if [[ $(uname) == Darwin ]]; then
+    pkill -x Plumage
+    brew uninstall --cask --zap --force "$tap/plumage-app"
+  else
+    [[ -z ${screen:-} ]] || kill "$screen"
+    brew services stop "$tap/plumage-tray"
+    brew uninstall --force "$tap/plumage-tray" "$tap/plumage-desktop"
+  fi
+  brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-claude" "$tap/plumage-codex"
   comm -13 <(sort <<< "$installed_before") <(sort -u <<< "$needed") | xargs -I{} brew uninstall --force --ignore-dependencies {}
   brew untrust "$tap"
   rm -rf "${release%/*}"
@@ -70,16 +74,18 @@ brew trust "$tap"
 
 step "Style and audit"
 brew style "$tap"
-brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
+brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-claude" "$tap/plumage-codex"
 if [[ $(uname) == Darwin ]]; then
   brew audit --strict --cask "$tap/plumage-app"
 else
-  brew audit --strict --formula "$tap/plumage-desktop"
+  brew audit --strict --formula "$tap/plumage-tray" "$tap/plumage-desktop"
 fi
 
 step "Install and test"
-brew install --include-test "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray"
-brew test "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray"
+together=("$tap/plumage" "$tap/plumage-server")
+[[ $(uname) == Darwin ]] || together+=("$tap/plumage-tray")
+brew install --include-test "${together[@]}"
+brew test "${together[@]}"
 started=$(brew services list --json | jq -r '.[] | select((.name | startswith("plumage")) and .status != "none") | .name')
 [[ -z $started ]] || { echo "Installing started a service: $started" >&2; exit 1; }
 
@@ -141,13 +147,11 @@ try_harness claude tawny
 last_found "harnesses: claude, codex$"
 says "^coot .*codex is not logged in"
 
-step "Run the top bar entry, which finds the roost and the server"
-brew services run "$tap/plumage-tray"
-until_it_works grep "the roost answers" "$logs/plumage-tray.log"
-until_it_works grep "the board's server answers" "$logs/plumage-tray.log"
-if [[ $(uname) == Darwin ]]; then
-  until_it_works grep "shown in the menu bar" "$logs/plumage-tray.log"
-else
+if [[ $(uname) != Darwin ]]; then
+  step "Run the top bar entry, which finds the roost and the server"
+  brew services run "$tap/plumage-tray"
+  until_it_works grep "the roost answers" "$logs/plumage-tray.log"
+  until_it_works grep "the board's server answers" "$logs/plumage-tray.log"
   until_it_works grep "waits for one\|shown in the desktop's bar\|no session bus" "$logs/plumage-tray.log"
 fi
 
@@ -233,8 +237,11 @@ else
   screen=
 fi
 
-pgrep -x plumage-tray
-for service in plumage-tray plumage plumage-server; do brew services stop "$tap/$service"; done
+if [[ $(uname) != Darwin ]]; then
+  pgrep -x plumage-tray
+  brew services stop "$tap/plumage-tray"
+fi
+for service in plumage plumage-server; do brew services stop "$tap/$service"; done
 if pgrep -fl 'plumage-(roost|relay|server|tray|desktop|claude|codex)'; then
   echo "The programs above still run after their services were stopped" >&2
   exit 1

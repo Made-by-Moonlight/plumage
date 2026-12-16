@@ -17,12 +17,12 @@ With [Homebrew](https://brew.sh), on Linux (x86_64) or macOS (Apple silicon):
 
 ```sh
 brew trust made-by-moonlight/tap  # Homebrew asks this once for any tap but its own
-brew install made-by-moonlight/tap/plumage{,-server,-tray}  # roost, board, top bar entry
-brew install made-by-moonlight/tap/plumage-desktop  # the app; on macOS, --cask made-by-moonlight/tap/plumage-app
-brew services start plumage-server && brew services start plumage && brew services start plumage-tray
+brew install made-by-moonlight/tap/plumage made-by-moonlight/tap/plumage-server
+brew install made-by-moonlight/tap/plumage-desktop made-by-moonlight/tap/plumage-tray  # Linux: app, top bar entry
+brew services start plumage-server && brew services start plumage  # on Linux, plumage-tray too
 ```
 
-Give the machine the harnesses you want, now or later, and log in to each once:
+On macOS, `brew install --cask made-by-moonlight/tap/plumage-app` is the app. Give the machine the harnesses you want, now or later, and log in to each once:
 
 | Harness | Install | Log in |
 |---|---|---|
