@@ -3,7 +3,7 @@ source: apps/tui/src/detail.rs
 expression: item_text(&item)
 ---
 token-rotation: Rotate plume tokens daily
-tawny, done 20 s ago
+tawny, renewed 20 s ago
 
 Goal
   outcome        No token lives longer than a day.
@@ -39,5 +39,9 @@ Progress
 Result
   summary        Tokens now rotate.
   commit         a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
-  check output   just check
-                 ok
+  checked        10 s ago
+    passed       just check
+    failed       just test
+      output     2 tests
+                 ran
+  failed tries   2

@@ -1,6 +1,8 @@
 use std::fmt::Display;
 
-use plumage_client_app::{Card, ItemDetail, ProgressEntry, WorkResult, age_label};
+use plumage_client_app::{
+    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label,
+};
 use plumage_kernel::UnixMillis;
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
@@ -54,15 +56,38 @@ fn entry_text(entry: &ProgressEntry, now: UnixMillis) -> String {
     .collect()
 }
 
-fn result_text(result: &WorkResult) -> String {
+fn result_text(result: &WorkResult, card: &Card, now: UnixMillis) -> String {
+    let checked = result
+        .checked
+        .as_ref()
+        .map(|checked| format!("{} ago", age_label(now, checked.at)));
+    let runs = result.checked.iter().flat_map(|checked| &checked.runs);
+    let failed_tries = match &card.state {
+        CardState::Claimed { failed_tries, .. } if *failed_tries > 0 => Some(failed_tries),
+        CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+    };
     section(
         "Result",
         [
             row("summary", Some(&result.summary)),
             row("commit", result.final_commit.as_ref()),
-            row("check output", result.check_output.as_ref()),
-        ],
+            row("checked", checked.as_ref()),
+        ]
+        .into_iter()
+        .chain(runs.flat_map(run_rows))
+        .chain([row("failed tries", failed_tries)]),
     )
+}
+
+fn run_rows(run: &CheckRun) -> [Option<String>; 2] {
+    if run.passed {
+        [row("  passed", Some(&run.command)), None]
+    } else {
+        [
+            row("  failed", Some(&run.command)),
+            row("    output", run.output.as_ref()),
+        ]
+    }
 }
 
 pub fn item_text(item: &ItemDetail) -> String {
@@ -116,7 +141,10 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Progress",
             progress.iter().map(|entry| Some(entry_text(entry, *now))),
         ),
-        result.as_ref().map(result_text).unwrap_or_default(),
+        result
+            .as_ref()
+            .map(|result| result_text(result, card, *now))
+            .unwrap_or_default(),
     ]
     .concat()
 }
@@ -124,7 +152,7 @@ pub fn item_text(item: &ItemDetail) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, WorkResult,
     };
     use plumage_kernel::{CommitId, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
 
@@ -141,11 +169,20 @@ mod tests {
                 tags: Vec::new(),
                 added_at: UnixMillis::new(0),
                 state: CardState::Open,
+                needs_person: false,
             },
             brief: Brief::default(),
             links: Links::default(),
             progress: Vec::new(),
             result: None,
+        }
+    }
+
+    fn run(command: &str, passed: bool) -> CheckRun {
+        CheckRun {
+            command: command.parse().unwrap(),
+            passed,
+            output: Some("2 tests\nran".parse().unwrap()),
         }
     }
 
@@ -160,9 +197,11 @@ mod tests {
         let tawny = PlumeName::parse("tawny").unwrap();
         let commit = CommitId::parse(&"a1".repeat(20)).unwrap();
         item.card.tags = vec![Tag::parse("auth").unwrap()];
-        item.card.state = CardState::Done {
+        item.card.state = CardState::Claimed {
             plume: tawny.clone(),
-            at: UnixMillis::new(100_000),
+            renewed_at: UnixMillis::new(100_000),
+            paused: None,
+            failed_tries: 2,
         };
         item.brief = Brief {
             outcome: Some("No token lives longer than a day.".parse().unwrap()),
@@ -192,7 +231,10 @@ mod tests {
         item.result = Some(WorkResult {
             summary: "Tokens now rotate.".parse().unwrap(),
             final_commit: Some(commit),
-            check_output: Some("just check\nok".parse().unwrap()),
+            checked: Some(Checked {
+                at: UnixMillis::new(110_000),
+                runs: vec![run("just check", true), run("just test", false)],
+            }),
         });
 
         insta::assert_snapshot!(item_text(&item));

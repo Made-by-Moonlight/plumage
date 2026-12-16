@@ -2,9 +2,10 @@ use std::error::Error;
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Brief, Card, ClaimAction, Draft, Links,
+    BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, Draft, Judgement,
+    Links, Submission,
 };
-use plumage_kernel::Title;
+use plumage_kernel::{ItemName, Title};
 
 use crate::detail::item_text;
 use crate::{AddArgs, BoardCommand};
@@ -21,9 +22,24 @@ pub fn report(error: &dyn Error) -> String {
 }
 
 fn finish<E: Error>(result: Result<Card, E>, verb: &str) -> ExitCode {
+    say(result.map(|card| format!("{verb} {}", card.name)))
+}
+
+fn report_text(name: &ItemName, report: &CheckReport) -> String {
+    match (&report.verification, report.passed) {
+        (Some(verification), _) => format!("{name} is built; {verification} is next"),
+        (None, true) => format!("{name} is built"),
+        (None, false) => format!(
+            "{name} failed its checks, {} in a row now; it can be submitted again",
+            report.failed_tries
+        ),
+    }
+}
+
+fn say<E: Error>(result: Result<String, E>) -> ExitCode {
     match result {
-        Ok(card) => {
-            println!("{verb} {}", card.name);
+        Ok(text) => {
+            println!("{text}");
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -127,9 +143,48 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 .await,
             "released",
         ),
-        BoardCommand::Done { name, plume } => finish(
-            actions.act(&name, &plume, ClaimAction::Complete).await,
-            "finished",
-        ),
+        BoardCommand::Submit {
+            name,
+            plume,
+            summary,
+            commit,
+        } => {
+            let submission = Submission {
+                summary,
+                final_commit: commit,
+            };
+            let submitted = actions.submit(&name, &plume, &submission).await;
+            say(submitted.map(|()| format!("submitted {name}; its checks come next")))
+        }
+        BoardCommand::Done { name, plume } => {
+            let reported = actions.report_checks_by_hand(&name, &plume, &[]).await;
+            say(reported.map(|report| report_text(&name, &report)))
+        }
+        BoardCommand::ChecksFailed {
+            name,
+            plume,
+            checks,
+        } => {
+            let reported = actions.report_checks_by_hand(&name, &plume, &checks).await;
+            say(reported.map(|report| report_text(&name, &report)))
+        }
+        BoardCommand::Verdict {
+            name,
+            verdict,
+            plume,
+            reasons,
+        } => {
+            let judgement = Judgement {
+                verdict: verdict.into(),
+                reasons,
+                commit: None,
+            };
+            let judged = actions.judge(&name, &plume, &judgement).await;
+            say(judged.map(|rework| match rework {
+                Some(rework) => format!("{name} closed; {rework} will put the work right"),
+                None => format!("{name} closed"),
+            }))
+        }
+        BoardCommand::Allow { name } => finish(actions.allow(&name).await, "allowed"),
     }
 }
