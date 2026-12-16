@@ -16,6 +16,7 @@ them work you trust. The server trusts whatever name a plume gives, so keep it o
 With [Homebrew](https://brew.sh), on Linux (x86_64) or macOS (Apple silicon):
 
 ```sh
+brew trust made-by-moonlight/tap  # Homebrew asks this once for any tap but its own
 brew install made-by-moonlight/tap/plumage made-by-moonlight/tap/plumage-server
 brew install --cask made-by-moonlight/tap/plumage-app  # the macOS desktop app
 brew services run plumage-server && brew services run plumage  # the board, and this machine's roost
@@ -53,8 +54,7 @@ keeps its board in SQLite; run by hand, it also takes `--database postgres://…
 Install [mise](https://mise.jdx.dev) and run `mise install`. Then `just server run`, `just roost run`,
 `just tui run` and `just gui run` start each program from source.
 
-`just check` and `just test` must both pass. [AGENTS.md](AGENTS.md) says where code goes;
-[docs/repo-design.md](docs/repo-design.md) says why. Pushing a tag such as `v0.1.0` that is on
-`main` and matches the version in `Cargo.toml` publishes a release.
+`just check` and `just test` must both pass. [AGENTS.md](AGENTS.md) says where code goes, and
+[docs/repo-design.md](docs/repo-design.md) why. A `v…` tag on `main` publishes that version.
 
 Licensed under [MIT](LICENSE).
