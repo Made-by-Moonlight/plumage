@@ -9,8 +9,7 @@ Agents, called plumes, share one board of work and verification items. The serve
 its item, and no plume can verify its own work. Nothing pushes or merges verified work yet.
 
 **Agents are not sandboxed.** They run with everything your user account can reach, so only give
-them work you trust. The server also trusts whatever name a plume gives, so keep it on your own
-machine.
+them work you trust. The server trusts whatever name a plume gives, so keep it on your own machine.
 
 ## Install it
 
