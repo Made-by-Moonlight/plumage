@@ -15,6 +15,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail};
+use crate::lookup::find_command;
 use crate::permission::Gatekeeper;
 use crate::process::{ProcessTree, Survivors};
 use crate::wire::{self, Capabilities, Choice, WireError};
@@ -66,6 +67,7 @@ impl Harness {
             command: launch.harness.command.clone(),
             source,
         };
+        find_command(&launch.harness.command).map_err(|error| cannot(Fault::new(error)))?;
         let mut command = Command::new(&launch.harness.command);
         command
             .args(&launch.harness.args)

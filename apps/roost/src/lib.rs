@@ -1,5 +1,6 @@
 mod ports;
 mod running;
+mod surroundings;
 
 use std::io;
 use std::path::PathBuf;
@@ -15,6 +16,7 @@ use plumage_client_records::RecordFiles;
 
 use ports::{Outside, SystemClock};
 use running::Running;
+use surroundings::Surroundings;
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -68,6 +70,13 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;
+    let surroundings = Surroundings {
+        definitions: definitions.clone(),
+        relay: relay.clone(),
+    };
+    for line in surroundings.report() {
+        eprintln!("plumage-roost: {line}");
+    }
     let look = pace.look;
     let outside = Outside {
         board,
@@ -83,7 +92,7 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
     eprintln!("plumage-roost: running {} plumes", keepers.len());
-    let running = Arc::new(Running::start(roost, keepers));
+    let running = Arc::new(Running::start(roost, keepers, surroundings));
     tokio::select! {
         () = stop => {}
         () = serve(listener, Arc::clone(&running)) => {}

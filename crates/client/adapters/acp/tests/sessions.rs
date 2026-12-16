@@ -11,7 +11,7 @@ mod sessions {
     use plumage_client_app::{
         EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
         McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
-        StartSessionError, ToolKind, TurnEnd,
+        StartSessionError, ToolKind, TurnEnd, full_reason,
     };
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
     use serde_json::{Value, json};
@@ -229,10 +229,12 @@ mod sessions {
         let workspace = TempDir::new().unwrap();
         let mut launch = launch(&workspace, &[]);
         launch.harness.command = "no-such-harness".to_owned();
+        let failure = failure(&launch).await;
         assert!(matches!(
-            failure(&launch).await,
+            &failure,
             StartSessionError::CannotLaunch { command, .. } if command == "no-such-harness"
         ));
+        assert!(full_reason(&failure).contains("in any folder of the roost's PATH"));
     }
 
     #[tokio::test]
