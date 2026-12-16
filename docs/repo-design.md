@@ -613,7 +613,7 @@ So prose is fixed and small, and enforced by `just check`:
   that can be clicked have fixed ids, so a click on a menu that just changed still does
   what its words said. On macOS `tray-icon` wraps AppKit, so there is no unsafe code here.
 - Bars on Linux have no place for text, so the count is drawn into the icon. On macOS it
-  stands beside the icon.
+  stands beside the icon. Releases have it for Linux only until it was seen on a Mac (#65).
 
 ### Built in the Linux app slice
 

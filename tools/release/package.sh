@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-programs=(plumage plumage-roost plumage-relay plumage-server plumage-tray)
-packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server -p plumage-tray)
+programs=(plumage plumage-roost plumage-relay plumage-server)
+packages=(-p plumage-tui -p plumage-roost -p plumage-client-mcp -p plumage-server)
 oldest_glibc=2.17
 
 target=${1:?usage: package.sh x86_64-unknown-linux-gnu|aarch64-apple-darwin}
+if [[ $target == *-linux-gnu ]]; then
+  programs+=(plumage-tray)
+  packages+=(-p plumage-tray)
+fi
 cd "$(dirname "$0")/../.."
 version=$(cargo metadata --locked --no-deps --format-version 1 |
   jq -er '[.packages[].version] | unique | if length == 1 then .[0] else error("crates differ in version") end')
@@ -48,4 +52,4 @@ pack() {
   echo "target/dist/$stem.tar.gz"
 }
 pack plumage plumage plumage-roost plumage-relay plumage-server
-pack plumage-tray plumage-tray
+[[ $target != *-linux-gnu ]] || pack plumage-tray plumage-tray
