@@ -257,6 +257,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::Split => pb::ReleaseReason::Split,
         ReleaseReason::AskedQuestion => pb::ReleaseReason::AskedQuestion,
         ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
+        ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
     }
 }
 

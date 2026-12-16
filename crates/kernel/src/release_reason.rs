@@ -11,6 +11,8 @@ pub enum ReleaseReason {
     AskedQuestion,
     /// It was paused for longer than a claim may be.
     PausedTooLong,
+    /// A person removed it from its machine.
+    PlumeRemoved,
 }
 
 impl ReleaseReason {
@@ -20,7 +22,8 @@ impl ReleaseReason {
             ReleaseReason::WorkspaceFailed
             | ReleaseReason::Split
             | ReleaseReason::AskedQuestion
-            | ReleaseReason::PausedTooLong => false,
+            | ReleaseReason::PausedTooLong
+            | ReleaseReason::PlumeRemoved => false,
         }
     }
 }

@@ -230,6 +230,8 @@ enum ReleaseReason {
   RELEASE_REASON_ASKED_QUESTION = 4;
   // The claim was paused and the pause reached the server's limit.
   RELEASE_REASON_PAUSED_TOO_LONG = 5;
+  // The plume was removed from its machine.
+  RELEASE_REASON_PLUME_REMOVED = 6;
 }
 
 message ReleaseClaimRequest {

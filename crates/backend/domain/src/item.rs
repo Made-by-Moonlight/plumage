@@ -724,6 +724,7 @@ mod tests {
             ReleaseReason::Split,
             ReleaseReason::AskedQuestion,
             ReleaseReason::PausedTooLong,
+            ReleaseReason::PlumeRemoved,
         ] {
             assert_eq!(claimed.release(&plume("tawny"), at(20), reason), Ok(work()));
         }
