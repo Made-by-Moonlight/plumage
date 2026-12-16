@@ -10,7 +10,7 @@ on:
       - Cargo.toml
       - justfile
       - mise.toml
-      - packages/core_bridge/macos/**
+      - packages/core_bridge/**
       - tools/release/**
 
 permissions:

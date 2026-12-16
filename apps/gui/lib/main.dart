@@ -10,7 +10,7 @@ const server = String.fromEnvironment(
 );
 
 Future<void> main() async {
-  await RustLib.init();
+  await loadCore();
   runApp(const PlumageApp(home: BoardPage(server: server)));
 }
 
