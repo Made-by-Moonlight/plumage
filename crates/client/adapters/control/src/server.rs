@@ -68,9 +68,13 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             roost.retry(&plume).await?;
         }
-        Request::Remove { plume } => {
+        Request::Remove {
+            plume,
+            delete_unsaved_work,
+        } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;
-            roost.remove(&plume).await?;
+            let unsaved = wire::unsaved_work(delete_unsaved_work);
+            return Ok(Reply::removed(roost.remove(&plume, unsaved).await?));
         }
     }
     Ok(Reply::Done)

@@ -8,7 +8,8 @@ mod roost {
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        BoardApi, Doing, Draft, PlumeSetup, RemoteAddress, RepoSource, RoostControl,
+        BoardApi, Doing, Draft, PlumeSetup, RemoteAddress, Removed, RepoSource, RoostControl,
+        UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
@@ -573,5 +574,50 @@ mod roost {
         })
         .await;
         assert_eq!(world.begun().len(), 1, "no agent was needed again");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_removed_plume_leaves_only_its_saved_work_and_another_one_carries_on() {
+        let world = World::with_item().await;
+        let roost = world.start().await;
+        world.spawn_plume().await;
+        world.until_everything_is_recorded().await;
+        let left = world.left_running();
+
+        let removed = world.socket.remove(&tawny(), UnsavedWork::Keep).await;
+        let Ok(Removed::Gone { notes }) = removed else {
+            panic!("{removed:?}");
+        };
+        for pid in &left {
+            assert!(!is_running(pid), "{pid} outlived the plume");
+        }
+        let data = world.home.path().join("data");
+        assert!(!data.join("workspaces/plumes/tawny").exists());
+        assert!(!data.join("records/tawny.json").exists());
+        assert_eq!(world.socket.status().await.unwrap().plumes, []);
+        let given_back = world.item().await;
+        assert_eq!(given_back.card.state, CardState::Open);
+        assert_eq!(given_back.progress.len(), 1);
+        let entry = &given_back.progress[0];
+        assert!(entry.done.as_str().contains("tawny was removed"));
+        let branch = entry.branch.as_ref().unwrap();
+        assert!(notes[0].contains(branch.as_str()), "{notes:?}");
+        let saved = git(&world.mirror(), &["show", &format!("{branch}:draft")]);
+        assert_eq!(saved, "precious");
+
+        world.spawn("snowy".parse().unwrap(), "scripted").await;
+        until("another plume finishes the item", async || {
+            matches!(
+                world.item().await.card.state,
+                CardState::Done { plume, .. } if plume.as_str() == "snowy"
+            )
+        })
+        .await;
+        let commit = world.item().await.result.unwrap().final_commit.unwrap();
+        let show = |file: &str| git(&world.mirror(), &["show", &format!("{commit}:{file}")]);
+        assert_eq!(show("draft"), "precious");
+        assert_eq!(show("finished"), "by the second session");
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
     }
 }

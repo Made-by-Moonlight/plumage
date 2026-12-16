@@ -2,7 +2,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use plumage_client_app::{PlumeSetup, RoostControl, RoostControlError, RoostStatus};
+use plumage_client_app::{
+    PlumeSetup, Removed, RoostControl, RoostControlError, RoostStatus, UnsavedWork,
+};
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
@@ -52,14 +54,20 @@ impl RoostSocket {
         let reply: Result<Result<Reply, WireError>, Elapsed> = answered.await;
         match reply.map_err(failed)?.map_err(failed)? {
             Reply::Refused { refusal } => Err(refusal.into_error()),
-            reply @ (Reply::Done | Reply::Plumes { .. }) => Ok(reply),
+            reply @ (Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }) => Ok(reply),
         }
     }
 
     async fn order(&self, request: &Request) -> Result<(), RoostControlError> {
         match self.ask(request).await? {
             Reply::Done => Ok(()),
-            Reply::Plumes { .. } | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+            Reply::Plumes { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
     }
 }
@@ -78,7 +86,10 @@ impl RoostControl for RoostSocket {
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
             }),
-            Reply::Done | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+            Reply::Done
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
         }
     }
 
@@ -95,8 +106,15 @@ impl RoostControl for RoostSocket {
         self.order(&Request::Retry { plume }).await
     }
 
-    async fn remove(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
-        let plume = plume.to_string();
-        self.order(&Request::Remove { plume }).await
+    async fn remove(
+        &self,
+        plume: &PlumeName,
+        unsaved: UnsavedWork,
+    ) -> Result<Removed, RoostControlError> {
+        match self.ask(&Request::remove(plume, unsaved)).await? {
+            Reply::Removed { notes } => Ok(Removed::Gone { notes }),
+            Reply::StillRemoving { waiting, notes } => Ok(Removed::GoesOn { waiting, notes }),
+            Reply::Done | Reply::Plumes { .. } | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
     }
 }

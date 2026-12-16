@@ -475,23 +475,63 @@ pub(super) fn gave_back(problem: &str) -> Option<Handoff> {
     }
 }
 
+/// What became of the files of an item that the roost gives back itself.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Files<'a> {
+    /// `None` if there was nothing to save.
+    Saved(Option<&'a Leftovers>),
+    OnlyInTheWorkspace,
+    /// They could not be saved, and a person chose to delete them.
+    Deleted,
+}
+
+/// The note for what was left, with less in it if all of it is too long. The branch to carry on
+/// from always comes through.
+fn note_of(leftovers: &Leftovers, plume: &PlumeName) -> Option<ProgressNote> {
+    let without_files = Leftovers {
+        dropped: Vec::new(),
+        ..leftovers.clone()
+    };
+    let only_the_work = Leftovers {
+        saved: leftovers
+            .saved
+            .iter()
+            .find(|saved| saved.kind == SavedKind::Work)
+            .cloned()
+            .into_iter()
+            .collect(),
+        ..without_files.clone()
+    };
+    [leftovers, &without_files, &only_the_work]
+        .into_iter()
+        .find_map(|left| leftovers_note(left, plume))
+}
+
 /// For an item that the roost gives back itself.
 pub(crate) fn given_back(
     because: &str,
     left: Option<&str>,
-    saved: Option<&Leftovers>,
-    unsaved: Option<&str>,
+    files: Files<'_>,
     plume: &PlumeName,
 ) -> Option<ProgressNote> {
-    let note = saved.and_then(|saved| leftovers_note(saved, plume));
-    let files = match unsaved {
-        Some(_) => {
-            format!("Its files could not be saved and are only in the workspace of {plume}.")
+    let (note, files) = match files {
+        Files::OnlyInTheWorkspace => (
+            None,
+            format!("Its files could not be saved and are only in the workspace of {plume}."),
+        ),
+        Files::Deleted => (
+            None,
+            "Its files could not be saved and were deleted.".to_owned(),
+        ),
+        Files::Saved(saved) => {
+            let note = saved.and_then(|saved| note_of(saved, plume));
+            let what = if note.as_ref().is_some_and(|note| note.branch.is_some()) {
+                "Its unfinished work was saved first."
+            } else {
+                "There was no unsaved work."
+            };
+            (note, what.to_owned())
         }
-        None if note.as_ref().is_some_and(|note| note.branch.is_some()) => {
-            "Its unfinished work was saved first.".to_owned()
-        }
-        None => "There was no unsaved work.".to_owned(),
     };
     let saved = note.as_ref().and_then(|note| note.left.as_ref());
     let left: Vec<&str> = left.into_iter().chain(saved.map(Prose::as_str)).collect();

@@ -159,9 +159,17 @@ enum PlumeCommand {
     #[command(about = "Clear a plume's faults and notices, and have it try again now.")]
     Retry { name: PlumeName },
     #[command(
-        about = "End a plume's session and forget the plume; its workspace stays on the disk."
+        about = "Stop a plume, save its work on a branch, give its item back, and delete its files."
     )]
-    Remove { name: PlumeName },
+    Remove {
+        name: PlumeName,
+        #[arg(
+            long,
+            help = "If its work cannot be saved, delete it for good; without this, nothing is \
+                    deleted then"
+        )]
+        delete_unsaved_work: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]

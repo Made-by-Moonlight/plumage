@@ -6,7 +6,7 @@ use plumage_kernel::{ItemName, PlumeName, ReleaseReason, UnixMillis};
 use super::keeper::{Hold, Keeper, Rest};
 use super::signal::{First, race};
 use super::trouble::Trouble;
-use crate::agent::given_back;
+use crate::agent::{Files, given_back};
 use crate::{
     ActOnClaimError, CardState, ClaimAction, Doing, Duty, ItemDetail, Offered, Pausing, Place,
     RoostPorts, SaveProgressError, Workspaces as _, full_reason,
@@ -207,20 +207,37 @@ impl<P: RoostPorts> Keeper<P> {
             }),
         };
         let unsaved = saved.as_ref().err().map(|error| full_reason(error));
-        let saved = saved.unwrap_or_default();
-        let note = given_back(
-            because,
-            left,
-            saved.as_ref(),
-            unsaved.as_deref(),
-            &setup.plume,
-        );
-        if let Some(note) = note
+        let files = match &saved {
+            Ok(saved) => Files::Saved(saved.as_ref()),
+            Err(_) => Files::OnlyInTheWorkspace,
+        };
+        self.hand_over(item, because, left, files, reason).await?;
+        Ok(unsaved.map(|why| {
+            format!(
+                "{name} was given back because {because}, but its files are only in the \
+                 workspace: {why}"
+            )
+        }))
+    }
+
+    /// The part of [`part_with`](Self::part_with) that needs the server, once the files are dealt
+    /// with. Repeating it is safe.
+    pub(super) async fn hand_over(
+        &self,
+        item: &ItemDetail,
+        because: &str,
+        left: Option<&str>,
+        files: Files<'_>,
+        reason: ReleaseReason,
+    ) -> Result<(), Trouble> {
+        let name = &item.card.name;
+        let plume = self.ledger.record().setup.plume;
+        if let Some(note) = given_back(because, left, files, &plume)
             && !item.progress.iter().any(|entry| {
-                entry.plume == setup.plume && entry.done == note.done && entry.branch == note.branch
+                entry.plume == plume && entry.done == note.done && entry.branch == note.branch
             })
         {
-            let logged = self.board().save_progress(name, &setup.plume, &note).await;
+            let logged = self.board().save_progress(name, &plume, &note).await;
             if let Err(
                 error @ (SaveProgressError::Contended
                 | SaveProgressError::ServerUnreachable(_)
@@ -231,13 +248,7 @@ impl<P: RoostPorts> Keeper<P> {
                 return Err(Trouble::server(&error));
             }
         }
-        self.release(name, &setup.plume, reason).await?;
-        Ok(unsaved.map(|why| {
-            format!(
-                "{name} was given back because {because}, but its files are only in the \
-                 workspace: {why}"
-            )
-        }))
+        self.release(name, &plume, reason).await
     }
 
     /// An item the plume no longer holds counts as given back.

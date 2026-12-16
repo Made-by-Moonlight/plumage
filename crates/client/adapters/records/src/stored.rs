@@ -2,13 +2,13 @@ use std::fmt::Display;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource,
-    SessionId, SessionMarker, SessionTrace, Submission, Tally,
+    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, Removal,
+    RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 const OLDEST: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -40,6 +40,14 @@ pub struct Stored {
     tally: StoredTally,
     faulty: Option<String>,
     notices: Vec<String>,
+    #[serde(default)]
+    removal: Option<StoredRemoval>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredRemoval {
+    delete_unsaved_work: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -197,6 +205,7 @@ impl Stored {
             tally,
             faulty,
             notices,
+            removal,
         } = record;
         Self {
             version: VERSION,
@@ -234,6 +243,9 @@ impl Stored {
             },
             faulty: faulty.clone(),
             notices: notices.clone(),
+            removal: removal.map(|removal| StoredRemoval {
+                delete_unsaved_work: removal.unsaved == UnsavedWork::Delete,
+            }),
         }
     }
 
@@ -287,6 +299,13 @@ impl Stored {
             },
             faulty: self.faulty,
             notices: self.notices,
+            removal: self.removal.map(|removal| Removal {
+                unsaved: if removal.delete_unsaved_work {
+                    UnsavedWork::Delete
+                } else {
+                    UnsavedWork::Keep
+                },
+            }),
         })
     }
 }

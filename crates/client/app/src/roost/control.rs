@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
-use crate::{PlumeSetup, age_label};
+use crate::{PlumeSetup, UnsavedWork, age_label};
 
 /// What a plume is busy with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +46,11 @@ pub enum Doing {
     Faulty {
         why: String,
     },
+    /// A person asked for it to go. It starts nothing any more.
+    Removing {
+        /// What is in the way. It tries again by itself.
+        waiting: Option<String>,
+    },
     Stopped,
 }
 
@@ -80,6 +85,8 @@ impl Doing {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
             Self::Faulty { why } => format!("faulty, needs you: {why}"),
+            Self::Removing { waiting: None } => "being removed".to_owned(),
+            Self::Removing { waiting: Some(why) } => format!("being removed, but waiting: {why}"),
             Self::Stopped => "stopped".to_owned(),
         }
     }
@@ -104,6 +111,22 @@ pub struct RoostStatus {
     pub plumes: Vec<PlumeStatus>,
 }
 
+/// How far the removal of a plume got while the person waited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Removed {
+    /// The plume is gone, with its files.
+    Gone {
+        /// What a person should know, such as where its work was saved.
+        notes: Vec<String>,
+    },
+    /// Nothing of the plume is lost, and the roost finishes by itself, even after a restart.
+    GoesOn {
+        /// What is in the way, if it is not just slow.
+        waiting: Option<String>,
+        notes: Vec<String>,
+    },
+}
+
 /// The roost did not do what a person asked.
 #[derive(Debug, thiserror::Error)]
 pub enum RoostControlError {
@@ -111,6 +134,10 @@ pub enum RoostControlError {
     NotRunning,
     #[error("a plume with this name is already here")]
     AlreadyHere,
+    #[error(
+        "a plume with this name is being removed; add it again once `plumage plumes` no longer shows it"
+    )]
+    BeingRemoved,
     #[error("there is no plume with this name here")]
     UnknownPlume,
     #[error("there is no such harness; choose one of {}", known.join(", "))]
@@ -120,9 +147,15 @@ pub enum RoostControlError {
     OtherAddress,
     #[error("the roost could not write it down: {0}")]
     NotRecorded(String),
-    /// The plume is stopped but still known, so that asking again can finish the job.
-    #[error("the plume's session could not be ended: {0}; try again")]
+    /// The plume is still known and starts nothing. The roost goes on trying.
+    #[error("the plume's session could not be ended, so nothing is deleted: {0}")]
     NotEnded(String),
+    /// The plume is stopped and starts nothing. The roost goes on trying.
+    #[error(
+        "the plume's work could not be saved, so nothing is deleted: {0}; put that right, or \
+         delete the work for good with `plumage remove --delete-unsaved-work`"
+    )]
+    NotSaved(String),
     /// The roost is paused and starts nothing, but this is left over. It goes on trying to end it.
     #[error("the roost is paused, but some sessions could not be ended: {0}")]
     StillRunning(String),
@@ -159,10 +192,12 @@ pub trait RoostControl: Send + Sync {
         plume: &PlumeName,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
-    /// Ends the plume's session and forgets the plume. Its workspace stays on the disk, and an
-    /// item it holds goes back to the board when its claim lapses.
+    /// Ends what the plume runs, saves its work, gives its item back, and deletes its files and its
+    /// record. Once this is written down it goes on by itself, so this waits only a short while. It
+    /// is fine to ask again meanwhile, which tries again at once.
     fn remove(
         &self,
         plume: &PlumeName,
-    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+        unsaved: UnsavedWork,
+    ) -> impl Future<Output = Result<Removed, RoostControlError>> + Send;
 }

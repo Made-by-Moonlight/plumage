@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_kernel::{Fault, ItemName, PlumeName, Tag, UnixMillis};
 
-use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission};
+use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission, UnsavedWork};
 
 /// What a person decides about a plume when adding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +81,13 @@ pub struct Tally {
     pub no_files: u32,
 }
 
+/// A person asked for the plume to be removed. Nothing is started for it any more, and the removal
+/// goes on until this record is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Removal {
+    pub unsaved: UnsavedWork,
+}
+
 /// Everything a roost has to remember about one plume.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlumeRecord {
@@ -94,6 +101,8 @@ pub struct PlumeRecord {
     pub faulty: Option<String>,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
+    /// Written before anything is ended, saved or deleted for it.
+    pub removal: Option<Removal>,
 }
 
 impl PlumeRecord {
@@ -106,6 +115,7 @@ impl PlumeRecord {
             tally: Tally::default(),
             faulty: None,
             notices: Vec::new(),
+            removal: None,
         }
     }
 }

@@ -17,6 +17,9 @@ pub enum Trouble {
     Checks(String),
     Processes(String),
     Record(String),
+    /// Its files cannot be deleted before they are.
+    Unsaved(String),
+    Deleting(String),
 }
 
 impl Trouble {
@@ -41,6 +44,8 @@ impl Trouble {
             Self::Harness(why) => ("its harness did not work", why),
             Self::Checks(why) => ("its work could not be checked, and nothing is lost", why),
             Self::Processes(why) => ("its last session could not be ended", why),
+            Self::Unsaved(why) => ("its work could not be saved, so nothing is deleted", why),
+            Self::Deleting(why) => ("its files could not be deleted", why),
             Self::Record(why) => ("the roost cannot write down what it does", why),
         };
         let why: Vec<&str> = why.split_whitespace().collect();

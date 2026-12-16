@@ -53,7 +53,7 @@ mod files {
             (good[..good.len() / 2].to_owned(), "EOF"),
             (String::new(), "EOF"),
             (
-                good.replace("\"version\": 3", "\"version\": 4"),
+                good.replace("\"version\": 4", "\"version\": 5"),
                 "another version",
             ),
             (
@@ -158,6 +158,29 @@ mod files {
     }
 
     #[test]
+    fn a_record_from_version_3_still_loads_and_is_not_being_removed() {
+        let home = TempDir::new().unwrap();
+        let old = r#"{
+          "version": 3, "plume": "tawny", "harness": "claude", "model": null, "repo": "plumage",
+          "remote": "https://me:s3cret@example.com/x", "tags": [], "session": null,
+          "duty": { "state": "submitted", "item": "a" }, "conversation": null,
+          "tally": { "never_asked": 0, "unfinished": 0, "failed_checks": 1, "broken_off": 0,
+                     "given_back": 0, "lost": 0, "no_files": 0 },
+          "faulty": null, "notices": ["look"]
+        }"#;
+        fs::write(home.path().join("tawny.json"), old).unwrap();
+        let mut expected = record("tawny");
+        expected.tally.failed_checks = 1;
+        expected.notices = vec!["look".to_owned()];
+        expected.duty = Duty::Submitted {
+            item: "a".parse().unwrap(),
+        };
+        assert_eq!(expected.removal, None);
+        let records = RecordFiles::new(home.path());
+        assert_eq!(records.load().unwrap(), [expected]);
+    }
+
+    #[test]
     fn a_write_that_was_cut_short_leaves_the_last_record_standing() {
         let home = TempDir::new().unwrap();
         let records = RecordFiles::new(home.path());
@@ -175,7 +198,7 @@ mod files {
         records.set_paused(Some(UnixMillis::new(7))).unwrap();
         let path = home.path().join(PAUSED);
         let good = fs::read_to_string(&path).unwrap();
-        for bad in [String::new(), good.replace('3', "9"), "{}".to_owned()] {
+        for bad in [String::new(), good.replace('4', "9"), "{}".to_owned()] {
             fs::write(&path, &bad).unwrap();
             let Err(error @ LoadRecordError::Damaged { .. }) = records.paused_since() else {
                 panic!("{bad:?} was believed");

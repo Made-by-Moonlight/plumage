@@ -3,10 +3,10 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    PlumeSetup, RemoteAddress, RepoSource, RoostControl, RoostControlError, RoostStatus, age_label,
-    full_reason,
+    PlumeSetup, RemoteAddress, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
+    UnsavedWork, age_label, full_reason,
 };
-use plumage_kernel::UnixMillis;
+use plumage_kernel::{PlumeName, UnixMillis};
 
 use crate::{PlumeCommand, SpawnArgs};
 
@@ -67,6 +67,24 @@ fn setup(args: SpawnArgs) -> PlumeSetup {
     }
 }
 
+fn removed_text(name: &PlumeName, removed: &Removed) -> String {
+    let (first, notes) = match removed {
+        Removed::Gone { notes } => (format!("removed {name}, with its files"), notes),
+        Removed::GoesOn { waiting, notes } => {
+            let waiting = waiting.as_ref().map(|why| format!("; {why}"));
+            let first = format!(
+                "{name} is still being removed{}\nthis goes on by itself; `plumage plumes` shows \
+                 {name} until it is done",
+                waiting.unwrap_or_default()
+            );
+            (first, notes)
+        }
+    };
+    let notes = notes.iter().map(|note| format!("    note: {note}"));
+    let lines: Vec<String> = [first].into_iter().chain(notes).collect();
+    lines.join("\n") + "\n"
+}
+
 async fn act(
     roost: &impl RoostControl,
     command: PlumeCommand,
@@ -90,12 +108,16 @@ async fn act(
             roost.retry(&name).await?;
             Ok(format!("{name} is trying again\n"))
         }
-        PlumeCommand::Remove { name } => {
-            roost.remove(&name).await?;
-            Ok(format!(
-                "removed {name}; its workspace is still on the disk, and an item it held goes \
-                 back to the board by itself\n"
-            ))
+        PlumeCommand::Remove {
+            name,
+            delete_unsaved_work,
+        } => {
+            let unsaved = if delete_unsaved_work {
+                UnsavedWork::Delete
+            } else {
+                UnsavedWork::Keep
+            };
+            Ok(removed_text(&name, &roost.remove(&name, unsaved).await?))
         }
     }
 }
@@ -115,10 +137,10 @@ pub async fn run(roost: &impl RoostControl, command: PlumeCommand) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Doing, PlumeStatus, RoostStatus};
+    use plumage_client_app::{Doing, PlumeStatus, Removed, RoostStatus};
     use plumage_kernel::{ItemName, UnixMillis};
 
-    use super::{plumes_text, reachable_from_anywhere};
+    use super::{plumes_text, reachable_from_anywhere, removed_text};
 
     #[test]
     fn prints_one_line_for_each_plume() {
@@ -162,6 +184,14 @@ mod tests {
                 "eagle",
                 Doing::Faulty {
                     why: "its agent never called `whoami` in 2 sessions in a row".to_owned(),
+                },
+                &[],
+            ),
+            plume("elf", Doing::Removing { waiting: None }, &[]),
+            plume(
+                "scops",
+                Doing::Removing {
+                    waiting: Some("the Plumage server cannot be used: it is away".to_owned()),
                 },
                 &[],
             ),
@@ -212,6 +242,26 @@ mod tests {
         insta::assert_snapshot!(plumes_text(&paused(Vec::new()), later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         no plumes here yet; add one with `plumage spawn`
+        ");
+    }
+
+    #[test]
+    fn says_what_was_saved_and_whether_the_removal_goes_on() {
+        let name = "tawny".parse().unwrap();
+        let notes = || vec!["work left on a: saved on plumage-saved/a/1".to_owned()];
+        let gone = Removed::Gone { notes: notes() };
+        insta::assert_snapshot!(removed_text(&name, &gone), @r"
+        removed tawny, with its files
+            note: work left on a: saved on plumage-saved/a/1
+        ");
+        let goes_on = Removed::GoesOn {
+            waiting: Some("the Plumage server cannot be used: it is away".to_owned()),
+            notes: notes(),
+        };
+        insta::assert_snapshot!(removed_text(&name, &goes_on), @r"
+        tawny is still being removed; the Plumage server cannot be used: it is away
+        this goes on by itself; `plumage plumes` shows tawny until it is done
+            note: work left on a: saved on plumage-saved/a/1
         ");
     }
 
