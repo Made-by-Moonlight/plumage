@@ -270,6 +270,30 @@ pub enum ReviewError {
     Unavailable(#[source] Fault),
 }
 
+/// Submitted work to run checks on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckoutOrder {
+    pub plume: PlumeName,
+    pub repo: RepoSource,
+    pub commit: CommitId,
+    /// Set between checks of the same submission, so that the next one need not build everything
+    /// again: files that the commit ignores stay.
+    pub keep_ignored: bool,
+}
+
+/// A checkout to run checks in could not be made or removed.
+#[derive(Debug, thiserror::Error)]
+pub enum CheckoutError {
+    #[error("the repo has no commit {0}")]
+    UnknownCommit(CommitId),
+    #[error("the remote could not be reached: {0}")]
+    RemoteUnreachable(String),
+    #[error("another operation is still using the workspace or repo")]
+    Busy,
+    #[error("the checkout could not be made or removed")]
+    Unavailable(#[source] Fault),
+}
+
 /// Gives plumes clean places to work and keeps what they leave behind. Implemented with git in
 /// `client/adapters/git`.
 ///
@@ -340,6 +364,20 @@ pub trait Workspaces: Send + Sync {
         &self,
         order: &ReviewOrder,
     ) -> impl Future<Output = Result<Review, ReviewError>> + Send;
+
+    /// Makes a folder that is apart from the plume's workspace hold exactly this commit, and
+    /// returns its path, which is the same every time. Nothing in the workspace is read or
+    /// changed, and no agent is ever told of this folder.
+    fn open_checkout(
+        &self,
+        order: &CheckoutOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
+    /// Deletes the folder for checks, with whatever they built in it. It is fine if there is none.
+    fn close_checkout(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<(), CheckoutError>> + Send;
 }
 
 #[cfg(test)]
