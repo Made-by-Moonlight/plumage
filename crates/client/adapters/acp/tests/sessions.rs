@@ -246,6 +246,21 @@ mod sessions {
     }
 
     #[tokio::test]
+    async fn a_session_ends_when_its_program_is_removed_by_an_upgrade() {
+        let workspace = TempDir::new().unwrap();
+        let mut launch = launch(&workspace, &[]);
+        let program = workspace.path().join("harness");
+        std::fs::copy(&launch.harness.command, &program).unwrap();
+        launch.harness.command = program.to_str().unwrap().to_owned();
+        let session = start(&launch).await.unwrap();
+        assert!(matches!(session.prompt(WORK).await, Ok(TurnEnd::Finished)));
+        let remove = async { std::fs::remove_file(&program).unwrap() };
+        let (end, ()) = tokio::join!(timeout(SOON, session.prompt(WAIT)), remove);
+        assert!(matches!(end, Ok(Err(PromptError::HarnessGone))));
+        session.stop_now().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn reports_the_last_words_of_a_harness_that_exits_while_starting() {
         let workspace = TempDir::new().unwrap();
         assert!(matches!(

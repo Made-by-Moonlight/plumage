@@ -16,12 +16,13 @@ use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail};
-use crate::lookup::{Program, Programs};
+use crate::lookup::{Program, Programs, is_program};
 use crate::permission::Gatekeeper;
 use crate::process::{ProcessTree, Survivors};
 use crate::wire::{self, Capabilities, Choice, WireError};
 
 const LAST_WORDS: usize = 4096;
+const BETWEEN_LOOKS_AT_THE_PROGRAM: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -113,6 +114,15 @@ impl Harness {
                 connection.close();
             }
         });
+        if program.is_absolute() {
+            let (connection, program) = (Arc::clone(&connection), program.to_owned());
+            tasks.spawn(async move {
+                while is_program(&program) {
+                    sleep(BETWEEN_LOOKS_AT_THE_PROGRAM).await;
+                }
+                connection.close();
+            });
+        }
         Ok(Self {
             leash,
             connection,

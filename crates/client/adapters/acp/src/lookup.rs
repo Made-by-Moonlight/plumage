@@ -44,7 +44,9 @@ impl Programs {
     fn in_package(&self, harness: &HarnessDefinition) -> Option<Program> {
         let packages = self.packages.as_ref()?;
         let folder = packages.join(harness.bundle.as_ref()?).join(PRIVATE_FOLDER);
-        let command = folder.join(&harness.command);
+        let Ok(command) = folder.join(&harness.command).canonicalize() else {
+            return None;
+        };
         is_program(&command).then(|| Program {
             command,
             login: folder.join(LOGIN).display().to_string(),
@@ -62,7 +64,7 @@ fn on_path(harness: &HarnessDefinition, path: &OsStr) -> Option<Program> {
     })
 }
 
-fn is_program(file: &Path) -> bool {
+pub fn is_program(file: &Path) -> bool {
     file.is_file() && access(file, Access::EXEC_OK).is_ok()
 }
 
@@ -115,7 +117,7 @@ mod tests {
         let folder = packages.join("plumage-claude/libexec");
         put(&folder.join("claude-agent-acp"), 0o755);
         let shipped = Program {
-            command: folder.join("claude-agent-acp"),
+            command: folder.join("claude-agent-acp").canonicalize().unwrap(),
             login: folder.join("login").display().to_string(),
         };
         assert_eq!(look(), shipped);

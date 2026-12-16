@@ -424,7 +424,8 @@ So prose is fixed and small, and enforced by `just check`:
   release fails if published contents change without it.
 - With `--packages`, which the Homebrew service passes, the roost looks in those
   packages before its `PATH`. It looks again for every session, so nothing needs
-  a restart. The programs start their own Node by its full path and leave `PATH`
+  a restart. A session whose program is gone, as after an upgrade, is ended and
+  carried on with the new one. The programs start their own Node by its full path and leave `PATH`
   alone, so agents' commands do not see that Node.
 - A plume whose harness is not installed is not added, and one whose harness was
   removed takes no item. A missing login never counts against an item or a plume.
