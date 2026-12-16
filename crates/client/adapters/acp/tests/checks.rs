@@ -1,0 +1,213 @@
+#[cfg(test)]
+mod checks {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    use plumage_client_acp::{AcpHarnesses, CheckLimits, Limits, ShellChecks};
+    use plumage_client_app::{
+        CheckEnd, CheckOrder, CheckOutcome, CheckRunner, Harnesses, KnownProcess, RunCheckError,
+        SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
+    };
+    use plumage_client_testing::check_contract;
+    use tempfile::TempDir;
+    use tokio::time::timeout;
+
+    const SOON: Duration = Duration::from_secs(30);
+    const SHORT: Duration = Duration::from_millis(1500);
+    const LIMITS: CheckLimits = CheckLimits {
+        before_kill: Duration::from_millis(200),
+        least_space: 0,
+    };
+
+    fn order(command: &str, folder: &Path, limit: Duration) -> CheckOrder {
+        CheckOrder {
+            command: command.parse().unwrap(),
+            folder: folder.to_owned(),
+            limit,
+        }
+    }
+
+    async fn run(command: &str, folder: &Path, limit: Duration) -> CheckOutcome {
+        let order = order(command, folder, limit);
+        let checks = ShellChecks::new(LIMITS);
+        let ran = timeout(SOON, checks.run(&order, Arc::new(()))).await;
+        ran.unwrap().unwrap()
+    }
+
+    fn is_running(pid_file: &Path) -> bool {
+        let pid = fs::read_to_string(pid_file).unwrap();
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8(state.stdout).unwrap();
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
+    }
+
+    async fn until_written(file: &Path) {
+        let started = Instant::now();
+        while !fs::read_to_string(file).is_ok_and(|text| text.ends_with('\n')) {
+            assert!(started.elapsed() < SOON);
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_the_contract() {
+        let folder = TempDir::new().unwrap();
+        let kept = check_contract::run(&ShellChecks::new(LIMITS), folder.path(), SHORT).await;
+        assert_eq!(kept, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn nothing_a_check_started_outlives_it() {
+        let folder = TempDir::new().unwrap();
+        let at = folder.path();
+        let stubborn = "trap '' TERM HUP INT; echo $$ > \"$1\"; while :; do sleep 1; done";
+        let script = format!("#!/bin/sh\n{stubborn}\n");
+        fs::write(at.join("stubborn"), script).unwrap();
+        for (command, limit, end) in [
+            (
+                "sh stubborn one & sleep 0.5; echo hi",
+                SOON,
+                CheckEnd::Exited(0),
+            ),
+            (
+                "sh stubborn one & sleep 0.5; exit 4",
+                SOON,
+                CheckEnd::Exited(4),
+            ),
+            ("sh stubborn one", SHORT, CheckEnd::TimedOut),
+            (
+                "set -m; sh stubborn one & sleep 0.5",
+                SOON,
+                CheckEnd::Exited(0),
+            ),
+        ] {
+            let outcome = run(command, at, limit).await;
+            assert_eq!(outcome.end, end, "{command}");
+            assert!(!is_running(&at.join("one")), "{command}");
+            fs::remove_file(at.join("one")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn endless_output_is_cut_to_its_end_and_does_not_block() {
+        let folder = TempDir::new().unwrap();
+        let outcome = run("yes plumage", folder.path(), SHORT).await;
+        assert_eq!(outcome.end, CheckEnd::TimedOut);
+        assert!(outcome.printed.len() <= 1 << 20);
+        assert!(outcome.printed.len() > 1 << 19);
+
+        let counted = "i=0; while [ $i -lt 30000 ]; do i=$((i+1)); echo \"line number $i of many, \
+                       which is long enough to need cutting\"; done; exit 1";
+        let outcome = run(counted, folder.path(), SOON).await;
+        assert_eq!(outcome.end, CheckEnd::Exited(1));
+        let printed = String::from_utf8_lossy(&outcome.printed);
+        assert!(printed.contains("number 30000 of") && !printed.contains("number 1 of"));
+    }
+
+    #[tokio::test]
+    async fn dropping_a_check_kills_it_at_once() {
+        let folder = TempDir::new().unwrap();
+        let pid = folder.path().join("pid");
+        let order = order(
+            "trap '' TERM; echo $$ > pid; while :; do sleep 1; done",
+            folder.path(),
+            SOON,
+        );
+        let checks = ShellChecks::new(LIMITS);
+        tokio::select! {
+            ran = checks.run(&order, Arc::new(())) => panic!("{ran:?}"),
+            () = until_written(&pid) => {}
+        }
+        assert!(!is_running(&pid));
+    }
+
+    #[derive(Debug, Default)]
+    struct Notebook(Mutex<Option<SessionTrace>>);
+
+    impl SessionWitness for Notebook {
+        fn starting(&self, marker: &SessionMarker) -> Result<(), SaveRecordError> {
+            *self.0.lock().unwrap() = Some(SessionTrace {
+                marker: marker.clone(),
+                processes: Vec::new(),
+            });
+            Ok(())
+        }
+
+        fn running(&self, processes: &[KnownProcess]) -> Result<(), SaveRecordError> {
+            if let Some(trace) = self.0.lock().unwrap().as_mut() {
+                trace.processes = processes.to_vec();
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn what_was_written_down_is_enough_to_end_a_check_from_elsewhere() {
+        let folder = TempDir::new().unwrap();
+        let pid = folder.path().join("pid");
+        let order = order("echo $$ > pid; sleep 600", folder.path(), SOON * 2);
+        let notebook = Arc::new(Notebook::default());
+        let checks = ShellChecks::new(LIMITS);
+        let elsewhere = async {
+            until_written(&pid).await;
+            let trace = notebook.0.lock().unwrap().clone().unwrap();
+            let limits = Limits {
+                before_kill: LIMITS.before_kill,
+                ..Limits::default()
+            };
+            AcpHarnesses::new(limits).end_traced(&trace).await.unwrap();
+            assert!(!is_running(&pid));
+        };
+        let witness = Arc::<Notebook>::clone(&notebook);
+        let running = async { timeout(SOON, checks.run(&order, witness)).await.unwrap() };
+        let (ran, ()) = tokio::join!(running, elsewhere);
+        assert_eq!(ran.unwrap().end, CheckEnd::Killed);
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_is_not_a_failed_check() {
+        let folder = TempDir::new().unwrap();
+        let checks = ShellChecks::new(CheckLimits {
+            least_space: u64::MAX,
+            ..LIMITS
+        });
+        let order = order("touch ran", folder.path(), SOON);
+        let refused = checks.run(&order, Arc::new(())).await;
+        assert!(matches!(refused, Err(RunCheckError::NoSpace { left }) if left > 0));
+        assert!(!folder.path().join("ran").exists());
+    }
+
+    #[test]
+    fn a_check_sees_none_of_plumages_own_variables() {
+        let test = std::env::current_exe().unwrap();
+        let asked = Command::new(test)
+            .args([
+                "--exact",
+                "checks::prints_its_variables",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env("PLUMAGE_TOKEN", "s3cret")
+            .env("ORDINARY", "kept")
+            .output()
+            .unwrap();
+        assert!(asked.status.success(), "{asked:?}");
+        let printed = String::from_utf8(asked.stdout).unwrap();
+        assert!(printed.contains("ORDINARY=kept"), "{printed}");
+        assert!(!printed.contains("s3cret") && !printed.contains("PLUMAGE_TOKEN"));
+    }
+
+    #[tokio::test]
+    #[ignore = "run by a_check_sees_none_of_plumages_own_variables"]
+    async fn prints_its_variables() {
+        let folder = TempDir::new().unwrap();
+        let outcome = run("env", folder.path(), SOON).await;
+        println!("{}", String::from_utf8_lossy(&outcome.printed));
+    }
+}

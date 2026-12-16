@@ -3,6 +3,7 @@
 
 mod agent;
 mod board;
+mod check;
 mod harness;
 mod port;
 mod reason;
@@ -19,6 +20,7 @@ pub use board::{
     JudgeItemError, LoadBoardError, ReportChecksError, SaveProgressError, ShowItemError,
     SubmitItemError,
 };
+pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
     KnownProcess, McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,

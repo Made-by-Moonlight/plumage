@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use plumage_client_app::{
     AgentCall, Clock as _, HarnessEvent, HarnessSession, Harnesses, KnownProcess, PromptError,
-    SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness, StartSessionError,
-    StopSessionError, TurnEnd,
+    SaveRecordError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
+    StartSessionError, StopSessionError, TurnEnd,
 };
 use plumage_kernel::UnixMillis;
 
@@ -159,9 +159,27 @@ impl FakeHarnesses {
             None => SessionId::new(format!("fake-{}", world.known.len() + 1)),
         };
         world.known.insert(id.clone());
-        let number = u32::try_from(world.sessions.len()).unwrap_or(u32::MAX);
-        let last_activity = world.clock.now();
         drop(world);
+        let process = self
+            .start_process(witness)
+            .map_err(StartSessionError::NotRecorded)?;
+        Ok(FakeSession {
+            id,
+            launch: launch.clone(),
+            world: Arc::clone(&self.0),
+            process,
+        })
+    }
+
+    pub(crate) fn start_process(
+        &self,
+        witness: &dyn SessionWitness,
+    ) -> Result<FakeProcess, SaveRecordError> {
+        let (number, last_activity) = {
+            let world = lock(&self.0);
+            let number = u32::try_from(world.sessions.len()).unwrap_or(u32::MAX);
+            (number, world.clock.now())
+        };
         let trace = SessionTrace {
             marker: SessionMarker::new(format!("FAKE_SESSION_{number}")),
             processes: vec![KnownProcess {
@@ -169,9 +187,7 @@ impl FakeHarnesses {
                 started: u64::from(number),
             }],
         };
-        witness
-            .starting(&trace.marker)
-            .map_err(StartSessionError::NotRecorded)?;
+        witness.starting(&trace.marker)?;
         let state = Arc::new(Mutex::new(State {
             running: true,
             in_turn: false,
@@ -183,16 +199,12 @@ impl FakeHarnesses {
         lock(&self.0)
             .sessions
             .push((trace.clone(), Arc::clone(&state)));
-        let session = FakeSession {
-            id,
-            launch: launch.clone(),
+        let process = FakeProcess {
             world: Arc::clone(&self.0),
             state,
         };
-        witness
-            .running(&trace.processes)
-            .map_err(StartSessionError::NotRecorded)?;
-        Ok(session)
+        witness.running(&trace.processes)?;
+        Ok(process)
     }
 
     fn end_traced_now(&self, trace: &SessionTrace) -> Result<(), StopSessionError> {
@@ -268,12 +280,24 @@ pub struct FakeSession {
     id: SessionId,
     launch: SessionLaunch,
     world: Arc<Mutex<World>>,
+    process: FakeProcess,
+}
+
+#[derive(Debug)]
+pub(crate) struct FakeProcess {
+    world: Arc<Mutex<World>>,
     state: Arc<Mutex<State>>,
+}
+
+impl FakeProcess {
+    pub(crate) fn exit(&self) {
+        lock(&self.state).exit();
+    }
 }
 
 impl FakeSession {
     fn exit(&self) {
-        lock(&self.state).exit();
+        self.process.exit();
     }
 
     async fn act(&self, agent: FakeAgent) -> FakeEnding {
@@ -289,7 +313,7 @@ impl FakeSession {
                     }
                 }
                 FakeStep::Event(event) => {
-                    let mut state = lock(&self.state);
+                    let mut state = lock(&self.process.state);
                     state.events.push_back(event);
                     state.wake();
                 }
@@ -301,7 +325,7 @@ impl FakeSession {
                     tools.files.write(&self.launch.workspace, file, text);
                 }
             }
-            lock(&self.state).last_activity = clock.now();
+            lock(&self.process.state).last_activity = clock.now();
         }
         agent.ending
     }
@@ -313,7 +337,7 @@ impl FakeSession {
     }
 
     fn begin(&self, text: &str) -> Result<FakeEnding, PromptError> {
-        let mut state = lock(&self.state);
+        let mut state = lock(&self.process.state);
         if !state.running {
             return Err(PromptError::HarnessGone);
         }
@@ -337,7 +361,7 @@ impl FakeSession {
 
     async fn until_cancelled(&self) -> Result<TurnEnd, PromptError> {
         poll_fn(|context| {
-            let mut state = lock(&self.state);
+            let mut state = lock(&self.process.state);
             if !state.running {
                 Poll::Ready(Err(PromptError::HarnessGone))
             } else if state.cancelled {
@@ -359,7 +383,7 @@ impl FakeSession {
     }
 }
 
-impl Drop for FakeSession {
+impl Drop for FakeProcess {
     fn drop(&mut self) {
         if !lock(&self.world).outlives_the_roost {
             self.exit();
@@ -386,13 +410,13 @@ impl HarnessSession for FakeSession {
                 Err(PromptError::HarnessGone)
             }
         };
-        lock(&self.state).in_turn = false;
+        lock(&self.process.state).in_turn = false;
         end
     }
 
     fn next_event(&self) -> impl Future<Output = Option<HarnessEvent>> {
         poll_fn(|context| {
-            let mut state = lock(&self.state);
+            let mut state = lock(&self.process.state);
             if let Some(event) = state.events.pop_front() {
                 Poll::Ready(Some(event))
             } else if state.running {
@@ -405,11 +429,11 @@ impl HarnessSession for FakeSession {
     }
 
     fn last_activity(&self) -> UnixMillis {
-        lock(&self.state).last_activity
+        lock(&self.process.state).last_activity
     }
 
     fn cancel(&self) {
-        let mut state = lock(&self.state);
+        let mut state = lock(&self.process.state);
         state.cancelled = state.in_turn;
         state.wake();
     }
