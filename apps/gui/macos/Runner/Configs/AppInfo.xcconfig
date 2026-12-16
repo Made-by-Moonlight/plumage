@@ -5,10 +5,10 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = plumage_gui
+PRODUCT_NAME = Plumage
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.madebymoonlight.plumageGui
+PRODUCT_BUNDLE_IDENTIFIER = com.madebymoonlight.plumage
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.madebymoonlight. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Made by Moonlight. MIT licence.
