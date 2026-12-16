@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plumage
+Comment=Watch the board that your coding agents share
+Exec=plumage-desktop
+Icon=com.madebymoonlight.plumage
+Terminal=false
+Categories=Development;
+StartupWMClass=com.madebymoonlight.plumage

@@ -32,7 +32,8 @@ clean_up() {
   brew services stop "$tap/plumage-tray"
   brew services stop "$tap/plumage"
   brew services stop "$tap/plumage-server"
-  if [[ $(uname) == Darwin ]]; then pkill -x Plumage; fi
+  if [[ $(uname) == Darwin ]]; then pkill -x Plumage; elif [[ -n ${screen:-} ]]; then kill "$screen"; fi
+  [[ $(uname) == Darwin ]] || brew uninstall --force "$tap/plumage-desktop"
   [[ $(uname) != Darwin ]] || brew uninstall --cask --zap --force "$tap/plumage-app"
   brew uninstall --force "$tap/plumage-server" "$tap/plumage" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
   comm -13 <(sort <<< "$installed_before") <(sort -u <<< "$needed") | xargs -I{} brew uninstall --force --ignore-dependencies {}
@@ -70,7 +71,11 @@ brew trust "$tap"
 step "Style and audit"
 brew style "$tap"
 brew audit --strict --formula "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray" "$tap/plumage-claude" "$tap/plumage-codex"
-[[ $(uname) != Darwin ]] || brew audit --strict --cask "$tap/plumage-app"
+if [[ $(uname) == Darwin ]]; then
+  brew audit --strict --cask "$tap/plumage-app"
+else
+  brew audit --strict --formula "$tap/plumage-desktop"
+fi
 
 step "Install and test"
 brew install --include-test "$tap/plumage" "$tap/plumage-server" "$tap/plumage-tray"
@@ -212,11 +217,25 @@ if [[ $(uname) == Darwin ]]; then
     exit 1
   fi
   kill "$(pgrep -x Plumage)"
+else
+  step "Install the app and see its launcher entry open it and reach the server"
+  brew install --include-test "$tap/plumage-desktop"
+  brew test "$tap/plumage-desktop"
+  entry=$(brew --prefix)/opt/plumage-desktop/share/applications/com.madebymoonlight.plumage.desktop
+  test -f "$(sed -n 's/^Icon=//p' "$entry")"
+  read -ra opens < <(sed -n 's/^Exec=//p' "$entry")
+  env -i HOME="$HOME" PATH=/usr/bin:/bin GDK_BACKEND=x11 xvfb-run --auto-servernum "${opens[@]}" &
+  screen=$!
+  reaches_the_server() { ss -Htnp state established dport = :7457 | grep plumage-desktop; }
+  until_it_works reaches_the_server
+  pkill -f "^$(brew --prefix)/opt/plumage-desktop/bin/plumage-desktop"
+  wait "$screen" || true
+  screen=
 fi
 
 pgrep -x plumage-tray
 for service in plumage-tray plumage plumage-server; do brew services stop "$tap/$service"; done
-if pgrep -fl 'plumage-(roost|relay|server|tray|claude|codex)'; then
+if pgrep -fl 'plumage-(roost|relay|server|tray|desktop|claude|codex)'; then
   echo "The programs above still run after their services were stopped" >&2
   exit 1
 fi

@@ -4,14 +4,22 @@ import 'package:material_ui/material_ui.dart';
 
 import 'board_page.dart';
 
-const server = String.fromEnvironment(
+const defaultServer = String.fromEnvironment(
   'PLUMAGE_SERVER',
   defaultValue: 'http://127.0.0.1:7457',
 );
+const serverOption = '--server=';
 
-Future<void> main() async {
+String serverIn(List<String> arguments) {
+  final named = arguments.where((one) => one.startsWith(serverOption));
+  return named.isEmpty
+      ? defaultServer
+      : named.last.substring(serverOption.length);
+}
+
+Future<void> main(List<String> arguments) async {
   await loadCore();
-  runApp(const PlumageApp(home: BoardPage(server: server)));
+  runApp(PlumageApp(home: BoardPage(server: serverIn(arguments))));
 }
 
 class PlumageApp extends StatelessWidget {
