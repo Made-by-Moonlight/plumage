@@ -2,10 +2,12 @@ use std::collections::BTreeSet;
 use std::num::TryFromIntError;
 
 use plumage_backend_app::{Revision, Stored};
-use plumage_backend_domain::{Brief, Claim, Completion, Item, ItemState, Links, Task, Term};
+use plumage_backend_domain::{
+    Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Task, Term,
+};
 use plumage_kernel::{
     CheckCommand, CommitId, CommitIdError, ItemName, Line, NameError, Outcome, PlumeName, Prose,
-    RepoName, Tag, TextError, Title, TitleError, UnixMillis,
+    RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
 };
 
 #[derive(Debug, sqlx::FromRow)]
@@ -36,6 +38,10 @@ pub struct ItemRow {
     revision: i64,
     given_up_by: String,
     paused_at: Option<i64>,
+    built_by: String,
+    needs_person: bool,
+    failed_tries: i64,
+    verdict: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +77,20 @@ pub enum CorruptRow {
     Missing { row: String, column: &'static str },
     #[error("stored item {row:?} is in unknown state {state:?}")]
     State { row: String, state: String },
+    #[error("stored item {row:?} has unknown verdict {verdict:?}")]
+    Verdict { row: String, verdict: String },
+    #[error("stored item {row:?} has an impossible number of failed tries")]
+    FailedTries {
+        row: String,
+        #[source]
+        source: TryFromIntError,
+    },
+    #[error("stored item {row:?} has impossible check results")]
+    CheckRuns {
+        row: String,
+        #[source]
+        source: CheckRunsError,
+    },
     #[error("stored item {row:?} has a negative revision")]
     Revision {
         row: String,
@@ -105,6 +125,10 @@ pub struct Columns<'a> {
     pub done_at: Option<i64>,
     pub given_up_by: String,
     pub paused_at: Option<i64>,
+    pub built_by: String,
+    pub needs_person: bool,
+    pub failed_tries: i64,
+    pub verdict: Option<&'static str>,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -148,6 +172,10 @@ impl<'a> Columns<'a> {
             done_at: None,
             given_up_by: joined(item.given_up_by.iter().map(PlumeName::as_str), " "),
             paused_at: None,
+            built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
+            needs_person: item.needs_person,
+            failed_tries: 0,
+            verdict: None,
         };
         match &item.state {
             ItemState::Open => base,
@@ -161,12 +189,14 @@ impl<'a> Columns<'a> {
                     Term::Leased { .. } => None,
                     Term::Paused { since, .. } => Some(since.get()),
                 },
+                failed_tries: i64::from(claim.failed_tries),
                 ..base
             },
             ItemState::Done(done) => Columns {
                 state: "done",
                 plume: Some(done.by.as_str()),
                 done_at: Some(done.at.get()),
+                verdict: done.verdict.map(Verdict::as_str),
                 ..base
             },
         }
@@ -185,6 +215,10 @@ fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Vec<T>
         .filter(|line| !line.is_empty())
         .map(parse)
         .collect()
+}
+
+fn plumes(raw: &str) -> Result<BTreeSet<PlumeName>, NameError> {
+    raw.split_whitespace().map(PlumeName::parse).collect()
 }
 
 pub fn bad_name(row: &str, column: &'static str) -> impl Fn(NameError) -> CorruptRow {
@@ -243,12 +277,9 @@ impl ItemRow {
                 links: self.links()?,
                 added_at: UnixMillis::new(self.added_at),
                 state: self.state()?,
-                given_up_by: self
-                    .given_up_by
-                    .split_whitespace()
-                    .map(PlumeName::parse)
-                    .collect::<Result<_, _>>()
-                    .map_err(bad_name(row, "given_up_by"))?,
+                given_up_by: plumes(&self.given_up_by).map_err(bad_name(row, "given_up_by"))?,
+                built_by: plumes(&self.built_by).map_err(bad_name(row, "built_by"))?,
+                needs_person: self.needs_person,
             },
             revision: Revision(revision),
         })
@@ -321,10 +352,27 @@ impl ItemRow {
                         },
                     }
                 },
+                failed_tries: u32::try_from(self.failed_tries).map_err(|source| {
+                    CorruptRow::FailedTries {
+                        row: row.to_owned(),
+                        source,
+                    }
+                })?,
             })),
             "done" => Ok(ItemState::Done(Completion {
                 by: plume()?,
                 at: millis(self.done_at, "done_at")?,
+                verdict: match self.verdict.as_deref() {
+                    None => None,
+                    Some("pass") => Some(Verdict::Pass),
+                    Some("fail") => Some(Verdict::Fail),
+                    Some(other) => {
+                        return Err(CorruptRow::Verdict {
+                            row: row.to_owned(),
+                            verdict: other.to_owned(),
+                        });
+                    }
+                },
             })),
             other => Err(CorruptRow::State {
                 row: row.to_owned(),

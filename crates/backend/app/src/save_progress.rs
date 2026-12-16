@@ -1,7 +1,7 @@
 use plumage_backend_domain::{HoldError, ProgressNote};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
 /// A note was not added to an item's progress log.
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +44,7 @@ impl<S: ItemStore, C: Clock> SaveProgress<'_, S, C> {
                     ItemStoreError::Unavailable(fault) => SaveProgressError::Unavailable(fault),
                 })?
                 .ok_or(SaveProgressError::NotFound)?;
-            let record = stored
+            let (item, entry) = stored
                 .item
                 .log(plume, self.clock.now(), note.clone())
                 .map_err(|refusal| match refusal {
@@ -53,11 +53,11 @@ impl<S: ItemStore, C: Clock> SaveProgress<'_, S, C> {
                     HoldError::LeaseExpired => SaveProgressError::LeaseExpired,
                     HoldError::AlreadyDone => SaveProgressError::AlreadyDone,
                 })?;
-            match self
-                .store
-                .append_progress(name, &record, stored.revision)
-                .await
-            {
+            let change = Change {
+                progress: Some(entry),
+                ..Change::to(item, Some(stored.revision))
+            };
+            match self.store.apply(&[change]).await {
                 Ok(()) => return Ok(()),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

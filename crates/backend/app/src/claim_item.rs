@@ -1,4 +1,6 @@
-use plumage_backend_domain::{ClaimError, Item, Lease, Task};
+use std::collections::BTreeSet;
+
+use plumage_backend_domain::{Backlog, ClaimError, Item, Lease, Task};
 use plumage_kernel::{Fault, ItemName, PlumeName};
 
 use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
@@ -13,6 +15,8 @@ pub enum ClaimItemError {
     AlreadyDone,
     #[error("a plume cannot verify work it built")]
     OwnWork,
+    #[error("this item waits for a person to allow it")]
+    NeedsPerson,
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -35,22 +39,23 @@ impl<S: ItemStore, C: Clock> ClaimItem<'_, S, C> {
                 .await
                 .map_err(unavailable)?
                 .ok_or(ClaimItemError::NotFound)?;
-            let builder = match &stored.item.task {
-                Task::Work => None,
-                Task::Verify(verified) => self
-                    .store
-                    .get(verified)
-                    .await
-                    .map_err(unavailable)?
-                    .and_then(|work| work.item.builder().cloned()),
+            let now = self.clock.now();
+            let builders = match &stored.item.task {
+                Task::Work => BTreeSet::new(),
+                Task::Verify(_) => {
+                    let all = self.store.list().await.map_err(unavailable)?;
+                    Backlog::new(all.iter().map(|stored| &stored.item), now)
+                        .builders_of_verified(&stored.item)
+                }
             };
             let claimed = stored
                 .item
-                .claim(plume, self.clock.now(), self.lease, builder.as_ref())
+                .claim(plume, now, self.lease, &builders)
                 .map_err(|refusal| match refusal {
                     ClaimError::ClaimedByOther { by } => ClaimItemError::ClaimedByOther { by },
                     ClaimError::AlreadyDone => ClaimItemError::AlreadyDone,
                     ClaimError::OwnWork => ClaimItemError::OwnWork,
+                    ClaimError::NeedsPerson => ClaimItemError::NeedsPerson,
                 })?;
             match self.store.update(&claimed, stored.revision).await {
                 Ok(()) => return Ok(claimed),

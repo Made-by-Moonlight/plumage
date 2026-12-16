@@ -5,19 +5,20 @@ mod board {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ActOnClaim, ActOnClaimError, AddItem, AddItemError, AssignItem, AssignItemError,
-        ClaimAction, ClaimItem, ClaimItemError, GetItem, GetItemError, InsertError, ItemStore,
-        ItemStoreError, ListBoard, ListBoardError, NewItem, Revision, SaveProgress,
-        SaveProgressError, SubmitItem, SubmitItemError, TakeError, UpdateError,
+        ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError, AssignItem,
+        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, GetItem,
+        GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError, NewItem,
+        ReportChecks, ReportChecksError, Revision, SaveProgress, SaveProgressError, Submission,
+        SubmitItem, SubmitItemError, TakeError, UpdateError,
     };
     use plumage_backend_domain::{
-        Assignee, Brief, DefaultChecks, Item, ItemState, Lease, Links, PauseLimit, ProgressNote,
-        Task,
+        Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links,
+        PauseLimit, ProgressNote, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
-        Title, UnixMillis,
+        Title, UnixMillis, Verdict,
     };
 
     const LEASE: Lease = Lease {
@@ -30,6 +31,10 @@ mod board {
 
     fn plume(raw: &str) -> PlumeName {
         PlumeName::parse(raw).unwrap()
+    }
+
+    fn commit(digit: &str) -> CommitId {
+        CommitId::parse(&digit.repeat(40)).unwrap()
     }
 
     fn new_item(raw: &str, task: Task) -> NewItem {
@@ -160,13 +165,78 @@ mod board {
         }
 
         fn submit(&self, raw: &str, who: &str, summary: &str) -> Result<(), SubmitItemError> {
+            self.hand_in(raw, who, summary, Some("a"), None).map(|_| ())
+        }
+
+        fn judge(
+            &self,
+            raw: &str,
+            who: &str,
+            verdict: Verdict,
+        ) -> Result<Option<ItemName>, SubmitItemError> {
+            self.hand_in(raw, who, "Old tokens still work.", None, Some(verdict))
+        }
+
+        fn hand_in(
+            &self,
+            raw: &str,
+            who: &str,
+            summary: &str,
+            digit: Option<&str>,
+            verdict: Option<Verdict>,
+        ) -> Result<Option<ItemName>, SubmitItemError> {
             let submit = SubmitItem {
                 store: &self.store,
                 clock: &self.clock,
             };
-            let commit = CommitId::parse(&"a".repeat(40)).unwrap();
-            let summary = Prose::parse(summary).unwrap();
-            block_on(submit.run(&name(raw), &plume(who), &summary, Some(&commit)))
+            let submission = Submission {
+                summary: Prose::parse(summary).unwrap(),
+                final_commit: digit.map(commit),
+                verdict,
+            };
+            block_on(submit.run(&name(raw), &plume(who), &submission))
+        }
+
+        fn report(
+            &self,
+            raw: &str,
+            who: &str,
+            digit: &str,
+            results: &[(&str, bool)],
+        ) -> Result<CheckReport, ReportChecksError> {
+            let report = ReportChecks {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let runs = results.iter().map(|(command, passed)| CheckRun {
+                command: CheckCommand::parse(command).unwrap(),
+                passed: *passed,
+                output: None,
+            });
+            let runs = CheckRuns::new(runs.collect()).unwrap();
+            block_on(report.run(&name(raw), &plume(who), Some(&commit(digit)), &runs))
+        }
+
+        fn build(&self, raw: &str, who: &str) -> ItemName {
+            self.claim(raw, who).unwrap();
+            self.submit(raw, who, "Done.").unwrap();
+            let report = self.report(raw, who, "a", &[]).unwrap();
+            report.verification.unwrap()
+        }
+
+        fn fail(&self, raw: &str, builder: &str, verifier: &str) -> ItemName {
+            let verification = self.build(raw, builder);
+            self.claim(verification.as_str(), verifier).unwrap();
+            let rework = self.judge(verification.as_str(), verifier, Verdict::Fail);
+            rework.unwrap().unwrap()
+        }
+
+        fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
+            block_on(AllowItem { store: &self.store }.run(&name(raw)))
+        }
+
+        fn detail(&self, raw: &str) -> plumage_backend_app::Detail {
+            block_on(self.store.detail(&name(raw))).unwrap().unwrap()
         }
 
         fn board(&self) -> Result<Vec<(String, ItemState)>, ListBoardError> {
@@ -214,6 +284,10 @@ mod board {
             Err(UpdateError::Unavailable(_))
         ));
         assert!(matches!(
+            block_on(store.apply(&[Change::to(item.clone(), None)])),
+            Err(UpdateError::Unavailable(_))
+        ));
+        assert!(matches!(
             block_on(store.take(&item, &plume("tawny"), UnixMillis::new(0), Revision::FIRST)),
             Err(TakeError::Unavailable(_))
         ));
@@ -236,7 +310,7 @@ mod board {
         ));
 
         let (tawny, now) = (plume("tawny"), UnixMillis::new(0));
-        let claimed = item.claim(&tawny, now, LEASE, None).unwrap();
+        let claimed = item.claim(&tawny, now, LEASE, &BTreeSet::new()).unwrap();
         let take = |revision| block_on(store.take(&claimed, &tawny, now, revision));
         assert!(matches!(take(Revision::FIRST), Err(TakeError::Stale)));
         let current = Revision::FIRST.next();
@@ -446,8 +520,7 @@ mod board {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
         world.add("verify-x", Task::Verify(name("x"))).unwrap();
-        world.claim("x", "tawny").unwrap();
-        world.act("x", "tawny", ClaimAction::Complete).unwrap();
+        assert_eq!(world.build("x", "tawny"), name("verify-x"));
 
         assert!(matches!(
             world.claim("verify-x", "tawny"),
@@ -465,8 +538,7 @@ mod board {
         ));
 
         world.add("x", Task::Work).unwrap();
-        world.claim("x", "tawny").unwrap();
-        world.act("x", "tawny", ClaimAction::Complete).unwrap();
+        world.build("x", "tawny");
         assert!(matches!(
             world.claim("x", "snowy"),
             Err(ClaimItemError::AlreadyDone)
@@ -522,7 +594,7 @@ mod board {
         world.add_here("verify-a", Task::Verify(name("a")));
 
         world.assign("tawny").unwrap();
-        world.act("a", "tawny", ClaimAction::Complete).unwrap();
+        world.build("a", "tawny");
         assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
         assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("verify-a"));
 
@@ -565,7 +637,7 @@ mod board {
     }
 
     #[test]
-    fn renew_release_and_complete() {
+    fn renew_release_and_finish() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
         world.claim("x", "tawny").unwrap();
@@ -581,11 +653,10 @@ mod board {
             vec![("x".to_owned(), ItemState::Open)]
         );
 
-        world.claim("x", "snowy").unwrap();
-        world.act("x", "snowy", ClaimAction::Complete).unwrap();
+        world.build("x", "snowy");
         assert!(matches!(
             world.board().unwrap().as_slice(),
-            [(_, ItemState::Done(done))] if done.by == plume("snowy")
+            [(_, ItemState::Open), (_, ItemState::Done(done))] if done.by == plume("snowy")
         ));
     }
 
@@ -619,7 +690,7 @@ mod board {
 
         world.add("x", Task::Work).unwrap();
         assert!(matches!(
-            world.act("x", "tawny", ClaimAction::Complete),
+            world.act("x", "tawny", ClaimAction::Pause),
             Err(ActOnClaimError::NotClaimed)
         ));
 
@@ -630,8 +701,7 @@ mod board {
             Err(ActOnClaimError::LeaseExpired)
         ));
 
-        world.claim("x", "tawny").unwrap();
-        world.act("x", "tawny", ClaimAction::Complete).unwrap();
+        world.build("x", "tawny");
         assert!(matches!(
             world.act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp)),
             Err(ActOnClaimError::AlreadyDone)
@@ -680,7 +750,7 @@ mod board {
         world.store.lose_next_updates(2);
         world.submit("x", "tawny", "Tokens now rotate.").unwrap();
 
-        assert_eq!(world.get("x").unwrap(), claimed);
+        assert_eq!(world.get("x").unwrap().state, claimed.state);
         let detail = block_on(world.store.detail(&name("x"))).unwrap().unwrap();
         assert_eq!(detail.progress.len(), 2);
         assert_eq!(detail.progress[0].by, plume("tawny"));
@@ -688,7 +758,7 @@ mod board {
         let result = detail.result.unwrap();
         assert_eq!(result.summary.as_str(), "Tokens now rotate.");
         assert!(result.final_commit.is_some());
-        assert_eq!(result.check_output, None);
+        assert_eq!(result.checked, None);
     }
 
     #[test]
@@ -725,7 +795,7 @@ mod board {
             world.save_progress("x", "tawny"),
             Err(SaveProgressError::ClaimedByOther { by }) if by == plume("snowy")
         ));
-        world.act("x", "snowy", ClaimAction::Complete).unwrap();
+        world.build("x", "snowy");
         assert!(matches!(
             world.save_progress("x", "tawny"),
             Err(SaveProgressError::AlreadyDone)
@@ -766,10 +836,284 @@ mod board {
             world.submit("x", "tawny", "Done."),
             Err(SubmitItemError::ClaimedByOther { by }) if by == plume("snowy")
         ));
-        world.act("x", "snowy", ClaimAction::Complete).unwrap();
+        world.build("x", "snowy");
         assert!(matches!(
             world.submit("x", "tawny", "Done."),
             Err(SubmitItemError::AlreadyDone)
+        ));
+    }
+
+    const CHECKS: [&str; 2] = ["just check", "just test"];
+    const PASSED: [(&str, bool); 2] = [("just check", true), ("just test", true)];
+    const FAILED: [(&str, bool); 2] = [("just check", true), ("just test", false)];
+
+    fn checked_world() -> World {
+        let world = World::new();
+        let brief = Brief {
+            repo: Some(RepoName::parse("plumage").unwrap()),
+            checks: CHECKS.map(|raw| raw.parse().unwrap()).into(),
+            ..brief()
+        };
+        world
+            .add_new(NewItem {
+                brief,
+                ..new_item("x", Task::Work)
+            })
+            .unwrap();
+        world.claim("x", "tawny").unwrap();
+        world
+    }
+
+    #[test]
+    fn passing_checks_close_the_work_and_open_its_verification() {
+        let world = checked_world();
+        world.submit("x", "tawny", "Done.").unwrap();
+        world.store.lose_next_updates(2);
+        let report = world.report("x", "tawny", "a", &PASSED).unwrap();
+        assert_eq!(
+            report,
+            CheckReport {
+                passed: true,
+                failed_tries: 0,
+                verification: Some(name("verify-x")),
+            }
+        );
+        assert!(matches!(world.get("x").unwrap().state, ItemState::Done(_)));
+        let verification = world.get("verify-x").unwrap();
+        assert_eq!(verification.task, Task::Verify(name("x")));
+        assert_eq!(verification.brief.base_commit, Some(commit("a")));
+        assert!(world.detail("x").result.unwrap().checked.is_some());
+
+        world.clock.advance(Duration::from_secs(90));
+        for repeated in [&PASSED, &FAILED] {
+            assert_eq!(world.report("x", "tawny", "a", repeated).unwrap(), report);
+        }
+        assert_eq!(world.board().unwrap().len(), 2);
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("verify-x"));
+    }
+
+    #[test]
+    fn failed_checks_keep_the_item_with_the_plume() {
+        let world = checked_world();
+        for (tries, digit) in [(1, "a"), (2, "b")] {
+            world
+                .hand_in("x", "tawny", "Done.", Some(digit), None)
+                .unwrap();
+            for _ in 0..2 {
+                let report = world.report("x", "tawny", digit, &FAILED).unwrap();
+                assert_eq!(
+                    report,
+                    CheckReport {
+                        passed: false,
+                        failed_tries: tries,
+                        verification: None,
+                    }
+                );
+            }
+        }
+        assert!(matches!(
+            world.report("x", "tawny", "a", &PASSED),
+            Err(ReportChecksError::OtherCommit)
+        ));
+        assert_eq!(world.board().unwrap().len(), 1);
+        assert_eq!(world.get("x").unwrap().failed_tries(), 2);
+        let recorded = world.detail("x").result.unwrap().checked.unwrap();
+        assert!(!recorded.runs.all_passed());
+    }
+
+    #[test]
+    fn reporting_checks_reports_every_refusal() {
+        let world = checked_world();
+        let report = |raw, who| world.report(raw, who, "a", &PASSED);
+        assert!(matches!(
+            report("missing", "tawny"),
+            Err(ReportChecksError::NotFound)
+        ));
+        assert!(matches!(
+            report("x", "tawny"),
+            Err(ReportChecksError::NotSubmitted)
+        ));
+        assert!(matches!(
+            report("x", "snowy"),
+            Err(ReportChecksError::ClaimedByOther { by }) if by == plume("tawny")
+        ));
+        world.submit("x", "tawny", "Done.").unwrap();
+        assert!(matches!(
+            world.report("x", "tawny", "a", &PASSED[..1]),
+            Err(ReportChecksError::ChecksDiffer)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            report("x", "tawny"),
+            Err(ReportChecksError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            report("x", "tawny"),
+            Err(ReportChecksError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        world.clock.advance(Duration::from_secs(60));
+        assert!(matches!(
+            report("x", "tawny"),
+            Err(ReportChecksError::LeaseExpired)
+        ));
+        world.claim("x", "tawny").unwrap();
+        let release = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.act("x", "tawny", release).unwrap();
+        assert!(matches!(
+            report("x", "tawny"),
+            Err(ReportChecksError::NotClaimed)
+        ));
+        world.claim("x", "tawny").unwrap();
+        report("x", "tawny").unwrap();
+        assert!(matches!(
+            report("x", "snowy"),
+            Err(ReportChecksError::AlreadyDone)
+        ));
+        world.claim("verify-x", "snowy").unwrap();
+        assert!(matches!(
+            report("verify-x", "snowy"),
+            Err(ReportChecksError::ChecksOnVerification)
+        ));
+    }
+
+    #[test]
+    fn a_failing_verdict_opens_a_rework_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.build("x", "tawny");
+        world.claim("verify-x", "snowy").unwrap();
+        world.store.lose_next_updates(2);
+        for _ in 0..2 {
+            let rework = world.judge("verify-x", "snowy", Verdict::Fail).unwrap();
+            assert_eq!(rework, Some(name("x-rework-1")));
+        }
+        assert!(matches!(
+            world.judge("verify-x", "snowy", Verdict::Pass),
+            Err(SubmitItemError::AlreadyDone)
+        ));
+        assert_eq!(world.board().unwrap().len(), 3);
+
+        let rework = world.detail("x-rework-1");
+        assert_eq!(rework.item.links.reworks, Some(name("x")));
+        assert_eq!(rework.item.brief.base_commit, Some(commit("a")));
+        let reasons = rework.progress[0].note.learned.as_ref().unwrap();
+        assert_eq!(reasons.as_str(), "Old tokens still work.");
+        assert_eq!(world.detail("verify-x").result.unwrap().summary, *reasons);
+    }
+
+    #[test]
+    fn what_needs_the_work_waits_for_a_passing_verdict() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let links = Links {
+            needs: [name("x")].into(),
+            ..Links::default()
+        };
+        let brief = world.get("x").unwrap().brief;
+        world
+            .add_new(NewItem {
+                links,
+                brief,
+                ..new_item("later", Task::Work)
+            })
+            .unwrap();
+        let rework = world.fail("x", "tawny", "snowy");
+        assert_eq!(world.assign("heron").unwrap(), Some(rework.to_string()));
+        world.submit(rework.as_str(), "heron", "Done.").unwrap();
+        world.report(rework.as_str(), "heron", "a", &[]).unwrap();
+
+        for builder in ["tawny", "heron"] {
+            assert_eq!(world.assign(builder).unwrap(), None);
+            assert!(matches!(
+                world.claim("verify-x-rework-1", builder),
+                Err(ClaimItemError::OwnWork)
+            ));
+        }
+        world.claim("verify-x-rework-1", "snowy").unwrap();
+        let passed = world.judge("verify-x-rework-1", "snowy", Verdict::Pass);
+        assert_eq!(passed.unwrap(), None);
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn after_three_failed_reworks_a_person_has_to_allow_the_next() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let mut last = name("x");
+        for _ in 0..4 {
+            assert!(world.claim(last.as_str(), "tawny").is_ok());
+            last = world.fail(last.as_str(), "tawny", "snowy");
+        }
+        assert_eq!(last, name("x-rework-4"));
+        assert_eq!(world.assign("heron").unwrap(), None);
+        assert!(matches!(
+            world.claim("x-rework-4", "heron"),
+            Err(ClaimItemError::NeedsPerson)
+        ));
+
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.allow("x-rework-4"),
+            Err(AllowItemError::Contended)
+        ));
+        assert!(!world.allow("x-rework-4").unwrap().needs_person);
+        world.allow("x-rework-4").unwrap();
+        assert_eq!(
+            world.assign("heron").unwrap().as_deref(),
+            Some("x-rework-4")
+        );
+        assert!(matches!(
+            world.allow("missing"),
+            Err(AllowItemError::NotFound)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.allow("x"),
+            Err(AllowItemError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn a_submission_must_suit_the_item() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.add("verify-x", Task::Verify(name("x"))).unwrap();
+        world.claim("x", "tawny").unwrap();
+        assert!(matches!(
+            world.hand_in("x", "tawny", "Done.", None, None),
+            Err(SubmitItemError::MissingCommit)
+        ));
+        assert!(matches!(
+            world.judge("x", "tawny", Verdict::Pass),
+            Err(SubmitItemError::VerdictOnWork)
+        ));
+        world.claim("verify-x", "snowy").unwrap();
+        assert!(matches!(
+            world.submit("verify-x", "snowy", "PASS"),
+            Err(SubmitItemError::MissingVerdict)
+        ));
+        assert!(matches!(
+            world.judge("verify-x", "snowy", Verdict::Pass),
+            Err(SubmitItemError::WorkNotBuilt)
+        ));
+        assert_eq!(world.build("x", "tawny"), name("verify-x"));
+        let on_other = world.hand_in("verify-x", "snowy", "Fine.", Some("b"), Some(Verdict::Pass));
+        assert!(matches!(on_other, Err(SubmitItemError::OtherCommit)));
+        world.judge("verify-x", "snowy", Verdict::Pass).unwrap();
+    }
+
+    #[test]
+    fn a_verifier_who_built_the_work_meanwhile_gives_no_verdict() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.add("verify-x", Task::Verify(name("x"))).unwrap();
+        world.claim("verify-x", "tawny").unwrap();
+        world.build("x", "tawny");
+        assert!(matches!(
+            world.judge("verify-x", "tawny", Verdict::Pass),
+            Err(SubmitItemError::OwnWork)
         ));
     }
 }

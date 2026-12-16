@@ -4,24 +4,35 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError, UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
+    UpdateError,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, WorkResult};
 use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
 
 use crate::InjectedFault;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Entry {
     revision: Revision,
-    detail: Detail,
+    item: Item,
+    progress: Vec<ProgressEntry>,
+    result: Option<WorkResult>,
 }
 
 impl Entry {
     fn stored(&self) -> Stored {
         Stored {
-            item: self.detail.item.clone(),
+            item: self.item.clone(),
             revision: self.revision,
+        }
+    }
+
+    fn detail(&self) -> Detail {
+        Detail {
+            item: self.item.clone(),
+            progress: self.progress.clone(),
+            result: self.result.clone(),
         }
     }
 }
@@ -77,7 +88,7 @@ impl InMemoryItemStore {
         if let Some(fault) = self.fault() {
             return Err(ItemStoreError::Unavailable(fault));
         }
-        Ok(self.items().get(name).map(|entry| entry.detail.clone()))
+        Ok(self.items().get(name).map(Entry::detail))
     }
 
     fn list_now(&self) -> Result<Vec<Stored>, ItemStoreError> {
@@ -99,22 +110,15 @@ impl InMemoryItemStore {
             item.name.clone(),
             Entry {
                 revision: Revision::FIRST,
-                detail: Detail {
-                    item: item.clone(),
-                    progress: Vec::new(),
-                    result: None,
-                },
+                item: item.clone(),
+                progress: Vec::new(),
+                result: None,
             },
         );
         Ok(())
     }
 
-    fn change(
-        &self,
-        name: &ItemName,
-        expected: Revision,
-        apply: impl FnOnce(&mut Detail),
-    ) -> Result<(), UpdateError> {
+    fn apply_now(&self, changes: &[Change]) -> Result<(), UpdateError> {
         if let Some(fault) = self.fault() {
             return Err(UpdateError::Unavailable(fault));
         }
@@ -122,14 +126,30 @@ impl InMemoryItemStore {
             return Err(UpdateError::Stale);
         }
         let mut items = self.items();
-        match items.get_mut(name) {
-            Some(entry) if entry.revision == expected => {
-                apply(&mut entry.detail);
-                entry.revision = expected.next();
-                Ok(())
+        let mut written = items.clone();
+        for change in changes {
+            let before = written.remove(&change.item.name);
+            if before.as_ref().map(|entry| entry.revision) != change.expected {
+                return Err(UpdateError::Stale);
             }
-            Some(_) | None => Err(UpdateError::Stale),
+            let (progress, result) =
+                before.map_or_else(Default::default, |entry| (entry.progress, entry.result));
+            let revision = change.expected.map_or(Revision::FIRST, Revision::next);
+            written.insert(
+                change.item.name.clone(),
+                Entry {
+                    revision,
+                    item: change.item.clone(),
+                    progress: progress
+                        .into_iter()
+                        .chain(change.progress.clone())
+                        .collect(),
+                    result: change.result.clone().or(result),
+                },
+            );
         }
+        *items = written;
+        Ok(())
     }
 
     fn take_now(
@@ -147,14 +167,14 @@ impl InMemoryItemStore {
         }
         let mut items = self.items();
         let holding = items.values().any(|entry| {
-            matches!(entry.detail.item.state_at(now), ItemState::Claimed(claim) if &claim.plume == plume)
+            matches!(entry.item.state_at(now), ItemState::Claimed(claim) if &claim.plume == plume)
         });
         if holding {
             return Err(TakeError::AlreadyHolding);
         }
         match items.get_mut(&item.name) {
             Some(entry) if entry.revision == expected => {
-                entry.detail.item = item.clone();
+                entry.item = item.clone();
                 entry.revision = expected.next();
                 Ok(())
             }
@@ -188,9 +208,7 @@ impl ItemStore for InMemoryItemStore {
         item: &Item,
         expected: Revision,
     ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.change(&item.name, expected, |detail| {
-            detail.item = item.clone();
-        }))
+        ready(self.apply_now(&[Change::to(item.clone(), Some(expected))]))
     }
 
     fn take(
@@ -203,25 +221,7 @@ impl ItemStore for InMemoryItemStore {
         ready(self.take_now(item, plume, now, expected))
     }
 
-    fn append_progress(
-        &self,
-        name: &ItemName,
-        entry: &ProgressEntry,
-        expected: Revision,
-    ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.change(name, expected, |detail| {
-            detail.progress.push(entry.clone());
-        }))
-    }
-
-    fn record_result(
-        &self,
-        name: &ItemName,
-        result: &WorkResult,
-        expected: Revision,
-    ) -> impl Future<Output = Result<(), UpdateError>> {
-        ready(self.change(name, expected, |detail| {
-            detail.result = Some(result.clone());
-        }))
+    fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> {
+        ready(self.apply_now(changes))
     }
 }
