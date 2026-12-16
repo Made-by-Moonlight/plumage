@@ -1,11 +1,15 @@
 mod backlog;
 mod brief;
+mod finishing;
 mod history;
 mod item;
 
-pub use backlog::{Assignee, Backlog, Offer, Rank};
+pub use backlog::{Assignee, Backlog, MOST_REWORKS, Offer, Rank};
 pub use brief::{Brief, DefaultChecks, Links};
-pub use history::{ProgressEntry, ProgressNote, WorkResult};
+pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
+pub use history::{
+    CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, WorkResult,
+};
 pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
     PauseLimit, Task, Term,

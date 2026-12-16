@@ -13,8 +13,6 @@ pub enum ClaimAction {
     Pause,
     /// Give the item back to the board, unfinished. Giving up keeps it from being assigned to the plume again.
     Release(ReleaseReason),
-    /// Mark the item done.
-    Complete,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +33,7 @@ pub enum ActOnClaimError {
     Unavailable(#[source] Fault),
 }
 
-/// A plume renews, pauses, releases or completes an item it holds.
+/// A plume renews, pauses or releases an item it holds.
 pub struct ActOnClaim<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -62,7 +60,6 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
                 ClaimAction::Renew => stored.item.renew(plume, now, self.lease),
                 ClaimAction::Pause => stored.item.pause(plume, now, self.pause_limit),
                 ClaimAction::Release(reason) => stored.item.release(plume, now, reason),
-                ClaimAction::Complete => stored.item.complete(plume, now),
             }
             .map_err(|refusal| match refusal {
                 HoldError::NotClaimed => ActOnClaimError::NotClaimed,

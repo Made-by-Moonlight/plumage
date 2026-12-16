@@ -104,7 +104,7 @@ mod postgres {
         drop(first);
 
         let reopened = PgItemStore::open(&cluster.url()).await.unwrap();
-        assert_eq!(reopened.list().await.unwrap().len(), 6);
+        assert_eq!(reopened.list().await.unwrap().len(), 8);
     }
 
     #[tokio::test]
@@ -148,6 +148,41 @@ mod postgres {
         let store = PgItemStore::open(&url).await.unwrap();
         assert_eq!(
             item_store_contract::reads_claims_from_before_pauses(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn submissions_stored_before_verdicts_still_load() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(4, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO items (name, title, verifies, tags, added_at, state, plume, done_at, revision) \
+             VALUES ('old-verify', 'Check it', 'old-claim', '', 6, 'done', 'snowy', 9, 3)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (name, summary) in [("old-claim", "Done."), ("old-verify", "PASS. All good.")] {
+            sqlx::query("UPDATE items SET result_summary = $2, result_commit = $3 WHERE name = $1")
+                .bind(name)
+                .bind(summary)
+                .bind("a1".repeat(20))
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_submissions_from_before_verdicts(&store).await,
             Ok(())
         );
     }
