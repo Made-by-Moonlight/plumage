@@ -1,7 +1,9 @@
 use std::fmt::Display;
 
 use plumage_client_app::ProgressNote;
-use plumage_client_domain::{Brief, Card, CardState, ItemDetail, Links, ProgressEntry, WorkResult};
+use plumage_client_domain::{
+    Brief, Card, CardState, ItemDetail, Links, Pausing, ProgressEntry, WorkResult,
+};
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
     NameError, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag, TextError, Title,
@@ -56,6 +58,10 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
             plume: plume("plume", &claim.plume)?,
             renewed_at: UnixMillis::new(claim.renewed_at_ms),
+            paused: claim.paused_at_ms.map(|since| Pausing {
+                since: UnixMillis::new(since),
+                until: UnixMillis::new(claim.expires_at_ms),
+            }),
         },
         Some(pb::item::State::Done(done)) => CardState::Done {
             plume: plume("plume", &done.plume)?,
@@ -193,6 +199,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::WorkspaceFailed => pb::ReleaseReason::WorkspaceFailed,
         ReleaseReason::Split => pb::ReleaseReason::Split,
         ReleaseReason::AskedQuestion => pb::ReleaseReason::AskedQuestion,
+        ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
     }
 }
 
@@ -260,6 +267,7 @@ mod tests {
             claimed_at_ms: 1,
             renewed_at_ms: 2,
             expires_at_ms: 3,
+            paused_at_ms: None,
         }))))
         .unwrap();
 

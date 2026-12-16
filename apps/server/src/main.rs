@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
-use plumage_backend_domain::{DefaultChecks, Lease};
+use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
 use plumage_server::{AnyStore, OpenStoreError, SystemClock};
 use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
@@ -23,6 +23,13 @@ struct Args {
     database: String,
     #[arg(long, default_value_t = 60, value_name = "SECONDS")]
     lease: u64,
+    #[arg(
+        long,
+        default_value_t = PauseLimit::default().most.as_secs(),
+        value_name = "SECONDS",
+        help = "How long a paused plume keeps its item before others can have it"
+    )]
+    pause_limit: u64,
     #[arg(
         long = "default-check",
         value_name = "REPO=COMMAND",
@@ -80,14 +87,19 @@ fn serve(args: &Args) -> Result<(), ServeError> {
             source,
         })?;
         eprintln!("plumage-server: serving the board on {}", args.listen);
-        let lease = Lease {
-            ttl: Duration::from_secs(args.lease),
+        let limits = ClaimLimits {
+            lease: Lease {
+                ttl: Duration::from_secs(args.lease),
+            },
+            pause: PauseLimit {
+                most: Duration::from_secs(args.pause_limit),
+            },
         };
         let mut default_checks = DefaultChecks::default();
         for RepoCheck { repo, check } in &args.default_checks {
             default_checks.add(repo.clone(), check.clone());
         }
-        plumage_server::serve(incoming, store, SystemClock, lease, default_checks)
+        plumage_server::serve(incoming, store, SystemClock, limits, default_checks)
             .await
             .map_err(ServeError::Transport)
     })

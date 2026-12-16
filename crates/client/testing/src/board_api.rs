@@ -7,10 +7,30 @@ use plumage_client_app::{
     Assignee, BoardApi, BoardApiError, ClaimAction, Clock as _, Draft, ProgressNote, Snapshot,
     Submission,
 };
-use plumage_client_domain::{Card, CardState, ItemDetail, ProgressEntry, WorkResult};
+use plumage_client_domain::{Card, CardState, ItemDetail, Pausing, ProgressEntry, WorkResult};
 use plumage_kernel::{ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis};
 
 use crate::FakeClock;
+
+pub const PAUSE_LIMIT: Duration = Duration::from_hours(8);
+
+fn paused(now: UnixMillis, state: &CardState) -> CardState {
+    match state {
+        CardState::Claimed {
+            plume,
+            renewed_at,
+            paused: None,
+        } => CardState::Claimed {
+            plume: plume.clone(),
+            renewed_at: *renewed_at,
+            paused: Some(Pausing {
+                since: now,
+                until: now.plus(PAUSE_LIMIT),
+            }),
+        },
+        CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => state.clone(),
+    }
+}
 
 #[derive(Debug, Default)]
 struct State {
@@ -26,6 +46,13 @@ struct State {
 impl State {
     fn has_lapsed(&self, card: &Card) -> bool {
         match (&card.state, self.lease) {
+            (
+                CardState::Claimed {
+                    paused: Some(pausing),
+                    ..
+                },
+                Some(_),
+            ) => pausing.until <= self.clock.now(),
             (CardState::Claimed { renewed_at, .. }, Some(lease)) => {
                 renewed_at.plus(lease) <= self.clock.now()
             }
@@ -191,7 +218,7 @@ impl FakeBoardApi {
         call: &'static str,
         name: &ItemName,
         check: impl FnOnce(&State) -> Result<(), BoardApiError>,
-        to: impl FnOnce(UnixMillis) -> CardState,
+        to: impl FnOnce(UnixMillis, &CardState) -> CardState,
     ) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called(call)?;
@@ -203,7 +230,7 @@ impl FakeBoardApi {
             .map(|item| &mut item.card)
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
-        card.state = to(now);
+        card.state = to(now, &card.state);
         Ok(card.clone())
     }
 
@@ -232,9 +259,10 @@ impl FakeBoardApi {
             Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
             Err(error) => Err(error),
         };
-        self.change("claim", name, free, |now| CardState::Claimed {
+        self.change("claim", name, free, |now, _| CardState::Claimed {
             plume: plume.clone(),
             renewed_at: now,
+            paused: None,
         })
     }
 
@@ -268,6 +296,7 @@ impl FakeBoardApi {
                 item.card.state = CardState::Claimed {
                     plume: plume.clone(),
                     renewed_at: now,
+                    paused: None,
                 };
                 item.card.clone()
             }))
@@ -281,15 +310,18 @@ impl FakeBoardApi {
     ) -> Result<Card, BoardApiError> {
         let call = match action {
             ClaimAction::Renew => "renew",
+            ClaimAction::Pause => "pause",
             ClaimAction::Release(_) => "release",
             ClaimAction::Complete => "complete",
         };
         let held = |state: &State| state.check_hold(name, plume);
-        let card = self.change(call, name, held, |now| match action {
+        let card = self.change(call, name, held, |now, state| match action {
             ClaimAction::Renew => CardState::Claimed {
                 plume: plume.clone(),
                 renewed_at: now,
+                paused: None,
             },
+            ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
             ClaimAction::Complete => CardState::Done {
                 plume: plume.clone(),

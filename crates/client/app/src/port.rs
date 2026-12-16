@@ -40,6 +40,9 @@ pub struct Assignee {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimAction {
     Renew,
+    /// Keeps the item although nobody works on it, up to the server's limit. Renewing or claiming
+    /// it again ends the pause; pausing again does not extend it.
+    Pause,
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
     Complete,

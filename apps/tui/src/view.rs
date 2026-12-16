@@ -185,6 +185,7 @@ mod tests {
                     CardState::Claimed {
                         plume: tawny.clone(),
                         renewed_at: UnixMillis::new(100_000),
+                        paused: None,
                     },
                 ),
                 card(

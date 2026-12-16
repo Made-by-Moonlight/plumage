@@ -9,7 +9,8 @@ use plumage_backend_app::{
     Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
 };
 use plumage_backend_domain::{
-    Brief, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote, Task, WorkResult,
+    Brief, Claim, Item, ItemState, Lease, Links, PauseLimit, ProgressEntry, ProgressNote, Task,
+    Term, WorkResult,
 };
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
@@ -329,6 +330,54 @@ async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     .await
 }
 
+async fn keeps_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let limit = PauseLimit::default();
+    let barn = plume("barn")?;
+    let start = UnixMillis::new(100_000);
+    let (held, revision) = taken(store, "race-two", "barn", start.get()).await?;
+    must(
+        store.update(&held, revision).await,
+        "updates at the expected revision",
+    )?;
+    let paused_at = start.plus(LEASE.ttl / 2);
+    let paused = must(held.pause(&barn, paused_at, limit), "fixture pause")?;
+    must(
+        store.update(&paused, revision.next()).await,
+        "updates at the expected revision",
+    )?;
+    read_back(
+        store,
+        &paused,
+        "keeps since when and until when a claim is paused",
+    )
+    .await?;
+
+    let last = UnixMillis::new(paused_at.plus(limit.most).get() - 1);
+    let (other, other_revision) = taken(store, "race-one", "barn", last.get()).await?;
+    let second = store.take(&other, &barn, last, other_revision).await;
+    ensure(
+        matches!(second, Err(TakeError::AlreadyHolding)),
+        "a paused claim counts as holding until its limit",
+        &second,
+    )?;
+
+    let over = paused_at.plus(limit.most);
+    let (other, other_revision) = taken(store, "race-one", "barn", over.get()).await?;
+    must(
+        store.take(&other, &barn, over, other_revision).await,
+        "a pause past its limit does not count as holding",
+    )?;
+
+    let renewed = must(paused.renew(&barn, last, LEASE), "fixture renewal")?;
+    must(
+        store.update(&renewed, revision.next().next()).await,
+        "updates at the expected revision",
+    )?;
+    read_back(store, &renewed, "forgets a pause that was ended")
+        .await
+        .map(|_| ())
+}
+
 const RACES: usize = 25;
 
 async fn reopen<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -386,6 +435,32 @@ async fn settles_races<S: ItemStore>(store: &S) -> Result<(), Breach> {
         )?;
     }
     Ok(())
+}
+
+pub async fn reads_claims_from_before_pauses<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads claims from before pauses";
+    let held = must(store.get(&name("old-claim")?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let expected = ItemState::Claimed(Claim {
+        plume: plume("tawny")?,
+        claimed_at: UnixMillis::new(10),
+        renewed_at: UnixMillis::new(20),
+        term: Term::Leased {
+            expires_at: UnixMillis::new(30),
+        },
+    });
+    ensure(held.item.state == expected, check, &held)?;
+    let paused = must(
+        held.item
+            .pause(&plume("tawny")?, UnixMillis::new(25), PauseLimit::default()),
+        "fixture pause",
+    )?;
+    must(store.update(&paused, held.revision).await, check)?;
+    read_back(store, &paused, "pauses claims from before pauses")
+        .await
+        .map(|_| ())
 }
 
 pub async fn reads_branches_from_before_git_rules<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -518,6 +593,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
 
     keeps_history(store).await?;
     takes_one_item_per_plume(store).await?;
+    keeps_pauses(store).await?;
     Box::pin(settles_races(store)).await?;
 
     let listed = must(store.list().await, "lists")?;

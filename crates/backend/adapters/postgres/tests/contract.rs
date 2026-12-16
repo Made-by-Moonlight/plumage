@@ -10,6 +10,10 @@ mod postgres {
     use sqlx::PgPool;
     use tempfile::TempDir;
 
+    const OLD_CLAIM: &str = "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, \
+        claimed_at, renewed_at, expires_at, revision) \
+        VALUES ('old-claim', 'Rotate tokens', '', 'They rotate.', 5, 'claimed', 'tawny', 10, 20, 30, 4)";
+
     struct Cluster {
         dir: TempDir,
         port: u16,
@@ -125,6 +129,25 @@ mod postgres {
         let store = PgItemStore::open(&url).await.unwrap();
         assert_eq!(
             item_store_contract::reads_items_from_before_briefs(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn claims_stored_before_pauses_still_load() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(3, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_claims_from_before_pauses(&store).await,
             Ok(())
         );
     }

@@ -5,6 +5,10 @@ mod sqlite {
     use plumage_backend_testing::item_store_contract;
     use sqlx::SqlitePool;
 
+    const OLD_CLAIM: &str = "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, \
+        claimed_at, renewed_at, expires_at, revision) \
+        VALUES ('old-claim', 'Rotate tokens', '', 'They rotate.', 5, 'claimed', 'tawny', 10, 20, 30, 4)";
+
     #[tokio::test]
     async fn keeps_the_item_store_contract() {
         let dir = tempfile::tempdir().unwrap();
@@ -50,6 +54,27 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
         assert_eq!(
             item_store_contract::reads_items_from_before_briefs(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
+    async fn claims_stored_before_pauses_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(3, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_claims_from_before_pauses(&store).await,
             Ok(())
         );
     }

@@ -10,7 +10,7 @@ mod roost_ports;
 pub mod workspace_contract;
 mod workspaces;
 
-pub use board_api::FakeBoardApi;
+pub use board_api::{FakeBoardApi, PAUSE_LIMIT};
 pub use clock::FakeClock;
 pub use door::{FakeAdmitted, FakeDoor};
 pub use harnesses::{FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn};

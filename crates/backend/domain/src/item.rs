@@ -27,12 +27,38 @@ pub struct Claim {
     pub plume: PlumeName,
     pub claimed_at: UnixMillis,
     pub renewed_at: UnixMillis,
-    pub expires_at: UnixMillis,
+    pub term: Term,
 }
 
 impl Claim {
+    pub fn lapses_at(&self) -> UnixMillis {
+        match self.term {
+            Term::Leased { expires_at } => expires_at,
+            Term::Paused { until, .. } => until,
+        }
+    }
+
     fn is_live(&self, now: UnixMillis) -> bool {
-        now < self.expires_at
+        now < self.lapses_at()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Term {
+    Leased {
+        expires_at: UnixMillis,
+    },
+    Paused {
+        since: UnixMillis,
+        until: UnixMillis,
+    },
+}
+
+impl Term {
+    fn leased(now: UnixMillis, lease: Lease) -> Self {
+        Self::Leased {
+            expires_at: now.plus(lease.ttl),
+        }
     }
 }
 
@@ -52,6 +78,25 @@ pub enum ItemState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lease {
     pub ttl: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PauseLimit {
+    pub most: Duration,
+}
+
+impl Default for PauseLimit {
+    fn default() -> Self {
+        Self {
+            most: Duration::from_hours(8),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimLimits {
+    pub lease: Lease,
+    pub pause: PauseLimit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,7 +204,7 @@ impl Item {
             plume: plume.clone(),
             claimed_at,
             renewed_at: now,
-            expires_at: now.plus(lease.ttl),
+            term: Term::leased(now, lease),
         })))
     }
 
@@ -172,7 +217,27 @@ impl Item {
         let claim = self.held_by(plume, now)?;
         Ok(self.with_state(ItemState::Claimed(Claim {
             renewed_at: now,
-            expires_at: now.plus(lease.ttl),
+            term: Term::leased(now, lease),
+            ..claim.clone()
+        })))
+    }
+
+    pub fn pause(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        limit: PauseLimit,
+    ) -> Result<Item, HoldError> {
+        let claim = self.held_by(plume, now)?;
+        let term = match claim.term {
+            Term::Leased { .. } => Term::Paused {
+                since: now,
+                until: now.plus(limit.most),
+            },
+            paused @ Term::Paused { .. } => paused,
+        };
+        Ok(self.with_state(ItemState::Claimed(Claim {
+            term,
             ..claim.clone()
         })))
     }
@@ -263,11 +328,17 @@ mod tests {
         ItemKind, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title, UnixMillis,
     };
 
-    use super::{ClaimError, HoldError, Item, ItemState, Lease, NewItemError, Task};
+    use super::{
+        Claim, ClaimError, HoldError, Item, ItemState, Lease, NewItemError, PauseLimit, Task, Term,
+    };
     use crate::{Brief, Links, ProgressNote};
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
+    };
+
+    const LIMIT: PauseLimit = PauseLimit {
+        most: Duration::from_secs(1_000),
     };
 
     fn at(secs: i64) -> UnixMillis {
@@ -367,7 +438,7 @@ mod tests {
         };
         assert_eq!(claim.plume, plume("tawny"));
         assert_eq!(claim.claimed_at, at(10));
-        assert_eq!(claim.expires_at, at(70));
+        assert_eq!(claim.term, Term::Leased { expires_at: at(70) });
     }
 
     #[test]
@@ -389,7 +460,7 @@ mod tests {
             panic!("expected a claim");
         };
         assert_eq!(claim.claimed_at, at(10));
-        assert_eq!(claim.expires_at, at(90));
+        assert_eq!(claim.lapses_at(), at(90));
     }
 
     #[test]
@@ -447,6 +518,109 @@ mod tests {
         );
     }
 
+    fn paused_at_20() -> Item {
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE, None).unwrap();
+        claimed.pause(&plume("tawny"), at(20), LIMIT).unwrap()
+    }
+
+    fn claim_on(item: &Item) -> &Claim {
+        let ItemState::Claimed(claim) = &item.state else {
+            panic!("expected a claim, got {:?}", item.state);
+        };
+        claim
+    }
+
+    #[test]
+    fn a_pause_lasts_eight_hours_unless_set() {
+        assert_eq!(PauseLimit::default().most, Duration::from_hours(8));
+    }
+
+    #[test]
+    fn a_paused_claim_outlives_its_lease_but_not_the_limit() {
+        let paused = paused_at_20();
+
+        let claim = claim_on(&paused);
+        assert_eq!(
+            claim.term,
+            Term::Paused {
+                since: at(20),
+                until: at(1_020)
+            }
+        );
+        assert_eq!((claim.claimed_at, claim.renewed_at), (at(10), at(10)));
+        assert_eq!(paused.state_at(at(1_019)), paused.state);
+        assert_eq!(
+            paused.claim(&plume("snowy"), at(1_019), LEASE, None),
+            Err(ClaimError::ClaimedByOther { by: plume("tawny") })
+        );
+        assert_eq!(paused.state_at(at(1_020)), ItemState::Open);
+        assert!(
+            paused
+                .claim(&plume("snowy"), at(1_020), LEASE, None)
+                .is_ok()
+        );
+        assert_eq!(
+            paused.renew(&plume("tawny"), at(1_020), LEASE),
+            Err(HoldError::LeaseExpired)
+        );
+    }
+
+    #[test]
+    fn pausing_again_does_not_extend_the_limit() {
+        let paused = paused_at_20();
+        assert_eq!(
+            paused.pause(&plume("tawny"), at(900), LIMIT),
+            Ok(paused.clone())
+        );
+        assert_eq!(
+            paused.pause(&plume("tawny"), at(1_020), LIMIT),
+            Err(HoldError::LeaseExpired)
+        );
+    }
+
+    #[test]
+    fn renewing_or_claiming_again_ends_the_pause() {
+        let leased = Term::Leased {
+            expires_at: at(560),
+        };
+        let renewed = paused_at_20().renew(&plume("tawny"), at(500), LEASE);
+        assert_eq!(claim_on(&renewed.unwrap()).term, leased);
+        let again = paused_at_20().claim(&plume("tawny"), at(500), LEASE, None);
+        assert_eq!(claim_on(&again.unwrap()).term, leased);
+    }
+
+    #[test]
+    fn only_the_holder_pauses_a_live_claim() {
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE, None).unwrap();
+        assert_eq!(
+            claimed.pause(&plume("snowy"), at(20), LIMIT),
+            Err(HoldError::ClaimedByOther { by: plume("tawny") })
+        );
+        assert_eq!(
+            claimed.pause(&plume("tawny"), at(70), LIMIT),
+            Err(HoldError::LeaseExpired)
+        );
+        assert_eq!(
+            work().pause(&plume("tawny"), at(1), LIMIT),
+            Err(HoldError::NotClaimed)
+        );
+    }
+
+    #[test]
+    fn a_paused_item_can_be_released_with_the_reason_in_its_log() {
+        let paused = paused_at_20();
+        let note = ProgressNote {
+            done: Prose::parse("Paused for too long.").unwrap(),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        assert!(paused.log(&plume("tawny"), at(1_000), note).is_ok());
+        let released = paused.release(&plume("tawny"), at(1_000), ReleaseReason::PausedTooLong);
+        assert_eq!(released, Ok(work()));
+    }
+
     #[test]
     fn holding_needs_a_claim() {
         assert_eq!(
@@ -486,6 +660,7 @@ mod tests {
             ReleaseReason::WorkspaceFailed,
             ReleaseReason::Split,
             ReleaseReason::AskedQuestion,
+            ReleaseReason::PausedTooLong,
         ] {
             assert_eq!(claimed.release(&plume("tawny"), at(20), reason), Ok(work()));
         }

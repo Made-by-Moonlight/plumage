@@ -4,7 +4,7 @@ mod roost {
     use std::process::{Child, Command, ExitStatus, Stdio};
     use std::time::{Duration, Instant};
 
-    use plumage_backend_domain::{DefaultChecks, Lease};
+    use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
@@ -99,8 +99,11 @@ mod roost {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
             let api = GrpcBoardApi::new(&url).unwrap();
-            let lease = Lease {
-                ttl: Duration::from_secs(60),
+            let limits = ClaimLimits {
+                lease: Lease {
+                    ttl: Duration::from_secs(60),
+                },
+                pause: PauseLimit::default(),
             };
             let checks = DefaultChecks::default();
             let store = InMemoryItemStore::new();
@@ -108,7 +111,7 @@ mod roost {
                 incoming,
                 store,
                 SystemClock,
-                lease,
+                limits,
                 checks,
             ));
             let home = tempfile::tempdir().unwrap();
