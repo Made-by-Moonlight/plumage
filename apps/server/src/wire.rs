@@ -2,10 +2,11 @@ use std::fmt::Display;
 
 use plumage_backend_app::ItemView;
 use plumage_backend_domain::{
-    Brief, Item, ItemState, Links, ProgressEntry, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, Item, ItemState, Links, ProgressEntry, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag,
+    CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason,
+    RepoName, Tag, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -21,10 +22,17 @@ pub fn item(item: &Item) -> pb::Item {
                 Term::Leased { .. } => None,
                 Term::Paused { since, .. } => Some(since.get()),
             },
+            failed_tries: claim.failed_tries,
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
             done_at_ms: done.at.get(),
+            verdict: match done.verdict {
+                None => pb::Verdict::Unspecified,
+                Some(Verdict::Pass) => pb::Verdict::Pass,
+                Some(Verdict::Fail) => pb::Verdict::Fail,
+            }
+            .into(),
         }),
     };
     pb::Item {
@@ -37,10 +45,11 @@ pub fn item(item: &Item) -> pb::Item {
         tags: item.tags.iter().map(Tag::to_string).collect(),
         added_at_ms: item.added_at.get(),
         state: Some(state),
+        needs_person: item.needs_person,
     }
 }
 
-fn text<T: Display>(value: Option<&T>) -> String {
+pub fn text<T: Display>(value: Option<&T>) -> String {
     value.map(ToString::to_string).unwrap_or_default()
 }
 
@@ -82,11 +91,25 @@ fn progress(entry: &ProgressEntry) -> pb::ProgressEntry {
     }
 }
 
+fn check_run(run: &CheckRun) -> pb::CheckRun {
+    pb::CheckRun {
+        command: run.command.to_string(),
+        passed: run.passed,
+        output: text(run.output.as_ref()),
+    }
+}
+
 fn result(result: &WorkResult) -> pb::WorkResult {
     pb::WorkResult {
         summary: result.summary.to_string(),
         final_commit: text(result.final_commit.as_ref()),
-        check_output: text(result.check_output.as_ref()),
+        checked_at_ms: result.checked.as_ref().map(|checked| checked.at.get()),
+        checks: result
+            .checked
+            .iter()
+            .flat_map(|checked| checked.runs.as_slice())
+            .map(check_run)
+            .collect(),
     }
 }
 
@@ -133,6 +156,14 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
         })
         .map_err(|error| violation(field, &error))
+}
+
+pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
+    pb::Verdict::try_from(raw).map(|verdict| match verdict {
+        pb::Verdict::Unspecified => None,
+        pb::Verdict::Pass => Some(Verdict::Pass),
+        pb::Verdict::Fail => Some(Verdict::Fail),
+    })
 }
 
 #[derive(Debug, Default)]
@@ -189,6 +220,22 @@ impl Reader {
             checks: self.many("checks", &brief.checks, CheckCommand::parse),
             judge: self.many("judge", &brief.judge, Line::parse),
         }
+    }
+
+    pub fn check_runs(&mut self, raw: &[pb::CheckRun]) -> Option<CheckRuns> {
+        let runs: Vec<CheckRun> = raw
+            .iter()
+            .filter_map(|run| {
+                let command = self.one("checks", CheckCommand::parse(&run.command));
+                let output = self.optional("checks", &run.output, CheckOutput::parse);
+                command.map(|command| CheckRun {
+                    command,
+                    passed: run.passed,
+                    output,
+                })
+            })
+            .collect();
+        self.one("checks", CheckRuns::new(runs))
     }
 
     pub fn links(&mut self, links: Option<&pb::Links>) -> Links {

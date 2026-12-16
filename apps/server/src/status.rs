@@ -1,6 +1,6 @@
 use plumage_backend_app::{
-    ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError, ListBoardError,
-    SaveProgressError, SubmitItemError,
+    ActOnClaimError, AddItemError, AllowItemError, AssignItemError, ClaimItemError, GetItemError,
+    ListBoardError, ReportChecksError, SaveProgressError, SubmitItemError,
 };
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
@@ -119,6 +119,9 @@ pub fn claim(error: &ClaimItemError) -> Status {
             status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
         }
         ClaimItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
+        ClaimItemError::NeedsPerson => {
+            status(Code::FailedPrecondition, ErrorReason::NeedsPerson, message)
+        }
         ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ClaimItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -185,8 +188,66 @@ pub fn submit_item(error: &SubmitItemError) -> Status {
         SubmitItemError::AlreadyDone => {
             status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
         }
+        SubmitItemError::MissingVerdict => {
+            status(Code::InvalidArgument, ErrorReason::MissingVerdict, message)
+        }
+        SubmitItemError::VerdictOnWork => {
+            status(Code::InvalidArgument, ErrorReason::VerdictOnWork, message)
+        }
+        SubmitItemError::MissingCommit => {
+            status(Code::InvalidArgument, ErrorReason::MissingCommit, message)
+        }
+        SubmitItemError::WorkNotBuilt => {
+            status(Code::FailedPrecondition, ErrorReason::WorkNotBuilt, message)
+        }
+        SubmitItemError::OtherCommit => {
+            status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
+        }
+        SubmitItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
         SubmitItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         SubmitItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_checks(error: &ReportChecksError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReportChecksError::ClaimedByOther { by } => claimed_by(by),
+        ReportChecksError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ReportChecksError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        ReportChecksError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        ReportChecksError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        ReportChecksError::ChecksOnVerification => status(
+            Code::InvalidArgument,
+            ErrorReason::ChecksOnVerification,
+            message,
+        ),
+        ReportChecksError::NotSubmitted => {
+            status(Code::FailedPrecondition, ErrorReason::NotSubmitted, message)
+        }
+        ReportChecksError::OtherCommit => {
+            status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
+        }
+        ReportChecksError::ChecksDiffer => {
+            status(Code::InvalidArgument, ErrorReason::ChecksDiffer, message)
+        }
+        ReportChecksError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ReportChecksError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn allow(error: &AllowItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        AllowItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        AllowItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        AllowItemError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -195,8 +256,8 @@ mod tests {
     use std::fmt::Write;
 
     use plumage_backend_app::{
-        ActOnClaimError, AddItemError, AssignItemError, ClaimItemError, GetItemError,
-        ListBoardError, SaveProgressError, SubmitItemError,
+        ActOnClaimError, AddItemError, AllowItemError, AssignItemError, ClaimItemError,
+        GetItemError, ListBoardError, ReportChecksError, SaveProgressError, SubmitItemError,
     };
     use plumage_kernel::{Fault, ItemName, PlumeName};
     use tonic::Status;
@@ -315,6 +376,10 @@ mod tests {
                 super::claim(&ClaimItemError::OwnWork)
             ),
             (
+                "ClaimItemError::NeedsPerson",
+                super::claim(&ClaimItemError::NeedsPerson)
+            ),
+            (
                 "ClaimItemError::Contended",
                 super::claim(&ClaimItemError::Contended)
             ),
@@ -431,12 +496,104 @@ mod tests {
                 super::submit_item(&SubmitItemError::AlreadyDone)
             ),
             (
+                "SubmitItemError::MissingVerdict",
+                super::submit_item(&SubmitItemError::MissingVerdict)
+            ),
+            (
+                "SubmitItemError::VerdictOnWork",
+                super::submit_item(&SubmitItemError::VerdictOnWork)
+            ),
+            (
+                "SubmitItemError::MissingCommit",
+                super::submit_item(&SubmitItemError::MissingCommit)
+            ),
+            (
+                "SubmitItemError::WorkNotBuilt",
+                super::submit_item(&SubmitItemError::WorkNotBuilt)
+            ),
+            (
+                "SubmitItemError::OtherCommit",
+                super::submit_item(&SubmitItemError::OtherCommit)
+            ),
+            (
+                "SubmitItemError::OwnWork",
+                super::submit_item(&SubmitItemError::OwnWork)
+            ),
+            (
                 "SubmitItemError::Contended",
                 super::submit_item(&SubmitItemError::Contended)
             ),
             (
                 "SubmitItemError::Unavailable",
                 super::submit_item(&SubmitItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_report_checks_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ReportChecksError::ClaimedByOther",
+                super::report_checks(&ReportChecksError::ClaimedByOther { by: tawny() })
+            ),
+            (
+                "ReportChecksError::NotFound",
+                super::report_checks(&ReportChecksError::NotFound)
+            ),
+            (
+                "ReportChecksError::NotClaimed",
+                super::report_checks(&ReportChecksError::NotClaimed)
+            ),
+            (
+                "ReportChecksError::LeaseExpired",
+                super::report_checks(&ReportChecksError::LeaseExpired)
+            ),
+            (
+                "ReportChecksError::AlreadyDone",
+                super::report_checks(&ReportChecksError::AlreadyDone)
+            ),
+            (
+                "ReportChecksError::ChecksOnVerification",
+                super::report_checks(&ReportChecksError::ChecksOnVerification)
+            ),
+            (
+                "ReportChecksError::NotSubmitted",
+                super::report_checks(&ReportChecksError::NotSubmitted)
+            ),
+            (
+                "ReportChecksError::OtherCommit",
+                super::report_checks(&ReportChecksError::OtherCommit)
+            ),
+            (
+                "ReportChecksError::ChecksDiffer",
+                super::report_checks(&ReportChecksError::ChecksDiffer)
+            ),
+            (
+                "ReportChecksError::Contended",
+                super::report_checks(&ReportChecksError::Contended)
+            ),
+            (
+                "ReportChecksError::Unavailable",
+                super::report_checks(&ReportChecksError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_allow_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "AllowItemError::NotFound",
+                super::allow(&AllowItemError::NotFound)
+            ),
+            (
+                "AllowItemError::Contended",
+                super::allow(&AllowItemError::Contended)
+            ),
+            (
+                "AllowItemError::Unavailable",
+                super::allow(&AllowItemError::Unavailable(fault()))
             ),
         ]));
     }

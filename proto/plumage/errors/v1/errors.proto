@@ -29,4 +29,22 @@ enum ErrorReason {
   // A new item's parent, prerequisite or reworked item does not exist.
   // ErrorInfo.metadata["item"] names it.
   ERROR_REASON_UNKNOWN_LINKED_ITEM = 14;
+  // No plume can take the item until a person allows it.
+  ERROR_REASON_NEEDS_PERSON = 15;
+  // A verification was submitted without a verdict.
+  ERROR_REASON_MISSING_VERDICT = 16;
+  // Work was submitted with a verdict.
+  ERROR_REASON_VERDICT_ON_WORK = 17;
+  // Work in a repo was submitted without a commit.
+  ERROR_REASON_MISSING_COMMIT = 18;
+  // A verdict was given on work that is not built yet.
+  ERROR_REASON_WORK_NOT_BUILT = 19;
+  // Check results or a verdict were about another commit than the one in question.
+  ERROR_REASON_OTHER_COMMIT = 20;
+  // A verification has a verdict, not checks.
+  ERROR_REASON_CHECKS_ON_VERIFICATION = 21;
+  // Checks were reported for an item its plume has not submitted.
+  ERROR_REASON_NOT_SUBMITTED = 22;
+  // The results were not for exactly the checks the item names.
+  ERROR_REASON_CHECKS_DIFFER = 23;
 }
