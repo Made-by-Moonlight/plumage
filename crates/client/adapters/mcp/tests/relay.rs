@@ -405,6 +405,17 @@ mod relay {
     }
 
     #[tokio::test]
+    async fn says_its_version_without_a_harness() {
+        let output = Command::new(env!("CARGO_BIN_EXE_plumage-relay"))
+            .arg("--version")
+            .output()
+            .await
+            .unwrap();
+        let version = format!("plumage-relay {}\n", env!("CARGO_PKG_VERSION"));
+        assert_eq!(String::from_utf8(output.stdout).unwrap(), version);
+    }
+
+    #[tokio::test]
     async fn oversized_and_malformed_messages_do_not_end_the_session() {
         let world = World::new();
         world.add("a").await;

@@ -11,7 +11,11 @@ use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
 
 #[derive(Debug, Parser)]
-#[command(name = "plumage-server", about = "Serves a swarm's board over gRPC")]
+#[command(
+    name = "plumage-server",
+    version,
+    about = "Serves a swarm's board over gRPC"
+)]
 struct Args {
     #[arg(long, default_value = "127.0.0.1:7457")]
     listen: SocketAddr,

@@ -19,6 +19,7 @@ use plumage_kernel::{
 #[derive(Debug, Parser)]
 #[command(
     name = "plumage",
+    version,
     about = "Watch the swarm's board, or act on it as a plume"
 )]
 struct Args {

@@ -142,6 +142,7 @@ plumage/
 │   ├── core_bridge/               # generated FFI bindings, drift-checked in CI
 │   └── design_system/             # tokens + widgets
 ├── tools/
+│   ├── release/                   # builds, packs and tries out what Homebrew installs
 │   ├── repo/                      # Rust CLI behind `just`: checks, scaffolding
 │   ├── rules.toml                 # kinds, allowed edges, banned crates, comment/error rules
 │   ├── clippy/pure.toml           # clippy config every pure crate copies
@@ -357,8 +358,8 @@ So prose is fixed and small, and enforced by `just check`:
 - Nothing waits for a person's approval before it counts as finished.
 - Publishing: the roost does not push, so finished work and saved branches stay
   on the machine that made them.
-- Pausing one plume alone, starting the roost at login, and limits on what an agent
-  may reach. An agent runs with everything its user can do.
+- Pausing one plume alone, and limits on what an agent may reach. An agent
+  runs with everything its user can do.
 - A sandbox. Checks and agents run as the user, so a check can reach what the user can.
 - Keeping builds warm between submissions. Each one is built from nothing.
 - Plume registration on the server. A roost knows its own plumes, and passes the

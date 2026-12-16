@@ -68,5 +68,11 @@ verify app:
 
 ci: check test
 
+package target:
+    tools/release/package.sh {{target}}
+
+package-app:
+    tools/release/package-app.sh
+
 guarded-diff base="origin/main":
     cargo run --quiet --locked -p plumage-repo -- guarded-diff {{base}}
