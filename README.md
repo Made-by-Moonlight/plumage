@@ -17,9 +17,9 @@ With [Homebrew](https://brew.sh), on Linux (x86_64) or macOS (Apple silicon):
 
 ```sh
 brew trust made-by-moonlight/tap  # Homebrew asks this once for any tap but its own
-brew install made-by-moonlight/tap/plumage made-by-moonlight/tap/plumage-server
-brew install --cask made-by-moonlight/tap/plumage-app  # the macOS desktop app
-brew services start plumage-server && brew services start plumage  # now, and at every login
+brew install made-by-moonlight/tap/plumage{,-server,-tray}  # roost, board, top bar entry
+brew install made-by-moonlight/tap/plumage-desktop  # the app; on macOS, --cask made-by-moonlight/tap/plumage-app
+brew services start plumage-server && brew services start plumage && brew services start plumage-tray
 ```
 
 Give the machine the harnesses you want, now or later, and log in to each once:
@@ -32,7 +32,7 @@ Give the machine the harnesses you want, now or later, and log in to each once:
 | Antigravity | `brew install --cask antigravity-cli` | `agy login` |
 
 The [tap](https://github.com/Made-by-Moonlight/homebrew-tap#plumage) says how to log in without a
-browser, show the roost your `PATH`, upgrade (the server before the roost) and uninstall.
+browser, put the Linux app in your launcher, show the roost your `PATH`, upgrade and uninstall.
 
 ## Run plumes
 
@@ -52,7 +52,7 @@ keeps its board in SQLite; run by hand, it also takes `--database postgres://…
 ## Work on it
 
 Install [mise](https://mise.jdx.dev) and run `mise install`. Then `just server run`, `just roost run`,
-`just tui run` and `just gui run` start each program from source.
+`just tui run`, `just tray run` and `just gui run` start each program from source.
 
 `just check` and `just test` must both pass. [AGENTS.md](AGENTS.md) says where code goes, and
 [docs/repo-design.md](docs/repo-design.md) why. A `v…` tag on `main` publishes that version.
