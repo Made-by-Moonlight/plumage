@@ -5,20 +5,22 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
+        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
         UpdateError,
     };
     use plumage_backend_domain::{
-        ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressEntry, ProgressNote,
-        WorkResult,
+        ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{Assignee, BoardActions, BoardApi, BoardApiError, ClaimAction, Draft};
-    use plumage_client_domain::{Brief, CardState, ColumnKind, Links, Pausing};
+    use plumage_client_app::{
+        Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft,
+        Judgement, Submission,
+    };
+    use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
-        Title, UnixMillis,
+        Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -89,21 +91,8 @@ mod board {
         ) -> Result<(), TakeError> {
             self.store.take(item, plume, now, expected).await
         }
-        async fn append_progress(
-            &self,
-            name: &ItemName,
-            entry: &ProgressEntry,
-            expected: Revision,
-        ) -> Result<(), UpdateError> {
-            self.store.append_progress(name, entry, expected).await
-        }
-        async fn record_result(
-            &self,
-            name: &ItemName,
-            result: &WorkResult,
-            expected: Revision,
-        ) -> Result<(), UpdateError> {
-            self.store.record_result(name, result, expected).await
+        async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
+            self.store.apply(changes).await
         }
     }
 
@@ -132,6 +121,26 @@ mod board {
                 ..Brief::default()
             },
             links: Links::default(),
+        }
+    }
+
+    fn item(raw: &str) -> ItemName {
+        ItemName::parse(raw).unwrap()
+    }
+
+    fn prose(raw: &str) -> Prose {
+        Prose::parse(raw).unwrap()
+    }
+
+    fn commit(pair: &str) -> CommitId {
+        CommitId::parse(&pair.repeat(20)).unwrap()
+    }
+
+    fn run(command: &str, passed: bool) -> CheckRun {
+        CheckRun {
+            command: command.parse().unwrap(),
+            passed,
+            output: Some("2 tests ran".parse().unwrap()),
         }
     }
 
@@ -201,6 +210,59 @@ mod board {
             card.map(|card| card.name.to_string())
         }
 
+        async fn submit(
+            &self,
+            name: &str,
+            plume: &str,
+            final_commit: Option<CommitId>,
+        ) -> Result<(), BoardApiError> {
+            let submission = Submission {
+                summary: prose("It is there."),
+                final_commit,
+            };
+            self.api
+                .submit(&item(name), &PlumeName::parse(plume).unwrap(), &submission)
+                .await
+        }
+
+        async fn report(
+            &self,
+            name: &str,
+            plume: &str,
+            commit: Option<CommitId>,
+            runs: &[CheckRun],
+        ) -> Result<CheckReport, BoardApiError> {
+            let plume = PlumeName::parse(plume).unwrap();
+            self.api
+                .report_checks(&item(name), &plume, commit.as_ref(), runs)
+                .await
+        }
+
+        async fn judge(
+            &self,
+            name: &str,
+            plume: &str,
+            verdict: Verdict,
+        ) -> Result<Option<String>, BoardApiError> {
+            let judgement = Judgement {
+                verdict,
+                reasons: prose("Old tokens still work."),
+                commit: None,
+            };
+            let rework = self
+                .api
+                .judge(&item(name), &PlumeName::parse(plume).unwrap(), &judgement)
+                .await?;
+            Ok(rework.map(|rework| rework.to_string()))
+        }
+
+        async fn build(&self, name: &str, plume: &str) -> String {
+            self.claim(name, plume).await.unwrap();
+            self.submit(name, plume, None).await.unwrap();
+            let report = self.report(name, plume, None, &[]).await.unwrap();
+            report.verification.unwrap().to_string()
+        }
+
         async fn held(&self) -> Vec<String> {
             let cards = self.api.snapshot().await.unwrap().cards;
             cards
@@ -248,15 +310,13 @@ mod board {
             .act("token-rotation", "tawny", ClaimAction::Renew)
             .await
             .unwrap();
-        world
-            .act("token-rotation", "tawny", ClaimAction::Complete)
-            .await
-            .unwrap();
+        assert_eq!(
+            world.build("token-rotation", "tawny").await,
+            "verify-token-rotation"
+        );
         world.claim("verify-token-rotation", "snowy").await.unwrap();
-        world
-            .act("verify-token-rotation", "snowy", ClaimAction::Complete)
-            .await
-            .unwrap();
+        let judged = world.judge("verify-token-rotation", "snowy", Verdict::Pass);
+        assert_eq!(judged.await.unwrap(), None);
 
         let view = BoardActions { api: &world.api }.load().await.unwrap();
         assert_eq!(view.columns[2].cards.len(), 2);
@@ -306,22 +366,20 @@ mod board {
             branch: Some("plume/token-rotation".parse().unwrap()),
             commit: Some(commit.clone()),
         };
-        let entry = stored.item.log(&tawny, world.clock.now(), note).unwrap();
+        let (logged, entry) = stored.item.log(&tawny, world.clock.now(), note).unwrap();
+        let mut change = Change::to(logged, Some(stored.revision));
+        change.progress = Some(entry);
+        world.store.apply(&[change]).await.unwrap();
         world
-            .store
-            .append_progress(&sent.name, &entry, stored.revision)
+            .submit("token-rotation", "tawny", Some(commit.clone()))
             .await
             .unwrap();
-        let result = WorkResult {
-            summary: Prose::parse("Tokens now rotate.").unwrap(),
-            final_commit: Some(commit.clone()),
-            check_output: Some("ok".parse().unwrap()),
-        };
-        world
-            .store
-            .record_result(&sent.name, &result, stored.revision.next())
+        let runs = [run("make, then = check", false)];
+        let report = world
+            .report("token-rotation", "tawny", Some(commit.clone()), &runs)
             .await
             .unwrap();
+        assert_eq!((report.passed, report.failed_tries), (false, 1));
 
         let actions = BoardActions { api: &world.api };
         let read = actions.show(&sent.name).await.unwrap();
@@ -335,9 +393,22 @@ mod board {
         assert_eq!(read.progress[0].left, None);
         assert_eq!(read.progress[0].commit, Some(commit.clone()));
         let read_result = read.result.unwrap();
-        assert_eq!(read_result.summary, result.summary);
+        assert_eq!(read_result.summary.as_str(), "It is there.");
         assert_eq!(read_result.final_commit, Some(commit));
-        assert_eq!(read_result.check_output, result.check_output);
+        assert_eq!(
+            read_result.checked,
+            Some(Checked {
+                at: world.clock.now(),
+                runs: runs.to_vec(),
+            })
+        );
+        assert!(matches!(
+            read.card.state,
+            CardState::Claimed {
+                failed_tries: 1,
+                ..
+            }
+        ));
     }
 
     #[tokio::test]
@@ -498,6 +569,91 @@ mod board {
         ));
     }
 
+    async fn fail_until_a_person_is_needed(world: &World) -> String {
+        let mut work = "work".to_owned();
+        for number in 1..=4 {
+            let verification = world.build(&work, "tawny").await;
+            world.claim(&verification, "snowy").await.unwrap();
+            let judged = world.judge(&verification, "snowy", Verdict::Fail).await;
+            work = judged.unwrap().unwrap();
+            assert_eq!(work, format!("work-rework-{number}"));
+        }
+        work
+    }
+
+    async fn trigger_while_finishing(
+        world: &World,
+        reason: FinishingReason,
+    ) -> Result<(), BoardApiError> {
+        match reason {
+            FinishingReason::NeedsPerson => {
+                let stuck = fail_until_a_person_is_needed(world).await;
+                world.claim(&stuck, "tawny").await
+            }
+            FinishingReason::MissingVerdict => {
+                let verification = world.build("work", "tawny").await;
+                world.claim(&verification, "snowy").await.unwrap();
+                world.submit(&verification, "snowy", None).await
+            }
+            FinishingReason::VerdictOnWork => {
+                world.claim("work", "tawny").await.unwrap();
+                world
+                    .judge("work", "tawny", Verdict::Pass)
+                    .await
+                    .map(|_| ())
+            }
+            FinishingReason::MissingCommit => {
+                world.add_here("here").await;
+                world.claim("here", "tawny").await.unwrap();
+                world.submit("here", "tawny", None).await
+            }
+            FinishingReason::WorkNotBuilt => {
+                world.add("early", Some("work")).await.unwrap();
+                world.claim("early", "snowy").await.unwrap();
+                world
+                    .judge("early", "snowy", Verdict::Pass)
+                    .await
+                    .map(|_| ())
+            }
+            FinishingReason::OtherCommit => {
+                world.claim("work", "tawny").await.unwrap();
+                let old = Some(commit("a1"));
+                world.submit("work", "tawny", old.clone()).await.unwrap();
+                let new = Some(commit("b2"));
+                world.submit("work", "tawny", new).await.unwrap();
+                world.report("work", "tawny", old, &[]).await.map(|_| ())
+            }
+            FinishingReason::ChecksOnVerification => {
+                let verification = world.build("work", "tawny").await;
+                world.claim(&verification, "snowy").await.unwrap();
+                let reported = world.report(&verification, "snowy", None, &[]).await;
+                reported.map(|_| ())
+            }
+            FinishingReason::NotSubmitted => {
+                world.claim("work", "tawny").await.unwrap();
+                world.report("work", "tawny", None, &[]).await.map(|_| ())
+            }
+            FinishingReason::ChecksDiffer => {
+                world.claim("work", "tawny").await.unwrap();
+                world.submit("work", "tawny", None).await.unwrap();
+                let runs = [run("just test", true)];
+                world.report("work", "tawny", None, &runs).await.map(|_| ())
+            }
+        }
+    }
+
+    enum FinishingReason {
+        NeedsPerson,
+        MissingVerdict,
+        VerdictOnWork,
+        MissingCommit,
+        WorkNotBuilt,
+        OtherCommit,
+        ChecksOnVerification,
+        NotSubmitted,
+        ChecksDiffer,
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
         world.add("work", None).await.unwrap_or(());
         match reason {
@@ -540,10 +696,8 @@ mod board {
             }
             ErrorReason::ItemDone => {
                 world.claim("work", "tawny").await.unwrap();
-                world
-                    .act("work", "tawny", ClaimAction::Complete)
-                    .await
-                    .unwrap();
+                world.submit("work", "tawny", None).await.unwrap();
+                world.report("work", "tawny", None, &[]).await.unwrap();
                 world.claim("work", "snowy").await
             }
             ErrorReason::OwnWork => {
@@ -569,6 +723,33 @@ mod board {
                 world.store.set_unavailable(true);
                 world.claim("work", "tawny").await
             }
+            ErrorReason::NeedsPerson => {
+                trigger_while_finishing(world, FinishingReason::NeedsPerson).await
+            }
+            ErrorReason::MissingVerdict => {
+                trigger_while_finishing(world, FinishingReason::MissingVerdict).await
+            }
+            ErrorReason::VerdictOnWork => {
+                trigger_while_finishing(world, FinishingReason::VerdictOnWork).await
+            }
+            ErrorReason::MissingCommit => {
+                trigger_while_finishing(world, FinishingReason::MissingCommit).await
+            }
+            ErrorReason::WorkNotBuilt => {
+                trigger_while_finishing(world, FinishingReason::WorkNotBuilt).await
+            }
+            ErrorReason::OtherCommit => {
+                trigger_while_finishing(world, FinishingReason::OtherCommit).await
+            }
+            ErrorReason::ChecksOnVerification => {
+                trigger_while_finishing(world, FinishingReason::ChecksOnVerification).await
+            }
+            ErrorReason::NotSubmitted => {
+                trigger_while_finishing(world, FinishingReason::NotSubmitted).await
+            }
+            ErrorReason::ChecksDiffer => {
+                trigger_while_finishing(world, FinishingReason::ChecksDiffer).await
+            }
         }
     }
 
@@ -591,6 +772,15 @@ mod board {
                 Err(BoardApiError::ClaimedByOther { by }) => format!("ClaimedByOther({by})"),
                 Err(BoardApiError::ItemDone) => "ItemDone".to_owned(),
                 Err(BoardApiError::OwnWork) => "OwnWork".to_owned(),
+                Err(BoardApiError::NeedsPerson) => "NeedsPerson".to_owned(),
+                Err(BoardApiError::MissingVerdict) => "MissingVerdict".to_owned(),
+                Err(BoardApiError::VerdictOnWork) => "VerdictOnWork".to_owned(),
+                Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
+                Err(BoardApiError::WorkNotBuilt) => "WorkNotBuilt".to_owned(),
+                Err(BoardApiError::OtherCommit) => "OtherCommit".to_owned(),
+                Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
+                Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
+                Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
                 Err(BoardApiError::NotClaimed) => "NotClaimed".to_owned(),
                 Err(BoardApiError::LeaseExpired) => "LeaseExpired".to_owned(),
                 Err(BoardApiError::Contended) => "Contended".to_owned(),
@@ -619,8 +809,40 @@ mod board {
                 "ERROR_REASON_BOARD_UNAVAILABLE -> BoardUnavailable",
                 "ERROR_REASON_MISSING_OUTCOME -> MissingOutcome",
                 "ERROR_REASON_UNKNOWN_LINKED_ITEM -> UnknownLinkedItem(missing)",
+                "ERROR_REASON_NEEDS_PERSON -> NeedsPerson",
+                "ERROR_REASON_MISSING_VERDICT -> MissingVerdict",
+                "ERROR_REASON_VERDICT_ON_WORK -> VerdictOnWork",
+                "ERROR_REASON_MISSING_COMMIT -> MissingCommit",
+                "ERROR_REASON_WORK_NOT_BUILT -> WorkNotBuilt",
+                "ERROR_REASON_OTHER_COMMIT -> OtherCommit",
+                "ERROR_REASON_CHECKS_ON_VERIFICATION -> ChecksOnVerification",
+                "ERROR_REASON_NOT_SUBMITTED -> NotSubmitted",
+                "ERROR_REASON_CHECKS_DIFFER -> ChecksDiffer",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn an_item_that_failed_too_often_waits_for_a_person() {
+        let world = World::start();
+        world.add("work", None).await.unwrap();
+        let stuck = fail_until_a_person_is_needed(&world).await;
+        let actions = BoardActions { api: &world.api };
+        let on_the_board = async || {
+            let view = actions.load().await.unwrap();
+            let card = &view.columns[1].cards[0];
+            assert_eq!(card.name.as_str(), stuck);
+            (card.needs_person, card.when(view.now))
+        };
+        assert_eq!(
+            on_the_board().await,
+            (true, "waits for a person to allow it".to_owned())
+        );
+
+        actions.allow(&item(&stuck)).await.unwrap();
+
+        assert!(!on_the_board().await.0);
+        world.claim(&stuck, "tawny").await.unwrap();
     }
 
     #[tokio::test]

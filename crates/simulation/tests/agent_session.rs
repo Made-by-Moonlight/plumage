@@ -8,12 +8,14 @@ mod agent_session {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentSession, Beginning, BoardApi, ClaimAction, Draft, FilesKept, Handoff, Job,
+        AgentSession, Beginning, BoardActions, BoardApi, Draft, FilesKept, Handoff, Job,
         RemoteAddress, RepoSource, Seat, Standing, Whoami,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
-    use plumage_kernel::{ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis};
+    use plumage_kernel::{
+        CommitId, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis, Verdict,
+    };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
 
@@ -81,6 +83,17 @@ mod agent_session {
         }
 
         async fn add(&self, raw: &str, verifies: Option<&str>) {
+            self.add_linked(raw, verifies, Links::default()).await;
+        }
+
+        async fn checks_pass(&self, raw: &str, who: &str) -> String {
+            let who = PlumeName::parse(who).unwrap();
+            let actions = BoardActions { api: &self.api };
+            let reported = actions.report_checks_by_hand(&name(raw), &who, &[]).await;
+            reported.unwrap().verification.unwrap().to_string()
+        }
+
+        async fn add_linked(&self, raw: &str, verifies: Option<&str>, links: Links) {
             let draft = Draft {
                 name: name(raw),
                 title: Title::parse("Greet the reader").unwrap(),
@@ -91,7 +104,7 @@ mod agent_session {
                     repo: Some(RepoName::parse("greeter").unwrap()),
                     ..Brief::default()
                 },
-                links: Links::default(),
+                links,
             };
             self.api.add(&draft).await.unwrap();
         }
@@ -175,7 +188,10 @@ mod agent_session {
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hel");
         std::fs::write(folder.join("greeting"), "hello").unwrap();
         git(&folder, &["commit", "-qam", "Greet"]);
-        snowy.submit(prose("The greeting is there.")).await.unwrap();
+        snowy
+            .submit(prose("The greeting is there."), None)
+            .await
+            .unwrap();
         assert!(matches!(snowy.standing(), Standing::Submitted { .. }));
         assert!(matches!(snowy.whoami().await, Ok(Whoami::Done)));
         let item = world.item("greeting").await;
@@ -185,17 +201,11 @@ mod agent_session {
         assert_eq!(result.summary, prose("The greeting is there."));
         let commit = result.final_commit.unwrap();
         assert_eq!(commit.as_str(), git(&folder, &["rev-parse", "HEAD"]));
-        world
-            .api
-            .act(
-                &name("greeting"),
-                &PlumeName::parse("snowy").unwrap(),
-                ClaimAction::Complete,
-            )
-            .await
-            .unwrap();
+        assert_eq!(
+            world.checks_pass("greeting", "snowy").await,
+            "verify-greeting"
+        );
 
-        world.add("verify-greeting", Some("greeting")).await;
         let (mut barn, folder) = world.session("barn").await;
         assert!(!folder.join("greeting").exists());
         let Job::Verify {
@@ -211,9 +221,89 @@ mod agent_session {
             prose("The greeting is there.")
         );
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hello");
-        barn.submit(prose("PASS")).await.unwrap();
+        barn.submit(prose("It is there."), Some(Verdict::Pass))
+            .await
+            .unwrap();
         let verdict = world.item("verify-greeting").await.result.unwrap();
         assert_eq!(verdict.final_commit, Some(commit));
+    }
+
+    async fn build(world: &World, who: &str, text: &str) -> (Job, CommitId) {
+        let (mut session, folder) = world.session(who).await;
+        let job = job(&mut session).await;
+        std::fs::write(folder.join("greeting"), text).unwrap();
+        git(&folder, &["add", "."]);
+        git(&folder, &["commit", "-qm", "Greet"]);
+        session.submit(prose("It is there."), None).await.unwrap();
+        let commit = CommitId::parse(&git(&folder, &["rev-parse", "HEAD"])).unwrap();
+        (job, commit)
+    }
+
+    async fn verify(world: &World, who: &str, verdict: Verdict) -> (CommitId, String) {
+        let (mut session, folder) = world.session(who).await;
+        let Job::Verify { commit, .. } = job(&mut session).await else {
+            panic!("expected a review");
+        };
+        let greeting = std::fs::read_to_string(folder.join("greeting")).unwrap();
+        let reasons = prose("The greeting is too short.");
+        session.submit(reasons, Some(verdict)).await.unwrap();
+        assert!(matches!(session.standing(), Standing::Judged { .. }));
+        (commit, greeting)
+    }
+
+    async fn has_no_work(world: &World, who: &str) -> bool {
+        let (mut session, _) = world.session(who).await;
+        matches!(session.whoami().await, Ok(Whoami::NoWork))
+    }
+
+    #[tokio::test]
+    async fn failed_work_is_reworked_until_it_passes_and_only_then_frees_what_needs_it() {
+        let world = World::start();
+        world.add("greeting", None).await;
+        let needs = Links {
+            needs: vec![name("greeting")],
+            ..Links::default()
+        };
+        world.add_linked("farewell", None, needs).await;
+
+        let (_, failed) = build(&world, "tawny", "hi").await;
+        assert!(
+            has_no_work(&world, "barn").await,
+            "there is nothing to verify before the checks are in"
+        );
+        world.checks_pass("greeting", "tawny").await;
+        assert!(has_no_work(&world, "tawny").await, "its own work");
+        let reviewed = verify(&world, "snowy", Verdict::Fail).await;
+        assert_eq!(reviewed, (failed.clone(), "hi".to_owned()));
+
+        let rework = world.item("greeting-rework-1").await;
+        assert_eq!(rework.links.reworks, Some(name("greeting")));
+        assert_eq!(
+            rework.brief.outcome,
+            world.item("greeting").await.brief.outcome
+        );
+        assert_eq!(
+            rework.progress[0].learned,
+            Some(prose("The greeting is too short."))
+        );
+        let (started, reworked) = build(&world, "snowy", "hi there").await;
+        let Job::Build { beginning, .. } = started else {
+            panic!("expected a rework");
+        };
+        assert_eq!(beginning, Beginning::Reworking(failed));
+        world.checks_pass("greeting-rework-1", "snowy").await;
+        for builder in ["tawny", "snowy"] {
+            assert!(has_no_work(&world, builder).await, "{builder} built it");
+        }
+        let reviewed = verify(&world, "barn", Verdict::Pass).await;
+        assert_eq!(reviewed, (reworked, "hi there".to_owned()));
+
+        let (mut tawny, _) = world.session("tawny").await;
+        job(&mut tawny).await;
+        assert!(matches!(
+            world.item("farewell").await.card.state,
+            CardState::Claimed { .. }
+        ));
     }
 
     #[tokio::test]
