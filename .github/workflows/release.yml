@@ -7,6 +7,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - apps/gui/macos/**
+      - apps/tray/**
       - crates/client/adapters/acp/bundles/**
       - crates/client/adapters/acp/harnesses.toml
       - Cargo.toml
@@ -132,6 +133,8 @@ jobs:
           files=(
             "plumage-$version-x86_64-unknown-linux-gnu.tar.gz"
             "plumage-$version-aarch64-apple-darwin.tar.gz"
+            "plumage-tray-$version-x86_64-unknown-linux-gnu.tar.gz"
+            "plumage-tray-$version-aarch64-apple-darwin.tar.gz"
             Plumage.app.zip
           )
           cd dist
