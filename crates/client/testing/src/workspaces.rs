@@ -152,6 +152,7 @@ impl World {
             return None;
         };
         let (start, head, files) = (desk.start.clone(), desk.head.clone(), desk.files.clone());
+        let merge_open = desk.merging.is_some();
         let tip = if files == self.files(&head) {
             head
         } else {
@@ -172,6 +173,7 @@ impl World {
             return Some(Saved {
                 commit: Some(tip),
                 leftovers: None,
+                merge_open,
             });
         }
         repo.saved.insert(branch.clone(), tip.clone());
@@ -187,6 +189,7 @@ impl World {
                 kept: None,
                 dropped: Vec::new(),
             }),
+            merge_open,
         })
     }
 

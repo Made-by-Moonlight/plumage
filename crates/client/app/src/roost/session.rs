@@ -85,6 +85,7 @@ fn is_over(standing: &Standing) -> bool {
         Standing::NothingAsked | Standing::Unanswered { .. } | Standing::Working { .. } => false,
         Standing::NoWork
         | Standing::Submitted { .. }
+        | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }

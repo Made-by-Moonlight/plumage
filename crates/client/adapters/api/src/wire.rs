@@ -1,13 +1,14 @@
 use std::fmt::Display;
 
-use plumage_client_app::ProgressNote;
+use plumage_client_app::{CheckReport, ProgressNote};
 use plumage_client_domain::{
-    Brief, Card, CardState, ItemDetail, Links, Pausing, ProgressEntry, WorkResult,
+    Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing, ProgressEntry,
+    WorkResult,
 };
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
     NameError, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag, TextError, Title,
-    TitleError, UnixMillis,
+    TitleError, UnixMillis, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -37,6 +38,8 @@ pub enum WireError {
         #[source]
         source: CommitIdError,
     },
+    #[error("verdict {0} is not one this client knows")]
+    UnknownVerdict(i32),
     #[error("error reason {0:?} is not one this client knows")]
     UnknownReason(String),
     #[error("the error has no reason attached")]
@@ -51,6 +54,15 @@ pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
     PlumeName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
+fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
+    match pb::Verdict::try_from(raw) {
+        Ok(pb::Verdict::Unspecified) => Ok(None),
+        Ok(pb::Verdict::Pass) => Ok(Some(Verdict::Pass)),
+        Ok(pb::Verdict::Fail) => Ok(Some(Verdict::Fail)),
+        Err(_unknown) => Err(WireError::UnknownVerdict(raw)),
+    }
+}
+
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
@@ -62,10 +74,12 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
                 since: UnixMillis::new(since),
                 until: UnixMillis::new(claim.expires_at_ms),
             }),
+            failed_tries: claim.failed_tries,
         },
         Some(pb::item::State::Done(done)) => CardState::Done {
             plume: plume("plume", &done.plume)?,
             at: UnixMillis::new(done.done_at_ms),
+            verdict: verdict(done.verdict)?,
         },
     };
     let verifies = if item.verifies.is_empty() {
@@ -93,6 +107,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
             .collect::<Result<_, _>>()?,
         added_at: UnixMillis::new(item.added_at_ms),
         state,
+        needs_person: item.needs_person,
     })
 }
 
@@ -159,14 +174,29 @@ fn progress(entry: &pb::ProgressEntry) -> Result<ProgressEntry, WireError> {
     })
 }
 
+fn check_run(run: &pb::CheckRun) -> Result<CheckRun, WireError> {
+    Ok(CheckRun {
+        command: text("command", CheckCommand::parse)(&run.command)?,
+        passed: run.passed,
+        output: given(&run.output, text("output", CheckOutput::parse))?,
+    })
+}
+
 fn result(result: &pb::WorkResult) -> Result<WorkResult, WireError> {
     Ok(WorkResult {
         summary: text("summary", Prose::parse)(&result.summary)?,
         final_commit: given(&result.final_commit, commit("final_commit"))?,
-        check_output: given(
-            &result.check_output,
-            text("check_output", CheckOutput::parse),
-        )?,
+        checked: match result.checked_at_ms {
+            None => None,
+            Some(at) => Some(Checked {
+                at: UnixMillis::new(at),
+                runs: result
+                    .checks
+                    .iter()
+                    .map(check_run)
+                    .collect::<Result<_, _>>()?,
+            }),
+        },
     })
 }
 
@@ -183,6 +213,33 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .collect::<Result<_, _>>()?,
         result: response.result.as_ref().map(result).transpose()?,
     })
+}
+
+pub fn maybe_name(field: &'static str, raw: &str) -> Result<Option<ItemName>, WireError> {
+    given(raw, |raw| name(field, raw))
+}
+
+pub fn check_report(response: &pb::ReportChecksResponse) -> Result<CheckReport, WireError> {
+    Ok(CheckReport {
+        passed: response.passed,
+        failed_tries: response.failed_tries,
+        verification: maybe_name("verification", &response.verification)?,
+    })
+}
+
+pub fn verdict_request(verdict: Verdict) -> pb::Verdict {
+    match verdict {
+        Verdict::Pass => pb::Verdict::Pass,
+        Verdict::Fail => pb::Verdict::Fail,
+    }
+}
+
+pub fn check_run_request(run: &CheckRun) -> pb::CheckRun {
+    pb::CheckRun {
+        command: run.command.to_string(),
+        passed: run.passed,
+        output: sent(run.output.as_ref()),
+    }
 }
 
 pub fn sent<T: Display>(value: Option<&T>) -> String {
@@ -257,6 +314,7 @@ mod tests {
             tags: vec!["auth".to_owned()],
             added_at_ms: 5,
             state,
+            needs_person: false,
         }
     }
 
@@ -268,6 +326,7 @@ mod tests {
             renewed_at_ms: 2,
             expires_at_ms: 3,
             paused_at_ms: None,
+            failed_tries: 2,
         }))))
         .unwrap();
 
@@ -358,5 +417,14 @@ mod tests {
         let mut bad = item(Some(pb::item::State::Open(pb::Open {})));
         bad.title = " ".to_owned();
         assert!(matches!(card(bad), Err(WireError::BadTitle(_))));
+        let from_the_future = item(Some(pb::item::State::Done(pb::Done {
+            plume: "tawny".to_owned(),
+            done_at_ms: 1,
+            verdict: 9,
+        })));
+        assert!(matches!(
+            card(from_the_future),
+            Err(WireError::UnknownVerdict(9))
+        ));
     }
 }

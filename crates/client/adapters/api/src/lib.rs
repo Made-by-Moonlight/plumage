@@ -4,10 +4,11 @@ mod wire;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Assignee, BoardApi, BoardApiError, ClaimAction, Draft, ProgressNote, Snapshot, Submission,
+    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement, ProgressNote,
+    Snapshot, Submission,
 };
-use plumage_client_domain::{Card, ItemDetail};
-use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+use plumage_client_domain::{Card, CheckRun, ItemDetail};
+use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, UnixMillis};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use tonic::transport::{Channel, Endpoint};
@@ -50,6 +51,10 @@ fn card(item: Option<pb::Item>) -> Result<Card, BoardApiError> {
     item.ok_or(WireError::MissingItem)
         .and_then(wire::card)
         .map_err(|error| BoardApiError::BadResponse(Fault::new(error)))
+}
+
+fn unreadable(error: WireError) -> BoardApiError {
+    BoardApiError::BadResponse(Fault::new(error))
 }
 
 fn hold(name: &ItemName, plume: &PlumeName) -> (String, String) {
@@ -167,10 +172,6 @@ impl BoardApi for GrpcBoardApi {
                 })
                 .await
                 .map(|response| response.into_inner().item),
-            ClaimAction::Complete => client
-                .complete_item(pb::CompleteItemRequest { name, plume })
-                .await
-                .map(|response| response.into_inner().item),
         }
         .map_err(status::into_api_error)?;
         card(item)
@@ -204,10 +205,67 @@ impl BoardApi for GrpcBoardApi {
                 plume,
                 summary: submission.summary.to_string(),
                 final_commit: wire::sent(submission.final_commit.as_ref()),
+                verdict: pb::Verdict::Unspecified.into(),
             })
             .await
             .map(|_recorded| ())
             .map_err(status::into_api_error)
+    }
+
+    async fn judge(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        judgement: &Judgement,
+    ) -> Result<Option<ItemName>, BoardApiError> {
+        let (name, plume) = hold(name, plume);
+        let response = self
+            .client
+            .clone()
+            .submit_item(pb::SubmitItemRequest {
+                name,
+                plume,
+                summary: judgement.reasons.to_string(),
+                final_commit: wire::sent(judgement.commit.as_ref()),
+                verdict: wire::verdict_request(judgement.verdict).into(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::maybe_name("rework", &response.into_inner().rework).map_err(unreadable)
+    }
+
+    async fn report_checks(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        commit: Option<&CommitId>,
+        runs: &[CheckRun],
+    ) -> Result<CheckReport, BoardApiError> {
+        let (name, plume) = hold(name, plume);
+        let response = self
+            .client
+            .clone()
+            .report_checks(pb::ReportChecksRequest {
+                name,
+                plume,
+                commit: wire::sent(commit),
+                checks: runs.iter().map(wire::check_run_request).collect(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::check_report(&response.into_inner()).map_err(unreadable)
+    }
+
+    async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .allow_item(pb::AllowItemRequest {
+                name: name.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        card(response.into_inner().item)
     }
 }
 

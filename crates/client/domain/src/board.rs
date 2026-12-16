@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis, Verdict};
 
 use crate::age_label;
 
@@ -17,10 +17,12 @@ pub enum CardState {
         plume: PlumeName,
         renewed_at: UnixMillis,
         paused: Option<Pausing>,
+        failed_tries: u32,
     },
     Done {
         plume: PlumeName,
         at: UnixMillis,
+        verdict: Option<Verdict>,
     },
 }
 
@@ -33,6 +35,7 @@ pub struct Card {
     pub tags: Vec<Tag>,
     pub added_at: UnixMillis,
     pub state: CardState,
+    pub needs_person: bool,
 }
 
 impl Card {
@@ -52,6 +55,7 @@ impl Card {
 
     pub fn when(&self, now: UnixMillis) -> String {
         match &self.state {
+            CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),
@@ -60,7 +64,14 @@ impl Card {
             CardState::Claimed { renewed_at, .. } => {
                 format!("renewed {} ago", age_label(now, *renewed_at))
             }
-            CardState::Done { at, .. } => format!("done {} ago", age_label(now, *at)),
+            CardState::Done { at, verdict, .. } => {
+                let how = match verdict {
+                    None => "done",
+                    Some(Verdict::Pass) => "passed",
+                    Some(Verdict::Fail) => "failed",
+                };
+                format!("{how} {} ago", age_label(now, *at))
+            }
         }
     }
 }
@@ -149,7 +160,7 @@ fn done_at(card: &Card) -> UnixMillis {
 
 #[cfg(test)]
 mod tests {
-    use plumage_kernel::{ItemKind, ItemName, PlumeName, Title, UnixMillis};
+    use plumage_kernel::{ItemKind, ItemName, PlumeName, Title, UnixMillis, Verdict};
 
     use super::{BoardView, Card, CardState, ColumnKind};
 
@@ -164,6 +175,7 @@ mod tests {
             tags: Vec::new(),
             added_at: UnixMillis::new(added_at),
             state,
+            needs_person: false,
         }
     }
 
@@ -194,6 +206,7 @@ mod tests {
                         plume: tawny(),
                         renewed_at: now,
                         paused: None,
+                        failed_tries: 0,
                     },
                 ),
                 card(
@@ -202,6 +215,7 @@ mod tests {
                     CardState::Done {
                         plume: tawny(),
                         at: UnixMillis::new(40 * HOUR),
+                        verdict: None,
                     },
                 ),
                 card(
@@ -210,6 +224,7 @@ mod tests {
                     CardState::Done {
                         plume: tawny(),
                         at: UnixMillis::new(47 * HOUR),
+                        verdict: None,
                     },
                 ),
                 card(
@@ -218,6 +233,7 @@ mod tests {
                     CardState::Done {
                         plume: tawny(),
                         at: UnixMillis::new(HOUR),
+                        verdict: None,
                     },
                 ),
             ],
@@ -247,6 +263,7 @@ mod tests {
                 plume: tawny(),
                 renewed_at: UnixMillis::new(HOUR - 20_000),
                 paused: None,
+                failed_tries: 0,
             },
         );
         verification.kind = ItemKind::Verification;
@@ -266,12 +283,32 @@ mod tests {
                 0,
                 CardState::Done {
                     plume: tawny(),
-                    at: UnixMillis::new(0)
+                    at: UnixMillis::new(0),
+                    verdict: None,
                 }
             )
             .when(now),
             "done 1 h ago"
         );
         assert_eq!(ColumnKind::InProgress.heading(), "In progress");
+    }
+
+    #[test]
+    fn says_how_a_verification_went_and_what_waits_for_a_person() {
+        let now = UnixMillis::new(HOUR);
+        for (verdict, when) in [
+            (Verdict::Pass, "passed 1 h ago"),
+            (Verdict::Fail, "failed 1 h ago"),
+        ] {
+            let state = CardState::Done {
+                plume: tawny(),
+                at: UnixMillis::new(0),
+                verdict: Some(verdict),
+            };
+            assert_eq!(card("verify-x", 0, state).when(now), when);
+        }
+        let mut waiting = card("x-rework-4", 0, CardState::Open);
+        waiting.needs_person = true;
+        assert_eq!(waiting.when(now), "waits for a person to allow it");
     }
 }

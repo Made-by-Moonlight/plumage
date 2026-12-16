@@ -3,15 +3,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plumage_client_domain::{CardState, ItemDetail};
-use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, Prose, ReleaseReason, Tag};
+use plumage_kernel::{
+    BranchName, CommitId, ItemName, PlumeName, Prose, ReleaseReason, Tag, Verdict,
+};
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
 use super::wording;
 use crate::{
-    ActOnClaimError, AssignItemError, Assignee, BoardActions, BoardApi, ClaimAction, Leftovers,
-    LoadBoardError, Opening, Place, PrepareError, Prepared, ProgressNote, RepoSource, ResumeError,
-    ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
-    StartFrom, Submission, SubmitItemError, WorkOrder, Workspaces, full_reason,
+    ActOnClaimError, AssignItemError, Assignee, BoardActions, BoardApi, ClaimAction,
+    JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening, Place, PrepareError, Prepared,
+    ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError,
+    SavedKind, SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError, WorkOrder,
+    Workspaces, full_reason,
 };
 
 /// The plume a session is for, and the repo it works in.
@@ -42,6 +45,11 @@ pub enum Standing {
     Submitted {
         item: ItemName,
         summary: Prose,
+    },
+    /// The verification is done and the plume holds nothing any more.
+    Judged {
+        item: ItemName,
+        verdict: Verdict,
     },
     /// The agent could not do the item and gave it back.
     GaveUp {
@@ -186,8 +194,20 @@ pub enum SubmitWorkError {
     ClaimLost,
     #[error("the files could not be saved")]
     FilesNotSaved(#[source] SaveError),
+    /// What is on the disk may be half of a merge, which nobody can check.
+    #[error("a merge is still open in the workspace")]
+    MergeOpen,
+    #[error("a verifier submits a verdict: pass or fail")]
+    VerdictMissing,
+    #[error("a builder has no verdict to give")]
+    VerdictNotYours,
     #[error("the submission was not recorded")]
     NotRecorded(#[source] SubmitItemError),
+    #[error("the verdict was not recorded")]
+    NotJudged(#[source] JudgeItemError),
+    /// Trying again will not help.
+    #[error("the verdict was refused")]
+    VerdictRefused(#[source] JudgeItemError),
 }
 
 /// An item was not given back.
@@ -316,7 +336,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 {
                     match beginning {
                         Beginning::WithoutSavedWork(_) => {}
-                        Beginning::Fresh | Beginning::Resumed | Beginning::Continued(_) => {
+                        Beginning::Fresh
+                        | Beginning::Resumed
+                        | Beginning::Continued(_)
+                        | Beginning::Reworking(_) => {
                             *beginning = Beginning::Resumed;
                         }
                     }
@@ -435,10 +458,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         item: &ItemDetail,
         work: ItemDetail,
     ) -> Result<Job, WorkspaceProblem> {
-        let commit = work
-            .result
-            .as_ref()
-            .and_then(|result| result.final_commit.clone())
+        let submitted = work.result.as_ref();
+        let commit = item
+            .brief
+            .base_commit
+            .clone()
+            .or_else(|| submitted.and_then(|result| result.final_commit.clone()))
             .ok_or(WorkspaceProblem::NothingToReview)?;
         let order = ReviewOrder {
             plume: self.seat.plume.clone(),
@@ -498,10 +523,17 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .rev()
             .find_map(|entry| entry.branch.clone().map(|branch| (branch, &entry.plume)));
         let (prepared, beginning) = match &logged {
-            None => (
-                self.prepare_from(name, StartFrom::DefaultBranch).await?,
-                Beginning::Fresh,
-            ),
+            None => match failed_commit(item) {
+                Some(commit) => (
+                    self.prepare_from(name, StartFrom::Commit(commit.clone()))
+                        .await?,
+                    Beginning::Reworking(commit.clone()),
+                ),
+                None => (
+                    self.prepare_from(name, StartFrom::DefaultBranch).await?,
+                    Beginning::Fresh,
+                ),
+            },
             Some((branch, _)) => {
                 let continued = self
                     .prepare_from(name, StartFrom::Saved(branch.clone()))
@@ -530,6 +562,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 Beginning::Fresh
                 | Beginning::Resumed
                 | Beginning::Continued(_)
+                | Beginning::Reworking(_)
                 | Beginning::WithoutSavedWork(_),
                 _,
             ) => own_work(&prepared.leftovers, name),
@@ -654,27 +687,43 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .await
     }
 
-    /// Records the work as offered. The item is not done: the plume still holds it, so that what
-    /// was submitted can be checked.
-    pub async fn submit(&mut self, summary: Prose) -> Result<(), SubmitWorkError> {
+    /// Hands in the item. Work is recorded as offered and not done: the plume still holds it, so
+    /// that what was submitted can be checked. A verifier's verdict closes the item at once, with
+    /// the summary as its reasons.
+    pub async fn submit(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+    ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
             NoItem::Anymore => SubmitWorkError::SessionOver,
         })?;
         let item = assignment.item.card.name.clone();
-        let final_commit: Option<CommitId> = match &assignment.job {
-            Job::Verify { commit, .. } => Some(commit.clone()),
-            Job::Build { .. } => {
-                self.workspaces
-                    .save(&self.place())
-                    .await
-                    .map_err(SubmitWorkError::FilesNotSaved)?
-                    .commit
+        match (&assignment.job, verdict) {
+            (Job::Verify { commit, .. }, Some(verdict)) => {
+                let judgement = Judgement {
+                    verdict,
+                    reasons: summary,
+                    commit: Some(commit.clone()),
+                };
+                self.judge(item, judgement).await
             }
-        };
+            (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
+            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
+            (Job::Build { .. }, None) => self.hand_in(item, summary).await,
+        }
+    }
+
+    async fn hand_in(&mut self, item: ItemName, summary: Prose) -> Result<(), SubmitWorkError> {
+        let saved = self.workspaces.save(&self.place()).await;
+        let saved = saved.map_err(SubmitWorkError::FilesNotSaved)?;
+        if saved.merge_open {
+            return Err(SubmitWorkError::MergeOpen);
+        }
         let submission = Submission {
             summary: summary.clone(),
-            final_commit,
+            final_commit: saved.commit,
         };
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)
@@ -701,12 +750,56 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 Err(SubmitWorkError::ClaimLost)
             }
             Err(
-                error @ (SubmitItemError::Contended
+                error @ (SubmitItemError::MissingVerdict
+                | SubmitItemError::MissingCommit
+                | SubmitItemError::Contended
                 | SubmitItemError::InvalidFields(_)
                 | SubmitItemError::ServerUnreachable(_)
                 | SubmitItemError::BoardUnavailable
                 | SubmitItemError::ServerMisbehaved(_)),
             ) => Err(SubmitWorkError::NotRecorded(error)),
+        }
+    }
+
+    async fn judge(&mut self, item: ItemName, judgement: Judgement) -> Result<(), SubmitWorkError> {
+        let judged = BoardActions { api: &self.board }
+            .judge(&item, &self.seat.plume, &judgement)
+            .await;
+        self.heard(
+            judged
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_verdict(error)),
+        );
+        match judged {
+            Ok(_rework) => {
+                let verdict = judgement.verdict;
+                self.stage = Stage::Over(Standing::Judged { item, verdict });
+                Ok(())
+            }
+            Err(
+                JudgeItemError::NotFound
+                | JudgeItemError::NotClaimed
+                | JudgeItemError::ClaimedByOther { .. }
+                | JudgeItemError::LeaseExpired
+                | JudgeItemError::AlreadyDone,
+            ) => {
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(SubmitWorkError::ClaimLost)
+            }
+            Err(
+                error @ (JudgeItemError::VerdictOnWork
+                | JudgeItemError::WorkNotBuilt
+                | JudgeItemError::OtherCommit
+                | JudgeItemError::OwnWork),
+            ) => Err(SubmitWorkError::VerdictRefused(error)),
+            Err(
+                error @ (JudgeItemError::Contended
+                | JudgeItemError::InvalidFields(_)
+                | JudgeItemError::ServerUnreachable(_)
+                | JudgeItemError::BoardUnavailable
+                | JudgeItemError::ServerMisbehaved(_)),
+            ) => Err(SubmitWorkError::NotJudged(error)),
         }
     }
 
@@ -767,6 +860,13 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             ) => Err(GiveBackError::NotReleased(error)),
         }
     }
+}
+
+fn failed_commit(item: &ItemDetail) -> Option<&CommitId> {
+    item.links
+        .reworks
+        .as_ref()
+        .and(item.brief.base_commit.as_ref())
 }
 
 fn work_in(leftovers: &Leftovers) -> Option<&SavedWork> {
@@ -835,7 +935,28 @@ fn server_failed_a_submission(error: &SubmitItemError) -> bool {
         | SubmitItemError::ClaimedByOther { .. }
         | SubmitItemError::LeaseExpired
         | SubmitItemError::AlreadyDone
+        | SubmitItemError::MissingVerdict
+        | SubmitItemError::MissingCommit
         | SubmitItemError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_a_verdict(error: &JudgeItemError) -> bool {
+    match error {
+        JudgeItemError::Contended
+        | JudgeItemError::ServerUnreachable(_)
+        | JudgeItemError::BoardUnavailable
+        | JudgeItemError::ServerMisbehaved(_) => true,
+        JudgeItemError::NotFound
+        | JudgeItemError::NotClaimed
+        | JudgeItemError::ClaimedByOther { .. }
+        | JudgeItemError::LeaseExpired
+        | JudgeItemError::AlreadyDone
+        | JudgeItemError::VerdictOnWork
+        | JudgeItemError::WorkNotBuilt
+        | JudgeItemError::OtherCommit
+        | JudgeItemError::OwnWork
+        | JudgeItemError::InvalidFields(_) => false,
     }
 }
 
