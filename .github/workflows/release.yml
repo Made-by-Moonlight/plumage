@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - apps/gui/linux/**
       - apps/gui/macos/**
       - apps/tray/**
       - crates/client/adapters/acp/bundles/**
@@ -61,6 +62,26 @@ jobs:
           path: target/dist/
           if-no-files-found: error
 
+  linux-app:
+    needs: check-tag
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: just protoc flutter
+          cache: false
+      - run: sudo apt-get update && sudo apt-get install --yes clang cmake libgtk-3-dev ninja-build pkg-config
+      - run: just package-linux-app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: linux-app
+          path: target/dist/
+          if-no-files-found: error
+
   macos:
     needs: check-tag
     runs-on: macos-latest
@@ -82,7 +103,7 @@ jobs:
           if-no-files-found: error
 
   try:
-    needs: [linux, macos]
+    needs: [linux, linux-app, macos]
     strategy:
       fail-fast: false
       matrix:
@@ -103,6 +124,9 @@ jobs:
         with:
           path: target/dist
           merge-multiple: true
+      - name: Install what the Linux app needs and a screen to show it on
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install --yes libgtk-3-0 libgl1-mesa-dri xvfb
       - name: Install and run the packages with Homebrew
         run: |
           set -euo pipefail
@@ -135,6 +159,7 @@ jobs:
             "plumage-$version-aarch64-apple-darwin.tar.gz"
             "plumage-tray-$version-x86_64-unknown-linux-gnu.tar.gz"
             "plumage-tray-$version-aarch64-apple-darwin.tar.gz"
+            "plumage-desktop-$version-x86_64-unknown-linux-gnu.tar.gz"
             Plumage.app.zip
           )
           cd dist

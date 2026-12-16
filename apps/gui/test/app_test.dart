@@ -45,6 +45,12 @@ const board = BoardDto(
 );
 
 void main() {
+  test('uses the server it is started with', () {
+    expect(serverIn([]), defaultServer);
+    expect(serverIn(['-psn_0_1']), defaultServer);
+    expect(serverIn(['--server=http://127.0.0.1:1']), 'http://127.0.0.1:1');
+  });
+
   for (final width in [800.0, 1440.0]) {
     testWidgets('fits a ${width.toInt()} px window', (tester) async {
       tester.view.physicalSize = Size(width, 900);

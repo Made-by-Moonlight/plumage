@@ -614,3 +614,15 @@ So prose is fixed and small, and enforced by `just check`:
   what its words said. On macOS `tray-icon` wraps AppKit, so there is no unsafe code here.
 - Bars on Linux have no place for text, so the count is drawn into the icon. On macOS it
   stands beside the icon.
+
+### Built in the Linux app slice
+
+- `just package-linux-app` builds the Flutter app as `plumage-desktop`, with its desktop
+  entry and icons. The GTK application id, the entry's file name and the macOS bundle id
+  are all `com.madebymoonlight.plumage`, so bars and docks show its icon. The Homebrew
+  formula cannot be `plumage-app` too, because that name is the macOS cask.
+- It uses the system's GTK 3, because a bundled one would miss the system's themes, input
+  methods and drivers. The release builds it on Ubuntu 22.04 and refuses a build that
+  needs a glibc newer than 2.35.
+- `--server=URL` picks the server on both systems. The top bar entry passes its own, and
+  starts the app outside its service, so that stopping the service leaves the app open.

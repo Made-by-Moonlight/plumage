@@ -75,6 +75,9 @@ package target:
 package-harnesses:
     tools/release/package-harnesses.sh
 
+package-linux-app:
+    tools/release/package-linux-app.sh
+
 package-app:
     tools/release/package-app.sh
 
