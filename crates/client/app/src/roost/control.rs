@@ -90,6 +90,67 @@ impl Doing {
             Self::Stopped => "stopped".to_owned(),
         }
     }
+
+    /// The same without reasons, for a place with little room.
+    pub fn short_words(&self, now: UnixMillis) -> String {
+        match self {
+            Self::Idle => "idle".to_owned(),
+            Self::Checking {
+                item, number, of, ..
+            } => format!("checking {item}, {number} of {of}"),
+            Self::Paused {
+                item: Some(item), ..
+            } => format!("paused, keeping {item}"),
+            Self::Paused { item: None, .. } => "paused".to_owned(),
+            Self::Held { until, .. } => {
+                format!("waiting, next try in {}", age_label(*until, now))
+            }
+            Self::Faulty { .. } => "faulty, needs you".to_owned(),
+            Self::Removing { waiting: Some(_) } => "being removed, but waiting".to_owned(),
+            Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Starting { .. }
+            | Self::Working { .. }
+            | Self::AwaitingCheck { .. }
+            | Self::Removing { waiting: None }
+            | Self::Stopped => self.words(now),
+        }
+    }
+
+    /// Whether an item is being worked on or checked right now.
+    pub fn is_at_work(&self) -> bool {
+        match self {
+            Self::Starting { .. }
+            | Self::Working { .. }
+            | Self::AwaitingCheck { .. }
+            | Self::Checking { .. } => true,
+            Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Idle
+            | Self::Paused { .. }
+            | Self::Held { .. }
+            | Self::Faulty { .. }
+            | Self::Removing { .. }
+            | Self::Stopped => false,
+        }
+    }
+
+    /// Whether something is in the way that a person may want to look at.
+    pub fn is_in_trouble(&self) -> bool {
+        match self {
+            Self::Held { .. } | Self::Faulty { .. } | Self::Removing { waiting: Some(_) } => true,
+            Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Idle
+            | Self::Starting { .. }
+            | Self::Working { .. }
+            | Self::AwaitingCheck { .. }
+            | Self::Checking { .. }
+            | Self::Paused { .. }
+            | Self::Removing { waiting: None }
+            | Self::Stopped => false,
+        }
+    }
 }
 
 /// One plume, for a person to look at.
