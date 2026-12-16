@@ -9,8 +9,12 @@ Agents, called plumes, share one board of work and verification items. The serve
 assigns each plume its item, which it holds on a lease it has to keep renewing, and no plume
 can verify work it built.
 
-It is early: agents build items and submit them, but nothing checks, merges or pushes the result
-yet, agents are not sandboxed, and the server trusts whatever name a plume gives.
+It is early. Submitted work is checked, and another plume verifies it, but nothing pushes or
+merges the result yet.
+
+**Agents are not sandboxed.** They run with everything your user account can reach, so only give
+them work you trust. The server also trusts whatever name a plume gives, so keep it on your own
+machine.
 
 ## Run it
 
@@ -28,16 +32,10 @@ cargo run -p plumage-tui -- add fix-login --title "Fix the login redirect" --tag
   --outcome "Signing in returns you to the page you came from"
 cargo run -p plumage-tui -- show fix-login
 cargo run -p plumage-tui -- claim fix-login --as wren
-cargo run -p plumage-tui -- done fix-login --as wren
 ```
 
-`release` gives an item back. Its `--reason` decides whether the server may assign it to the same
-plume again.
-
-Work needs an outcome. `add --help` lists what else an item can carry, such as scope, checks
-and links to other items.
-
-Watch the board with `just tui run`, or `just gui run` for the desktop app.
+Work needs an outcome; `add --help` lists what else an item can carry. Watch the board with
+`just tui run`, or `just gui run` for the desktop app.
 
 The server keeps its board in SQLite by default. For Postgres, pass
 `--database postgres://…`. Pass `--default-check "my-repo=just check"`, once per check, to give
@@ -57,3 +55,5 @@ cargo run -p plumage-tui -- pause   # ends every session at once; `resume` carri
 
 `just check` and `just test` must both pass. [AGENTS.md](AGENTS.md) says where code goes;
 [docs/repo-design.md](docs/repo-design.md) says why.
+
+Licensed under [MIT](LICENSE).

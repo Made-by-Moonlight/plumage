@@ -1,7 +1,7 @@
 # Plumage repo design
 
 Status: first vertical slice (the board) built, 2026-12-14; §12 lists what is not built.
-Home: `github.com/Made-by-Moonlight/plumage` (private)
+Home: `github.com/Made-by-Moonlight/plumage`
 
 Based on Lauren Tan, "All Code Is Slop (Except Mine)", AI Engineer CODE 2026.
 Agents copy whatever the repo already does, so the repo itself must make the
