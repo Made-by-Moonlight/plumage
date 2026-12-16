@@ -354,14 +354,14 @@ So prose is fixed and small, and enforced by `just check`:
 
 - Plume identity: invitations, tokens and presence. Today a plume names itself
   with `--as`, and the server trusts it.
-- `needs` counts an item as finished once it is done, not once its verification
-  passes, and nothing waits for approval or is flagged for a person yet.
+- Nothing waits for a person's approval before it counts as finished.
 - Publishing: the roost does not push, so finished work and saved branches stay
   on the machine that made them.
 - Pausing one plume alone, starting the roost at login, and limits on what an agent
   may reach. An agent runs with everything its user can do.
-- Acting on a submission: running its checks, marking the item done or sending
-  it back. A submitted item stays claimed until someone does, or its lease ends.
+- Running the checks of a submission and telling the agent what failed. Until the
+  roost does, a person reports them with `plumage done` or `plumage checks-failed`;
+  a submitted item stays claimed until then, or its lease ends.
 - Plume registration on the server. A roost knows its own plumes, and passes the
   plume's repo and tags to `AssignItem`.
 - Keeping every release reason as data. Only giving up is; the roost and
@@ -467,7 +467,7 @@ So prose is fixed and small, and enforced by `just check`:
   prepare twice. Its `Standing` tells the roost how the session went. The server
   still knows nothing of sessions.
 - `SaveProgress` and `SubmitItem` in `backend/app`, held to the claim rules.
-  Submitting records a summary and commit and changes nothing else.
+  Submitting work records a summary and commit and changes nothing else.
 - `client/adapters/mcp` holds both ends of the tools. `plumage-relay` is the MCP
   server a harness starts; it is on the agent's side and trusted with nothing.
   It passes each call to the roost's `Door`, a Unix socket in a folder only the
@@ -532,3 +532,23 @@ So prose is fixed and small, and enforced by `just check`:
 - A session cut short after `whoami`, by a pause, a stop or a crash, is continued if
   its harness can; its first prompt says so and has it call `whoami` again. If that
   fails in any way, a fresh session follows and nothing is counted.
+
+### Built in the finishing slice
+
+- Agents submit; the server decides what is finished. `ReportChecks` takes a result
+  for every check of the commit submitted last. If all passed, one transaction closes
+  the work and opens its verification. If not, the plume keeps the item and its count
+  of failed tries; whoever runs the checks decides when to stop trying.
+- The first report on a submission stands. Sending it or a verdict again is answered
+  like the first time and changes nothing.
+- A verdict is a typed field of `SubmitItem`, required for a verification and refused
+  for work. It closes the verification at once.
+- Work is finished when it is closed and has a passing verdict and no failing one, or
+  once all its reworks are finished. `needs` waits for that. Work closed before
+  verdicts were typed has none, so it is not finished until somebody verifies it.
+- A failing verdict adds a rework in the same transaction: the same outcome and
+  checks, the failed commit to start from, and the verifier's reasons in its log. The
+  fourth rework in a chain needs a person, and no plume gets it before
+  `plumage allow`.
+- Whoever held or handed in any part of a chain cannot verify any part of it.
+- Work is not submitted while a merge, rebase or cherry-pick is open in the workspace.
