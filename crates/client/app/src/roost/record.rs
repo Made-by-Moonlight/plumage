@@ -39,7 +39,10 @@ pub struct Tally {
     pub never_asked: u32,
     /// Ended without submitting or releasing the item they had.
     pub unfinished: u32,
-    /// Items the roost gave back for the plume after too many unfinished sessions.
+    /// Broke off on the item they had, because the harness failed or exited.
+    pub broken_off: u32,
+    /// Items the roost gave back for the plume after too many unfinished or broken off
+    /// sessions.
     pub given_back: u32,
     /// Found that their claim was gone.
     pub lost: u32,

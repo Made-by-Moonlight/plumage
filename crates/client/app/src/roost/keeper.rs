@@ -208,6 +208,7 @@ impl<P: RoostPorts> Keeper<P> {
         let submitted_before = submission_on(&self.read(item).await?);
         self.ledger.change(|record| {
             record.tally.unfinished = 0;
+            record.tally.broken_off = 0;
             record.duty = Duty::Working {
                 item: item.clone(),
                 submitted_before,
@@ -373,15 +374,24 @@ impl<P: RoostPorts> Keeper<P> {
                 if let Some(why) = unheard {
                     return Err(Trouble::Server(why));
                 }
+                let broke_off = matches!(ending, Ending::Failed(_));
                 self.ledger.change(|record| {
-                    record.tally.unfinished += 1;
+                    if broke_off {
+                        record.tally.broken_off += 1;
+                    } else {
+                        record.tally.unfinished += 1;
+                    }
                     record.tally.lost = 0;
                     record.tally.no_files = 0;
                     record.tally.never_asked = 0;
                 })?;
                 let why = unfinished_because(&ending);
-                if self.ledger.record().tally.unfinished >= limits.unfinished {
-                    return self.give_back(&item, &why, session).await;
+                let tally = self.ledger.record().tally;
+                if tally.unfinished >= limits.unfinished {
+                    return self.give_back(&item, tally.unfinished, &why, session).await;
+                }
+                if tally.broken_off >= limits.broken_off {
+                    return self.give_back(&item, tally.broken_off, &why, session).await;
                 }
                 Err(Trouble::Harness(format!("a session on {item} {why}")))
             }
@@ -455,11 +465,11 @@ impl<P: RoostPorts> Keeper<P> {
     async fn give_back(
         &mut self,
         item: &ItemName,
+        times: u32,
         why: &str,
         mut session: Session<P>,
     ) -> Result<Rest, Trouble> {
         let ledger = Arc::clone(&self.ledger);
-        let times = ledger.record().tally.unfinished;
         let reason = format!(
             "{times} sessions in a row ended without submitting or releasing it. The last one {why}"
         );
@@ -495,6 +505,7 @@ impl<P: RoostPorts> Keeper<P> {
         }
         ledger.change(|record| {
             record.tally.unfinished = 0;
+            record.tally.broken_off = 0;
             record.tally.given_back += 1;
             record.duty = Duty::Free;
         })?;
