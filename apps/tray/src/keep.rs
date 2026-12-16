@@ -1,0 +1,158 @@
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use plumage_client_app::{BoardApi, Choice, Clock, Next, Panel, RoostControl, TopBar};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::task::JoinSet;
+use tokio::time::sleep;
+
+use crate::open::Opener;
+
+const BETWEEN_LOOKS_AT_THE_ROOST: Duration = Duration::from_secs(2);
+const BETWEEN_LOOKS_AT_THE_SERVER: Duration = Duration::from_secs(15);
+
+struct Screen<R, B, C, S> {
+    bar: TopBar<R, B, C>,
+    show: S,
+    shown: Mutex<Option<Panel>>,
+}
+
+impl<R: RoostControl, B: BoardApi, C: Clock, S: Fn(Panel)> Screen<R, B, C, S> {
+    fn refresh(&self) {
+        let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let panel = self.bar.panel();
+        if shown.as_ref() != Some(&panel) {
+            *shown = Some(panel.clone());
+            (self.show)(panel);
+        }
+    }
+
+    async fn watch_the_roost(&self) -> Next {
+        loop {
+            log(self.bar.ask_roost().await);
+            self.refresh();
+            sleep(BETWEEN_LOOKS_AT_THE_ROOST).await;
+        }
+    }
+
+    async fn watch_the_server(&self) -> Next {
+        loop {
+            log(self.bar.ask_server().await);
+            self.refresh();
+            sleep(BETWEEN_LOOKS_AT_THE_SERVER).await;
+        }
+    }
+
+    async fn carry_out(&self, choice: Choice) -> Next {
+        let next = self.bar.carry_out(choice).await;
+        self.refresh();
+        next
+    }
+
+    async fn open(&self, opener: Option<Opener>) -> Next {
+        if let Some(opener) = opener
+            && let Err(error) = opener.open().await
+        {
+            eprintln!("plumage-tray: {error}");
+            self.bar.could_not_open(&error.to_string());
+            self.refresh();
+        }
+        Next::Stay
+    }
+}
+
+fn log(news: Option<String>) {
+    if let Some(news) = news {
+        eprintln!("plumage-tray: {news}");
+    }
+}
+
+pub async fn keep<R, B, C>(
+    bar: TopBar<R, B, C>,
+    opener: Option<Opener>,
+    mut choices: UnboundedReceiver<Choice>,
+    show: impl Fn(Panel) + Send + Sync + 'static,
+) where
+    R: RoostControl + 'static,
+    B: BoardApi + 'static,
+    C: Clock + 'static,
+{
+    let screen = Arc::new(Screen {
+        bar,
+        show,
+        shown: Mutex::new(None),
+    });
+    screen.refresh();
+    let mut doing = JoinSet::new();
+    let here = Arc::clone(&screen);
+    doing.spawn(async move { here.watch_the_roost().await });
+    let here = Arc::clone(&screen);
+    doing.spawn(async move { here.watch_the_server().await });
+    loop {
+        tokio::select! {
+            choice = choices.recv() => {
+                let Some(choice) = choice else { return };
+                if screen.bar.accept(choice) {
+                    screen.refresh();
+                    let here = Arc::clone(&screen);
+                    doing.spawn(async move { here.carry_out(choice).await });
+                }
+            }
+            Some(done) = doing.join_next() => match done {
+                Ok(Next::Stay) => {}
+                Ok(Next::Leave) => return,
+                Ok(Next::Open) => {
+                    let (here, opener) = (Arc::clone(&screen), opener.clone());
+                    doing.spawn(async move { here.open(opener).await });
+                }
+                Err(error) => {
+                    eprintln!("plumage-tray: a task failed: {error}");
+                    return;
+                }
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use plumage_client_app::{Choice, Doing, Look, PlumeStatus, TopBar};
+    use plumage_client_testing::{FakeBoardApi, FakeRoostControl};
+    use tokio::sync::mpsc;
+    use tokio::time::timeout;
+
+    use super::keep;
+    use crate::clock::SystemClock;
+
+    #[tokio::test]
+    async fn shows_what_a_choice_changed_and_ends_when_told_to_quit() {
+        let roost = FakeRoostControl::with(vec![PlumeStatus {
+            plume: "tawny".parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: "plumage".parse().unwrap(),
+            doing: Doing::LookingForWork,
+            notices: Vec::new(),
+        }]);
+        let bar = TopBar::new(roost.clone(), FakeBoardApi::default(), SystemClock, None);
+        let (choose, choices) = mpsc::unbounded_channel();
+        let (show, mut shown) = mpsc::unbounded_channel();
+        let kept = tokio::spawn(keep(bar, None, choices, move |panel| {
+            drop(show.send(panel));
+        }));
+        let mut wait_for = async |look| {
+            while shown.recv().await.unwrap().look != look {}
+        };
+        let all = async {
+            wait_for(Look::NoRoost).await;
+            wait_for(Look::Fine).await;
+            choose.send(Choice::Pause).unwrap();
+            wait_for(Look::Paused).await;
+            choose.send(Choice::Quit).unwrap();
+            kept.await.unwrap();
+        };
+        timeout(Duration::from_mins(1), all).await.unwrap();
+        assert_eq!(roost.orders(), ["pause"]);
+    }
+}

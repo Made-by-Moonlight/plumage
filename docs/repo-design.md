@@ -32,6 +32,7 @@ right thing the default. Prose is the last resort.
 | server | Rust, tonic (gRPC) | Linux |
 | worker | Rust | Linux |
 | tui | Rust, ratatui | Linux, macOS |
+| tray | Rust; StatusNotifierItem over D-Bus on Linux, AppKit on macOS | Linux, macOS |
 | gui | Flutter, using Rust through `flutter_rust_bridge` | Linux, macOS desktop |
 | API contract | Protobuf + gRPC; `buf` for lint and breaking-change checks | |
 | Toolchain | `rust-toolchain.toml` pins Rust; `mise.toml` pins Flutter, just, buf, protoc, cargo-deny, cargo-nextest, cargo-insta | |
@@ -72,7 +73,7 @@ depend on ports, never the reverse.
 
 ```
    driving adapters                               driven adapters
-   apps/tui, apps/roost ───┐                ┌── client/adapters/api (gRPC → server)
+   apps/{tui,tray,roost} ──┐                ┌── client/adapters/api (gRPC → server)
    client/bridge ← apps/gui┤                ├── client/adapters/{records,control}
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
@@ -122,6 +123,7 @@ plumage/
 │   ├── server/                    # gRPC handlers + wiring
 │   ├── worker/                    # job runner + wiring
 │   ├── tui/                       # ratatui views + wiring
+│   ├── tray/                      # the entry in the desktop's top bar
 │   ├── roost/                     # runs this machine's plumes
 │   └── gui/                       # Flutter; talks only to packages/core_bridge
 ├── crates/
@@ -171,6 +173,7 @@ workspace one; only `protocol`, because prost output can't meet pedantic).
 | `client/bridge` | `client/app`, `client/adapters/*`, `kernel`, `flutter_rust_bridge` |
 | `apps/server`, `apps/worker` | `backend/*`, `kernel`; `protocol` (server only) |
 | `apps/tui` | `client/app`, `client/adapters/*`, `kernel`, ratatui |
+| `apps/tray` | `client/app`, `client/adapters/*`, `kernel`, the desktop's bar |
 | `apps/roost` | `client/app`, `client/adapters/*`, `kernel` |
 | `apps/gui` | `core_bridge`, `design_system`, Flutter. **No** network, DB or file-I/O packages |
 | backend ↔ client | **never**, in either direction |
@@ -593,3 +596,21 @@ So prose is fixed and small, and enforced by `just check`:
 - An agent that ends its turn with its item open is asked once, in the same session, to
   submit, hand off or release. A handoff is an answer: a fresh session follows. Both
   still count as unfinished, so three in a row give the item back.
+
+### Built in the top bar slice
+
+- `plumage-tray` puts the plumes of this machine in the desktop's top bar. `TopBar` in
+  `client/app` decides every word, state and menu entry; `apps/tray` draws them. It asks
+  the roost over the same socket as `plumage plumes`, so it works without the server.
+- It is a separate program and package, so a machine without a desktop needs nothing of it.
+  It waits for whatever is missing, be it the bar, the session bus, the roost or the
+  server, and shows itself again when a bar restarts.
+- Quitting removes the icon only. Plumes are paused or running as a person last left them,
+  also after the next login, so quitting may not pause them. The roost and the server
+  belong to their service managers, and other machines may use the server.
+- On Linux it speaks StatusNotifierItem and dbusmenu itself, through `zbus`: no GTK and no
+  system library, and `ksni` has a licence that `deny.toml` does not allow. Menu entries
+  that can be clicked have fixed ids, so a click on a menu that just changed still does
+  what its words said. On macOS `tray-icon` wraps AppKit, so there is no unsafe code here.
+- Bars on Linux have no place for text, so the count is drawn into the icon. On macOS it
+  stands beside the icon.

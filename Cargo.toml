@@ -23,6 +23,7 @@ members = [
   "apps/worker",
   "apps/tui",
   "apps/roost",
+  "apps/tray",
   "tools/repo",
 ]
 
