@@ -2,13 +2,13 @@ use std::fmt::Display;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Conversation, Duty, KnownProcess, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource,
+    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, RepoSource,
     SessionId, SessionMarker, SessionTrace, Submission, Tally,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const OLDEST: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -74,6 +74,8 @@ enum StoredDuty {
 struct StoredSubmission {
     summary: String,
     final_commit: Option<String>,
+    #[serde(default)]
+    checked: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -81,6 +83,8 @@ struct StoredSubmission {
 struct StoredConversation {
     session: String,
     item: String,
+    #[serde(default)]
+    submitted: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -95,6 +99,8 @@ pub struct StoredPause {
 struct StoredTally {
     never_asked: u32,
     unfinished: u32,
+    #[serde(default)]
+    failed_checks: u32,
     #[serde(default)]
     broken_off: u32,
     given_back: u32,
@@ -124,8 +130,9 @@ impl StoredDuty {
             } => Self::Working {
                 item: item.to_string(),
                 submitted_before: submitted_before.as_ref().map(|before| StoredSubmission {
-                    summary: before.summary.to_string(),
-                    final_commit: before.final_commit.as_ref().map(ToString::to_string),
+                    summary: before.work.summary.to_string(),
+                    final_commit: before.work.final_commit.as_ref().map(ToString::to_string),
+                    checked: before.checked,
                 }),
             },
             Duty::Submitted { item } => Self::Submitted {
@@ -144,11 +151,14 @@ impl StoredDuty {
                 item: parse("item", &item)?,
                 submitted_before: match submitted_before {
                     None => None,
-                    Some(before) => Some(Submission {
-                        summary: parse("summary", &before.summary)?,
-                        final_commit: match before.final_commit {
-                            None => None,
-                            Some(commit) => Some(parse("commit", &commit)?),
+                    Some(before) => Some(Offered {
+                        checked: before.checked,
+                        work: Submission {
+                            summary: parse("summary", &before.summary)?,
+                            final_commit: match before.final_commit {
+                                None => None,
+                                Some(commit) => Some(parse("commit", &commit)?),
+                            },
                         },
                     }),
                 },
@@ -169,7 +179,7 @@ impl StoredPause {
     }
 
     pub fn parse(&self) -> Result<UnixMillis, Nonsense> {
-        if self.version == VERSION {
+        if (OLDEST..=VERSION).contains(&self.version) {
             Ok(UnixMillis::new(self.paused_since))
         } else {
             Err(Nonsense::Version(self.version))
@@ -211,10 +221,12 @@ impl Stored {
             conversation: conversation.as_ref().map(|cut_short| StoredConversation {
                 session: cut_short.session.as_str().to_owned(),
                 item: cut_short.item.to_string(),
+                submitted: cut_short.submitted,
             }),
             tally: StoredTally {
                 never_asked: tally.never_asked,
                 unfinished: tally.unfinished,
+                failed_checks: tally.failed_checks,
                 broken_off: tally.broken_off,
                 given_back: tally.given_back,
                 lost: tally.lost,
@@ -261,11 +273,13 @@ impl Stored {
                 Some(cut_short) => Some(Conversation {
                     session: SessionId::new(cut_short.session),
                     item: parse("item", &cut_short.item)?,
+                    submitted: cut_short.submitted,
                 }),
             },
             tally: Tally {
                 never_asked: self.tally.never_asked,
                 unfinished: self.tally.unfinished,
+                failed_checks: self.tally.failed_checks,
                 broken_off: self.tally.broken_off,
                 given_back: self.tally.given_back,
                 lost: self.tally.lost,

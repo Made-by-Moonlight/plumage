@@ -78,6 +78,12 @@ enum State {
     Starting(String),
     Working(String),
     AwaitingCheck(String),
+    Checking {
+        item: String,
+        check: String,
+        number: usize,
+        of: usize,
+    },
     Paused {
         item: Option<String>,
         untold: Option<String>,
@@ -168,6 +174,17 @@ impl Plume {
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
+                Doing::Checking {
+                    item,
+                    check,
+                    number,
+                    of,
+                } => State::Checking {
+                    item: item.to_string(),
+                    check: check.to_string(),
+                    number,
+                    of,
+                },
                 Doing::Paused { item, untold } => State::Paused {
                     item: item.map(|item| item.to_string()),
                     untold,
@@ -200,6 +217,17 @@ impl Plume {
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,
+                },
+                State::Checking {
+                    item,
+                    check,
+                    number,
+                    of,
+                } => Doing::Checking {
+                    item: parse("item", &item)?,
+                    check: parse("check", &check)?,
+                    number,
+                    of,
                 },
                 State::Paused { item, untold } => Doing::Paused {
                     item: match item {

@@ -7,5 +7,5 @@ pub use session::{
     AgentSession, FilesKept, GiveBackError, Handoff, OpenSessionError, SaveHandoffError, Seat,
     Standing, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
 };
-pub(crate) use wording::paused_too_long;
 pub use wording::{AgentAnswer, AgentCall};
+pub(crate) use wording::{checks_failed, failed_checks, failing_checks, given_back};

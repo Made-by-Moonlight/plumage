@@ -139,6 +139,16 @@ mod tests {
                 &["work left on old-item is not in its log: saved on plumage-saved/old-item/1"],
             ),
             plume(
+                "horned",
+                Doing::Checking {
+                    item: item(),
+                    check: "just test".parse().unwrap(),
+                    number: 2,
+                    of: 3,
+                },
+                &[],
+            ),
+            plume(
                 "pygmy",
                 Doing::Held {
                     why: "the git remote cannot be reached or refuses the login, and nothing is \

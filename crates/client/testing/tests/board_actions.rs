@@ -728,6 +728,7 @@ mod board_actions {
         block_on(actions.claim(&x, &tawny())).unwrap();
         block_on(actions.submit(&x, &tawny(), &submission())).unwrap();
         let reported = |failed: &[CheckCommand]| {
+            block_on(actions.submit(&x, &tawny(), &submission())).unwrap();
             let report = block_on(actions.report_checks_by_hand(&x, &tawny(), failed)).unwrap();
             let result = block_on(actions.show(&x)).unwrap().result.unwrap();
             let runs: Vec<(String, bool)> = result
@@ -749,9 +750,10 @@ mod board_actions {
                 vec![run("just check", true), run("just test", false)]
             )
         );
-        assert_eq!(
-            reported(&[check("make")]).1.last(),
-            Some(&run("make", false)),
+        block_on(actions.submit(&x, &tawny(), &submission())).unwrap();
+        let unknown = block_on(actions.report_checks_by_hand(&x, &tawny(), &[check("make")]));
+        assert!(
+            matches!(unknown, Err(ReportChecksError::ChecksDiffer)),
             "a check the item does not name is sent too, for the server to refuse"
         );
         assert_eq!(

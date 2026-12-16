@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use plumage_client_app::{HarnessDefinition, InstructionChannel, Pace, RoostPorts};
 
-use crate::{FakeBoardApi, FakeClock, FakeDoor, FakeHarnesses, FakeRecords, FakeWorkspaces};
+use crate::{
+    FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeHarnesses, FakeRecords, FakeWorkspaces,
+};
 
 pub const LEASE: Duration = Duration::from_secs(60);
 
@@ -13,6 +15,7 @@ pub struct FakeRoostPorts {
     pub workspaces: FakeWorkspaces,
     pub door: FakeDoor,
     pub harnesses: FakeHarnesses,
+    pub checks: FakeChecks,
     pub records: FakeRecords,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -22,9 +25,11 @@ impl Default for FakeRoostPorts {
     fn default() -> Self {
         let clock = FakeClock::default();
         let (door, workspaces) = (FakeDoor::new(), FakeWorkspaces::new());
+        let harnesses = FakeHarnesses::with_tools(&clock, &door, &workspaces);
         Self {
             board: FakeBoardApi::leasing(&clock, LEASE),
-            harnesses: FakeHarnesses::with_tools(&clock, &door, &workspaces),
+            checks: FakeChecks::looking_at(&clock, &workspaces, &harnesses),
+            harnesses,
             records: FakeRecords::new(),
             definitions: vec![HarnessDefinition {
                 name: "fake".to_owned(),
@@ -47,6 +52,7 @@ impl RoostPorts for FakeRoostPorts {
     type Board = FakeBoardApi;
     type Workspaces = FakeWorkspaces;
     type Harnesses = FakeHarnesses;
+    type Checks = FakeChecks;
     type Records = FakeRecords;
     type Door = FakeDoor;
     type Clock = FakeClock;
@@ -61,6 +67,10 @@ impl RoostPorts for FakeRoostPorts {
 
     fn harnesses(&self) -> &FakeHarnesses {
         &self.harnesses
+    }
+
+    fn checks(&self) -> &FakeChecks {
+        &self.checks
     }
 
     fn records(&self) -> &FakeRecords {

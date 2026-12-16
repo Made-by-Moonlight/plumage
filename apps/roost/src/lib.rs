@@ -5,7 +5,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_client_acp::AcpHarnesses;
+use plumage_client_acp::{AcpHarnesses, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
 use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost};
 use plumage_client_control::{SOCKET, run_folder, serve};
@@ -73,6 +73,7 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         board,
         workspaces,
         harnesses: AcpHarnesses::default(),
+        checks: ShellChecks::default(),
         records: RecordFiles::new(home.join("records")),
         door,
         clock: SystemClock,

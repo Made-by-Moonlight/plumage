@@ -9,11 +9,12 @@ use super::pace::Backoff;
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
+use crate::agent::{checks_failed, failed_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
-    ClaimAction, ClaimItemError, Clock as _, Doing, Duty, FilesKept, GiveBackError,
-    HarnessSession as _, Harnesses, ItemDetail, Leftovers, PlumeRecord, RoostPorts, Seat,
-    SessionLaunch, Standing, StartSessionError, Submission, Tally, full_reason,
+    CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
+    GiveBackError, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered, PlumeRecord,
+    RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally, full_reason,
 };
 
 pub(super) enum Rest {
@@ -26,8 +27,25 @@ type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostPorts>::Work
 
 enum Found<P: RoostPorts> {
     Nothing,
-    AwaitingCheck(ItemName),
-    Work(ItemName, Box<Session<P>>),
+    /// What the plume has to do changed. Look again.
+    Changed,
+    ToCheck(Box<ItemDetail>),
+    OutOfTries(Box<ItemDetail>, u32),
+    Work {
+        item: ItemName,
+        session: Box<Session<P>>,
+        /// What an agent that submitted before has to hear.
+        news: Option<String>,
+    },
+}
+
+/// What became of the plume's claim on an item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hold {
+    Ours,
+    /// Somebody said that the item is done.
+    Done,
+    Lost,
 }
 
 /// Looks after one plume: finds it work, runs one session at a time, and ends each one fully
@@ -49,13 +67,6 @@ impl<P: RoostPorts> Drop for Keeper<P> {
     fn drop(&mut self) {
         self.ledger.asks.has_ended();
     }
-}
-
-pub(super) fn submission_on(item: &ItemDetail) -> Option<Submission> {
-    item.result.as_ref().map(|result| Submission {
-        summary: result.summary.clone(),
-        final_commit: result.final_commit.clone(),
-    })
 }
 
 impl<P: RoostPorts> Keeper<P> {
@@ -89,11 +100,12 @@ impl<P: RoostPorts> Keeper<P> {
             match rest {
                 Rest::No => {}
                 Rest::For(wait) => {
-                    let asked = race(
-                        self.ports.clock().sleep(wait),
+                    let sleep = self.ports.clock().sleep(wait);
+                    let news = race(
                         ledger.asks.anything_asked(paused),
+                        self.news_of_work(paused),
                     );
-                    if let First::Right(()) = asked.await {
+                    if let First::Right(First::Left(())) = race(sleep, news).await {
                         self.retry.reset();
                     }
                 }
@@ -103,7 +115,7 @@ impl<P: RoostPorts> Keeper<P> {
         ledger.show(Doing::Stopped);
     }
 
-    fn hold_off(&mut self, trouble: &Trouble) -> Rest {
+    pub(super) fn hold_off(&mut self, trouble: &Trouble) -> Rest {
         let why = trouble.words();
         if let Trouble::Damaged(_) = trouble {
             return match self.give_up_on_plume(why) {
@@ -142,14 +154,16 @@ impl<P: RoostPorts> Keeper<P> {
                 ledger.show(Doing::Idle);
                 Ok(Rest::For(self.ask.step()))
             }
-            Found::AwaitingCheck(item) => {
-                self.retry.reset();
-                ledger.show(Doing::AwaitingCheck { item });
-                Ok(Rest::For(self.ports.pace().renew))
-            }
-            Found::Work(item, session) => {
+            Found::Changed => Ok(Rest::No),
+            Found::ToCheck(item) => self.check(&item).await,
+            Found::OutOfTries(item, tries) => self.out_of_tries(&item, tries).await,
+            Found::Work {
+                item,
+                session,
+                news,
+            } => {
                 self.ask.reset();
-                self.work(item, *session).await
+                self.work(item, *session, news).await
             }
         }
     }
@@ -164,26 +178,59 @@ impl<P: RoostPorts> Keeper<P> {
     /// The claim is the server's one atomic step, and `whoami` is answered with the same item.
     async fn find_work(&self) -> Result<Found<P>, Trouble> {
         let mut duty = self.ledger.record().duty;
-        if let Duty::Working { item, .. } | Duty::Submitted { item } = &duty
-            && !self.keep_hold(item).await?
-        {
-            self.ledger.change(|record| record.duty = Duty::Free)?;
-            duty = Duty::Free;
+        if let Duty::Working { item, .. } | Duty::Submitted { item } = &duty {
+            match self.keep_hold(item).await? {
+                Hold::Ours => {}
+                Hold::Done => {
+                    self.finished()?;
+                    duty = Duty::Free;
+                }
+                Hold::Lost => {
+                    self.ledger.change(|record| record.duty = Duty::Free)?;
+                    duty = Duty::Free;
+                }
+            }
         }
         match duty {
-            Duty::Submitted { item } => Ok(Found::AwaitingCheck(item)),
+            Duty::Submitted { item } => {
+                let now = self.read(&item).await?;
+                if failed_checks(&now).is_empty() {
+                    return Ok(Found::ToCheck(Box::new(now)));
+                }
+                let known = self.ledger.record().tally.failed_checks;
+                let tries = tries_on(&now).max(known + 1);
+                if tries >= self.ports.pace().failed_checks {
+                    return Ok(Found::OutOfTries(Box::new(now), tries));
+                }
+                self.ledger.change(|record| {
+                    record.tally.failed_checks = tries;
+                    record.duty = Duty::Working {
+                        item: item.clone(),
+                        submitted_before: Offered::on(&now),
+                    };
+                })?;
+                Ok(Found::Changed)
+            }
             Duty::Working {
                 item,
                 submitted_before,
             } => {
                 let now = self.read(&item).await?;
-                if submission_on(&now) == submitted_before {
-                    let session = self.open().await?;
-                    return Ok(Found::Work(item, Box::new(session)));
+                if Offered::on(&now) == submitted_before {
+                    let session = Box::new(self.open().await?);
+                    let tries = self.ledger.record().tally.failed_checks;
+                    let most = self.ports.pace().failed_checks;
+                    let news = (tries > 0 && !failed_checks(&now).is_empty())
+                        .then(|| checks_failed(&now, tries, most));
+                    return Ok(Found::Work {
+                        item,
+                        session,
+                        news,
+                    });
                 }
                 self.ledger
-                    .change(|record| record.duty = Duty::Submitted { item: item.clone() })?;
-                Ok(Found::AwaitingCheck(item))
+                    .change(|record| record.duty = Duty::Submitted { item })?;
+                Ok(Found::Changed)
             }
             Duty::Free => {
                 let remote_answers = if self.remote_failed {
@@ -206,7 +253,11 @@ impl<P: RoostPorts> Keeper<P> {
                     Some(session) => session,
                     None => self.open().await?,
                 };
-                Ok(Found::Work(card.name, Box::new(session)))
+                Ok(Found::Work {
+                    item: card.name,
+                    session: Box::new(session),
+                    news: None,
+                })
             }
         }
     }
@@ -218,8 +269,9 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Notes that the plume works on this item from now on.
     pub(super) async fn begin(&self, item: &ItemName) -> Result<(), Trouble> {
-        let submitted_before = submission_on(&self.read(item).await?);
+        let submitted_before = Offered::on(&self.read(item).await?);
         self.ledger.change(|record| {
+            record.tally.failed_checks = 0;
             record.tally.unfinished = 0;
             record.tally.broken_off = 0;
             record.conversation = None;
@@ -243,18 +295,17 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Renews the plume's claim, or takes it again if it lapsed and nobody else has the item.
-    /// `false` means the plume no longer has it.
-    pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<bool, Trouble> {
+    pub(super) async fn keep_hold(&self, item: &ItemName) -> Result<Hold, Trouble> {
         let plume = self.ledger.record().setup.plume;
         match self.board().act(item, &plume, ClaimAction::Renew).await {
-            Ok(_) => return Ok(true),
+            Ok(_) => return Ok(Hold::Ours),
             Err(ActOnClaimError::LeaseExpired) => {}
+            Err(ActOnClaimError::AlreadyDone) => return Ok(Hold::Done),
             Err(
                 ActOnClaimError::NotFound
                 | ActOnClaimError::NotClaimed
-                | ActOnClaimError::ClaimedByOther { .. }
-                | ActOnClaimError::AlreadyDone,
-            ) => return Ok(false),
+                | ActOnClaimError::ClaimedByOther { .. },
+            ) => return Ok(Hold::Lost),
             Err(
                 error @ (ActOnClaimError::Contended
                 | ActOnClaimError::InvalidFields(_)
@@ -264,14 +315,14 @@ impl<P: RoostPorts> Keeper<P> {
             ) => return Err(Trouble::server(&error)),
         }
         match self.board().claim(item, &plume).await {
-            Ok(_) => Ok(true),
+            Ok(_) => Ok(Hold::Ours),
+            Err(ClaimItemError::AlreadyDone) => Ok(Hold::Done),
             Err(
                 ClaimItemError::NotFound
                 | ClaimItemError::ClaimedByOther { .. }
-                | ClaimItemError::AlreadyDone
                 | ClaimItemError::OwnWork
                 | ClaimItemError::NeedsPerson,
-            ) => Ok(false),
+            ) => Ok(Hold::Lost),
             Err(
                 error @ (ClaimItemError::Contended
                 | ClaimItemError::InvalidFields(_)
@@ -282,7 +333,22 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
-    async fn work(&mut self, item: ItemName, session: Session<P>) -> Result<Rest, Trouble> {
+    /// Forgets the item, which is behind the plume for good.
+    pub(super) fn finished(&self) -> Result<(), Trouble> {
+        self.ledger.change(|record| {
+            record.tally = Tally::default();
+            record.conversation = None;
+            record.duty = Duty::Free;
+        })?;
+        Ok(())
+    }
+
+    async fn work(
+        &mut self,
+        item: ItemName,
+        session: Session<P>,
+        news: Option<String>,
+    ) -> Result<Rest, Trouble> {
         let PlumeRecord {
             setup,
             conversation,
@@ -295,6 +361,8 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
+        let conversation = conversation.filter(|earlier| earlier.item == item);
+        let news = news.filter(|_| conversation.as_ref().is_some_and(|one| one.submitted));
         let mut launch = SessionLaunch {
             harness: harness.clone(),
             workspace,
@@ -303,9 +371,7 @@ impl<P: RoostPorts> Keeper<P> {
             model: setup.model,
             mode: None,
             permissions: permissions(),
-            resume: conversation
-                .filter(|cut_short| cut_short.item == item)
-                .map(|cut_short| cut_short.session),
+            resume: conversation.map(|earlier| earlier.session),
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item });
@@ -337,7 +403,11 @@ impl<P: RoostPorts> Keeper<P> {
             None => return ledger.clear_away().await.map(|()| Rest::No),
         };
         let carried_on = launch.resume.is_some();
-        let prompt = if carried_on { PROMPT_AGAIN } else { PROMPT };
+        let prompt = match &news {
+            _ if !carried_on => PROMPT,
+            Some(news) => news,
+            None => PROMPT_AGAIN,
+        };
         let following = self.follow(&running, &admitted, prompt);
         let ending = ledger.asks.unless_halted(following).await;
         let stopped = if ending.is_none() && ledger.asks.paused() {
@@ -345,11 +415,13 @@ impl<P: RoostPorts> Keeper<P> {
         } else {
             running.stop().await
         };
+        let id = running.id().clone();
         drop(running);
         stopped?;
         ledger.clear_away().await?;
         if ending.is_some() {
-            ledger.change(|record| record.conversation = None)?;
+            let conversation = to_carry_on(admitted.standing(), id);
+            ledger.change(|record| record.conversation = conversation)?;
         } else if ledger.asks.paused() {
             self.show_paused(None);
         }
@@ -390,17 +462,19 @@ impl<P: RoostPorts> Keeper<P> {
             Standing::Submitted { item, .. } => {
                 self.retry.reset();
                 self.ledger.change(|record| {
-                    record.tally = Tally::default();
+                    record.tally = Tally {
+                        failed_checks: record.tally.failed_checks,
+                        given_back: record.tally.given_back,
+                        lost: record.tally.lost,
+                        ..Tally::default()
+                    };
                     record.duty = Duty::Submitted { item };
                 })?;
                 Ok(Rest::No)
             }
             Standing::Judged { .. } | Standing::GaveUp { .. } => {
                 self.retry.reset();
-                self.ledger.change(|record| {
-                    record.tally = Tally::default();
-                    record.duty = Duty::Free;
-                })?;
+                self.finished()?;
                 Ok(Rest::No)
             }
             Standing::NoWork | Standing::ClaimLost { .. } => self.lost(limits.unfinished),
@@ -425,7 +499,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(Trouble::Workspace(why))
             }
             Standing::NothingAsked => self.never_asked(ending, limits.never_asked),
-            Standing::Working { item, unheard } => {
+            Standing::Working {
+                item,
+                unheard,
+                handed_off,
+            } => {
                 if ending == Ending::ClaimLost {
                     return self.lost(limits.unfinished);
                 }
@@ -450,6 +528,10 @@ impl<P: RoostPorts> Keeper<P> {
                 }
                 if tally.broken_off >= limits.broken_off {
                     return self.give_back(&item, tally.broken_off, &why, session).await;
+                }
+                if handed_off && matches!(ending, Ending::Turn(_)) {
+                    self.retry.reset();
+                    return Ok(Rest::No);
                 }
                 Err(Trouble::Harness(format!("a session on {item} {why}")))
             }
@@ -485,9 +567,10 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    fn lost(&mut self, limit: u32) -> Result<Rest, Trouble> {
+    pub(super) fn lost(&mut self, limit: u32) -> Result<Rest, Trouble> {
         self.ledger.change(|record| {
             record.tally.lost += 1;
+            record.conversation = None;
             record.duty = Duty::Free;
         })?;
         let times = self.ledger.record().tally.lost;
@@ -562,20 +645,55 @@ impl<P: RoostPorts> Keeper<P> {
                 }
             }
         }
-        ledger.change(|record| {
-            record.tally.unfinished = 0;
-            record.tally.broken_off = 0;
-            record.tally.given_back += 1;
+        self.count_given_back(&format!(
+            "it had {times} sessions for each of them; the last one {why}"
+        ))
+    }
+
+    /// The plume is done with an item that the roost gave back for it.
+    pub(super) fn count_given_back(&self, how: &str) -> Result<Rest, Trouble> {
+        self.ledger.change(|record| {
+            record.tally = Tally {
+                given_back: record.tally.given_back + 1,
+                ..Tally::default()
+            };
+            record.conversation = None;
             record.duty = Duty::Free;
         })?;
-        let given_back = ledger.record().tally.given_back;
+        let given_back = self.ledger.record().tally.given_back;
         if given_back >= self.ports.pace().given_back {
             return self.give_up_on_plume(format!(
-                "it finished none of its last {given_back} items, though it had {times} sessions \
-                 for each; the last one {why}"
+                "it finished none of its last {given_back} items: {how}"
             ));
         }
         Ok(Rest::No)
+    }
+}
+
+/// The session that ended by itself, if the checks of its work may need it again.
+fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
+    match standing {
+        Standing::Submitted { item, .. } => Some(Conversation {
+            session,
+            item,
+            submitted: true,
+        }),
+        Standing::NothingAsked
+        | Standing::Working { .. }
+        | Standing::Judged { .. }
+        | Standing::GaveUp { .. }
+        | Standing::NoWork
+        | Standing::ClaimLost { .. }
+        | Standing::RemoteUnreachable { .. }
+        | Standing::Unanswered { .. }
+        | Standing::WorkspaceFailed { .. } => None,
+    }
+}
+
+fn tries_on(item: &ItemDetail) -> u32 {
+    match item.card.state {
+        CardState::Claimed { failed_tries, .. } => failed_tries,
+        CardState::Open | CardState::Done { .. } => 0,
     }
 }
 
