@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    DeleteBranchError, PrepareError, PublishError, ResumeError, ReviewError, SaveError,
+    CheckoutError, DeleteBranchError, PrepareError, PublishError, ResumeError, ReviewError,
+    SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -174,5 +175,22 @@ pub fn reviewing(trouble: Trouble) -> ReviewError {
         | Trouble::NoDefaultBranch
         | Trouble::UnknownBranch(_)
         | Trouble::NotHeld(_)) => ReviewError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn checking_out(trouble: Trouble) -> CheckoutError {
+    match trouble {
+        Trouble::Busy => CheckoutError::Busy,
+        Trouble::UnknownCommit(commit) => CheckoutError::UnknownCommit(commit),
+        Trouble::Remote(reason) => CheckoutError::RemoteUnreachable(reason),
+        Trouble::Broken(broken) => CheckoutError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::Damaged(_)
+        | Trouble::NotSaved(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotHeld(_)) => CheckoutError::Unavailable(unexpected(&other)),
     }
 }
