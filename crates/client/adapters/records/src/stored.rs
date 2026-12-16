@@ -7,7 +7,8 @@ use plumage_client_app::{
 };
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+const OLDEST: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum Nonsense {
@@ -77,6 +78,8 @@ struct StoredSubmission {
 struct StoredTally {
     never_asked: u32,
     unfinished: u32,
+    #[serde(default)]
+    broken_off: u32,
     given_back: u32,
     lost: u32,
     no_files: u32,
@@ -173,6 +176,7 @@ impl Stored {
             tally: StoredTally {
                 never_asked: tally.never_asked,
                 unfinished: tally.unfinished,
+                broken_off: tally.broken_off,
                 given_back: tally.given_back,
                 lost: tally.lost,
                 no_files: tally.no_files,
@@ -183,7 +187,7 @@ impl Stored {
     }
 
     pub fn parse(self) -> Result<PlumeRecord, Nonsense> {
-        if self.version != VERSION {
+        if !(OLDEST..=VERSION).contains(&self.version) {
             return Err(Nonsense::Version(self.version));
         }
         Ok(PlumeRecord {
@@ -216,6 +220,7 @@ impl Stored {
             tally: Tally {
                 never_asked: self.tally.never_asked,
                 unfinished: self.tally.unfinished,
+                broken_off: self.tally.broken_off,
                 given_back: self.tally.given_back,
                 lost: self.tally.lost,
                 no_files: self.tally.no_files,

@@ -25,7 +25,11 @@ pub struct Pace {
     pub never_asked: u32,
     /// Sessions in a row that may end without submitting or releasing their item.
     pub unfinished: u32,
-    /// Items in a row that may be given back after that many unfinished sessions.
+    /// Sessions on one item that may break off because the harness failed. A harness that cannot
+    /// work at all fails before its agent asks for the item, which is not counted, so only a
+    /// failure that keeps coming back in the middle of the work gets this far.
+    pub broken_off: u32,
+    /// Items in a row that may be given back after too many such sessions.
     pub given_back: u32,
     /// Sessions in a row that may find their files cannot be made ready.
     pub no_files: u32,
@@ -44,6 +48,7 @@ impl Default for Pace {
             wind_down: Duration::from_secs(10),
             never_asked: 2,
             unfinished: 3,
+            broken_off: 10,
             given_back: 2,
             no_files: 3,
         }

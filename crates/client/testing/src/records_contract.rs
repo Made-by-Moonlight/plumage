@@ -43,9 +43,10 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
         tally: Tally {
             never_asked: 1,
             unfinished: 2,
-            given_back: 3,
-            lost: 4,
-            no_files: 5,
+            broken_off: 3,
+            given_back: 4,
+            lost: 5,
+            no_files: 6,
         },
         faulty: Some("it never called `whoami`".to_owned()),
         notices: vec!["first".to_owned(), "second".to_owned()],
