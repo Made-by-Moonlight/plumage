@@ -1,4 +1,6 @@
 mod board_api;
+pub mod check_contract;
+mod checks;
 mod clock;
 mod contract;
 mod door;
@@ -11,6 +13,7 @@ pub mod workspace_contract;
 mod workspaces;
 
 pub use board_api::{FakeBoardApi, PAUSE_LIMIT};
+pub use checks::{FakeCheck, FakeChecks};
 pub use clock::FakeClock;
 pub use door::{FakeAdmitted, FakeDoor};
 pub use harnesses::{FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn};
