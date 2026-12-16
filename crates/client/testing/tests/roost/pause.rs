@@ -4,35 +4,9 @@ use plumage_kernel::UnixMillis;
 
 use super::*;
 
-const SECOND: Duration = Duration::from_secs(1);
 const AGAIN: &str = "You were interrupted.";
 
 impl World {
-    fn while_running<T>(&self, person: impl AsyncFnOnce(&Roost<FakeRoostPorts>) -> T) -> T {
-        let outcome = self.0.clock.run(async {
-            let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
-            let person = async {
-                let outcome = person(&roost).await;
-                roost.stop();
-                outcome
-            };
-            both(keep(keepers), person).await.1
-        });
-        assert_eq!(self.0.harnesses.running(), 0);
-        outcome.unwrap()
-    }
-
-    async fn give_to_barn(&self, raw: &str) {
-        let (item, barn) = (name(raw), plume("barn"));
-        self.0.board.claim(&item, &barn).await.unwrap();
-        let pause = ClaimAction::Pause;
-        self.0.board.act(&item, &barn, pause).await.unwrap();
-    }
-
-    async fn wait(&self, duration: Duration) {
-        self.0.clock.sleep(duration).await;
-    }
-
     async fn pause(&self, roost: &Roost<FakeRoostPorts>) {
         let asked = self.0.clock.now();
         roost.pause().await.unwrap();
@@ -56,10 +30,6 @@ impl World {
     fn conversation(&self) -> Option<Conversation> {
         self.record().conversation
     }
-}
-
-fn doing(roost: &Roost<FakeRoostPorts>) -> Doing {
-    roost.status().plumes.remove(0).doing
 }
 
 fn paused_on(raw: &str) -> Doing {
@@ -105,8 +75,7 @@ fn a_pause_at_any_moment_ends_everything_at_once_and_loses_nothing() {
 
             roost.resume().unwrap();
             world.wait(MINUTE * 3).await;
-            let expected = Doing::AwaitingCheck { item: name("a") };
-            assert_eq!(doing(roost), expected, "after {moment} s");
+            world.has_finished("a", &doing(roost));
             assert!(draft.is_none() || world.file("draft") == draft);
         });
         assert_eq!(world.0.board.submissions(), 1, "after {moment} s");
@@ -225,8 +194,8 @@ fn an_unreachable_server_holds_up_neither_pausing_nor_resuming() {
         world.wait(SECOND * 15).await;
         assert!(matches!(doing(roost), Doing::Held { .. }));
         world.0.board.go_offline(false);
-        world.wait(MINUTE * 2).await;
-        assert_eq!(doing(roost), Doing::AwaitingCheck { item: name("a") });
+        world.wait(MINUTE * 3).await;
+        world.has_finished("a", &doing(roost));
     });
     assert_eq!(world.file("draft").as_deref(), Some("precious"));
     assert_eq!(world.record().tally, Tally::default());
@@ -417,7 +386,9 @@ fn a_limit_that_passes_while_the_server_is_away_is_dealt_with_once_it_is_back() 
 fn with_the_roost_off_the_claim_lapses_and_the_work_is_still_there() {
     for taken in [false, true] {
         let world = World::with_item("a");
-        world.add("b");
+        if taken {
+            world.add("b");
+        }
         world.0.harnesses.next_agent(drafting());
         world.0.harnesses.every_agent(finishing());
         world.while_running(async |roost| {
@@ -439,8 +410,7 @@ fn with_the_roost_off_the_claim_lapses_and_the_work_is_still_there() {
             assert_eq!(world.item("a").progress, []);
             roost.resume().unwrap();
             world.wait(MINUTE / 2).await;
-            let next = name(if taken { "b" } else { "a" });
-            assert_eq!(doing(roost), Doing::AwaitingCheck { item: next });
+            world.has_finished(if taken { "b" } else { "a" }, &doing(roost));
         });
         if taken {
             let saved = world.item("a").progress;
@@ -460,7 +430,10 @@ fn with_the_roost_off_the_claim_lapses_and_the_work_is_still_there() {
 
 #[test]
 fn submitted_work_is_kept_past_the_limit_because_it_is_done() {
-    let world = World::with_item("a");
+    let world = World::new();
+    world.add_checked("a", &["just test"]);
+    let check = FakeCheck::Takes(HOUR / 2);
+    world.0.checks.on("just test", check);
     world.0.harnesses.every_agent(builder());
     world.while_running(async |roost| {
         world.wait(MINUTE).await;
@@ -472,8 +445,8 @@ fn submitted_work_is_kept_past_the_limit_because_it_is_done() {
         }
         assert_eq!(doing(roost), paused_on("a"));
         roost.resume().unwrap();
-        world.wait(MINUTE).await;
-        assert_eq!(doing(roost), Doing::AwaitingCheck { item: name("a") });
+        world.wait(HOUR).await;
+        world.has_finished("a", &doing(roost));
     });
     assert_eq!((world.sessions(), world.0.board.submissions()), (1, 1));
     assert_eq!(world.count("release"), 0);
@@ -615,7 +588,7 @@ fn resuming_goes_on_with_the_same_session_and_has_it_ask_again() {
         assert_eq!(again.resume, Some(cut_short.session));
         let prompts = world.0.harnesses.prompts();
         assert!(prompts[1].starts_with(AGAIN) && prompts[1].contains("`whoami`"));
-        assert_eq!(doing(roost), Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &doing(roost));
         assert_eq!(world.conversation(), None);
     });
     assert_eq!(world.sessions(), 2);
@@ -638,7 +611,7 @@ fn a_session_that_cannot_be_continued_is_replaced_at_once() {
             world.0.harnesses.fail_next_start(failure);
             roost.resume().unwrap();
             world.wait(SECOND * 3).await;
-            assert_eq!(doing(roost), Doing::AwaitingCheck { item: name("a") });
+            world.has_finished("a", &doing(roost));
         });
         let launches = world.0.harnesses.launches();
         assert_eq!(launches.len(), 3);
@@ -659,7 +632,7 @@ fn a_continued_session_that_never_asks_is_not_counted_and_a_fresh_one_follows() 
         world.pause(roost).await;
         roost.resume().unwrap();
         world.wait(SECOND * 3).await;
-        assert_eq!(doing(roost), Doing::AwaitingCheck { item: name("a") });
+        world.has_finished("a", &doing(roost));
     });
     assert_eq!(world.0.harnesses.launches()[2].resume, None);
     assert_eq!(world.record().tally, Tally::default());

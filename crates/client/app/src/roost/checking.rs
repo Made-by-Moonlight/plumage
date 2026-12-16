@@ -1,0 +1,230 @@
+use std::future::pending;
+use std::sync::Arc;
+
+use plumage_kernel::{ItemName, ReleaseReason};
+
+use super::keeper::{Hold, Keeper, Rest};
+use super::ledger::Scribe;
+use super::signal::{First, race};
+use super::trouble::Trouble;
+use crate::agent::failing_checks;
+use crate::{
+    CheckOrder, CheckReport, CheckRun, CheckRunner as _, CheckoutOrder, Clock as _, Doing, Duty,
+    ItemDetail, Place, ReportChecksError, RoostPorts, Workspaces as _, full_reason,
+};
+
+enum Said {
+    Report(CheckReport),
+    /// The submission is no longer the one that was checked, or not the plume's. Look again.
+    Changed,
+    Halted,
+}
+
+impl<P: RoostPorts> Keeper<P> {
+    /// Runs the checks of submitted work and reports them. No session of the plume runs. What a
+    /// failure means is decided from the item itself, so that it makes no difference whether
+    /// this roost, one that was killed, or a person reported it.
+    pub(super) async fn check(&mut self, item: &ItemDetail) -> Result<Rest, Trouble> {
+        let ledger = Arc::clone(&self.ledger);
+        let name = &item.card.name;
+        ledger.show(Doing::AwaitingCheck { item: name.clone() });
+        let checking = race(self.until_settled(name), self.run_checks(item));
+        let ran = ledger.asks.unless_halted(checking).await;
+        ledger.clear_away().await?;
+        let runs = match ran {
+            None => return Ok(Rest::No),
+            Some(First::Left(hold)) => {
+                self.clean_up().await?;
+                return match hold {
+                    Hold::Ours | Hold::Done => Ok(Rest::No),
+                    Hold::Lost => self.lost(self.ports.pace().unfinished),
+                };
+            }
+            Some(First::Right(runs)) => runs?,
+        };
+        ledger.show(Doing::AwaitingCheck { item: name.clone() });
+        let passed = match self.report(item, &runs).await? {
+            Said::Halted => return Ok(Rest::No),
+            Said::Changed => false,
+            Said::Report(report) => {
+                self.retry.reset();
+                report.passed
+            }
+        };
+        if !runs.is_empty() {
+            self.clean_up().await?;
+        }
+        if passed {
+            self.finished()?;
+        }
+        Ok(Rest::No)
+    }
+
+    /// Renews the claim on work that waits, until it is lost, done, or somebody else reported on
+    /// its checks.
+    async fn until_settled(&self, item: &ItemName) -> Hold {
+        loop {
+            self.ports.clock().sleep(self.ports.pace().renew).await;
+            match self.keep_hold(item).await {
+                Ok(Hold::Ours) => {}
+                Ok(gone @ (Hold::Done | Hold::Lost)) => return gone,
+                Err(_) => continue,
+            }
+            if let Ok(now) = self.read(item).await
+                && now.result.is_some_and(|result| result.checked.is_some())
+            {
+                return Hold::Ours;
+            }
+        }
+    }
+
+    /// Looks after submitted work while its checks have to wait for something.
+    pub(super) async fn news_of_work(&self, paused: bool) {
+        match self.ledger.record().duty {
+            Duty::Submitted { item } if !paused => {
+                self.until_settled(&item).await;
+            }
+            Duty::Submitted { .. } | Duty::Working { .. } | Duty::Free => pending().await,
+        }
+    }
+
+    async fn run_checks(&self, item: &ItemDetail) -> Result<Vec<CheckRun>, Trouble> {
+        let setup = self.ledger.record().setup;
+        let checks = &item.brief.checks;
+        let mut runs = Vec::new();
+        for (before, command) in checks.iter().enumerate() {
+            let submitted = item.result.as_ref();
+            let Some(commit) = submitted.and_then(|result| result.final_commit.clone()) else {
+                let why = "it was submitted without a commit";
+                return Err(Trouble::Checks(why.to_owned()));
+            };
+            let order = CheckoutOrder {
+                plume: setup.plume.clone(),
+                repo: setup.repo.clone(),
+                commit,
+                keep_ignored: before > 0,
+            };
+            let folder = self.ports.workspaces().open_checkout(&order).await?;
+            if !self.ledger.asks.may_start() {
+                return pending().await;
+            }
+            self.ledger.show(Doing::Checking {
+                item: item.card.name.clone(),
+                check: command.clone(),
+                number: before + 1,
+                of: checks.len(),
+            });
+            let order = CheckOrder {
+                command: command.clone(),
+                folder,
+                limit: self.ports.pace().check,
+            };
+            let scribe = Arc::new(Scribe::new(Arc::clone(&self.ledger)));
+            let outcome = self.ports.checks().run(&order, scribe).await?;
+            self.ledger.clear_away().await?;
+            runs.push(outcome.into_run(&order, checks.len()));
+        }
+        Ok(runs)
+    }
+
+    /// Reports the results, which are kept for as long as the server cannot be reached.
+    async fn report(&mut self, item: &ItemDetail, runs: &[CheckRun]) -> Result<Said, Trouble> {
+        let ledger = Arc::clone(&self.ledger);
+        let plume = ledger.record().setup.plume;
+        let name = &item.card.name;
+        let submitted = item.result.as_ref();
+        let commit = submitted.and_then(|result| result.final_commit.as_ref());
+        loop {
+            let reporting = async {
+                let reported = self.board().report_checks(name, &plume, commit, runs).await;
+                match reported {
+                    Err(ReportChecksError::LeaseExpired) => match self.keep_hold(name).await? {
+                        Hold::Ours => {
+                            let board = self.board();
+                            Ok(board.report_checks(name, &plume, commit, runs).await)
+                        }
+                        Hold::Done | Hold::Lost => Ok(reported),
+                    },
+                    Ok(_) | Err(_) => Ok(reported),
+                }
+            };
+            let Some(reported) = ledger.asks.unless_halted(reporting).await else {
+                return Ok(Said::Halted);
+            };
+            let trouble = match reported {
+                Ok(Ok(report)) => return Ok(Said::Report(report)),
+                Ok(Err(ReportChecksError::NotSubmitted)) => {
+                    self.begin(name).await?;
+                    return Ok(Said::Changed);
+                }
+                Ok(Err(
+                    ReportChecksError::NotFound
+                    | ReportChecksError::NotClaimed
+                    | ReportChecksError::ClaimedByOther { .. }
+                    | ReportChecksError::AlreadyDone
+                    | ReportChecksError::OtherCommit
+                    | ReportChecksError::LeaseExpired,
+                )) => return Ok(Said::Changed),
+                Ok(Err(
+                    error @ (ReportChecksError::ChecksOnVerification
+                    | ReportChecksError::ChecksDiffer
+                    | ReportChecksError::InvalidFields(_)),
+                )) => return Err(Trouble::server(&error)),
+                Ok(Err(
+                    error @ (ReportChecksError::Contended
+                    | ReportChecksError::ServerUnreachable(_)
+                    | ReportChecksError::BoardUnavailable
+                    | ReportChecksError::ServerMisbehaved(_)),
+                )) => Trouble::server(&error),
+                Err(trouble) => trouble,
+            };
+            if let Rest::For(wait) = self.hold_off(&trouble) {
+                let sleep = self.ports.clock().sleep(wait);
+                race(sleep, ledger.asks.anything_asked(false)).await;
+            }
+        }
+    }
+
+    /// Frees the disk space the checks took. If that fails, the next checks try again.
+    async fn clean_up(&self) -> Result<(), Trouble> {
+        let setup = self.ledger.record().setup;
+        let place = Place {
+            plume: setup.plume,
+            repo: setup.repo.name,
+        };
+        let closing = self.ports.workspaces().close_checkout(&place);
+        if let Some(Err(error)) = self.ledger.asks.unless_halted(closing).await {
+            let why = full_reason(&error);
+            self.ledger.change(|record| {
+                let notice = format!("the folder its checks ran in was not removed: {why}");
+                if !record.notices.contains(&notice) {
+                    record.notices.push(notice);
+                }
+            })?;
+        }
+        Ok(())
+    }
+
+    /// Gives back an item whose checks failed too often, so that no more is spent on it here.
+    pub(super) async fn out_of_tries(
+        &mut self,
+        item: &ItemDetail,
+        tries: u32,
+    ) -> Result<Rest, Trouble> {
+        let ledger = Arc::clone(&self.ledger);
+        let because = format!("its checks failed {tries} times");
+        let left = failing_checks(item);
+        let parting = self.part_with(item, &because, Some(&left), ReleaseReason::GaveUp);
+        let Some(parted) = ledger.asks.unless_halted(parting).await else {
+            return Ok(Rest::No);
+        };
+        let unsaved = parted?;
+        self.ledger
+            .change(|record| record.notices.extend(unsaved))?;
+        self.retry.reset();
+        self.count_given_back(&format!(
+            "the checks of {} failed {tries} times",
+            item.card.name
+        ))
+    }
+}

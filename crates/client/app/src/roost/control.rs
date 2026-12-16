@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
 
 use crate::{PlumeSetup, age_label};
 
@@ -18,9 +18,17 @@ pub enum Doing {
     Working {
         item: ItemName,
     },
-    /// Its work is submitted and has to be checked.
+    /// Its work is submitted, and is made ready to be checked or reported on.
     AwaitingCheck {
         item: ItemName,
+    },
+    /// One of the item's checks is running.
+    Checking {
+        item: ItemName,
+        check: CheckCommand,
+        /// Counted from 1.
+        number: usize,
+        of: usize,
     },
     /// The whole roost is paused. Nothing of the plume runs.
     Paused {
@@ -51,6 +59,12 @@ impl Doing {
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
+            Self::Checking {
+                item,
+                check,
+                number,
+                of,
+            } => format!("checking {item}, {number} of {of}: {check}"),
             Self::Paused { item, untold } => {
                 let keeping = item.as_ref().map(|item| format!(", keeping {item}"));
                 let untold = untold

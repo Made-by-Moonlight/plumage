@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_kernel::{Fault, ItemName, PlumeName, Tag, UnixMillis};
 
-use crate::{RepoSource, SessionId, SessionTrace, Submission};
+use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission};
 
 /// What a person decides about a plume when adding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,28 +16,49 @@ pub struct PlumeSetup {
     pub tags: Vec<Tag>,
 }
 
+/// Work found on an item, and whether its checks were reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub work: Submission,
+    pub checked: bool,
+}
+
+impl Offered {
+    pub(super) fn on(item: &ItemDetail) -> Option<Self> {
+        item.result.as_ref().map(|result| Self {
+            work: Submission {
+                summary: result.summary.clone(),
+                final_commit: result.final_commit.clone(),
+            },
+            checked: result.checked.is_some(),
+        })
+    }
+}
+
 /// What a plume has to do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Duty {
     Free,
     Working {
         item: ItemName,
-        /// What was submitted for the item before this plume took it. Anything else found there
-        /// later is this plume's own.
-        submitted_before: Option<Submission>,
+        /// What was submitted for the item before the plume took it, or before its checks
+        /// failed. Anything else found there later is new work of this plume.
+        submitted_before: Option<Offered>,
     },
-    /// Its work is offered and has to be checked. It keeps the item and starts nothing.
+    /// Its work is offered and the roost has to check it. No session runs meanwhile.
     Submitted {
         item: ItemName,
     },
 }
 
-/// A session whose agent was told its item and has not ended its turn. If it is cut short, the
-/// next session on the same item carries it on.
+/// A session that the next one on the same item carries on, because it was cut short or has to
+/// hear what its checks said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Conversation {
     pub session: SessionId,
     pub item: ItemName,
+    /// It ended by itself after submitting. If not, it was cut short.
+    pub submitted: bool,
 }
 
 /// Sessions in a row that came to nothing, for knowing when to stop trying.
@@ -47,12 +68,14 @@ pub struct Tally {
     pub never_asked: u32,
     /// Ended without submitting or releasing the item they had.
     pub unfinished: u32,
+    /// Submissions of the item the plume has whose checks failed.
+    pub failed_checks: u32,
     /// Broke off on the item they had, because the harness failed or exited.
     pub broken_off: u32,
     /// Items the roost gave back for the plume after too many unfinished or broken off
-    /// sessions.
+    /// sessions, or submissions whose checks failed.
     pub given_back: u32,
-    /// Found that their claim was gone.
+    /// Found that their claim was gone, then or while their work was checked.
     pub lost: u32,
     /// Could not work because their files could not be made ready.
     pub no_files: u32,

@@ -4,18 +4,22 @@ use std::pin::pin;
 
 use plumage_kernel::{ItemName, UnixMillis};
 
-use super::keeper::Keeper;
+use super::keeper::{Hold, Keeper};
 use super::pace::Watch;
 use super::signal::{First, race};
 use crate::{
     Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, PermissionPolicy,
-    RoostPorts, SessionId, Standing, ToolKind, ToolStatus, full_reason,
+    RoostPorts, SessionId, Standing, ToolKind, ToolStatus, TurnEnd, full_reason,
 };
 
 /// For a session that was cut short and is carried on.
 pub const PROMPT_AGAIN: &str = "You were interrupted. Every command you had running was stopped, and your files are as you \
      left them. Call `whoami` again before anything else, because your tools were started anew. \
      Then carry on with the item it returns.";
+/// For an agent that ended its turn with its item still open. It is asked once.
+pub const ASK: &str = "You ended your turn, but your item is still open. Do one of these now. If it is done, call \
+     `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
+     `save_handoff`. If you cannot do it, call `release` and say why. Then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
 
@@ -93,6 +97,25 @@ fn is_over(standing: &Standing) -> bool {
     }
 }
 
+fn can_go_on(end: TurnEnd) -> bool {
+    match end {
+        TurnEnd::Finished | TurnEnd::OutOfTokens | TurnEnd::OutOfRequests => true,
+        TurnEnd::Refused | TurnEnd::Cancelled => false,
+    }
+}
+
+/// The agent has an item, the server answers, and nothing was said about the item's end.
+fn is_unanswered(standing: &Standing) -> bool {
+    matches!(
+        standing,
+        Standing::Working {
+            unheard: None,
+            handed_off: false,
+            ..
+        }
+    )
+}
+
 impl<P: RoostPorts> Keeper<P> {
     /// Prompts the agent and follows it until there is a reason to stop it.
     pub(super) async fn follow<S, A>(&self, running: &S, admitted: &A, prompt: &str) -> Ending
@@ -101,17 +124,24 @@ impl<P: RoostPorts> Keeper<P> {
         A: Admittance<P::Board, P::Workspaces>,
     {
         let (clock, pace) = (self.ports.clock(), self.ports.pace());
-        let mut turn = pin!(running.prompt(prompt));
+        let mut turn = Box::pin(running.prompt(prompt));
+        let mut asked = false;
         let mut watch = Watch::start(clock.now(), running.last_activity(), pace.look);
         let mut seen = Seen::default();
         let mut renewed: Option<UnixMillis> = None;
         let mut over_since: Option<UnixMillis> = None;
         loop {
             match race(turn.as_mut(), self.read_events(running, &mut seen)).await {
-                First::Left(Ok(_end)) => {
+                First::Left(Ok(end)) => {
                     while let First::Left(Some(event)) = race(running.next_event(), ready(())).await
                     {
                         seen.take_in(event);
+                    }
+                    if !asked && can_go_on(end) && is_unanswered(&admitted.standing()) {
+                        asked = true;
+                        seen.open_tools.clear();
+                        turn = Box::pin(running.prompt(ASK));
+                        continue;
                     }
                     let last_words = seen.last_words.split_whitespace().collect::<Vec<_>>();
                     return Ending::Turn(last_words.join(" "));
@@ -146,7 +176,7 @@ impl<P: RoostPorts> Keeper<P> {
             if renewed.is_none_or(|at| now.since(at) >= pace.renew) {
                 renewed = Some(now);
                 if let Duty::Working { item, .. } = self.ledger.record().duty
-                    && matches!(self.keep_hold(&item).await, Ok(false))
+                    && matches!(self.keep_hold(&item).await, Ok(Hold::Done | Hold::Lost))
                 {
                     return Ending::ClaimLost;
                 }
@@ -180,6 +210,7 @@ impl<P: RoostPorts> Keeper<P> {
             record.conversation = Some(Conversation {
                 session: session.clone(),
                 item: given.clone(),
+                submitted: false,
             });
         });
         match noted {

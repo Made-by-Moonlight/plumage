@@ -178,6 +178,7 @@ impl<P: RoostPorts> Roost<P> {
             | Trouble::Workspace(_)
             | Trouble::Damaged(_)
             | Trouble::Harness(_)
+            | Trouble::Checks(_)
             | Trouble::Processes(_)) => RoostControlError::NotEnded(trouble.words()),
         })?;
         if self.known().paused.is_some() {
