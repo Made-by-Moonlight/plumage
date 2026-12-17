@@ -40,7 +40,7 @@ browser, put the Linux app in your launcher, show the roost your `PATH`, upgrade
 plumage add fix-login --title "Fix the login redirect" --repo my-repo \
   --outcome "Signing in returns you to the page you came from"
 plumage spawn tawny --harness claude --repo my-repo --remote git@host:me/my-repo.git
-plumage         # watch the board; `plumage plumes` says what each plume is doing
+plumage         # watch the board; `plumage plumes` says what each plume does, `plumage questions` what they ask
 plumage pause   # ends every session at once; `plumage resume` carries on
 plumage remove tawny  # saves its work, gives its item back and deletes its files
 ```
