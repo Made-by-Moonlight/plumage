@@ -338,7 +338,10 @@ class QuestionDetail extends StatelessWidget {
     final turns = question.turns;
     final shown = turns.lastIndexWhere((turn) => turn.statement != null);
     final awaited = question.awaitedPlume;
-    return SingleChildScrollView(
+    final canAnswer =
+        question.stage != QuestionStage.settled &&
+        drafts.sentFor(question) == null;
+    final details = SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -369,7 +372,14 @@ class QuestionDetail extends StatelessWidget {
             Text(awaited, style: TextStyle(color: colors.work, fontSize: 14)),
             const SizedBox(height: 12),
           ],
-          reaction(colors),
+          if (canAnswer)
+            ChoiceList(
+              choices: question.statement.choices,
+              text: drafts.textOf(question.id),
+              isSending: drafts.isSending(question.id),
+            )
+          else
+            outcome(colors),
           if (shown > 0) ...[
             const SizedBox(height: 28),
             Semantics(
@@ -391,9 +401,44 @@ class QuestionDetail extends StatelessWidget {
         ],
       ),
     );
+    if (!canAnswer) {
+      return details;
+    }
+    final text = drafts.textOf(question.id);
+    void sendIfFilled() {
+      if (!drafts.isSending(question.id) && text.text.trim().isNotEmpty) {
+        onReact(Reaction.answer);
+      }
+    }
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, control: true):
+            sendIfFilled,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+            sendIfFilled,
+      },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: details),
+          Divider(height: 1, color: colors.line),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
+            child: AnswerBox(
+              text: text,
+              refused: drafts.refusedOf(question),
+              isSending: drafts.isSending(question.id),
+              canWantMore: question.stage == QuestionStage.awaitsPerson,
+              onReact: onReact,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
-  Widget reaction(PlumageColors colors) {
+  Widget outcome(PlumageColors colors) {
     final id = question.id;
     if (question.stage == QuestionStage.settled) {
       final unsent = drafts.textOf(id).text.trim();
@@ -410,14 +455,7 @@ class QuestionDetail extends StatelessWidget {
         'A plume explains this next. The question comes back to you then.',
         style: TextStyle(color: colors.done, fontSize: 14),
       ),
-      null => AnswerBox(
-        choices: question.statement.choices,
-        text: drafts.textOf(id),
-        refused: drafts.refusedOf(question),
-        isSending: drafts.isSending(id),
-        canWantMore: question.stage == QuestionStage.awaitsPerson,
-        onReact: onReact,
-      ),
+      null => const SizedBox.shrink(),
     };
   }
 }
@@ -539,23 +577,17 @@ class Labelled extends StatelessWidget {
   }
 }
 
-class AnswerBox extends StatelessWidget {
-  const AnswerBox({
+class ChoiceList extends StatelessWidget {
+  const ChoiceList({
     super.key,
     required this.choices,
     required this.text,
-    required this.refused,
     required this.isSending,
-    required this.canWantMore,
-    required this.onReact,
   });
 
   final List<ChoiceDto> choices;
   final TextEditingController text;
-  final Refused? refused;
   final bool isSending;
-  final bool canWantMore;
-  final ValueChanged<Reaction> onReact;
 
   void choose(String choice) {
     final filled = withChoice(text.text, choice, [
@@ -566,6 +598,45 @@ class AnswerBox extends StatelessWidget {
       selection: TextSelection.collapsed(offset: filled.length),
     );
   }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: text,
+    builder: (context, _) {
+      final chosen = text.text.split('\n').first;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final choice in choices)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: ChoiceButton(
+                choice: choice,
+                isChosen: choice.text == chosen,
+                onPressed: isSending ? null : () => choose(choice.text),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class AnswerBox extends StatelessWidget {
+  const AnswerBox({
+    super.key,
+    required this.text,
+    required this.refused,
+    required this.isSending,
+    required this.canWantMore,
+    required this.onReact,
+  });
+
+  final TextEditingController text;
+  final Refused? refused;
+  final bool isSending;
+  final bool canWantMore;
+  final ValueChanged<Reaction> onReact;
 
   @override
   Widget build(BuildContext context) {
@@ -582,100 +653,73 @@ class AnswerBox extends StatelessWidget {
       listenable: text,
       builder: (context, _) {
         final canSend = !isSending && text.text.trim().isNotEmpty;
-        void sendIfFilled() {
-          if (canSend) {
-            onReact(Reaction.answer);
-          }
-        }
-
-        final chosen = text.text.split('\n').first;
-        return CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.enter, control: true):
-                sendIfFilled,
-            const SingleActivator(LogicalKeyboardKey.enter, meta: true):
-                sendIfFilled,
-          },
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (choices.isNotEmpty) ...[
-                for (final choice in choices)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: ChoiceButton(
-                      choice: choice,
-                      isChosen: choice.text == chosen,
-                      onPressed: isSending ? null : () => choose(choice.text),
-                    ),
-                  ),
-                const SizedBox(height: 4),
-              ],
-              TextField(
-                controller: text,
-                readOnly: isSending,
-                minLines: 4,
-                maxLines: 12,
-                style: TextStyle(color: colors.text, fontSize: 14),
-                decoration: InputDecoration(
-                  hintText: canWantMore
-                      ? 'Your answer, or what you miss to decide'
-                      : 'Your answer',
-                  hintStyle: TextStyle(color: colors.textMuted),
-                  filled: true,
-                  fillColor: colors.panel,
-                  enabledBorder: border(colors.line),
-                  focusedBorder: border(colors.accent),
-                ),
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: text,
+              readOnly: isSending,
+              minLines: 2,
+              maxLines: 6,
+              style: TextStyle(color: colors.text, fontSize: 14),
+              decoration: InputDecoration(
+                hintText: canWantMore
+                    ? 'Your answer, or what you miss to decide'
+                    : 'Your answer',
+                hintStyle: TextStyle(color: colors.textMuted),
+                filled: true,
+                fillColor: colors.panel,
+                enabledBorder: border(colors.line),
+                focusedBorder: border(colors.accent),
               ),
-              if (problem != null) ...[
-                const SizedBox(height: 12),
-                FailureBanner(
-                  message: answerFailureMessage(
-                    problem.reaction,
-                    problem.failure,
-                  ),
-                ),
-              ],
+            ),
+            if (problem != null) ...[
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FilledButton(
-                    onPressed: canSend ? () => onReact(Reaction.answer) : null,
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(0, 36),
-                      foregroundColor: colors.onAccent,
-                      backgroundColor: colors.accent,
-                      shape: shape,
-                    ),
-                    child: Text(isSending ? 'Sending…' : 'Send'),
-                  ),
-                  if (canWantMore)
-                    OutlinedButton(
-                      onPressed: isSending
-                          ? null
-                          : () => onReact(Reaction.moreContext),
-                      style: OutlinedButton.styleFrom(
-                        minimumSize: const Size(0, 36),
-                        foregroundColor: colors.text,
-                        side: BorderSide(color: colors.line),
-                        shape: shape,
-                      ),
-                      child: const Text('Ask for more context'),
-                    ),
-                  Text(
-                    canWantMore
-                        ? 'Ctrl+Enter sends your answer, which settles the question. Asking for more context takes along what you typed.'
-                        : 'You can answer already. Ctrl+Enter sends it.',
-                    style: TextStyle(color: colors.textMuted, fontSize: 12),
-                  ),
-                ],
+              FailureBanner(
+                message: answerFailureMessage(
+                  problem.reaction,
+                  problem.failure,
+                ),
               ),
             ],
-          ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton(
+                  onPressed: canSend ? () => onReact(Reaction.answer) : null,
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 36),
+                    foregroundColor: colors.onAccent,
+                    backgroundColor: colors.accent,
+                    shape: shape,
+                  ),
+                  child: Text(isSending ? 'Sending…' : 'Send'),
+                ),
+                if (canWantMore)
+                  OutlinedButton(
+                    onPressed: isSending
+                        ? null
+                        : () => onReact(Reaction.moreContext),
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 36),
+                      foregroundColor: colors.text,
+                      side: BorderSide(color: colors.line),
+                      shape: shape,
+                    ),
+                    child: const Text('Ask for more context'),
+                  ),
+                Text(
+                  canWantMore
+                      ? 'Ctrl+Enter sends your answer, which settles the question. Asking for more context takes along what you typed.'
+                      : 'You can answer already. Ctrl+Enter sends it.',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ],
         );
       },
     );

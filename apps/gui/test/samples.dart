@@ -158,3 +158,9 @@ PlumageApp app({
     onReact: onReact ?? (_, _, _) async => null,
   ),
 );
+
+final longQuestion = question(
+  'greeting-q2',
+  'Which of these words should it say? ' * 6,
+  choices: choices,
+);

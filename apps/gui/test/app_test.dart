@@ -146,6 +146,21 @@ void main() {
     expect(find.widgetWithText(OutlinedButton, 'Hello'), findsOneWidget);
   });
 
+  testWidgets('a long question leaves the answer and its buttons in view', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(open: [longQuestion]));
+    await openQuestions(tester);
+
+    expect(answerField.hitTestable(), findsOneWidget);
+    expect(send.hitTestable(), findsOneWidget);
+    expect(find.text('Ask for more context').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a choice is sent and the question is done with', (tester) async {
     final sent = <(String, String)>[];
     Future<AnswerFailure?> keep(Reaction _, String id, String text) async {
