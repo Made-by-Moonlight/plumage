@@ -370,7 +370,7 @@ So prose is fixed and small, and enforced by `just check`:
 - Keeping every release reason as data. Only giving up is; the roost and
   `AgentSession` write the others in the item's progress log.
 - Design threads, decisions, the atlas, brains and themes from the design
-  canvas.
+  canvas. A question has an id of its own, so a thread can show it later (#7).
 - `just new` templates and `just up`. Each lands when there is something real
   to scaffold or start.
 - A live board: clients poll every two seconds; server streaming comes later.
@@ -480,8 +480,8 @@ So prose is fixed and small, and enforced by `just check`:
 
 ### Built in the agent tools slice
 
-- `AgentSession` in `client/app` answers an agent's four tools, `whoami`,
-  `save_handoff`, `submit` and `release`, for one plume and at most one item. It
+- `AgentSession` in `client/app` answers an agent's tools, `whoami`, `save_handoff`,
+  `submit`, `ask` and `release`, for one plume and at most one item. It
   takes every call exclusively, so calls that arrive together cannot claim or
   prepare twice. Its `Standing` tells the roost how the session went. The server
   still knows nothing of sessions.
@@ -626,3 +626,25 @@ So prose is fixed and small, and enforced by `just check`:
   needs a glibc newer than 2.35.
 - `--server=URL` picks the server on both systems. The top bar entry passes its own, and
   starts the app outside its service, so that stopping the service leaves the app open.
+
+### Built in the questions slice
+
+- A question is a record of its own, with an id such as `fix-login-q1`, linked to its
+  item. An item with an open question is `ItemState::Waiting`, so no claim, assignment or
+  verdict can reach it. This is apart from `needs_person`, which `plumage allow` clears: a
+  question is only settled by its answer.
+- `AskQuestion` writes the question, the note with the saved branch and the end of the
+  claim in one transaction, and `AnswerQuestion` the answer, its note and the opening.
+  Stores read `Waiting` from the open question itself, so the two cannot disagree.
+- Asking the same again after a lost reply returns the first question. A question takes one
+  answer; only the very same one may be repeated.
+- Asking saves the files first and refuses without them. It is not giving up and counts
+  against nobody, so the plume that asked may take the item again. A verifier may ask too;
+  its files are not saved.
+- `whoami` puts what people decided above the notes: about the item, the work it verifies
+  and the work it puts right.
+- Clients older than questions see a waiting item as open and needing a person.
+- There are no accounts yet, so a person answers under their login name, or `--as`. The
+  server trusts it.
+- The app has a rail with the sections that exist. What was typed is kept for each question
+  until it is sent.
