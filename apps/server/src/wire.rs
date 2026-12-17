@@ -2,20 +2,16 @@ use std::fmt::Display;
 
 use plumage_backend_app::{ItemView, Questions};
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, Item, ItemState, Links, ProgressEntry, Question, Task, Term,
-    WorkResult,
+    Brief, CheckRun, CheckRuns, Item, ItemState, Links, Opening, ProgressEntry, Question,
+    Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
-    ReleaseReason, RepoName, Tag, Verdict,
+    CheckCommand, CheckOutput, Choice, Choices, CommitId, ItemName, Line, Outcome, PlumeName,
+    Prose, QuestionText, ReleaseReason, RepoName, Tag, UnixMillis, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
 pub fn item(item: &Item) -> pb::Item {
-    let waiting = match &item.state {
-        ItemState::Waiting(question) => Some(question),
-        ItemState::Open | ItemState::Claimed(_) | ItemState::Done(_) => None,
-    };
     let state = match &item.state {
         ItemState::Open | ItemState::Waiting(_) => pb::item::State::Open(pb::Open {}),
         ItemState::Claimed(claim) => pb::item::State::Claimed(pb::Claimed {
@@ -50,25 +46,56 @@ pub fn item(item: &Item) -> pb::Item {
         tags: item.tags.iter().map(Tag::to_string).collect(),
         added_at_ms: item.added_at.get(),
         state: Some(state),
-        needs_person: item.needs_person || waiting.is_some(),
-        question: waiting.map(|asked| question(asked)),
+        needs_person: item.needs_person || matches!(item.state, ItemState::Waiting(_)),
+        question: item.open_question().map(question),
     }
 }
 
+fn statement(statement: &Statement) -> pb::question_turn::Step {
+    let choices = statement
+        .choices
+        .as_slice()
+        .iter()
+        .map(|choice| pb::Choice {
+            text: choice.text.to_string(),
+            leads_to: choice.leads_to.to_string(),
+        });
+    pb::question_turn::Step::Stated(pb::Statement {
+        question: statement.question.to_string(),
+        why_it_matters: statement.why_it_matters.to_string(),
+        facts: statement.facts.to_string(),
+        choices: choices.collect(),
+    })
+}
+
 pub fn question(question: &Question) -> pb::Question {
+    let turn = |by: &PlumeName, at: UnixMillis, step| pb::QuestionTurn {
+        by: by.to_string(),
+        at_ms: at.get(),
+        step: Some(step),
+    };
+    let Opening {
+        by,
+        at,
+        statement: asked,
+    } = &question.opening;
+    let later = question.later.iter().map(|one| {
+        let step = match &one.step {
+            Step::Stated(explained) => statement(explained),
+            Step::MoreWanted(missing) => pb::question_turn::Step::MoreWanted(pb::MoreWanted {
+                missing: text(missing.as_ref()),
+            }),
+            Step::Answered(answer) => pb::question_turn::Step::Answered(answer.to_string()),
+            Step::Withdrawn(reason) => pb::question_turn::Step::Withdrawn(reason.to_string()),
+        };
+        turn(&one.by, one.at, step)
+    });
     pb::Question {
         id: question.id.to_string(),
         item: question.item.to_string(),
-        plume: question.asked_by.to_string(),
-        asked_at_ms: question.asked_at.get(),
-        question: question.text.to_string(),
-        considered: question.considered.to_string(),
-        choices: texts(question.choices.as_slice()),
-        answer: question.answer.as_ref().map(|answer| pb::Answer {
-            text: answer.text.to_string(),
-            by: answer.by.to_string(),
-            at_ms: answer.at.get(),
-        }),
+        turns: std::iter::once(turn(by, *at, statement(asked)))
+            .chain(later)
+            .collect(),
     }
 }
 
@@ -77,6 +104,7 @@ pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
         question: Some(question(&asked.question)),
         title: asked.title.as_str().to_owned(),
         outcome: text(asked.outcome.as_ref()),
+        explainer: text(asked.explainer.as_ref()),
     });
     pb::ListQuestionsResponse {
         now_ms: questions.now.get(),
@@ -275,9 +303,31 @@ impl Reader {
         self.one("checks", CheckRuns::new(runs))
     }
 
-    pub fn choices(&mut self, raw: &[String]) -> Option<Choices> {
-        let choices = self.many("choices", raw, Line::parse);
-        self.one("choices", Choices::new(choices))
+    pub fn statement(&mut self, statement: Option<&pb::Statement>) -> Option<Statement> {
+        let missing = pb::Statement::default();
+        let raw = statement.unwrap_or(&missing);
+        let question = self.one("question", QuestionText::parse(&raw.question));
+        let why_it_matters = self.one("why_it_matters", Prose::parse(&raw.why_it_matters));
+        let facts = self.one("facts", Prose::parse(&raw.facts));
+        let choices: Vec<Choice> = raw
+            .choices
+            .iter()
+            .filter_map(|choice| {
+                let text = self.one("choices.text", Line::parse(&choice.text));
+                let leads_to = self.one("choices.leads_to", Line::parse(&choice.leads_to));
+                Some(Choice {
+                    text: text?,
+                    leads_to: leads_to?,
+                })
+            })
+            .collect();
+        let choices = self.one("choices", Choices::new(choices));
+        Some(Statement {
+            question: question?,
+            why_it_matters: why_it_matters?,
+            facts: facts?,
+            choices: choices?,
+        })
     }
 
     pub fn links(&mut self, links: Option<&pb::Links>) -> Links {

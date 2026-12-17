@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `board_dto`, `card_dto`, `column_dto`, `not_answered`, `question_dto`, `questions_dto`, `refused_answer`, `runtime`
+// These functions are ignored because they are not marked as `pub`: `bad_text`, `board_dto`, `card_dto`, `column_dto`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `refused_answer`, `refused_request`, `runtime`, `settled`, `statement_dto`, `turn_dto`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
@@ -19,34 +19,21 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<BoardDto> load();
 
   Future<QuestionsDto> questions();
-}
 
-class AnswerDto {
-  final String text;
-  final String given;
-
-  const AnswerDto({required this.text, required this.given});
-
-  @override
-  int get hashCode => text.hashCode ^ given.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is AnswerDto &&
-          runtimeType == other.runtimeType &&
-          text == other.text &&
-          given == other.given;
+  Future<void> requestContext({
+    required String questionId,
+    required String missing,
+  });
 }
 
 class AnswerFailure implements FrbException {
   final AnswerProblem problem;
-  final String? answeredBy;
+  final String? settledBy;
 
-  const AnswerFailure({required this.problem, this.answeredBy});
+  const AnswerFailure({required this.problem, this.settledBy});
 
   @override
-  int get hashCode => problem.hashCode ^ answeredBy.hashCode;
+  int get hashCode => problem.hashCode ^ settledBy.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -54,7 +41,7 @@ class AnswerFailure implements FrbException {
       other is AnswerFailure &&
           runtimeType == other.runtimeType &&
           problem == other.problem &&
-          answeredBy == other.answeredBy;
+          settledBy == other.settledBy;
 }
 
 enum AnswerProblem {
@@ -63,6 +50,8 @@ enum AnswerProblem {
   unreadable,
   questionGone,
   alreadyAnswered,
+  withdrawn,
+  contextAlreadyWanted,
   contended,
   runtimeUnavailable,
   serverUnreachable,
@@ -147,6 +136,24 @@ enum CardKind { work, verification }
 
 enum CardStatus { open, waiting, inProgress, done }
 
+class ChoiceDto {
+  final String text;
+  final String leadsTo;
+
+  const ChoiceDto({required this.text, required this.leadsTo});
+
+  @override
+  int get hashCode => text.hashCode ^ leadsTo.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChoiceDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          leadsTo == other.leadsTo;
+}
+
 class ColumnDto {
   final ColumnId id;
   final String heading;
@@ -180,10 +187,10 @@ class QuestionDto {
   final String? outcome;
   final String plume;
   final String age;
-  final String question;
-  final String considered;
-  final List<String> choices;
-  final AnswerDto? answer;
+  final QuestionStage stage;
+  final String? awaitedPlume;
+  final StatementDto statement;
+  final List<TurnDto> turns;
 
   const QuestionDto({
     required this.id,
@@ -192,10 +199,10 @@ class QuestionDto {
     this.outcome,
     required this.plume,
     required this.age,
-    required this.question,
-    required this.considered,
-    required this.choices,
-    this.answer,
+    required this.stage,
+    this.awaitedPlume,
+    required this.statement,
+    required this.turns,
   });
 
   @override
@@ -206,10 +213,10 @@ class QuestionDto {
       outcome.hashCode ^
       plume.hashCode ^
       age.hashCode ^
-      question.hashCode ^
-      considered.hashCode ^
-      choices.hashCode ^
-      answer.hashCode;
+      stage.hashCode ^
+      awaitedPlume.hashCode ^
+      statement.hashCode ^
+      turns.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -222,20 +229,27 @@ class QuestionDto {
           outcome == other.outcome &&
           plume == other.plume &&
           age == other.age &&
-          question == other.question &&
-          considered == other.considered &&
-          choices == other.choices &&
-          answer == other.answer;
+          stage == other.stage &&
+          awaitedPlume == other.awaitedPlume &&
+          statement == other.statement &&
+          turns == other.turns;
 }
+
+enum QuestionStage { awaitsPerson, awaitsPlume, settled }
 
 class QuestionsDto {
   final List<QuestionDto> open;
-  final List<QuestionDto> answered;
+  final List<QuestionDto> unclear;
+  final List<QuestionDto> settled;
 
-  const QuestionsDto({required this.open, required this.answered});
+  const QuestionsDto({
+    required this.open,
+    required this.unclear,
+    required this.settled,
+  });
 
   @override
-  int get hashCode => open.hashCode ^ answered.hashCode;
+  int get hashCode => open.hashCode ^ unclear.hashCode ^ settled.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -243,5 +257,74 @@ class QuestionsDto {
       other is QuestionsDto &&
           runtimeType == other.runtimeType &&
           open == other.open &&
-          answered == other.answered;
+          unclear == other.unclear &&
+          settled == other.settled;
 }
+
+class StatementDto {
+  final String question;
+  final String whyItMatters;
+  final String facts;
+  final List<ChoiceDto> choices;
+
+  const StatementDto({
+    required this.question,
+    required this.whyItMatters,
+    required this.facts,
+    required this.choices,
+  });
+
+  @override
+  int get hashCode =>
+      question.hashCode ^
+      whyItMatters.hashCode ^
+      facts.hashCode ^
+      choices.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatementDto &&
+          runtimeType == other.runtimeType &&
+          question == other.question &&
+          whyItMatters == other.whyItMatters &&
+          facts == other.facts &&
+          choices == other.choices;
+}
+
+class TurnDto {
+  final TurnKind kind;
+  final String by;
+  final String age;
+  final String? words;
+  final StatementDto? statement;
+
+  const TurnDto({
+    required this.kind,
+    required this.by,
+    required this.age,
+    this.words,
+    this.statement,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^
+      by.hashCode ^
+      age.hashCode ^
+      words.hashCode ^
+      statement.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TurnDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          by == other.by &&
+          age == other.age &&
+          words == other.words &&
+          statement == other.statement;
+}
+
+enum TurnKind { asked, explained, moreWanted, answered, withdrawn }

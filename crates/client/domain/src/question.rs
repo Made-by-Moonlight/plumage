@@ -1,89 +1,106 @@
-use plumage_kernel::{
-    AnswerText, Choices, ItemName, Outcome, PlumeName, Prose, QuestionId, QuestionText, Title,
-    UnixMillis,
-};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Answer {
-    pub text: AnswerText,
-    pub by: PlumeName,
-    pub at: UnixMillis,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Question {
-    pub id: QuestionId,
-    pub item: ItemName,
-    pub plume: PlumeName,
-    pub asked_at: UnixMillis,
-    pub text: QuestionText,
-    pub considered: Prose,
-    pub choices: Choices,
-    pub answer: Option<Answer>,
-}
+use plumage_kernel::{Outcome, PlumeName, Question, Stage, Title, UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AskedQuestion {
     pub question: Question,
     pub title: Title,
     pub outcome: Option<Outcome>,
+    pub explainer: Option<PlumeName>,
+}
+
+impl AskedQuestion {
+    pub fn awaited_plume(&self) -> String {
+        match &self.explainer {
+            Some(plume) => format!("Waiting for {plume} to explain"),
+            None => "Waiting for a plume to explain".to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuestionsView {
     pub now: UnixMillis,
     pub open: Vec<AskedQuestion>,
-    pub answered: Vec<AskedQuestion>,
+    pub unclear: Vec<AskedQuestion>,
+    pub settled: Vec<AskedQuestion>,
 }
 
 impl QuestionsView {
     pub fn arrange(now: UnixMillis, asked: Vec<AskedQuestion>) -> Self {
-        let (open, answered) = asked
-            .into_iter()
-            .partition(|asked| asked.question.answer.is_none());
-        Self {
+        let mut view = Self {
             now,
-            open,
-            answered,
+            open: Vec::new(),
+            unclear: Vec::new(),
+            settled: Vec::new(),
+        };
+        for asked in asked {
+            match asked.question.stage() {
+                Stage::AwaitsPerson => view.open.push(asked),
+                Stage::AwaitsPlume { .. } => view.unclear.push(asked),
+                Stage::Settled(_) => view.settled.push(asked),
+            }
         }
+        view
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use plumage_kernel::{Choices, ItemName, PlumeName, Prose, QuestionId, Title, UnixMillis};
+    use plumage_kernel::{
+        Choices, ItemName, Opening, PlumeName, Prose, Question, QuestionId, Statement, Step, Title,
+        UnixMillis,
+    };
 
-    use super::{Answer, AskedQuestion, Question, QuestionsView};
+    use super::{AskedQuestion, QuestionsView};
 
-    fn asked(number: u32, answered: bool) -> AskedQuestion {
+    fn asked(number: u32, then: Option<Step>) -> AskedQuestion {
         let item = ItemName::parse("greeting").unwrap();
-        let answer = answered.then(|| Answer {
-            text: "Hello.".parse().unwrap(),
-            by: PlumeName::parse("barn").unwrap(),
-            at: UnixMillis::new(2),
-        });
+        let question = Question {
+            id: QuestionId::of(&item, number),
+            item,
+            opening: Opening {
+                by: PlumeName::parse("tawny").unwrap(),
+                at: UnixMillis::new(1),
+                statement: Statement {
+                    question: "Hello or hi?".parse().unwrap(),
+                    why_it_matters: Prose::parse("Every page starts with it.").unwrap(),
+                    facts: Prose::parse("Both are used.").unwrap(),
+                    choices: Choices::default(),
+                },
+            },
+            later: Vec::new(),
+        };
+        let barn = PlumeName::parse("barn").unwrap();
         AskedQuestion {
-            question: Question {
-                id: QuestionId::of(&item, number),
-                item,
-                plume: PlumeName::parse("tawny").unwrap(),
-                asked_at: UnixMillis::new(1),
-                text: "Hello or hi?".parse().unwrap(),
-                considered: Prose::parse("Both are used.").unwrap(),
-                choices: Choices::default(),
-                answer,
+            question: match then {
+                Some(step) => question.followed_by(&barn, UnixMillis::new(2), step),
+                None => question,
             },
             title: Title::parse("Greet").unwrap(),
             outcome: None,
+            explainer: None,
         }
     }
 
     #[test]
-    fn tells_open_questions_from_answered_ones() {
-        let all = [asked(1, true), asked(2, false), asked(3, true)];
+    fn tells_apart_who_a_question_waits_for() {
+        let all = [
+            asked(1, Some(Step::Answered("Hello.".parse().unwrap()))),
+            asked(2, None),
+            asked(3, Some(Step::MoreWanted(None))),
+            asked(4, Some(Step::Withdrawn("It is known.".parse().unwrap()))),
+        ];
         let view = QuestionsView::arrange(UnixMillis::new(3), all.to_vec());
-        let [first, second, third] = all;
+        let [first, second, third, fourth] = all;
         assert_eq!(view.open, [second]);
-        assert_eq!(view.answered, [first, third]);
+        assert_eq!(view.unclear, std::slice::from_ref(&third));
+        assert_eq!(view.settled, [first, fourth]);
+
+        assert_eq!(third.awaited_plume(), "Waiting for a plume to explain");
+        let at_work = AskedQuestion {
+            explainer: Some(PlumeName::parse("tawny").unwrap()),
+            ..third
+        };
+        assert_eq!(at_work.awaited_plume(), "Waiting for tawny to explain");
     }
 }

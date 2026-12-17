@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use plumage_kernel::{CommitId, PlumeName, Prose, UnixMillis, Verdict};
+use plumage_kernel::{CommitId, PlumeName, Prose, QuestionId, UnixMillis, Verdict};
 
 use crate::{CheckRuns, Checked, Claim, Completion, HoldError, Item, ItemState, Task, WorkResult};
 
@@ -12,6 +12,8 @@ pub enum SubmitError {
     MissingVerdict,
     #[error("work in a repo is submitted with the commit to check")]
     MissingCommit,
+    #[error("{question} is still open")]
+    QuestionOpen { question: QuestionId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -26,6 +28,8 @@ pub enum JudgeError {
     OtherCommit,
     #[error("a plume cannot verify work it built")]
     OwnWork,
+    #[error("{question} is still open")]
+    QuestionOpen { question: QuestionId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -73,6 +77,11 @@ impl Item {
         final_commit: Option<CommitId>,
     ) -> Result<(Item, WorkResult), SubmitError> {
         self.held_by(plume, now)?;
+        if let Some(question) = &self.to_explain {
+            return Err(SubmitError::QuestionOpen {
+                question: question.id.clone(),
+            });
+        }
         match &self.task {
             Task::Verify(_) => return Err(SubmitError::MissingVerdict),
             Task::Work if self.brief.repo.is_some() && final_commit.is_none() => {
@@ -101,10 +110,11 @@ impl Item {
             return Err(CheckError::ChecksOnVerification);
         }
         let submitted = submitted.filter(|result| {
-            result
-                .by
-                .as_ref()
-                .is_none_or(|submitter| submitter == plume)
+            self.to_explain.is_none()
+                && result
+                    .by
+                    .as_ref()
+                    .is_none_or(|submitter| submitter == plume)
         });
         if let (ItemState::Done(done), Some(result)) = (&self.state, submitted)
             && &done.by == plume
@@ -170,6 +180,11 @@ impl Item {
         self.held_by(plume, now)?;
         if matches!(self.task, Task::Work) {
             return Err(JudgeError::VerdictOnWork);
+        }
+        if let Some(question) = &self.to_explain {
+            return Err(JudgeError::QuestionOpen {
+                question: question.id.clone(),
+            });
         }
         if !matches!(reviewed.work.state, ItemState::Done(_)) {
             return Err(JudgeError::WorkNotBuilt);

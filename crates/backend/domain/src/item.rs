@@ -115,6 +115,7 @@ pub struct Item {
     pub given_up_by: BTreeSet<PlumeName>,
     pub built_by: BTreeSet<PlumeName>,
     pub needs_person: bool,
+    pub to_explain: Option<Box<Question>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -175,6 +176,7 @@ impl Item {
             given_up_by: BTreeSet::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
+            to_explain: None,
         })
     }
 

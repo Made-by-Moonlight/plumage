@@ -1,9 +1,9 @@
 use std::future::Future;
 
-use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, Question};
+use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links};
 use plumage_kernel::{
-    AnswerText, BranchName, Choices, CommitId, Fault, ItemName, PlumeName, Prose, QuestionId,
-    QuestionText, ReleaseReason, RepoName, Tag, Title, UnixMillis, Verdict,
+    AnswerText, BranchName, CommitId, Fault, ItemName, PlumeName, Prose, Question, QuestionId,
+    ReleaseReason, Remark, RepoName, Statement, Tag, Title, UnixMillis, Verdict,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -61,10 +61,9 @@ pub struct ProgressNote {
 /// What a plume asks a person, and its unfinished work for whoever carries on with the answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asking {
-    pub question: QuestionText,
-    /// What it thought about before it asked.
-    pub considered: Prose,
-    pub choices: Choices,
+    pub statement: Statement,
+    /// The question this explains to a person who wanted more context.
+    pub explains: Option<QuestionId>,
     pub so_far: Option<Prose>,
     /// Where the unfinished work is kept.
     pub branch: Option<BranchName>,
@@ -137,6 +136,12 @@ pub enum BoardApiError {
     QuestionNotFound,
     #[error("{by} already answered this question")]
     AlreadyAnswered { by: PlumeName },
+    #[error("{by} withdrew this question")]
+    QuestionWithdrawn { by: PlumeName },
+    #[error("{by} already asked for more context")]
+    ContextAlreadyWanted { by: PlumeName },
+    #[error("{question} is still open")]
+    QuestionOpen { question: QuestionId },
     #[error("a verification is submitted with a verdict: pass or fail")]
     MissingVerdict,
     #[error("only a verification has a verdict")]
@@ -238,9 +243,9 @@ pub trait BoardApi: Send + Sync {
         runs: &[CheckRun],
     ) -> impl Future<Output = Result<CheckReport, BoardApiError>> + Send;
 
-    /// Puts a question to a person and ends the plume's hold on the item, which nobody can take
-    /// until the question is answered. It does not count as giving up. Repeating the same question is
-    /// safe.
+    /// Puts a question to a person, or explains one to them, and ends the plume's hold on the item,
+    /// which nobody can take until the person reacts. It does not count as giving up. Repeating the
+    /// same question is safe.
     fn ask(
         &self,
         name: &ItemName,
@@ -248,7 +253,8 @@ pub trait BoardApi: Send + Sync {
         asking: &Asking,
     ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
 
-    /// Answers a question, which opens its item again. Repeating the same answer is safe.
+    /// Answers a question, which opens its item again, or leaves it with the plume that is
+    /// explaining. Repeating the same answer is safe.
     fn answer(
         &self,
         id: &QuestionId,
@@ -256,7 +262,24 @@ pub trait BoardApi: Send + Sync {
         answer: &AnswerText,
     ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
 
-    /// Every open question, oldest first, and then the ones answered last.
+    /// Gives a question back to the plumes to explain. Repeating the same request is safe.
+    fn request_context(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        missing: Option<&Remark>,
+    ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
+
+    /// Takes back a question that the plume was to explain and that nobody has to answer. The plume
+    /// keeps the item. Repeating the same reason is safe.
+    fn withdraw_question(
+        &self,
+        id: &QuestionId,
+        plume: &PlumeName,
+        reason: &Remark,
+    ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
+
+    /// Every open question, oldest first, and then the ones settled last.
     fn questions(&self) -> impl Future<Output = Result<Questions, BoardApiError>> + Send;
 
     /// Lets plumes take an item that waited for a person. Repeating it is safe.

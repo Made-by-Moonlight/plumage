@@ -5,14 +5,14 @@ mod board_actions {
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, Draft, JudgeItemError, Judgement, ListQuestionsError, LoadBoardError,
-        ProgressNote, ReportChecksError, SaveProgressError, ShowItemError, Submission,
-        SubmitItemError,
+        ProgressNote, ReportChecksError, RequestContextError, SaveProgressError, ShowItemError,
+        Submission, SubmitItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
-        QuestionId, ReleaseReason, RepoName, Title, UnixMillis, Verdict,
+        QuestionId, ReleaseReason, RepoName, Statement, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -45,11 +45,19 @@ mod board_actions {
         QuestionId::of(&name("x"), 1)
     }
 
+    fn statement(asked: &str) -> Statement {
+        Statement {
+            question: asked.parse().unwrap(),
+            why_it_matters: "Every page starts with it.".parse().unwrap(),
+            facts: "README.md uses both.".parse().unwrap(),
+            choices: Choices::default(),
+        }
+    }
+
     fn asking() -> Asking {
         Asking {
-            question: "Hello or hi?".parse().unwrap(),
-            considered: "Both are used.".parse().unwrap(),
-            choices: Choices::default(),
+            statement: statement("Hello or hi?"),
+            explains: None,
             so_far: None,
             branch: None,
             commit: None,
@@ -88,6 +96,11 @@ mod board_actions {
             },
             BoardApiError::QuestionNotFound,
             BoardApiError::AlreadyAnswered { by: tawny() },
+            BoardApiError::QuestionWithdrawn { by: tawny() },
+            BoardApiError::ContextAlreadyWanted { by: tawny() },
+            BoardApiError::QuestionOpen {
+                question: question_id(),
+            },
         ]
     }
 
@@ -238,6 +251,9 @@ mod board_actions {
                 "bad response",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced"
             ]
         );
@@ -323,6 +339,9 @@ mod board_actions {
                 "bad response",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced"
             ]
         );
@@ -381,6 +400,9 @@ mod board_actions {
                 "bad response",
                 "awaits an answer",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced"
             ]
         );
@@ -438,6 +460,9 @@ mod board_actions {
                 "unavailable",
                 "unreachable",
                 "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced",
                 "misplaced",
                 "misplaced"
@@ -536,6 +561,9 @@ mod board_actions {
                 "bad response",
                 "misplaced",
                 "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
                 "misplaced"
             ]
         );
@@ -557,6 +585,7 @@ mod board_actions {
                     Err(SubmitItemError::AlreadyDone) => "done",
                     Err(SubmitItemError::MissingVerdict) => "no verdict",
                     Err(SubmitItemError::MissingCommit) => "no commit",
+                    Err(SubmitItemError::QuestionOpen { .. }) => "question open",
                     Err(SubmitItemError::Contended) => "contended",
                     Err(SubmitItemError::InvalidFields(_)) => "invalid",
                     Err(SubmitItemError::ServerUnreachable(_)) => "unreachable",
@@ -597,7 +626,10 @@ mod board_actions {
                 "bad response",
                 "misplaced",
                 "misplaced",
-                "misplaced"
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "question open"
             ]
         );
     }
@@ -631,6 +663,7 @@ mod board_actions {
                 Err(JudgeItemError::OtherCommit) => placed.push("other commit"),
                 Err(JudgeItemError::NotClaimed) => placed.push("not claimed"),
                 Err(JudgeItemError::LeaseExpired) => placed.push("expired"),
+                Err(JudgeItemError::QuestionOpen { .. }) => placed.push("question open"),
                 Err(JudgeItemError::Contended) => placed.push("contended"),
                 Err(JudgeItemError::InvalidFields(_)) => placed.push("invalid"),
                 Err(JudgeItemError::BoardUnavailable) => placed.push("unavailable"),
@@ -656,7 +689,8 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "question open"
             ]
         );
     }
@@ -813,6 +847,9 @@ mod board_actions {
             api.fail_next(error);
             match block_on(actions.ask(&name("x"), &tawny(), &asking())) {
                 Err(AskQuestionError::NotFound) => placed.push("not found"),
+                Err(AskQuestionError::UnknownQuestion) => placed.push("no question"),
+                Err(AskQuestionError::AlreadyAnswered { .. }) => placed.push("answered"),
+                Err(AskQuestionError::Withdrawn { .. }) => placed.push("withdrawn"),
                 Err(AskQuestionError::NotClaimed) => placed.push("not claimed"),
                 Err(AskQuestionError::ClaimedByOther { .. }) => placed.push("held"),
                 Err(AskQuestionError::LeaseExpired) => placed.push("lapsed"),
@@ -839,6 +876,9 @@ mod board_actions {
                 "unavailable",
                 "unreachable",
                 "bad response",
+                "no question",
+                "answered",
+                "withdrawn",
             ]
         );
     }
@@ -853,6 +893,7 @@ mod board_actions {
             match block_on(actions.answer(&question_id(), &tawny(), &"Hello.".parse().unwrap())) {
                 Err(AnswerQuestionError::NotFound) => placed.push("not found"),
                 Err(AnswerQuestionError::AlreadyAnswered { .. }) => placed.push("answered"),
+                Err(AnswerQuestionError::Withdrawn { .. }) => placed.push("withdrawn"),
                 Err(AnswerQuestionError::Contended) => placed.push("contended"),
                 Err(AnswerQuestionError::InvalidFields(_)) => placed.push("invalid"),
                 Err(AnswerQuestionError::BoardUnavailable) => placed.push("unavailable"),
@@ -872,6 +913,91 @@ mod board_actions {
                 "bad response",
                 "not found",
                 "answered",
+                "withdrawn",
+            ]
+        );
+    }
+
+    #[test]
+    fn asking_for_more_context_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.request_context(&question_id(), &tawny(), None)) {
+                Err(RequestContextError::NotFound) => placed.push("not found"),
+                Err(RequestContextError::AlreadyAnswered { .. }) => placed.push("answered"),
+                Err(RequestContextError::Withdrawn { .. }) => placed.push("withdrawn"),
+                Err(RequestContextError::AlreadyWanted { .. }) => placed.push("wanted"),
+                Err(RequestContextError::Contended) => placed.push("contended"),
+                Err(RequestContextError::InvalidFields(_)) => placed.push("invalid"),
+                Err(RequestContextError::BoardUnavailable) => placed.push("unavailable"),
+                Err(RequestContextError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(RequestContextError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(RequestContextError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "not found",
+                "answered",
+                "withdrawn",
+                "wanted",
+            ]
+        );
+    }
+
+    #[test]
+    fn withdrawing_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.withdraw_question(
+                &question_id(),
+                &tawny(),
+                &"It is known.".parse().unwrap(),
+            )) {
+                Err(WithdrawQuestionError::NotFound) => placed.push("not found"),
+                Err(WithdrawQuestionError::AlreadyAnswered { .. }) => placed.push("answered"),
+                Err(WithdrawQuestionError::Withdrawn { .. }) => placed.push("withdrawn"),
+                Err(WithdrawQuestionError::NotClaimed) => placed.push("not claimed"),
+                Err(WithdrawQuestionError::ClaimedByOther { .. }) => placed.push("held"),
+                Err(WithdrawQuestionError::LeaseExpired) => placed.push("lapsed"),
+                Err(WithdrawQuestionError::Contended) => placed.push("contended"),
+                Err(WithdrawQuestionError::InvalidFields(_)) => placed.push("invalid"),
+                Err(WithdrawQuestionError::BoardUnavailable) => placed.push("unavailable"),
+                Err(WithdrawQuestionError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(WithdrawQuestionError::ServerMisbehaved(Some(_))) => {
+                    placed.push("bad response");
+                }
+                Err(WithdrawQuestionError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "held",
+                "not claimed",
+                "lapsed",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "not found",
+                "answered",
+                "withdrawn",
             ]
         );
     }
@@ -909,13 +1035,19 @@ mod board_actions {
             Err(ClaimItemError::AwaitsAnswer { question }) if question == asked.id
         ));
         let questions = block_on(actions.questions()).unwrap();
-        assert_eq!((questions.open.len(), questions.answered.len()), (1, 0));
+        assert_eq!((questions.open.len(), questions.settled.len()), (1, 0));
+
+        block_on(actions.request_context(&asked.id, &tawny(), None)).unwrap();
+        let questions = block_on(actions.questions()).unwrap();
+        assert_eq!((questions.open.len(), questions.unclear.len()), (0, 1));
+        let view = block_on(actions.load()).unwrap();
+        assert_eq!((&view.waiting.cards[..], view.card_count()), (&[][..], 1));
 
         let answer = "Hello.".parse().unwrap();
         block_on(actions.answer(&asked.id, &tawny(), &answer)).unwrap();
         assert_eq!(block_on(actions.load()).unwrap().waiting.cards, []);
         let questions = block_on(actions.questions()).unwrap();
-        assert_eq!((questions.open.len(), questions.answered.len()), (0, 1));
+        assert_eq!((questions.open.len(), questions.settled.len()), (0, 1));
         block_on(actions.claim(&name("x"), &tawny())).unwrap();
     }
 }

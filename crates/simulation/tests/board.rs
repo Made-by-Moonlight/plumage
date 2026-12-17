@@ -10,7 +10,6 @@ mod board {
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
-        Question as StoredQuestion,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
@@ -18,12 +17,11 @@ mod board {
         Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft,
         Judgement, Submission,
     };
-    use plumage_client_domain::{
-        Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing, Question,
-    };
+    use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, QuestionId,
-        ReleaseReason, RepoName, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question,
+        QuestionId, ReleaseReason, Remark, RepoName, Stage, Statement, Step, Title, UnixMillis,
+        Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -79,16 +77,10 @@ mod board {
             self.race.wait_for_the_other_reader().await;
             listed
         }
-        async fn question(
-            &self,
-            id: &QuestionId,
-        ) -> Result<Option<StoredQuestion>, ItemStoreError> {
+        async fn question(&self, id: &QuestionId) -> Result<Option<Question>, ItemStoreError> {
             self.store.question(id).await
         }
-        async fn questions(
-            &self,
-            most_answered: usize,
-        ) -> Result<Vec<StoredQuestion>, ItemStoreError> {
+        async fn questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
             self.store.questions(most_answered).await
         }
         async fn insert(&self, item: &Item) -> Result<(), InsertError> {
@@ -210,20 +202,57 @@ mod board {
         }
 
         async fn ask(&self, name: &str, plume: &str) -> Result<Question, BoardApiError> {
+            self.put("Which one?\nAnd where?", None, name, plume).await
+        }
+
+        async fn put(
+            &self,
+            asked: &str,
+            explains: Option<&QuestionId>,
+            name: &str,
+            plume: &str,
+        ) -> Result<Question, BoardApiError> {
+            let choice = |text: &str| Choice {
+                text: text.parse().unwrap(),
+                leads_to: "a page, \"as it is\"".parse().unwrap(),
+            };
             let asking = Asking {
-                question: "Which one?\nAnd where?".parse().unwrap(),
-                considered: "Both fit.".parse().unwrap(),
-                choices: Choices::new(vec![
-                    "This, \"here\"".parse().unwrap(),
-                    "That".parse().unwrap(),
-                ])
-                .unwrap(),
+                statement: Statement {
+                    question: asked.parse().unwrap(),
+                    why_it_matters: "It names the page.".parse().unwrap(),
+                    facts: "Both fit.".parse().unwrap(),
+                    choices: Choices::new(vec![choice("This, \"here\""), choice("That")]).unwrap(),
+                },
+                explains: explains.cloned(),
                 so_far: None,
                 branch: None,
                 commit: None,
             };
             let (name, plume) = (name.parse().unwrap(), plume.parse().unwrap());
             self.api.ask(&name, &plume, &asking).await
+        }
+
+        async fn want_more(
+            &self,
+            id: &str,
+            by: &str,
+            missing: Option<&str>,
+        ) -> Result<Question, BoardApiError> {
+            let (id, by) = (id.parse().unwrap(), by.parse().unwrap());
+            let missing: Option<Remark> = missing.map(|raw| raw.parse().unwrap());
+            self.api.request_context(&id, &by, missing.as_ref()).await
+        }
+
+        async fn withdraw(&self, id: &str, plume: &str) -> Result<Question, BoardApiError> {
+            let (id, plume) = (id.parse().unwrap(), plume.parse().unwrap());
+            let reason = "The style guide says it.".parse().unwrap();
+            self.api.withdraw_question(&id, &plume, &reason).await
+        }
+
+        async fn unclear(&self) {
+            self.claim("work", "tawny").await.unwrap();
+            self.ask("work", "tawny").await.unwrap();
+            self.want_more("work-q1", "barn", None).await.unwrap();
         }
 
         async fn answer(&self, id: &str, answer: &str) -> Result<(), BoardApiError> {
@@ -598,6 +627,7 @@ mod board {
                 plume: String::new(),
                 repo: String::new(),
                 tags: vec!["Not A Tag".to_owned()],
+                explains_questions: false,
             })
             .await
             .unwrap_err();
@@ -636,6 +666,22 @@ mod board {
                 world.ask("work", "tawny").await.unwrap();
                 world.answer("work-q1", "That.").await.unwrap();
                 world.answer("work-q1", "This.").await
+            }
+            FinishingReason::QuestionWithdrawn => {
+                world.unclear().await;
+                world.claim("work", "tawny").await.unwrap();
+                world.withdraw("work-q1", "tawny").await.unwrap();
+                world.answer("work-q1", "This.").await
+            }
+            FinishingReason::ContextAlreadyWanted => {
+                world.unclear().await;
+                let again = world.want_more("work-q1", "snowy", None).await;
+                again.map(|_| ())
+            }
+            FinishingReason::QuestionOpen => {
+                world.unclear().await;
+                world.claim("work", "tawny").await.unwrap();
+                world.submit("work", "tawny", None).await
             }
             FinishingReason::NeedsPerson => {
                 let stuck = fail_until_a_person_is_needed(world).await;
@@ -696,6 +742,9 @@ mod board {
     enum FinishingReason {
         ItemDone,
         AlreadyAnswered,
+        QuestionWithdrawn,
+        ContextAlreadyWanted,
+        QuestionOpen,
         NeedsPerson,
         MissingVerdict,
         VerdictOnWork,
@@ -708,6 +757,7 @@ mod board {
     }
 
     async fn trigger(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
+        let later = |reason| trigger_while_finishing(world, reason);
         world.add("work", None).await.unwrap_or(());
         match reason {
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
@@ -747,9 +797,7 @@ mod board {
                 world.claim("work", "tawny").await.unwrap();
                 world.claim("work", "snowy").await
             }
-            ErrorReason::ItemDone => {
-                trigger_while_finishing(world, FinishingReason::ItemDone).await
-            }
+            ErrorReason::ItemDone => later(FinishingReason::ItemDone).await,
             ErrorReason::OwnWork => {
                 world.add("verify-work", Some("work")).await.unwrap();
                 world.claim("work", "tawny").await.unwrap();
@@ -774,36 +822,19 @@ mod board {
                 world.claim("work", "tawny").await
             }
             ErrorReason::QuestionNotFound => world.answer("work-q1", "That.").await,
-            ErrorReason::AlreadyAnswered => {
-                trigger_while_finishing(world, FinishingReason::AlreadyAnswered).await
-            }
-            ErrorReason::NeedsPerson => {
-                trigger_while_finishing(world, FinishingReason::NeedsPerson).await
-            }
-            ErrorReason::MissingVerdict => {
-                trigger_while_finishing(world, FinishingReason::MissingVerdict).await
-            }
-            ErrorReason::VerdictOnWork => {
-                trigger_while_finishing(world, FinishingReason::VerdictOnWork).await
-            }
-            ErrorReason::MissingCommit => {
-                trigger_while_finishing(world, FinishingReason::MissingCommit).await
-            }
-            ErrorReason::WorkNotBuilt => {
-                trigger_while_finishing(world, FinishingReason::WorkNotBuilt).await
-            }
-            ErrorReason::OtherCommit => {
-                trigger_while_finishing(world, FinishingReason::OtherCommit).await
-            }
-            ErrorReason::ChecksOnVerification => {
-                trigger_while_finishing(world, FinishingReason::ChecksOnVerification).await
-            }
-            ErrorReason::NotSubmitted => {
-                trigger_while_finishing(world, FinishingReason::NotSubmitted).await
-            }
-            ErrorReason::ChecksDiffer => {
-                trigger_while_finishing(world, FinishingReason::ChecksDiffer).await
-            }
+            ErrorReason::AlreadyAnswered => later(FinishingReason::AlreadyAnswered).await,
+            ErrorReason::QuestionWithdrawn => later(FinishingReason::QuestionWithdrawn).await,
+            ErrorReason::ContextAlreadyWanted => later(FinishingReason::ContextAlreadyWanted).await,
+            ErrorReason::QuestionOpen => later(FinishingReason::QuestionOpen).await,
+            ErrorReason::NeedsPerson => later(FinishingReason::NeedsPerson).await,
+            ErrorReason::MissingVerdict => later(FinishingReason::MissingVerdict).await,
+            ErrorReason::VerdictOnWork => later(FinishingReason::VerdictOnWork).await,
+            ErrorReason::MissingCommit => later(FinishingReason::MissingCommit).await,
+            ErrorReason::WorkNotBuilt => later(FinishingReason::WorkNotBuilt).await,
+            ErrorReason::OtherCommit => later(FinishingReason::OtherCommit).await,
+            ErrorReason::ChecksOnVerification => later(FinishingReason::ChecksOnVerification).await,
+            ErrorReason::NotSubmitted => later(FinishingReason::NotSubmitted).await,
+            ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
         }
     }
 
@@ -832,6 +863,13 @@ mod board {
                 }
                 Err(BoardApiError::QuestionNotFound) => "QuestionNotFound".to_owned(),
                 Err(BoardApiError::AlreadyAnswered { by }) => format!("AlreadyAnswered({by})"),
+                Err(BoardApiError::QuestionWithdrawn { by }) => format!("QuestionWithdrawn({by})"),
+                Err(BoardApiError::ContextAlreadyWanted { by }) => {
+                    format!("ContextAlreadyWanted({by})")
+                }
+                Err(BoardApiError::QuestionOpen { question }) => {
+                    format!("QuestionOpen({question})")
+                }
                 Err(BoardApiError::MissingVerdict) => "MissingVerdict".to_owned(),
                 Err(BoardApiError::VerdictOnWork) => "VerdictOnWork".to_owned(),
                 Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
@@ -879,6 +917,9 @@ mod board {
                 "ERROR_REASON_CHECKS_DIFFER -> ChecksDiffer",
                 "ERROR_REASON_QUESTION_NOT_FOUND -> QuestionNotFound",
                 "ERROR_REASON_ALREADY_ANSWERED -> AlreadyAnswered(barn)",
+                "ERROR_REASON_QUESTION_WITHDRAWN -> QuestionWithdrawn(tawny)",
+                "ERROR_REASON_CONTEXT_ALREADY_WANTED -> ContextAlreadyWanted(barn)",
+                "ERROR_REASON_QUESTION_OPEN -> QuestionOpen(work-q1)",
             ]
         );
     }
@@ -900,21 +941,78 @@ mod board {
         assert!(matches!(allowed, Err(BoardApiError::AwaitsAnswer { .. })));
         let board = world.api.snapshot().await.unwrap();
         assert_eq!(board.cards[0].question(), Some(&asked));
-        assert_eq!(asked.choices.as_slice().len(), 2);
+        assert_eq!(asked.statement().choices.as_slice().len(), 2);
 
         world.answer("work-q1", "That.\nHere.").await.unwrap();
         let name = ItemName::parse("work").unwrap();
         let item = world.api.detail(&name).await.unwrap();
-        let answer = item.questions[0].answer.as_ref().unwrap();
-        assert_eq!(
-            (answer.text.as_str(), answer.by.as_str()),
-            ("That.\nHere.", "barn")
-        );
+        let barn = PlumeName::parse("barn").unwrap();
+        let that = Step::Answered("That.\nHere.".parse().unwrap());
+        assert!(item.questions[0].ends_with(&barn, &that));
         assert_eq!(item.progress.len(), 2);
         let listed = world.api.questions().await.unwrap();
         assert_eq!(listed.asked[0].question, item.questions[0]);
         assert_eq!(listed.asked[0].outcome, item.brief.outcome);
         world.claim("work", "tawny").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_question_is_explained_in_rounds_and_both_sides_agree_on_every_turn() {
+        let world = World::start();
+        world.add_here("work").await;
+        world.claim("work", "tawny").await.unwrap();
+        let first = world.ask("work", "tawny").await.unwrap();
+        let wanted = world.want_more("work-q1", "barn", Some("Who reads it?"));
+        let unclear = wanted.await.unwrap();
+        let again = world.want_more("work-q1", "barn", Some("Who reads it?"));
+        assert_eq!(again.await.unwrap(), unclear);
+        assert!(matches!(
+            world.want_more("work-q1", "snowy", None).await,
+            Err(BoardApiError::ContextAlreadyWanted { by }) if by.as_str() == "barn"
+        ));
+        let board = world.api.snapshot().await.unwrap();
+        assert_eq!(board.cards[0].state, CardState::Open);
+        assert_eq!(board.cards[0].to_explain.as_deref(), Some(&unclear));
+
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("work"));
+        let listed = world.api.questions().await.unwrap();
+        assert_eq!(
+            listed.asked[0].explainer.as_ref().unwrap().as_str(),
+            "snowy"
+        );
+        let explain = || world.put("Which page?", Some(&first.id), "work", "snowy");
+        let explained = explain().await.unwrap();
+        assert_eq!(explain().await.unwrap(), explained);
+        assert_eq!(
+            (explained.later.len(), explained.stage()),
+            (2, Stage::AwaitsPerson)
+        );
+
+        world.want_more("work-q1", "barn", None).await.unwrap();
+        world.claim("work", "tawny").await.unwrap();
+        let withdrawn = world.withdraw("work-q1", "tawny").await.unwrap();
+        assert_eq!(world.withdraw("work-q1", "tawny").await.unwrap(), withdrawn);
+        let item = world.api.detail(&item("work")).await.unwrap();
+        assert_eq!(item.questions, [withdrawn]);
+        assert_eq!(item.card.holder().unwrap().as_str(), "tawny");
+        let commit = "a".repeat(40).parse().unwrap();
+        let submitted = world.submit("work", "tawny", Some(commit));
+        submitted.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_answer_given_while_a_plume_explains_leaves_it_the_item() {
+        let world = World::start();
+        world.add("work", None).await.unwrap();
+        world.unclear().await;
+        world.claim("work", "tawny").await.unwrap();
+        world.answer("work-q1", "That.").await.unwrap();
+        let id = "work-q1".parse().unwrap();
+        assert!(matches!(
+            world.put("Which page?", Some(&id), "work", "tawny").await,
+            Err(BoardApiError::AlreadyAnswered { by }) if by.as_str() == "barn"
+        ));
+        world.submit("work", "tawny", None).await.unwrap();
     }
 
     #[tokio::test]

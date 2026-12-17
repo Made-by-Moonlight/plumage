@@ -1,0 +1,18 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"RequestContextError::NotFound\",\nsuper::request_context(&RequestContextError::NotFound)),\n(\"RequestContextError::AlreadyAnswered\",\nsuper::request_context(&RequestContextError::AlreadyAnswered\n{ by: tawny() })),\n(\"RequestContextError::Withdrawn\",\nsuper::request_context(&RequestContextError::Withdrawn { by: tawny() })),\n(\"RequestContextError::AlreadyWanted\",\nsuper::request_context(&RequestContextError::AlreadyWanted { by: tawny() })),\n(\"RequestContextError::Contended\",\nsuper::request_context(&RequestContextError::Contended)),\n(\"RequestContextError::Unavailable\",\nsuper::request_context(&RequestContextError::Unavailable(fault()))),\n(\"WithdrawQuestionError::NotFound\",\nsuper::withdraw(&WithdrawQuestionError::NotFound)),\n(\"WithdrawQuestionError::AlreadyAnswered\",\nsuper::withdraw(&WithdrawQuestionError::AlreadyAnswered { by: tawny() })),\n(\"WithdrawQuestionError::Withdrawn\",\nsuper::withdraw(&WithdrawQuestionError::Withdrawn { by: tawny() })),\n(\"WithdrawQuestionError::NotClaimed\",\nsuper::withdraw(&WithdrawQuestionError::NotClaimed)),\n(\"WithdrawQuestionError::ClaimedByOther\",\nsuper::withdraw(&WithdrawQuestionError::ClaimedByOther { by: tawny() })),\n(\"WithdrawQuestionError::LeaseExpired\",\nsuper::withdraw(&WithdrawQuestionError::LeaseExpired)),\n(\"WithdrawQuestionError::Contended\",\nsuper::withdraw(&WithdrawQuestionError::Contended)),\n(\"WithdrawQuestionError::Unavailable\",\nsuper::withdraw(&WithdrawQuestionError::Unavailable(fault()))),])"
+---
+RequestContextError::NotFound          NotFound             ERROR_REASON_QUESTION_NOT_FOUND        []
+RequestContextError::AlreadyAnswered   FailedPrecondition   ERROR_REASON_ALREADY_ANSWERED          [("by", "tawny")]
+RequestContextError::Withdrawn         FailedPrecondition   ERROR_REASON_QUESTION_WITHDRAWN        [("by", "tawny")]
+RequestContextError::AlreadyWanted     FailedPrecondition   ERROR_REASON_CONTEXT_ALREADY_WANTED    [("by", "tawny")]
+RequestContextError::Contended         Aborted              ERROR_REASON_CONTENDED                 []
+RequestContextError::Unavailable       Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+WithdrawQuestionError::NotFound        NotFound             ERROR_REASON_QUESTION_NOT_FOUND        []
+WithdrawQuestionError::AlreadyAnswered FailedPrecondition   ERROR_REASON_ALREADY_ANSWERED          [("by", "tawny")]
+WithdrawQuestionError::Withdrawn       FailedPrecondition   ERROR_REASON_QUESTION_WITHDRAWN        [("by", "tawny")]
+WithdrawQuestionError::NotClaimed      FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+WithdrawQuestionError::ClaimedByOther  FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+WithdrawQuestionError::LeaseExpired    FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+WithdrawQuestionError::Contended       Aborted              ERROR_REASON_CONTENDED                 []
+WithdrawQuestionError::Unavailable     Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

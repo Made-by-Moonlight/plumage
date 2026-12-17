@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1521713657;
+  int get rustContentHash => -71926302;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -93,6 +93,12 @@ abstract class RustLibApi extends BaseApi {
 
   Future<QuestionsDto> crateApiBoardClientQuestions({
     required BoardClient that,
+  });
+
+  Future<void> crateApiBoardClientRequestContext({
+    required BoardClient that,
+    required String questionId,
+    required String missing,
   });
 
   Future<void> crateApiInitApp();
@@ -252,6 +258,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiBoardClientRequestContext({
+    required BoardClient that,
+    required String questionId,
+    required String missing,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(questionId, serializer);
+          sse_encode_String(missing, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 5,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_answer_failure,
+        ),
+        constMeta: kCrateApiBoardClientRequestContextConstMeta,
+        argValues: [that, questionId, missing],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientRequestContextConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_request_context",
+        argNames: ["that", "questionId", "missing"],
+      );
+
+  @override
   Future<void> crateApiInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -260,7 +306,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -320,18 +366,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  AnswerDto dco_decode_answer_dto(dynamic raw) {
-    // Codec=Dco (DartCObject based), see doc to use other codecs
-    final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
-    return AnswerDto(
-      text: dco_decode_String(arr[0]),
-      given: dco_decode_String(arr[1]),
-    );
-  }
-
-  @protected
   AnswerFailure dco_decode_answer_failure(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -339,7 +373,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return AnswerFailure(
       problem: dco_decode_answer_problem(arr[0]),
-      answeredBy: dco_decode_opt_String(arr[1]),
+      settledBy: dco_decode_opt_String(arr[1]),
     );
   }
 
@@ -368,9 +402,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  AnswerDto dco_decode_box_autoadd_answer_dto(dynamic raw) {
+  StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return dco_decode_answer_dto(raw);
+    return dco_decode_statement_dto(raw);
   }
 
   @protected
@@ -401,6 +435,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardStatus dco_decode_card_status(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CardStatus.values[raw as int];
+  }
+
+  @protected
+  ChoiceDto dco_decode_choice_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ChoiceDto(
+      text: dco_decode_String(arr[0]),
+      leadsTo: dco_decode_String(arr[1]),
+    );
   }
 
   @protected
@@ -441,6 +487,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ChoiceDto> dco_decode_list_choice_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_choice_dto).toList();
+  }
+
+  @protected
   List<ColumnDto> dco_decode_list_column_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_column_dto).toList();
@@ -459,15 +511,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TurnDto> dco_decode_list_turn_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_turn_dto).toList();
+  }
+
+  @protected
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
   }
 
   @protected
-  AnswerDto? dco_decode_opt_box_autoadd_answer_dto(dynamic raw) {
+  StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
-    return raw == null ? null : dco_decode_box_autoadd_answer_dto(raw);
+    return raw == null ? null : dco_decode_box_autoadd_statement_dto(raw);
   }
 
   @protected
@@ -483,23 +541,65 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       outcome: dco_decode_opt_String(arr[3]),
       plume: dco_decode_String(arr[4]),
       age: dco_decode_String(arr[5]),
-      question: dco_decode_String(arr[6]),
-      considered: dco_decode_String(arr[7]),
-      choices: dco_decode_list_String(arr[8]),
-      answer: dco_decode_opt_box_autoadd_answer_dto(arr[9]),
+      stage: dco_decode_question_stage(arr[6]),
+      awaitedPlume: dco_decode_opt_String(arr[7]),
+      statement: dco_decode_statement_dto(arr[8]),
+      turns: dco_decode_list_turn_dto(arr[9]),
     );
+  }
+
+  @protected
+  QuestionStage dco_decode_question_stage(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return QuestionStage.values[raw as int];
   }
 
   @protected
   QuestionsDto dco_decode_questions_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return QuestionsDto(
       open: dco_decode_list_question_dto(arr[0]),
-      answered: dco_decode_list_question_dto(arr[1]),
+      unclear: dco_decode_list_question_dto(arr[1]),
+      settled: dco_decode_list_question_dto(arr[2]),
     );
+  }
+
+  @protected
+  StatementDto dco_decode_statement_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return StatementDto(
+      question: dco_decode_String(arr[0]),
+      whyItMatters: dco_decode_String(arr[1]),
+      facts: dco_decode_String(arr[2]),
+      choices: dco_decode_list_choice_dto(arr[3]),
+    );
+  }
+
+  @protected
+  TurnDto dco_decode_turn_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return TurnDto(
+      kind: dco_decode_turn_kind(arr[0]),
+      by: dco_decode_String(arr[1]),
+      age: dco_decode_String(arr[2]),
+      words: dco_decode_opt_String(arr[3]),
+      statement: dco_decode_opt_box_autoadd_statement_dto(arr[4]),
+    );
+  }
+
+  @protected
+  TurnKind dco_decode_turn_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TurnKind.values[raw as int];
   }
 
   @protected
@@ -564,19 +664,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  AnswerDto sse_decode_answer_dto(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    var var_text = sse_decode_String(deserializer);
-    var var_given = sse_decode_String(deserializer);
-    return AnswerDto(text: var_text, given: var_given);
-  }
-
-  @protected
   AnswerFailure sse_decode_answer_failure(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_problem = sse_decode_answer_problem(deserializer);
-    var var_answeredBy = sse_decode_opt_String(deserializer);
-    return AnswerFailure(problem: var_problem, answeredBy: var_answeredBy);
+    var var_settledBy = sse_decode_opt_String(deserializer);
+    return AnswerFailure(problem: var_problem, settledBy: var_settledBy);
   }
 
   @protected
@@ -602,9 +694,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  AnswerDto sse_decode_box_autoadd_answer_dto(SseDeserializer deserializer) {
+  StatementDto sse_decode_box_autoadd_statement_dto(
+    SseDeserializer deserializer,
+  ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    return (sse_decode_answer_dto(deserializer));
+    return (sse_decode_statement_dto(deserializer));
   }
 
   @protected
@@ -642,6 +736,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return CardStatus.values[inner];
+  }
+
+  @protected
+  ChoiceDto sse_decode_choice_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_text = sse_decode_String(deserializer);
+    var var_leadsTo = sse_decode_String(deserializer);
+    return ChoiceDto(text: var_text, leadsTo: var_leadsTo);
   }
 
   @protected
@@ -691,6 +793,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ChoiceDto> sse_decode_list_choice_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ChoiceDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_choice_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ColumnDto> sse_decode_list_column_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -722,6 +836,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TurnDto> sse_decode_list_turn_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TurnDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_turn_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -733,13 +859,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  AnswerDto? sse_decode_opt_box_autoadd_answer_dto(
+  StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     if (sse_decode_bool(deserializer)) {
-      return (sse_decode_box_autoadd_answer_dto(deserializer));
+      return (sse_decode_box_autoadd_statement_dto(deserializer));
     } else {
       return null;
     }
@@ -754,10 +880,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_outcome = sse_decode_opt_String(deserializer);
     var var_plume = sse_decode_String(deserializer);
     var var_age = sse_decode_String(deserializer);
-    var var_question = sse_decode_String(deserializer);
-    var var_considered = sse_decode_String(deserializer);
-    var var_choices = sse_decode_list_String(deserializer);
-    var var_answer = sse_decode_opt_box_autoadd_answer_dto(deserializer);
+    var var_stage = sse_decode_question_stage(deserializer);
+    var var_awaitedPlume = sse_decode_opt_String(deserializer);
+    var var_statement = sse_decode_statement_dto(deserializer);
+    var var_turns = sse_decode_list_turn_dto(deserializer);
     return QuestionDto(
       id: var_id,
       item: var_item,
@@ -765,19 +891,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       outcome: var_outcome,
       plume: var_plume,
       age: var_age,
-      question: var_question,
-      considered: var_considered,
-      choices: var_choices,
-      answer: var_answer,
+      stage: var_stage,
+      awaitedPlume: var_awaitedPlume,
+      statement: var_statement,
+      turns: var_turns,
     );
+  }
+
+  @protected
+  QuestionStage sse_decode_question_stage(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return QuestionStage.values[inner];
   }
 
   @protected
   QuestionsDto sse_decode_questions_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_open = sse_decode_list_question_dto(deserializer);
-    var var_answered = sse_decode_list_question_dto(deserializer);
-    return QuestionsDto(open: var_open, answered: var_answered);
+    var var_unclear = sse_decode_list_question_dto(deserializer);
+    var var_settled = sse_decode_list_question_dto(deserializer);
+    return QuestionsDto(
+      open: var_open,
+      unclear: var_unclear,
+      settled: var_settled,
+    );
+  }
+
+  @protected
+  StatementDto sse_decode_statement_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_question = sse_decode_String(deserializer);
+    var var_whyItMatters = sse_decode_String(deserializer);
+    var var_facts = sse_decode_String(deserializer);
+    var var_choices = sse_decode_list_choice_dto(deserializer);
+    return StatementDto(
+      question: var_question,
+      whyItMatters: var_whyItMatters,
+      facts: var_facts,
+      choices: var_choices,
+    );
+  }
+
+  @protected
+  TurnDto sse_decode_turn_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_kind = sse_decode_turn_kind(deserializer);
+    var var_by = sse_decode_String(deserializer);
+    var var_age = sse_decode_String(deserializer);
+    var var_words = sse_decode_opt_String(deserializer);
+    var var_statement = sse_decode_opt_box_autoadd_statement_dto(deserializer);
+    return TurnDto(
+      kind: var_kind,
+      by: var_by,
+      age: var_age,
+      words: var_words,
+      statement: var_statement,
+    );
+  }
+
+  @protected
+  TurnKind sse_decode_turn_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return TurnKind.values[inner];
   }
 
   @protected
@@ -849,17 +1026,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_answer_dto(AnswerDto self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_String(self.text, serializer);
-    sse_encode_String(self.given, serializer);
-  }
-
-  @protected
   void sse_encode_answer_failure(AnswerFailure self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_answer_problem(self.problem, serializer);
-    sse_encode_opt_String(self.answeredBy, serializer);
+    sse_encode_opt_String(self.settledBy, serializer);
   }
 
   @protected
@@ -882,12 +1052,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_box_autoadd_answer_dto(
-    AnswerDto self,
+  void sse_encode_box_autoadd_statement_dto(
+    StatementDto self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
-    sse_encode_answer_dto(self, serializer);
+    sse_encode_statement_dto(self, serializer);
   }
 
   @protected
@@ -913,6 +1083,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_card_status(CardStatus self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_choice_dto(ChoiceDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.text, serializer);
+    sse_encode_String(self.leadsTo, serializer);
   }
 
   @protected
@@ -954,6 +1131,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_choice_dto(
+    List<ChoiceDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_choice_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_column_dto(
     List<ColumnDto> self,
     SseSerializer serializer,
@@ -988,6 +1177,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_turn_dto(List<TurnDto> self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_turn_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -998,15 +1196,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  void sse_encode_opt_box_autoadd_answer_dto(
-    AnswerDto? self,
+  void sse_encode_opt_box_autoadd_statement_dto(
+    StatementDto? self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
     sse_encode_bool(self != null, serializer);
     if (self != null) {
-      sse_encode_box_autoadd_answer_dto(self, serializer);
+      sse_encode_box_autoadd_statement_dto(self, serializer);
     }
   }
 
@@ -1019,17 +1217,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.outcome, serializer);
     sse_encode_String(self.plume, serializer);
     sse_encode_String(self.age, serializer);
-    sse_encode_String(self.question, serializer);
-    sse_encode_String(self.considered, serializer);
-    sse_encode_list_String(self.choices, serializer);
-    sse_encode_opt_box_autoadd_answer_dto(self.answer, serializer);
+    sse_encode_question_stage(self.stage, serializer);
+    sse_encode_opt_String(self.awaitedPlume, serializer);
+    sse_encode_statement_dto(self.statement, serializer);
+    sse_encode_list_turn_dto(self.turns, serializer);
+  }
+
+  @protected
+  void sse_encode_question_stage(QuestionStage self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
   void sse_encode_questions_dto(QuestionsDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_question_dto(self.open, serializer);
-    sse_encode_list_question_dto(self.answered, serializer);
+    sse_encode_list_question_dto(self.unclear, serializer);
+    sse_encode_list_question_dto(self.settled, serializer);
+  }
+
+  @protected
+  void sse_encode_statement_dto(StatementDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.question, serializer);
+    sse_encode_String(self.whyItMatters, serializer);
+    sse_encode_String(self.facts, serializer);
+    sse_encode_list_choice_dto(self.choices, serializer);
+  }
+
+  @protected
+  void sse_encode_turn_dto(TurnDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_turn_kind(self.kind, serializer);
+    sse_encode_String(self.by, serializer);
+    sse_encode_String(self.age, serializer);
+    sse_encode_opt_String(self.words, serializer);
+    sse_encode_opt_box_autoadd_statement_dto(self.statement, serializer);
+  }
+
+  @protected
+  void sse_encode_turn_kind(TurnKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -1087,4 +1317,13 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<QuestionsDto> questions() =>
       RustLib.instance.api.crateApiBoardClientQuestions(that: this);
+
+  Future<void> requestContext({
+    required String questionId,
+    required String missing,
+  }) => RustLib.instance.api.crateApiBoardClientRequestContext(
+    that: this,
+    questionId: questionId,
+    missing: missing,
+  );
 }

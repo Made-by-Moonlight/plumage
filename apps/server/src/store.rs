@@ -69,10 +69,10 @@ impl ItemStore for AnyStore {
         }
     }
 
-    async fn questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
+    async fn questions(&self, most_settled: usize) -> Result<Vec<Question>, ItemStoreError> {
         match self {
-            AnyStore::Sqlite(store) => store.questions(most_answered).await,
-            AnyStore::Postgres(store) => store.questions(most_answered).await,
+            AnyStore::Sqlite(store) => store.questions(most_settled).await,
+            AnyStore::Postgres(store) => store.questions(most_settled).await,
         }
     }
 

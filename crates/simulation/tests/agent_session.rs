@@ -9,13 +9,13 @@ mod agent_session {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         AgentSession, Beginning, BoardActions, BoardApi, Draft, FilesKept, Handoff, Inquiry, Job,
-        RemoteAddress, RepoSource, Seat, Standing, Whoami,
+        RemoteAddress, RepoSource, Seat, Standing, SubmitWorkError, Whoami,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
-        Choices, CommitId, ItemName, Outcome, PlumeName, Prose, RepoName, Title, UnixMillis,
-        Verdict,
+        Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question, RepoName,
+        Statement, Step, Title, UnixMillis, Verdict,
     };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -229,50 +229,77 @@ mod agent_session {
         assert_eq!(verdict.final_commit, Some(commit));
     }
 
+    fn inquiry(question: &str, facts: &str) -> Inquiry {
+        let choice = |text: &str| Choice {
+            text: text.parse().unwrap(),
+            leads_to: "that word on the page".parse().unwrap(),
+        };
+        Inquiry {
+            statement: Statement {
+                question: question.parse().unwrap(),
+                why_it_matters: prose("It is the first word a reader sees."),
+                facts: prose(facts),
+                choices: Choices::new(vec![choice("Hello"), choice("Hi")]).unwrap(),
+            },
+            so_far: Some(prose("The file is there.")),
+        }
+    }
+
     #[tokio::test]
-    async fn a_question_is_answered_and_another_plume_finishes_the_saved_work() {
+    async fn a_question_is_explained_then_answered_and_another_plume_finishes_the_work() {
         let world = World::start();
         world.add("greeting", None).await;
         let (mut tawny, folder) = world.session("tawny").await;
         job(&mut tawny).await;
         std::fs::write(folder.join("greeting"), "to be named").unwrap();
-        let inquiry = Inquiry {
-            question: "Hello or hi?".parse().unwrap(),
-            considered: prose("The outcome names neither."),
-            choices: Choices::new(vec!["Hello".parse().unwrap(), "Hi".parse().unwrap()]).unwrap(),
-            so_far: Some(prose("The file is there.")),
-        };
-        let asked = tawny.ask(inquiry).await.unwrap();
+        let first = inquiry("Hello or hi?", "The outcome names neither.");
+        let asked = tawny.ask(first).await.unwrap();
         assert!(matches!(tawny.standing(), Standing::Asked { .. }));
-        let item = world.item("greeting").await;
-        assert_eq!(item.card.question().unwrap().id, asked);
         assert!(has_no_work(&world, "snowy").await);
 
         let actions = BoardActions { api: &world.api };
+        let person = "barn".parse().unwrap();
+        let missing = "Who reads it?".parse().unwrap();
+        let wanted = actions.request_context(&asked, &person, Some(&missing));
+        wanted.await.unwrap();
+        let questions = actions.questions().await.unwrap();
+        assert_eq!((questions.open.len(), questions.unclear.len()), (0, 1));
+
+        let (mut again, _folder) = world.session("tawny").await;
+        let Whoami::Assigned(assignment) = again.whoami().await.unwrap() else {
+            panic!("expected the item to explain");
+        };
+        let to_explain = assignment.item.card.to_explain.unwrap();
+        assert!(to_explain.ends_with(&person, &Step::MoreWanted(Some(missing))));
+        let guess = again.submit(prose("Hello, I guess."), None).await;
+        assert!(matches!(guess, Err(SubmitWorkError::QuestionOpen { .. })));
+        let second = inquiry("Which word greets children?", "Only children read it.");
+        assert_eq!(again.ask(second).await.unwrap(), asked);
+        assert!(has_no_work(&world, "snowy").await);
+
         let waiting = actions.questions().await.unwrap().open;
-        let choice = &waiting[0].question.choices.as_slice()[0];
-        let (person, answer) = ("barn".parse().unwrap(), choice.as_str().parse().unwrap());
+        let choice = &waiting[0].question.statement().choices.as_slice()[0];
+        let answer = choice.text.as_str().parse().unwrap();
         actions.answer(&asked, &person, &answer).await.unwrap();
 
         let (mut snowy, folder) = world.session("snowy").await;
         let Whoami::Assigned(assignment) = snowy.whoami().await.unwrap() else {
             panic!("expected the item");
         };
-        let decided = assignment.answered[0].answer.as_ref().unwrap();
-        assert_eq!((&decided.text, &decided.by), (&answer, &person));
-        assert_eq!(
-            std::fs::read(folder.join("greeting")).unwrap(),
-            b"to be named"
-        );
-        std::fs::write(folder.join("greeting"), decided.text.as_str()).unwrap();
+        assert_eq!(assignment.item.card.to_explain, None);
+        let answered: &[Question] = &assignment.answered;
+        assert!(answered[0].ends_with(&person, &Step::Answered(answer.clone())));
+        assert_eq!(answered[0].later.len(), 3);
+        let saved = std::fs::read(folder.join("greeting")).unwrap();
+        assert_eq!(saved, b"to be named");
+        std::fs::write(folder.join("greeting"), answer.as_str()).unwrap();
         snowy.submit(prose("It says it."), None).await.unwrap();
         let verification = world.checks_pass("greeting", "snowy").await;
         let (commit, greeting) = verify(&world, "barn", Verdict::Pass).await;
         assert_eq!(greeting, "Hello");
         let verified = world.item(&verification).await.result.unwrap();
         assert_eq!(verified.final_commit, Some(commit));
-        let kept = &world.item("greeting").await.questions;
-        assert_eq!(kept[0].answer, assignment.answered[0].answer);
+        assert_eq!(world.item("greeting").await.questions, answered);
     }
 
     async fn build(world: &World, who: &str, text: &str) -> (Job, CommitId) {

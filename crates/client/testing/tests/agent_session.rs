@@ -7,14 +7,15 @@ mod agent_session {
         Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError, LoadBoardError,
         OpenSessionError, PrepareError, ProgressNote, RemoteAddress, RepoSource, ResumeError,
         ReviewError, SaveError, SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing,
-        Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+        Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
+        WithdrawQuestionError, WorkspaceProblem,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{FakeBoardApi, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
-        BranchName, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title,
-        UnixMillis, Verdict,
+        BranchName, Choice, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, Remark,
+        RepoName, Statement, Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -43,11 +44,35 @@ mod agent_session {
         }
     }
 
+    fn statement(asked: &str) -> Statement {
+        let hello = Choice {
+            text: "Hello".parse().unwrap(),
+            leads_to: "a formal page".parse().unwrap(),
+        };
+        Statement {
+            question: asked.parse().unwrap(),
+            why_it_matters: prose("Every page starts with it."),
+            facts: prose("README.md uses both."),
+            choices: Choices::new(vec![hello]).unwrap(),
+        }
+    }
+
+    fn explanation() -> AgentCall {
+        AgentCall::Ask(Inquiry {
+            statement: statement("Which word greets a reader?"),
+            so_far: None,
+        })
+    }
+
+    fn withdrawal() -> AgentCall {
+        AgentCall::WithdrawQuestion {
+            why: "STYLE.md says Hello.".parse().unwrap(),
+        }
+    }
+
     fn inquiry() -> Inquiry {
         Inquiry {
-            question: "Hello or hi?".parse().unwrap(),
-            considered: prose("Both are used."),
-            choices: Choices::new(vec!["Hello".parse().unwrap()]).unwrap(),
+            statement: statement("Hello or hi?"),
             so_far: None,
         }
     }
@@ -122,6 +147,21 @@ mod agent_session {
         fn answer(&self, id: &str, text: &str) {
             let (id, answer) = (id.parse().unwrap(), text.parse().unwrap());
             block_on(self.board.answer(&id, &plume("barn"), &answer)).unwrap();
+        }
+
+        fn want_more(&self, id: &str, missing: Option<&str>) {
+            let missing: Option<Remark> = missing.map(|raw| raw.parse().unwrap());
+            let (id, by) = (id.parse().unwrap(), plume("barn"));
+            block_on(self.board.request_context(&id, &by, missing.as_ref())).unwrap();
+        }
+
+        fn unclear(missing: Option<&str>) -> Self {
+            let world = Self::with_item("greeting");
+            let mut session = world.working("tawny");
+            world.files.write(session.folder(), "draft", "half");
+            assert!(!say(&mut session, AgentCall::Ask(inquiry())).failed);
+            world.want_more("greeting-q1", missing);
+            world
         }
 
         fn seat(&self, who: &str) -> Seat {
@@ -205,6 +245,10 @@ mod agent_session {
             Err(AskPersonError::SessionOver)
         ));
         assert!(matches!(
+            block_on(session.withdraw_question("x".parse().unwrap())),
+            Err(WithdrawError::SessionOver)
+        ));
+        assert!(matches!(
             block_on(session.release(prose("x"))),
             Err(GiveBackError::SessionOver)
         ));
@@ -216,6 +260,7 @@ mod agent_session {
                 verdict: None,
             },
             AgentCall::Ask(inquiry()),
+            withdrawal(),
             AgentCall::Release { why: prose("x") },
         ] {
             assert!(say(session, call).text.ends_with("End your turn now."));
@@ -1255,5 +1300,160 @@ mod agent_session {
         world.add_from("work-rework-1", links, Some(commit));
         let told = say(&mut world.open("snowy"), AgentCall::Whoami).text;
         assert!(told.contains("barn answered, 0 s ago: Hello."), "{told}");
+    }
+
+    #[test]
+    fn a_question_is_explained_by_whoever_gets_the_item_before_anything_is_built() {
+        let world = World::unclear(Some("Who reads it?\nAnd where?"));
+        let mut session = world.open("snowy");
+        let told = say(&mut session, AgentCall::Whoami).text;
+        assert!(told.contains("one job: explain its open question, greeting-q1"));
+        assert!(told.contains("tawny asked it in an earlier session"));
+        assert!(!told.contains("You are snowy, a builder"), "{told}");
+        assert!(
+            told.contains(
+                "| tawny asked, 0 s ago:\n\
+                 | Question: Hello or hi?\n\
+                 | Why it matters: Every page starts with it.\n\
+                 | Facts: README.md uses both.\n\
+                 | Choice: Hello. It leads to: a formal page\n\
+                 | \n\
+                 | barn wanted more context, 0 s ago: Who reads it?\n\
+                 | And where?"
+            ),
+            "{told}"
+        );
+        let guess = AgentCall::Submit {
+            summary: prose("Hello, I guess."),
+            verdict: None,
+        };
+        let said = say(&mut session, guess);
+        assert!(said.failed && said.text.contains("greeting-q1 is still open"));
+        let said = say(&mut session, explanation());
+        assert!(!said.failed, "{}", said.text);
+        assert!(matches!(session.standing(), Standing::Asked { .. }));
+        assert_over(&mut session);
+        let item = world.item("greeting");
+        assert_eq!(item.questions.len(), 1);
+        assert!(matches!(item.card.state, CardState::Waiting(_)));
+
+        world.want_more("greeting-q1", None);
+        let told = say(&mut world.open("tawny"), AgentCall::Whoami).text;
+        assert!(told.contains("You asked it in an earlier session"));
+        assert!(told.contains("| snowy explained, 0 s ago:"));
+        assert!(told.contains("did not say what is missing"));
+    }
+
+    #[test]
+    fn a_long_exchange_is_shortened_to_how_it_began_and_where_it_stands() {
+        let world = World::unclear(Some("Round 1."));
+        for round in 2..=9 {
+            let mut session = world.working("tawny");
+            assert!(!say(&mut session, explanation()).failed);
+            world.want_more("greeting-q1", Some(&format!("Round {round}.")));
+        }
+        let told = say(&mut world.open("tawny"), AgentCall::Whoami).text;
+        assert!(told.contains("| Question: Hello or hi?"));
+        assert!(told.contains("older turns are left out"));
+        let shown = told.split("| Notes so far").next().unwrap();
+        assert!(!shown.contains("Round 1.") && shown.contains("Round 9."));
+    }
+
+    #[test]
+    fn a_question_the_repo_settles_is_withdrawn_and_the_item_goes_on() {
+        let world = World::unclear(None);
+        let mut session = world.working("tawny");
+        let said = say(&mut session, withdrawal());
+        assert!(!said.failed, "{}", said.text);
+        assert!(said.text.contains("Call `whoami` again"));
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+        let told = say(&mut session, AgentCall::Whoami).text;
+        assert!(told.contains("You are tawny, a builder"), "{told}");
+        assert!(!told.contains("Decided by a person"));
+        let said = say(&mut session, withdrawal());
+        assert!(said.failed && said.text.contains("nothing to withdraw"));
+        assert!(matches!(
+            block_on(session.withdraw_question("x".parse().unwrap())),
+            Err(WithdrawError::NothingToExplain)
+        ));
+        block_on(session.submit(prose("It greets."), None)).unwrap();
+        assert_eq!(world.item("greeting").questions[0].later.len(), 2);
+    }
+
+    #[test]
+    fn an_answer_that_comes_while_a_plume_explains_ends_the_explaining() {
+        let world = World::unclear(None);
+        let mut session = world.working("snowy");
+        world.answer("greeting-q1", "Hello.");
+        for call in [explanation(), withdrawal()] {
+            let said = say(&mut session, call);
+            assert!(said.failed && said.text.contains("barn settled the question"));
+            assert!(said.text.contains("Call `whoami` again"));
+        }
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::Settled { by }) if by == plume("barn")
+        ));
+        assert!(matches!(
+            block_on(session.withdraw_question("x".parse().unwrap())),
+            Err(WithdrawError::Settled { by }) if by == plume("barn")
+        ));
+        let told = say(&mut session, AgentCall::Whoami).text;
+        assert!(told.contains("You are snowy, a builder"), "{told}");
+        assert!(told.contains("| barn answered, 0 s ago: Hello."), "{told}");
+        assert_eq!(world.item("greeting").questions.len(), 1);
+        block_on(session.submit(prose("It greets."), None)).unwrap();
+    }
+
+    #[test]
+    fn a_verifier_explains_its_question_and_gives_no_verdict_meanwhile() {
+        let world = World::with_item("work");
+        let commit = world.land("greeting", "Hello");
+        world.finish("work", "It greets.", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+        assert!(!say(&mut world.working("snowy"), AgentCall::Ask(inquiry())).failed);
+        world.want_more("verify-work-q1", None);
+        let mut verifier = world.working("snowy");
+        assert!(matches!(
+            block_on(verifier.submit(prose("Fine."), Some(Verdict::Pass))),
+            Err(SubmitWorkError::QuestionOpen { question }) if question.as_str() == "verify-work-q1"
+        ));
+        assert!(!say(&mut verifier, explanation()).failed);
+    }
+
+    #[test]
+    fn withdrawing_reports_every_refusal() {
+        let world = World::unclear(None);
+        let mut session = world.open("tawny");
+        let withdraw = |session: &mut AgentSession<FakeBoardApi, FakeWorkspaces>| {
+            block_on(session.withdraw_question("STYLE.md says Hello.".parse().unwrap()))
+        };
+        assert!(matches!(
+            withdraw(&mut session),
+            Err(WithdrawError::NoItemYet)
+        ));
+        assigned(&mut session);
+        world
+            .board
+            .fail_next(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            withdraw(&mut session),
+            Err(WithdrawError::NotWithdrawn(
+                WithdrawQuestionError::ServerUnreachable(_)
+            ))
+        ));
+        assert!(matches!(
+            session.standing(),
+            Standing::Working {
+                unheard: Some(_),
+                ..
+            }
+        ));
+        world.board.fail_next(BoardApiError::LeaseExpired);
+        assert!(matches!(
+            withdraw(&mut session),
+            Err(WithdrawError::ClaimLost)
+        ));
+        assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
     }
 }

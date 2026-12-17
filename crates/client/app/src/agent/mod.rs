@@ -5,7 +5,8 @@ mod wording;
 pub use assignment::{Assignment, Beginning, Finished, Job, Parent};
 pub use session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, OpenSessionError,
-    SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+    SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
+    WorkspaceProblem,
 };
 pub use wording::{AgentAnswer, AgentCall};
 pub(crate) use wording::{Files, checks_failed, failed_checks, failing_checks, given_back};

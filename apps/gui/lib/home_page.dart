@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
+import 'failures.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.server});
@@ -93,13 +94,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<AnswerFailure?> answer(String questionId, String text) async {
+  Future<AnswerFailure?> react(
+    Reaction reaction,
+    String questionId,
+    String text,
+  ) async {
     final current = client;
     if (current == null) {
       return const AnswerFailure(problem: AnswerProblem.serverUnreachable);
     }
     try {
-      await current.answer(questionId: questionId, text: text);
+      await switch (reaction) {
+        Reaction.answer => current.answer(questionId: questionId, text: text),
+        Reaction.moreContext => current.requestContext(
+          questionId: questionId,
+          missing: text,
+        ),
+      };
     } on AnswerFailure catch (failure) {
       return failure;
     }
@@ -115,7 +126,7 @@ class _HomePageState extends State<HomePage> {
       boardFailure: boardFailure,
       questions: questions,
       questionsFailure: questionsFailure,
-      onAnswer: answer,
+      onReact: react,
     );
   }
 }

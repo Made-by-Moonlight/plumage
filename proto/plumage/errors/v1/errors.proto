@@ -51,4 +51,10 @@ enum ErrorReason {
   ERROR_REASON_QUESTION_NOT_FOUND = 24;
   // A question is answered once. ErrorInfo.metadata["by"] names who did.
   ERROR_REASON_ALREADY_ANSWERED = 25;
+  // ErrorInfo.metadata["by"] names the plume that withdrew it.
+  ERROR_REASON_QUESTION_WITHDRAWN = 26;
+  // Somebody, named by ErrorInfo.metadata["by"], already asked for more context and has not got it.
+  ERROR_REASON_CONTEXT_ALREADY_WANTED = 27;
+  // An item is not handed in while the question that ErrorInfo.metadata["question"] names is open.
+  ERROR_REASON_QUESTION_OPEN = 28;
 }

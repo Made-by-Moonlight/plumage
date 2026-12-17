@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
-use plumage_backend_domain::{Item, Question, Task};
-use plumage_kernel::{Fault, ItemName, Outcome, Title, UnixMillis};
+use plumage_backend_domain::{Item, ItemState, Question, Stage, Task};
+use plumage_kernel::{Fault, ItemName, Outcome, PlumeName, Title, UnixMillis};
 
 use crate::{Clock, ItemStore, ItemStoreError};
 
-const MOST_ANSWERED: usize = 30;
+const MOST_SETTLED: usize = 30;
 
 /// A question with what a person has to know about its item to answer it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,12 +14,15 @@ pub struct AskedQuestion {
     pub title: Title,
     /// For a verification, the outcome of the work it verifies.
     pub outcome: Option<Outcome>,
+    /// The plume at work on explaining it, if one is.
+    pub explainer: Option<PlumeName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Questions {
     pub now: UnixMillis,
-    /// The open ones first, oldest first; then the ones answered last, newest first.
+    /// The ones that await a person first, then the ones that await a plume, each oldest first;
+    /// then the ones settled last, newest first.
     pub asked: Vec<AskedQuestion>,
 }
 
@@ -29,7 +32,7 @@ pub enum ListQuestionsError {
     Unavailable(#[source] Fault),
 }
 
-/// Every question that waits for an answer, and the ones answered lately.
+/// Every open question, and the ones settled lately.
 pub struct ListQuestions<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -38,7 +41,7 @@ pub struct ListQuestions<'a, S, C> {
 impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
     pub async fn run(&self) -> Result<Questions, ListQuestionsError> {
         let now = self.clock.now();
-        let questions = self.store.questions(MOST_ANSWERED).await;
+        let questions = self.store.questions(MOST_SETTLED).await;
         let questions = questions.map_err(unavailable)?;
         let items = self.store.list().await.map_err(unavailable)?;
         let items: BTreeMap<&ItemName, &Item> = items
@@ -51,16 +54,24 @@ impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
                 Task::Work => asked_about.brief.outcome.clone(),
                 Task::Verify(work) => items.get(work).and_then(|work| work.brief.outcome.clone()),
             };
+            let explainer = match (question.stage(), asked_about.state_at(now)) {
+                (Stage::AwaitsPlume { .. }, ItemState::Claimed(claim)) => Some(claim.plume),
+                _ => None,
+            };
             Some(AskedQuestion {
+                explainer,
                 question,
                 title: asked_about.title.clone(),
                 outcome,
             })
         };
-        Ok(Questions {
-            now,
-            asked: questions.into_iter().filter_map(about).collect(),
-        })
+        let mut asked: Vec<AskedQuestion> = questions.into_iter().filter_map(about).collect();
+        asked.sort_by_key(|asked| match asked.question.stage() {
+            Stage::AwaitsPerson => 0,
+            Stage::AwaitsPlume { .. } => 1,
+            Stage::Settled(_) => 2,
+        });
+        Ok(Questions { now, asked })
     }
 }
 

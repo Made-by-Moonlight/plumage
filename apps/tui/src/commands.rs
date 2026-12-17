@@ -5,7 +5,7 @@ use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, Draft, Judgement,
     Links, Submission,
 };
-use plumage_kernel::{ItemName, PlumeName, Title};
+use plumage_kernel::{AnswerText, ItemName, PlumeName, QuestionId, Remark, Title};
 
 use crate::detail::item_text;
 use crate::questions::questions_text;
@@ -109,6 +109,34 @@ fn draft(args: AddArgs, title: Title) -> Draft {
     }
 }
 
+fn named(person: Option<PlumeName>) -> PlumeName {
+    let login = || std::env::var("USER").unwrap_or_default();
+    person.unwrap_or_else(|| PlumeName::for_person(&login()))
+}
+
+async fn answer_question<A: BoardApi>(
+    actions: &BoardActions<'_, A>,
+    question: &QuestionId,
+    person: &PlumeName,
+    answer: &AnswerText,
+) -> ExitCode {
+    let answered = actions.answer(question, person, answer).await;
+    say(answered.map(|answered| format!("answered {question}; {} can go on", answered.item)))
+}
+
+async fn want_more<A: BoardApi>(
+    actions: &BoardActions<'_, A>,
+    question: &QuestionId,
+    person: &PlumeName,
+    missing: Option<&Remark>,
+) -> ExitCode {
+    let wanted = actions.request_context(question, person, missing).await;
+    say(wanted.map(|wanted| {
+        let item = wanted.item;
+        format!("{question} goes back to the plumes; the next one to take {item} explains it")
+    }))
+}
+
 pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
@@ -192,12 +220,14 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
             question,
             answer,
             person,
+        } => answer_question(&actions, &question, &named(person), &answer).await,
+        BoardCommand::MoreContext {
+            question,
+            missing,
+            person,
         } => {
-            let login = || std::env::var("USER").unwrap_or_default();
-            let person = person.unwrap_or_else(|| PlumeName::for_person(&login()));
-            let answered = actions.answer(&question, &person, &answer).await;
-            say(answered
-                .map(|answered| format!("answered {question}; {} is open again", answered.item)))
+            let person = named(person);
+            want_more(&actions, &question, &person, missing.as_ref()).await
         }
         BoardCommand::Allow { name } => finish(actions.allow(&name).await, "allowed"),
     }

@@ -4,9 +4,12 @@ use flutter_rust_bridge::frb;
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
     AnswerQuestionError, AskedQuestion, BoardActions, BoardView, Card, CardState, Column,
-    ColumnKind, ListQuestionsError, LoadBoardError, QuestionsView, age_label,
+    ColumnKind, ListQuestionsError, LoadBoardError, QuestionsView, RequestContextError, age_label,
 };
-use plumage_kernel::{AnswerText, ItemKind, PlumeName, QuestionId, TextError, UnixMillis};
+use plumage_kernel::{
+    AnswerText, ItemKind, PlumeName, QuestionId, Remark, Stage, Statement, Step, TextError, Turn,
+    UnixMillis,
+};
 use tokio::runtime::Runtime;
 
 pub enum BoardFailure {
@@ -28,6 +31,8 @@ pub enum AnswerProblem {
     Unreadable,
     QuestionGone,
     AlreadyAnswered,
+    Withdrawn,
+    ContextAlreadyWanted,
     Contended,
     RuntimeUnavailable,
     ServerUnreachable,
@@ -37,7 +42,7 @@ pub enum AnswerProblem {
 
 pub struct AnswerFailure {
     pub problem: AnswerProblem,
-    pub answered_by: Option<String>,
+    pub settled_by: Option<String>,
 }
 
 pub enum CardStatus {
@@ -76,9 +81,38 @@ pub struct BoardDto {
     pub columns: Vec<ColumnDto>,
 }
 
-pub struct AnswerDto {
+pub struct ChoiceDto {
     pub text: String,
-    pub given: String,
+    pub leads_to: String,
+}
+
+pub struct StatementDto {
+    pub question: String,
+    pub why_it_matters: String,
+    pub facts: String,
+    pub choices: Vec<ChoiceDto>,
+}
+
+pub enum TurnKind {
+    Asked,
+    Explained,
+    MoreWanted,
+    Answered,
+    Withdrawn,
+}
+
+pub struct TurnDto {
+    pub kind: TurnKind,
+    pub by: String,
+    pub age: String,
+    pub words: Option<String>,
+    pub statement: Option<StatementDto>,
+}
+
+pub enum QuestionStage {
+    AwaitsPerson,
+    AwaitsPlume,
+    Settled,
 }
 
 pub struct QuestionDto {
@@ -88,15 +122,16 @@ pub struct QuestionDto {
     pub outcome: Option<String>,
     pub plume: String,
     pub age: String,
-    pub question: String,
-    pub considered: String,
-    pub choices: Vec<String>,
-    pub answer: Option<AnswerDto>,
+    pub stage: QuestionStage,
+    pub awaited_plume: Option<String>,
+    pub statement: StatementDto,
+    pub turns: Vec<TurnDto>,
 }
 
 pub struct QuestionsDto {
     pub open: Vec<QuestionDto>,
-    pub answered: Vec<QuestionDto>,
+    pub unclear: Vec<QuestionDto>,
+    pub settled: Vec<QuestionDto>,
 }
 
 #[frb(opaque)]
@@ -143,47 +178,90 @@ impl BoardClient {
     }
 
     pub fn answer(&self, question_id: &str, text: &str) -> Result<(), AnswerFailure> {
-        let question = QuestionId::parse(question_id)
-            .map_err(|_not_an_id| not_answered(AnswerProblem::QuestionGone))?;
-        let text = AnswerText::parse(text).map_err(|error| {
-            not_answered(match error {
-                TextError::Blank => AnswerProblem::Blank,
-                TextError::TooLong { .. } => AnswerProblem::TooLong,
-                TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
-                    AnswerProblem::Unreadable
-                }
-            })
-        })?;
-        let person = PlumeName::for_person(&std::env::var("USER").unwrap_or_default());
+        let question = question_id_in(question_id)?;
+        let text = AnswerText::parse(text).map_err(|error| bad_text(&error))?;
         let actions = BoardActions { api: &self.api };
         runtime()
             .map_err(|_unstartable| not_answered(AnswerProblem::RuntimeUnavailable))?
-            .block_on(actions.answer(&question, &person, &text))
+            .block_on(actions.answer(&question, &person(), &text))
             .map(|_answered| ())
             .map_err(|error| refused_answer(&error))
+    }
+
+    pub fn request_context(&self, question_id: &str, missing: &str) -> Result<(), AnswerFailure> {
+        let question = question_id_in(question_id)?;
+        let missing = (!missing.trim().is_empty())
+            .then(|| Remark::parse(missing).map_err(|error| bad_text(&error)))
+            .transpose()?;
+        let actions = BoardActions { api: &self.api };
+        runtime()
+            .map_err(|_unstartable| not_answered(AnswerProblem::RuntimeUnavailable))?
+            .block_on(actions.request_context(&question, &person(), missing.as_ref()))
+            .map(|_unclear| ())
+            .map_err(|error| refused_request(&error))
+    }
+}
+
+fn person() -> PlumeName {
+    PlumeName::for_person(&std::env::var("USER").unwrap_or_default())
+}
+
+fn question_id_in(raw: &str) -> Result<QuestionId, AnswerFailure> {
+    QuestionId::parse(raw).map_err(|_not_an_id| not_answered(AnswerProblem::QuestionGone))
+}
+
+fn bad_text(error: &TextError) -> AnswerFailure {
+    not_answered(match error {
+        TextError::Blank => AnswerProblem::Blank,
+        TextError::TooLong { .. } => AnswerProblem::TooLong,
+        TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
+            AnswerProblem::Unreadable
+        }
+    })
+}
+
+fn settled(problem: AnswerProblem, by: &PlumeName) -> AnswerFailure {
+    AnswerFailure {
+        problem,
+        settled_by: Some(by.to_string()),
     }
 }
 
 fn not_answered(problem: AnswerProblem) -> AnswerFailure {
     AnswerFailure {
         problem,
-        answered_by: None,
+        settled_by: None,
     }
 }
 
 fn refused_answer(error: &AnswerQuestionError) -> AnswerFailure {
     match error {
         AnswerQuestionError::NotFound => not_answered(AnswerProblem::QuestionGone),
-        AnswerQuestionError::AlreadyAnswered { by } => AnswerFailure {
-            problem: AnswerProblem::AlreadyAnswered,
-            answered_by: Some(by.to_string()),
-        },
+        AnswerQuestionError::AlreadyAnswered { by } => settled(AnswerProblem::AlreadyAnswered, by),
+        AnswerQuestionError::Withdrawn { by } => settled(AnswerProblem::Withdrawn, by),
         AnswerQuestionError::Contended => not_answered(AnswerProblem::Contended),
         AnswerQuestionError::InvalidFields(_) | AnswerQuestionError::ServerMisbehaved(_) => {
             not_answered(AnswerProblem::ServerMisbehaved)
         }
         AnswerQuestionError::ServerUnreachable(_) => not_answered(AnswerProblem::ServerUnreachable),
         AnswerQuestionError::BoardUnavailable => not_answered(AnswerProblem::BoardUnavailable),
+    }
+}
+
+fn refused_request(error: &RequestContextError) -> AnswerFailure {
+    match error {
+        RequestContextError::NotFound => not_answered(AnswerProblem::QuestionGone),
+        RequestContextError::AlreadyAnswered { by } => settled(AnswerProblem::AlreadyAnswered, by),
+        RequestContextError::Withdrawn { by } => settled(AnswerProblem::Withdrawn, by),
+        RequestContextError::AlreadyWanted { by } => {
+            settled(AnswerProblem::ContextAlreadyWanted, by)
+        }
+        RequestContextError::Contended => not_answered(AnswerProblem::Contended),
+        RequestContextError::InvalidFields(_) | RequestContextError::ServerMisbehaved(_) => {
+            not_answered(AnswerProblem::ServerMisbehaved)
+        }
+        RequestContextError::ServerUnreachable(_) => not_answered(AnswerProblem::ServerUnreachable),
+        RequestContextError::BoardUnavailable => not_answered(AnswerProblem::BoardUnavailable),
     }
 }
 
@@ -194,27 +272,66 @@ fn questions_dto(view: &QuestionsView) -> QuestionsDto {
     };
     QuestionsDto {
         open: all(&view.open),
-        answered: all(&view.answered),
+        unclear: all(&view.unclear),
+        settled: all(&view.settled),
+    }
+}
+
+fn statement_dto(statement: &Statement) -> StatementDto {
+    let choices = statement.choices.as_slice().iter().map(|choice| ChoiceDto {
+        text: choice.text.to_string(),
+        leads_to: choice.leads_to.to_string(),
+    });
+    StatementDto {
+        question: statement.question.to_string(),
+        why_it_matters: statement.why_it_matters.to_string(),
+        facts: statement.facts.to_string(),
+        choices: choices.collect(),
+    }
+}
+
+fn turn_dto(turn: &Turn, is_first: bool, now: UnixMillis) -> TurnDto {
+    let (kind, words, statement) = match &turn.step {
+        Step::Stated(stated) if is_first => (TurnKind::Asked, None, Some(statement_dto(stated))),
+        Step::Stated(stated) => (TurnKind::Explained, None, Some(statement_dto(stated))),
+        Step::MoreWanted(missing) => (
+            TurnKind::MoreWanted,
+            missing.as_ref().map(ToString::to_string),
+            None,
+        ),
+        Step::Answered(answer) => (TurnKind::Answered, Some(answer.to_string()), None),
+        Step::Withdrawn(reason) => (TurnKind::Withdrawn, Some(reason.to_string()), None),
+    };
+    TurnDto {
+        kind,
+        by: turn.by.to_string(),
+        age: format!("{} ago", age_label(now, turn.at)),
+        words,
+        statement,
     }
 }
 
 fn question_dto(asked: &AskedQuestion, now: UnixMillis) -> QuestionDto {
     let question = &asked.question;
-    let choices = question.choices.as_slice();
+    let (stage, awaited_plume) = match question.stage() {
+        Stage::AwaitsPerson => (QuestionStage::AwaitsPerson, None),
+        Stage::AwaitsPlume { .. } => (QuestionStage::AwaitsPlume, Some(asked.awaited_plume())),
+        Stage::Settled(_) => (QuestionStage::Settled, None),
+    };
+    let turns = question.turns().enumerate();
     QuestionDto {
         id: question.id.to_string(),
         item: question.item.to_string(),
         item_title: asked.title.as_str().to_owned(),
         outcome: asked.outcome.as_ref().map(ToString::to_string),
-        plume: question.plume.to_string(),
-        age: format!("{} ago", age_label(now, question.asked_at)),
-        question: question.text.to_string(),
-        considered: question.considered.to_string(),
-        choices: choices.iter().map(ToString::to_string).collect(),
-        answer: question.answer.as_ref().map(|answer| AnswerDto {
-            text: answer.text.to_string(),
-            given: format!("{}, {} ago", answer.by, age_label(now, answer.at)),
-        }),
+        plume: question.asked_by().to_string(),
+        age: format!("{} ago", age_label(now, question.opening.at)),
+        stage,
+        awaited_plume,
+        statement: statement_dto(question.statement()),
+        turns: turns
+            .map(|(number, turn)| turn_dto(&turn, number == 0, now))
+            .collect(),
     }
 }
 

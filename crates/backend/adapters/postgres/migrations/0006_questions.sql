@@ -1,15 +1,22 @@
 CREATE TABLE questions (
     id TEXT PRIMARY KEY NOT NULL,
     item TEXT NOT NULL REFERENCES items (name),
-    plume TEXT NOT NULL,
-    asked_at BIGINT NOT NULL,
-    question TEXT NOT NULL,
-    considered TEXT NOT NULL,
-    choices TEXT NOT NULL,
-    answer TEXT,
-    answered_by TEXT,
-    answered_at BIGINT
+    settled_at BIGINT
 );
 
 CREATE INDEX questions_by_item ON questions (item);
-CREATE UNIQUE INDEX one_open_question_per_item ON questions (item) WHERE answer IS NULL;
+CREATE UNIQUE INDEX one_open_question_per_item ON questions (item) WHERE settled_at IS NULL;
+
+CREATE TABLE question_turns (
+    question TEXT NOT NULL REFERENCES questions (id),
+    number BIGINT NOT NULL,
+    kind TEXT NOT NULL,
+    by_name TEXT NOT NULL,
+    at BIGINT NOT NULL,
+    body TEXT,
+    why_it_matters TEXT,
+    facts TEXT,
+    choices TEXT NOT NULL,
+    leads_to TEXT NOT NULL,
+    PRIMARY KEY (question, number)
+);

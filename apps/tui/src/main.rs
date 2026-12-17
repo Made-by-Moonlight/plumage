@@ -14,7 +14,7 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
-    ReleaseReason, RepoName, Tag, Verdict,
+    ReleaseReason, Remark, RepoName, Tag, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -261,6 +261,20 @@ enum BoardCommand {
         #[arg(
             long = "as",
             help = "The name to answer under; made from your login name if left out"
+        )]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Have a plume explain a question that does not say enough to decide, and ask again."
+    )]
+    MoreContext {
+        #[arg(help = "As `plumage questions` prints it, such as token-rotation-q1")]
+        question: QuestionId,
+        #[arg(help = "What is missing, if you can say it")]
+        missing: Option<Remark>,
+        #[arg(
+            long = "as",
+            help = "The name to ask under; made from your login name if left out"
         )]
         person: Option<PlumeName>,
     },

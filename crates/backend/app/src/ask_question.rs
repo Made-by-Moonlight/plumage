@@ -1,13 +1,21 @@
-use plumage_backend_domain::{Asking, HoldError, Question};
-use plumage_kernel::{Fault, ItemName, PlumeName};
+use plumage_backend_domain::{Asking, HoldError, Question, Settled, Stage};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::ports::Recorded;
+use crate::{Clock, Detail, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
 /// A question was not put to a person.
 #[derive(Debug, thiserror::Error)]
 pub enum AskQuestionError {
     #[error("there is no item with this name")]
     NotFound,
+    #[error("this item has no question with this id")]
+    UnknownQuestion,
+    /// What was to be explained needs nothing more.
+    #[error("{by} already answered this question")]
+    AlreadyAnswered { by: PlumeName },
+    #[error("{by} withdrew this question")]
+    Withdrawn { by: PlumeName },
     #[error("nobody holds this item")]
     NotClaimed,
     #[error("{by} holds this item")]
@@ -22,12 +30,15 @@ pub enum AskQuestionError {
     Unavailable(#[source] Fault),
 }
 
-/// A plume cannot go on with the item it holds until a person decides something.
+/// A plume cannot go on with the item it holds until a person decides something, or it explains
+/// the item's open question to a person who wanted more context.
 ///
 /// The question, the note in the progress log with the saved work, and the end of the claim are
-/// one write, so none of them is ever there without the others. Until the question is answered,
-/// nobody can take the item. It does not count as giving up. A plume that asks the same again
-/// because it did not hear the answer to its call gets the question it asked.
+/// one write, so none of them is ever there without the others. Until the person reacts, nobody
+/// can take the item. It does not count as giving up. A plume that asks the same again because it
+/// did not hear the answer to its call gets the question it asked. An explanation goes on the
+/// question that is open; a plume that names the one it explains never asks a new one by mistake,
+/// as when a person answered meanwhile.
 pub struct AskQuestion<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -39,6 +50,7 @@ impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
         name: &ItemName,
         plume: &PlumeName,
         asking: &Asking,
+        explains: Option<&QuestionId>,
     ) -> Result<Question, AskQuestionError> {
         for _ in 0..MAX_ATTEMPTS {
             let stored = self
@@ -53,6 +65,13 @@ impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
                 .await
                 .map_err(unavailable)?
                 .ok_or(AskQuestionError::NotFound)?;
+            if let Some(id) = explains {
+                let question = explained(&detail, id)?;
+                if question.was_put_by(plume, &asking.statement) {
+                    return Ok(question.clone());
+                }
+                still_open(question)?;
+            }
             let asked = stored
                 .item
                 .ask(plume, self.clock.now(), asking, detail.questions.len());
@@ -61,16 +80,11 @@ impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
                 Err(refusal) => {
                     let last = detail.questions.into_iter().next_back();
                     return last
-                        .filter(|question| question.repeats(plume, asking))
+                        .filter(|question| question.was_put_by(plume, &asking.statement))
                         .ok_or_else(|| refused(refusal));
                 }
             };
-            let change = Change {
-                progress: Some(noted.entry),
-                question: Some(noted.question.clone()),
-                ..Change::to(noted.item, Some(stored.revision))
-            };
-            match self.store.apply(&[change]).await {
+            match self.store.apply(&[noted.change(stored.revision)]).await {
                 Ok(()) => return Ok(noted.question),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
@@ -79,6 +93,22 @@ impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
             }
         }
         Err(AskQuestionError::Contended)
+    }
+}
+
+fn explained<'d>(detail: &'d Detail, id: &QuestionId) -> Result<&'d Question, AskQuestionError> {
+    detail
+        .questions
+        .iter()
+        .find(|question| &question.id == id)
+        .ok_or(AskQuestionError::UnknownQuestion)
+}
+
+fn still_open(question: &Question) -> Result<(), AskQuestionError> {
+    match question.stage() {
+        Stage::AwaitsPerson | Stage::AwaitsPlume { .. } => Ok(()),
+        Stage::Settled(Settled::Answered { by }) => Err(AskQuestionError::AlreadyAnswered { by }),
+        Stage::Settled(Settled::Withdrawn { by }) => Err(AskQuestionError::Withdrawn { by }),
     }
 }
 

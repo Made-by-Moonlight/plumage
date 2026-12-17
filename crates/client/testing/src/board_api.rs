@@ -7,12 +7,12 @@ use plumage_client_app::{
     Judgement, ProgressNote, Questions, Snapshot, Submission,
 };
 use plumage_client_domain::{
-    Answer, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
-    Question, WorkResult,
+    AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
+    WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, Fault, ItemKind, ItemName, PlumeName, Prose, QuestionId,
-    ReleaseReason, UnixMillis, Verdict,
+    AnswerText, CheckCommand, CommitId, Fault, ItemKind, ItemName, Opening, PlumeName, Prose,
+    Question, QuestionId, ReleaseReason, Remark, Settled, Stage, Step, UnixMillis, Verdict,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -298,6 +298,7 @@ impl FakeBoardApi {
             added_at: state.clock.now(),
             state: CardState::Open,
             needs_person: false,
+            to_explain: None,
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
@@ -515,6 +516,18 @@ fn note(by: &PlumeName, at: UnixMillis, done: Prose) -> ProgressEntry {
     }
 }
 
+fn settled(settled: Settled) -> BoardApiError {
+    match settled {
+        Settled::Answered { by } => BoardApiError::AlreadyAnswered { by },
+        Settled::Withdrawn { by } => BoardApiError::QuestionWithdrawn { by },
+    }
+}
+
+fn keep(questions: &mut Vec<Question>, question: &Question) {
+    questions.retain(|known| known.id != question.id);
+    questions.push(question.clone());
+}
+
 impl FakeBoardApi {
     fn ask_now(
         &self,
@@ -530,35 +543,44 @@ impl FakeBoardApi {
         let item = items
             .find(|item| &item.card.name == name)
             .ok_or(BoardApiError::NotFound)?;
+        let explained = asking.explains.as_ref();
+        if let Some(known) = explained.and_then(|id| item.questions.iter().find(|q| &q.id == id)) {
+            known.still_open().map_err(settled)?;
+        }
         if let Err(refusal) = held {
-            let mut known = item.questions.iter().rev();
-            return known
-                .find(|known| {
-                    &known.plume == plume
-                        && known.text == asking.question
-                        && known.considered == asking.considered
-                })
+            let last = item.questions.last();
+            return last
+                .filter(|known| known.was_put_by(plume, &asking.statement))
                 .cloned()
                 .ok_or(refusal);
         }
-        let number = u32::try_from(item.questions.len()).unwrap_or(u32::MAX - 1) + 1;
-        let question = Question {
-            id: QuestionId::of(name, number),
-            item: name.clone(),
-            plume: plume.clone(),
-            asked_at: now,
-            text: asking.question.clone(),
-            considered: asking.considered.clone(),
-            choices: asking.choices.clone(),
-            answer: None,
+        let question = match item.card.to_explain.take() {
+            Some(open) => open.followed_by(plume, now, Step::Stated(asking.statement.clone())),
+            None => Question {
+                id: QuestionId::of(
+                    name,
+                    u32::try_from(item.questions.len()).unwrap_or(u32::MAX - 1) + 1,
+                ),
+                item: name.clone(),
+                opening: Opening {
+                    by: plume.clone(),
+                    at: now,
+                    statement: asking.statement.clone(),
+                },
+                later: Vec::new(),
+            },
         };
-        item.questions.push(question.clone());
         item.progress.push(ProgressEntry {
-            learned: Some(asking.considered.clone()),
+            learned: Some(asking.statement.facts.clone()),
             branch: asking.branch.clone(),
             commit: asking.commit.clone(),
-            ..note(plume, now, Prose::asked(&question.id, &question.text))
+            ..note(
+                plume,
+                now,
+                Prose::asked(&question.id, &asking.statement.question),
+            )
         });
+        keep(&mut item.questions, &question);
         item.card.state = CardState::Waiting(Box::new(question.clone()));
         if state.lost_questions > 0 {
             state.lost_questions -= 1;
@@ -567,35 +589,58 @@ impl FakeBoardApi {
         Ok(question)
     }
 
-    fn answer_now(
+    fn nothing_to_explain(&self, name: &ItemName) -> Result<(), BoardApiError> {
+        let state = self.state();
+        let item = state.items.iter().find(|item| &item.card.name == name);
+        match item.and_then(|item| item.card.to_explain.as_ref()) {
+            None => Ok(()),
+            Some(question) => Err(BoardApiError::QuestionOpen {
+                question: question.id.clone(),
+            }),
+        }
+    }
+
+    fn turn_now(
         &self,
+        call: &'static str,
         id: &QuestionId,
         by: &PlumeName,
-        text: &AnswerText,
+        step: &Step,
     ) -> Result<Question, BoardApiError> {
         let mut state = self.state();
-        state.called("answer")?;
+        state.called(call)?;
         let now = state.clock.now();
-        for item in &mut state.items {
-            let Some(question) = item.questions.iter_mut().find(|known| &known.id == id) else {
-                continue;
-            };
-            if let Some(answer) = &question.answer {
-                return Err(BoardApiError::AlreadyAnswered {
-                    by: answer.by.clone(),
-                });
+        let items = &mut state.items;
+        let item = items
+            .iter_mut()
+            .find(|item| item.questions.iter().any(|known| &known.id == id))
+            .ok_or(BoardApiError::QuestionNotFound)?;
+        let known = item.questions.iter().find(|known| &known.id == id);
+        let question = known.ok_or(BoardApiError::QuestionNotFound)?.clone();
+        question.still_open().map_err(settled)?;
+        let question = match (question.stage(), step) {
+            (Stage::AwaitsPlume { wanted_by: by }, Step::MoreWanted(_)) => {
+                return Err(BoardApiError::ContextAlreadyWanted { by });
             }
-            question.answer = Some(Answer {
-                text: text.clone(),
-                by: by.clone(),
-                at: now,
-            });
-            let answered = Prose::answered(id, &question.text, text);
-            item.progress.push(note(by, now, answered));
+            _ => question.followed_by(by, now, step.clone()),
+        };
+        let asked = &question.statement().question;
+        let said = match step {
+            Step::Stated(_) => Prose::explained(id, asked),
+            Step::MoreWanted(missing) => Prose::more_wanted(id, missing.as_ref()),
+            Step::Answered(answer) => Prose::answered(id, asked, answer),
+            Step::Withdrawn(reason) => Prose::withdrawn(id, reason),
+        };
+        item.progress.push(note(by, now, said));
+        if matches!(item.card.state, CardState::Waiting(_)) {
             item.card.state = CardState::Open;
-            return Ok(question.clone());
         }
-        Err(BoardApiError::QuestionNotFound)
+        item.card.to_explain = match question.stage() {
+            Stage::AwaitsPlume { .. } => Some(Box::new(question.clone())),
+            Stage::AwaitsPerson | Stage::Settled(_) => None,
+        };
+        keep(&mut item.questions, &question);
+        Ok(question)
     }
 
     fn questions_now(&self) -> Result<Questions, BoardApiError> {
@@ -606,6 +651,7 @@ impl FakeBoardApi {
                 question: question.clone(),
                 title: item.card.title.clone(),
                 outcome: item.brief.outcome.clone(),
+                explainer: item.card.holder().cloned(),
             })
         });
         Ok(Questions {
@@ -678,6 +724,7 @@ impl BoardApi for FakeBoardApi {
         submission: &Submission,
     ) -> Result<(), BoardApiError> {
         self.answering().await;
+        self.nothing_to_explain(name)?;
         let submitted = self.record("submit", name, plume, |item, _now| {
             item.result = Some(WorkResult {
                 summary: submission.summary.clone(),
@@ -700,6 +747,7 @@ impl BoardApi for FakeBoardApi {
         judgement: &Judgement,
     ) -> Result<Option<ItemName>, BoardApiError> {
         self.answering().await;
+        self.nothing_to_explain(name)?;
         self.record("judge", name, plume, |item, now| {
             item.card.state = done(plume, now, Some(judgement.verdict));
             item.result = Some(WorkResult {
@@ -742,7 +790,29 @@ impl BoardApi for FakeBoardApi {
         answer: &AnswerText,
     ) -> Result<Question, BoardApiError> {
         self.answering().await;
-        self.answer_now(id, by, answer)
+        self.turn_now("answer", id, by, &Step::Answered(answer.clone()))
+    }
+
+    async fn request_context(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        missing: Option<&Remark>,
+    ) -> Result<Question, BoardApiError> {
+        self.answering().await;
+        let step = Step::MoreWanted(missing.cloned());
+        self.turn_now("request_context", id, by, &step)
+    }
+
+    async fn withdraw_question(
+        &self,
+        id: &QuestionId,
+        plume: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Question, BoardApiError> {
+        self.answering().await;
+        let step = Step::Withdrawn(reason.clone());
+        self.turn_now("withdraw_question", id, plume, &step)
     }
 
     async fn questions(&self) -> Result<Questions, BoardApiError> {

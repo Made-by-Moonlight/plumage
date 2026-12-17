@@ -481,8 +481,8 @@ So prose is fixed and small, and enforced by `just check`:
 ### Built in the agent tools slice
 
 - `AgentSession` in `client/app` answers an agent's tools, `whoami`, `save_handoff`,
-  `submit`, `ask` and `release`, for one plume and at most one item. It
-  takes every call exclusively, so calls that arrive together cannot claim or
+  `submit`, `ask`, `withdraw_question` and `release`, for one plume and at most one
+  item. It takes every call exclusively, so calls that arrive together cannot claim or
   prepare twice. Its `Standing` tells the roost how the session went. The server
   still knows nothing of sessions.
 - `SaveProgress` and `SubmitItem` in `backend/app`, held to the claim rules.
@@ -629,21 +629,29 @@ So prose is fixed and small, and enforced by `just check`:
 
 ### Built in the questions slice
 
-- A question is a record of its own, with an id such as `fix-login-q1`, linked to its
-  item. An item with an open question is `ItemState::Waiting`, so no claim, assignment or
+- A question is a record of its own in `kernel`, with an id such as `fix-login-q1`, linked
+  to its item. It is a short exchange: turns that state or explain it, want more context,
+  answer it or withdraw it. Only its last turn says who it waits for, and no turn changes.
+- While it waits for a person its item is `ItemState::Waiting`, so no claim, assignment or
   verdict can reach it. This is apart from `needs_person`, which `plumage allow` clears: a
-  question is only settled by its answer.
-- `AskQuestion` writes the question, the note with the saved branch and the end of the
-  claim in one transaction, and `AnswerQuestion` the answer, its note and the opening.
-  Stores read `Waiting` from the open question itself, so the two cannot disagree.
-- Asking the same again after a lost reply returns the first question. A question takes one
-  answer; only the very same one may be repeated.
+  question is only settled by its answer, or by the plume that was to explain it.
+- `RequestContext` gives it back to the plumes. The item can be assigned again, before
+  other work and to the plume that asked first, and `whoami` gives that session one job: to
+  explain. It cannot submit or judge meanwhile. `ask` adds to the same question;
+  `withdraw_question` takes it back when the repo settles it, and the plume goes on.
+- A person may answer while a plume explains. The plume keeps the item and is told so.
+- Each turn is written with its note and the change of its item in one transaction. Stores
+  read `Waiting` from the open question itself, so the two cannot disagree. The same turn
+  by the same name may be repeated after a lost reply; anything else is refused.
+- `ask` needs the question, why it matters, the facts and what each choice leads to. Empty
+  ones are refused; how good they are is not judged.
 - Asking saves the files first and refuses without them. It is not giving up and counts
   against nobody, so the plume that asked may take the item again. A verifier may ask too;
   its files are not saved.
 - `whoami` puts what people decided above the notes: about the item, the work it verifies
   and the work it puts right.
-- Clients older than questions see a waiting item as open and needing a person.
+- Clients older than questions see a waiting item as open and needing a person. A roost says
+  in `AssignItem` that it can explain questions, so an older one is never given such an item.
 - There are no accounts yet, so a person answers under their login name, or `--as`. The
   server trusts it.
 - The app has a rail with the sections that exist. What was typed is kept for each question

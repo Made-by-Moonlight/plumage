@@ -15,6 +15,7 @@ pub struct Assignee {
     pub plume: PlumeName,
     pub repo: RepoName,
     pub tags: BTreeSet<Tag>,
+    pub explains_questions: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -29,8 +30,16 @@ enum TaskOrder {
     NewWork,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ExplainOrder {
+    Own,
+    Others,
+    Nothing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rank {
+    explain: ExplainOrder,
     tags: TagMatch,
     task: TaskOrder,
     added_at: UnixMillis,
@@ -40,6 +49,11 @@ pub struct Rank {
 impl Rank {
     fn of(item: &Item, assignee: &Assignee) -> Self {
         Self {
+            explain: match &item.to_explain {
+                None => ExplainOrder::Nothing,
+                Some(question) if question.asked_by() == &assignee.plume => ExplainOrder::Own,
+                Some(_) => ExplainOrder::Others,
+            },
             tags: if item.tags.is_disjoint(&assignee.tags) {
                 TagMatch::Unshared
             } else {
@@ -105,6 +119,7 @@ impl<'a> Backlog<'a> {
         if item.state_at(self.now) != ItemState::Open
             || repo != Some(&assignee.repo)
             || waiting
+            || (item.to_explain.is_some() && !assignee.explains_questions)
             || item.given_up_by.contains(&assignee.plume)
             || self.has_judged_chain_of(item, &assignee.plume)
         {
@@ -269,6 +284,7 @@ impl<'a> Backlog<'a> {
             given_up_by: BTreeSet::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
+            to_explain: None,
         }
     }
 
@@ -327,6 +343,7 @@ impl<'a> Backlog<'a> {
             given_up_by: BTreeSet::new(),
             built_by: BTreeSet::new(),
             needs_person: reworks_so_far >= MOST_REWORKS,
+            to_explain: None,
         };
         (rework, entry)
     }
@@ -380,6 +397,7 @@ mod tests {
             plume: plume("tawny"),
             repo: repo("plumage"),
             tags: tags.iter().map(|raw| raw.parse().unwrap()).collect(),
+            explains_questions: true,
         }
     }
 

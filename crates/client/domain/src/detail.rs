@@ -1,9 +1,9 @@
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
-    RepoName, UnixMillis,
+    Question, RepoName, UnixMillis,
 };
 
-use crate::{Card, Question};
+use crate::Card;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {

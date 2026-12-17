@@ -1,9 +1,10 @@
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
-    ReportChecksError, SaveProgressError, SubmitItemError,
+    ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
+    WithdrawQuestionError,
 };
-use plumage_kernel::{Fault, QuestionId};
+use plumage_kernel::{Fault, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -47,6 +48,15 @@ fn claimed_by(by: &plumage_kernel::PlumeName) -> Status {
         ErrorReason::ClaimedByOther,
         format!("{by} holds this item"),
         vec![("plume".to_owned(), by.to_string())],
+    )
+}
+
+fn settled_by(reason: ErrorReason, by: &PlumeName, message: String) -> Status {
+    status_with(
+        Code::FailedPrecondition,
+        reason,
+        message,
+        vec![("by".to_owned(), by.to_string())],
     )
 }
 
@@ -215,6 +225,12 @@ pub fn submit_item(error: &SubmitItemError) -> Status {
             status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
         }
         SubmitItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
+        SubmitItemError::QuestionOpen { question } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::QuestionOpen,
+            message,
+            vec![("question".to_owned(), question.to_string())],
+        ),
         SubmitItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         SubmitItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -267,6 +283,15 @@ pub fn ask(error: &AskQuestionError) -> Status {
     let message = error.to_string();
     match error {
         AskQuestionError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        AskQuestionError::UnknownQuestion => {
+            status(Code::NotFound, ErrorReason::QuestionNotFound, message)
+        }
+        AskQuestionError::AlreadyAnswered { by } => {
+            settled_by(ErrorReason::AlreadyAnswered, by, message)
+        }
+        AskQuestionError::Withdrawn { by } => {
+            settled_by(ErrorReason::QuestionWithdrawn, by, message)
+        }
         AskQuestionError::NotClaimed => {
             status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
         }
@@ -288,14 +313,58 @@ pub fn answer(error: &AnswerQuestionError) -> Status {
         AnswerQuestionError::NotFound => {
             status(Code::NotFound, ErrorReason::QuestionNotFound, message)
         }
-        AnswerQuestionError::AlreadyAnswered { by } => status_with(
-            Code::FailedPrecondition,
-            ErrorReason::AlreadyAnswered,
-            message,
-            vec![("by".to_owned(), by.to_string())],
-        ),
+        AnswerQuestionError::AlreadyAnswered { by } => {
+            settled_by(ErrorReason::AlreadyAnswered, by, message)
+        }
+        AnswerQuestionError::Withdrawn { by } => {
+            settled_by(ErrorReason::QuestionWithdrawn, by, message)
+        }
         AnswerQuestionError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         AnswerQuestionError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn request_context(error: &RequestContextError) -> Status {
+    let message = error.to_string();
+    match error {
+        RequestContextError::NotFound => {
+            status(Code::NotFound, ErrorReason::QuestionNotFound, message)
+        }
+        RequestContextError::AlreadyAnswered { by } => {
+            settled_by(ErrorReason::AlreadyAnswered, by, message)
+        }
+        RequestContextError::Withdrawn { by } => {
+            settled_by(ErrorReason::QuestionWithdrawn, by, message)
+        }
+        RequestContextError::AlreadyWanted { by } => {
+            settled_by(ErrorReason::ContextAlreadyWanted, by, message)
+        }
+        RequestContextError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        RequestContextError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn withdraw(error: &WithdrawQuestionError) -> Status {
+    let message = error.to_string();
+    match error {
+        WithdrawQuestionError::NotFound => {
+            status(Code::NotFound, ErrorReason::QuestionNotFound, message)
+        }
+        WithdrawQuestionError::AlreadyAnswered { by } => {
+            settled_by(ErrorReason::AlreadyAnswered, by, message)
+        }
+        WithdrawQuestionError::Withdrawn { by } => {
+            settled_by(ErrorReason::QuestionWithdrawn, by, message)
+        }
+        WithdrawQuestionError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        WithdrawQuestionError::ClaimedByOther { by } => claimed_by(by),
+        WithdrawQuestionError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        WithdrawQuestionError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        WithdrawQuestionError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -312,7 +381,8 @@ mod tests {
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
-        ReportChecksError, SaveProgressError, SubmitItemError,
+        ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
+        WithdrawQuestionError,
     };
     use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
@@ -398,8 +468,86 @@ mod tests {
                 super::answer(&AnswerQuestionError::Unavailable(fault()))
             ),
             (
+                "AskQuestionError::UnknownQuestion",
+                super::ask(&AskQuestionError::UnknownQuestion)
+            ),
+            (
+                "AskQuestionError::AlreadyAnswered",
+                super::ask(&AskQuestionError::AlreadyAnswered { by: tawny() })
+            ),
+            (
+                "AskQuestionError::Withdrawn",
+                super::ask(&AskQuestionError::Withdrawn { by: tawny() })
+            ),
+            (
+                "AnswerQuestionError::Withdrawn",
+                super::answer(&AnswerQuestionError::Withdrawn { by: tawny() })
+            ),
+            (
                 "ListQuestionsError::Unavailable",
                 super::questions(&ListQuestionsError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_errors_of_unclear_questions() {
+        insta::assert_snapshot!(table(&[
+            (
+                "RequestContextError::NotFound",
+                super::request_context(&RequestContextError::NotFound)
+            ),
+            (
+                "RequestContextError::AlreadyAnswered",
+                super::request_context(&RequestContextError::AlreadyAnswered { by: tawny() })
+            ),
+            (
+                "RequestContextError::Withdrawn",
+                super::request_context(&RequestContextError::Withdrawn { by: tawny() })
+            ),
+            (
+                "RequestContextError::AlreadyWanted",
+                super::request_context(&RequestContextError::AlreadyWanted { by: tawny() })
+            ),
+            (
+                "RequestContextError::Contended",
+                super::request_context(&RequestContextError::Contended)
+            ),
+            (
+                "RequestContextError::Unavailable",
+                super::request_context(&RequestContextError::Unavailable(fault()))
+            ),
+            (
+                "WithdrawQuestionError::NotFound",
+                super::withdraw(&WithdrawQuestionError::NotFound)
+            ),
+            (
+                "WithdrawQuestionError::AlreadyAnswered",
+                super::withdraw(&WithdrawQuestionError::AlreadyAnswered { by: tawny() })
+            ),
+            (
+                "WithdrawQuestionError::Withdrawn",
+                super::withdraw(&WithdrawQuestionError::Withdrawn { by: tawny() })
+            ),
+            (
+                "WithdrawQuestionError::NotClaimed",
+                super::withdraw(&WithdrawQuestionError::NotClaimed)
+            ),
+            (
+                "WithdrawQuestionError::ClaimedByOther",
+                super::withdraw(&WithdrawQuestionError::ClaimedByOther { by: tawny() })
+            ),
+            (
+                "WithdrawQuestionError::LeaseExpired",
+                super::withdraw(&WithdrawQuestionError::LeaseExpired)
+            ),
+            (
+                "WithdrawQuestionError::Contended",
+                super::withdraw(&WithdrawQuestionError::Contended)
+            ),
+            (
+                "WithdrawQuestionError::Unavailable",
+                super::withdraw(&WithdrawQuestionError::Unavailable(fault()))
             ),
         ]));
     }
@@ -637,6 +785,12 @@ mod tests {
             (
                 "SubmitItemError::OwnWork",
                 super::submit_item(&SubmitItemError::OwnWork)
+            ),
+            (
+                "SubmitItemError::QuestionOpen",
+                super::submit_item(&SubmitItemError::QuestionOpen {
+                    question: first_question()
+                })
             ),
             (
                 "SubmitItemError::Contended",

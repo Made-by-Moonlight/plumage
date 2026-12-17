@@ -204,6 +204,7 @@ mod tests {
             added_at: UnixMillis::new(0),
             state,
             needs_person: false,
+            to_explain: None,
         }
     }
 

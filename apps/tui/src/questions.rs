@@ -1,18 +1,46 @@
-use plumage_client_app::{AskedQuestion, Question, QuestionsView, age_label};
-use plumage_kernel::UnixMillis;
+use plumage_client_app::{AskedQuestion, QuestionsView, age_label};
+use plumage_kernel::{Question, Statement, Step, UnixMillis};
 
 use crate::detail::{row, rows};
 
-pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>> {
-    let answer = question.answer.as_ref();
-    let answered = answer.map(|answer| format!("{}, {} ago", answer.by, age_label(now, answer.at)));
-    vec![
-        row("question", Some(&question.text)),
-        row("considered", Some(&question.considered)),
-        rows("choices", question.choices.as_slice()),
-        row("answered by", answered.as_ref()),
-        row("answer", answer.map(|answer| &answer.text)),
+fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
+    let choices = statement.choices.as_slice().iter();
+    let choices: Vec<String> = choices
+        .map(|choice| format!("{}, which leads to: {}", choice.text, choice.leads_to))
+        .collect();
+    [
+        row("question", Some(&statement.question)),
+        row("matters", Some(&statement.why_it_matters)),
+        row("facts", Some(&statement.facts)),
+        rows("choices", &choices),
     ]
+}
+
+pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>> {
+    let mut all = Vec::from(statement_rows(&question.opening.statement));
+    for turn in &question.later {
+        let (by, ago) = (&turn.by, age_label(now, turn.at));
+        let said = |did: &str| Some(format!("  {by} {did} {ago} ago\n"));
+        match &turn.step {
+            Step::Stated(statement) => {
+                all.push(said("explained"));
+                all.extend(statement_rows(statement));
+            }
+            Step::MoreWanted(missing) => {
+                all.push(said("wanted more context"));
+                all.push(row("missing", missing.as_ref()));
+            }
+            Step::Answered(answer) => {
+                all.push(said("answered"));
+                all.push(row("answer", Some(answer)));
+            }
+            Step::Withdrawn(reason) => {
+                all.push(said("withdrew it"));
+                all.push(row("why", Some(reason)));
+            }
+        }
+    }
+    all
 }
 
 fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
@@ -27,67 +55,100 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
     format!(
         "\n{}  {} asked {} ago\n{rows}",
         question.id,
-        question.plume,
-        age_label(now, question.asked_at),
+        question.asked_by(),
+        age_label(now, question.opening.at),
     )
 }
 
 pub fn questions_text(view: &QuestionsView) -> String {
     let mut text = match view.open.len() {
         0 => "No question waits for an answer.\n".to_owned(),
-        1 => "1 question waits for an answer. Use `plumage answer <id> <answer>`.\n".to_owned(),
-        many => {
-            format!("{many} questions wait for an answer. Use `plumage answer <id> <answer>`.\n")
-        }
+        1 => format!("1 question waits for an answer. {HOW}\n"),
+        many => format!("{many} questions wait for an answer. {HOW}\n"),
     };
     for asked in &view.open {
         text.push_str(&asked_text(asked, view.now));
     }
-    if !view.answered.is_empty() {
-        text.push_str("\nAnswered last\n");
+    for asked in &view.unclear {
+        text.extend(["\n", &asked.awaited_plume(), "\n"]);
+        text.push_str(&asked_text(asked, view.now));
     }
-    for asked in &view.answered {
+    if !view.settled.is_empty() {
+        text.push_str("\nSettled last\n");
+    }
+    for asked in &view.settled {
         text.push_str(&asked_text(asked, view.now));
     }
     text
 }
 
+const HOW: &str = "Use `plumage answer <id> <answer>`, or `plumage more-context <id>` if it does \
+     not say enough.";
+
 #[cfg(test)]
 pub mod tests {
-    use plumage_client_app::{Answer, AskedQuestion, Question, QuestionsView};
-    use plumage_kernel::{Choices, ItemName, PlumeName, QuestionId, Title, UnixMillis};
+    use plumage_client_app::{AskedQuestion, QuestionsView};
+    use plumage_kernel::{
+        Choice, Choices, ItemName, Opening, PlumeName, Question, QuestionId, Statement, Step,
+        Title, UnixMillis,
+    };
 
     use super::questions_text;
+
+    fn statement(asked: &str) -> Statement {
+        let choice = |text: &str, leads_to: &str| Choice {
+            text: text.parse().unwrap(),
+            leads_to: leads_to.parse().unwrap(),
+        };
+        Statement {
+            question: asked.parse().unwrap(),
+            why_it_matters: "It decides when people are signed out.".parse().unwrap(),
+            facts: "src/token.rs keeps no time zone.".parse().unwrap(),
+            choices: Choices::new(vec![
+                choice("At midnight", "everyone is signed out at once"),
+                choice("A day later", "each person is signed out alone"),
+            ])
+            .unwrap(),
+        }
+    }
 
     pub fn question(item: &str, number: u32) -> Question {
         let item = ItemName::parse(item).unwrap();
         Question {
             id: QuestionId::of(&item, number),
             item,
-            plume: PlumeName::parse("ethan-tawny").unwrap(),
-            asked_at: UnixMillis::new(60_000),
-            text: "Should tokens rotate at midnight,\nor a day after they were made?"
-                .parse()
-                .unwrap(),
-            considered: "Both keep the outcome true.".parse().unwrap(),
-            choices: Choices::new(vec![
-                "At midnight".parse().unwrap(),
-                "A day later".parse().unwrap(),
-            ])
-            .unwrap(),
-            answer: None,
+            opening: Opening {
+                by: PlumeName::parse("ethan-tawny").unwrap(),
+                at: UnixMillis::new(60_000),
+                statement: statement(
+                    "Should tokens rotate at midnight,\nor a day after they were made?",
+                ),
+            },
+            later: Vec::new(),
         }
     }
 
+    fn unclear(item: &str, number: u32) -> Question {
+        question(item, number).followed_by(
+            &PlumeName::parse("barn").unwrap(),
+            UnixMillis::new(70_000),
+            Step::MoreWanted(Some("Who is signed in at midnight?".parse().unwrap())),
+        )
+    }
+
     pub fn answered(item: &str, number: u32) -> Question {
-        Question {
-            answer: Some(Answer {
-                text: "At midnight.\nIn UTC.".parse().unwrap(),
-                by: PlumeName::parse("barn").unwrap(),
-                at: UnixMillis::new(90_000),
-            }),
-            ..question(item, number)
-        }
+        let explained = Step::Stated(statement("When should tokens rotate?"));
+        unclear(item, number)
+            .followed_by(
+                &PlumeName::parse("snowy").unwrap(),
+                UnixMillis::new(80_000),
+                explained,
+            )
+            .followed_by(
+                &PlumeName::parse("barn").unwrap(),
+                UnixMillis::new(90_000),
+                Step::Answered("At midnight.\nIn UTC.".parse().unwrap()),
+            )
     }
 
     fn asked(question: Question) -> AskedQuestion {
@@ -95,20 +156,30 @@ pub mod tests {
             question,
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             outcome: Some("No token lives longer than a day.".parse().unwrap()),
+            explainer: None,
         }
     }
 
     #[test]
-    fn prints_open_questions_and_then_answered_ones() {
+    fn prints_questions_by_who_they_wait_for() {
+        let snowy = PlumeName::parse("snowy").unwrap();
+        let withdrawn = Step::Withdrawn("docs/tokens.md says midnight.".parse().unwrap());
+        let withdrawn =
+            unclear("sign-in", 1).followed_by(&snowy, UnixMillis::new(95_000), withdrawn);
         let view = QuestionsView {
             now: UnixMillis::new(120_000),
             open: vec![asked(question("token-rotation", 2))],
-            answered: vec![asked(answered("token-rotation", 1))],
+            unclear: vec![AskedQuestion {
+                explainer: Some(snowy),
+                ..asked(unclear("token-size", 1))
+            }],
+            settled: vec![asked(answered("token-rotation", 1)), asked(withdrawn)],
         };
         insta::assert_snapshot!(questions_text(&view));
         let quiet = QuestionsView {
             open: Vec::new(),
-            answered: Vec::new(),
+            unclear: Vec::new(),
+            settled: Vec::new(),
             ..view
         };
         assert_eq!(questions_text(&quiet), "No question waits for an answer.\n");

@@ -119,6 +119,13 @@ text_type!(
     5_000
 );
 text_type!(
+    /// What somebody says about an open question without asking or answering it: what a person
+    /// misses in it, or why a plume takes it back. At most 5,000 characters.
+    Remark,
+    Shape::Prose,
+    5_000
+);
+text_type!(
     /// What one of an item's checks printed, without terminal colours, at most 100,000 characters.
     CheckOutput,
     Shape::Prose,
@@ -203,6 +210,24 @@ impl Prose {
         Self(format!("Asked a person, as {id}: {question}"))
     }
 
+    /// For the progress log of an item whose question a person cannot answer yet.
+    pub fn more_wanted(id: &QuestionId, missing: Option<&Remark>) -> Self {
+        Self(match missing {
+            Some(missing) => format!("Asked for more context before answering {id}: {missing}"),
+            None => format!("Asked for more context before answering {id}."),
+        })
+    }
+
+    /// For the progress log of an item whose question was explained and waits for a person again.
+    pub fn explained(id: &QuestionId, question: &QuestionText) -> Self {
+        Self(format!("Explained {id} to a person: {question}"))
+    }
+
+    /// For the progress log of an item whose question turned out to need nobody.
+    pub fn withdrawn(id: &QuestionId, reason: &Remark) -> Self {
+        Self(format!("Withdrew {id}, which needs no answer: {reason}"))
+    }
+
     /// For the progress log of an item whose question was answered.
     pub fn answered(id: &QuestionId, question: &QuestionText, answer: &AnswerText) -> Self {
         Self(format!("Answered {id}: {question}\nThe answer: {answer}"))
@@ -218,12 +243,20 @@ pub enum ChoicesError {
 
 const MOST_CHOICES: usize = 8;
 
+/// One answer a person can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub text: Line,
+    /// What happens if they pick it.
+    pub leads_to: Line,
+}
+
 /// Answers a person can pick from. There may be none, and they may always answer something else.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Choices(Vec<Line>);
+pub struct Choices(Vec<Choice>);
 
 impl Choices {
-    pub fn new(choices: Vec<Line>) -> Result<Self, ChoicesError> {
+    pub fn new(choices: Vec<Choice>) -> Result<Self, ChoicesError> {
         if choices.len() > MOST_CHOICES {
             Err(ChoicesError::TooMany { max: MOST_CHOICES })
         } else {
@@ -231,7 +264,7 @@ impl Choices {
         }
     }
 
-    pub fn as_slice(&self) -> &[Line] {
+    pub fn as_slice(&self) -> &[Choice] {
         &self.0
     }
 }
@@ -247,8 +280,8 @@ impl CheckOutput {
 #[cfg(test)]
 mod tests {
     use super::{
-        AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, Line, Outcome,
-        Prose, QuestionText, RepoName, TextError,
+        AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
+        Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
     use crate::{ItemName, QuestionId};
 
@@ -257,7 +290,12 @@ mod tests {
         let id = QuestionId::of(&ItemName::parse(&"a".repeat(64)).unwrap(), u32::MAX);
         let question = QuestionText::parse(&"é".repeat(2_000)).unwrap();
         let answer = AnswerText::parse(&"é".repeat(5_000)).unwrap();
+        let remark = Remark::parse(&"é".repeat(5_000)).unwrap();
         for logged in [
+            Prose::more_wanted(&id, Some(&remark)),
+            Prose::more_wanted(&id, None),
+            Prose::explained(&id, &question),
+            Prose::withdrawn(&id, &remark),
             Prose::asked(&id, &question),
             Prose::answered(&id, &question, &answer),
         ] {
@@ -267,12 +305,13 @@ mod tests {
 
     #[test]
     fn a_question_offers_a_few_choices_at_most() {
-        let lines = |count| vec![Line::parse("Daily").unwrap(); count];
-        assert_eq!(Choices::new(lines(8)).unwrap().as_slice().len(), 8);
-        assert_eq!(
-            Choices::new(lines(9)),
-            Err(ChoicesError::TooMany { max: 8 })
-        );
+        let daily = Choice {
+            text: Line::parse("Daily").unwrap(),
+            leads_to: Line::parse("One more job a day.").unwrap(),
+        };
+        let some = |count| vec![daily.clone(); count];
+        assert_eq!(Choices::new(some(8)).unwrap().as_slice().len(), 8);
+        assert_eq!(Choices::new(some(9)), Err(ChoicesError::TooMany { max: 8 }));
     }
 
     #[test]

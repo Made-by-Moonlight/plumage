@@ -2,7 +2,7 @@ use plumage_client_app::{
     CheckEnd, CheckoutError, Conversation, Inquiry, PromptError, RunCheckError, Tally,
 };
 use plumage_client_testing::{FakeChecks, check_contract};
-use plumage_kernel::{CheckOutput, Choices, CommitId};
+use plumage_kernel::{CheckOutput, Choices, CommitId, Statement};
 
 use super::*;
 
@@ -698,9 +698,12 @@ fn a_conversation_that_was_cut_short_after_failing_hears_of_it_from_whoami() {
 
 fn ask(question: &str) -> FakeStep {
     FakeStep::Call(AgentCall::Ask(Inquiry {
-        question: question.parse().unwrap(),
-        considered: prose("Both fit."),
-        choices: Choices::default(),
+        statement: Statement {
+            question: question.parse().unwrap(),
+            why_it_matters: prose("It names the page."),
+            facts: prose("Both fit."),
+            choices: Choices::default(),
+        },
         so_far: None,
     }))
 }
@@ -736,4 +739,34 @@ fn a_roost_that_never_heard_its_question_was_asked_lets_the_item_go() {
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.item("a").questions.len(), 1);
     assert!(matches!(world.item("a").card.state, CardState::Waiting(_)));
+}
+
+#[test]
+fn explaining_counts_for_nothing_either_and_the_item_is_finished_after_it() {
+    let world = World::with_item("a");
+    world.0.harnesses.next_agent(agent([WHOAMI, ask("Which?")]));
+    world.doing_after(MINUTE);
+    let id = "a-q1".parse().unwrap();
+    for round in 1..=6 {
+        block_on(world.0.board.request_context(&id, &plume("barn"), None)).unwrap();
+        world
+            .0
+            .harnesses
+            .next_agent(agent([WHOAMI, ask("Which name?")]));
+        world.doing_after(MINUTE);
+        assert!(matches!(world.item("a").card.state, CardState::Waiting(_)));
+        assert_eq!(world.sessions(), 1 + round);
+        assert_eq!(world.record().tally, Tally::default());
+    }
+    let item = world.item("a");
+    assert_eq!(
+        (item.questions.len(), item.questions[0].later.len()),
+        (1, 12)
+    );
+    let answer = "That.".parse().unwrap();
+    block_on(world.0.board.answer(&id, &plume("barn"), &answer)).unwrap();
+    world.0.harnesses.next_agent(builder());
+    let status = world.doing_after(MINUTE);
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.count("release"), 0);
 }

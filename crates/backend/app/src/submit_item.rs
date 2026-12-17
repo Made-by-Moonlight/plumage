@@ -1,7 +1,9 @@
 use plumage_backend_domain::{
     Backlog, HoldError, JudgeError, Judgement, Reviewed, SubmitError, Task,
 };
-use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, Prose, UnixMillis, Verdict};
+use plumage_kernel::{
+    CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis, Verdict,
+};
 
 use crate::report_checks::find;
 use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError};
@@ -42,6 +44,8 @@ pub enum SubmitItemError {
     OtherCommit,
     #[error("a plume cannot verify work it built")]
     OwnWork,
+    #[error("{question} is still open: explain it or withdraw it first")]
+    QuestionOpen { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -182,6 +186,7 @@ fn handed_in(
             SubmitError::NotHeld(refusal) => not_held(refusal),
             SubmitError::MissingVerdict => SubmitItemError::MissingVerdict,
             SubmitError::MissingCommit => SubmitItemError::MissingCommit,
+            SubmitError::QuestionOpen { question } => SubmitItemError::QuestionOpen { question },
         })?;
     Ok(vec![Change {
         result: Some(result),
@@ -196,6 +201,7 @@ fn not_judged(refusal: JudgeError) -> SubmitItemError {
         JudgeError::WorkNotBuilt => SubmitItemError::WorkNotBuilt,
         JudgeError::OtherCommit => SubmitItemError::OtherCommit,
         JudgeError::OwnWork => SubmitItemError::OwnWork,
+        JudgeError::QuestionOpen { question } => SubmitItemError::QuestionOpen { question },
     }
 }
 

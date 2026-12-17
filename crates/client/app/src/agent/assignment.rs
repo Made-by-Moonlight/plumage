@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
-use plumage_client_domain::{CardState, ItemDetail, Question};
-use plumage_kernel::{BranchName, CommitId, ItemName, Outcome, PlumeName, Prose};
+use plumage_client_domain::{CardState, ItemDetail};
+use plumage_kernel::{BranchName, CommitId, ItemName, Outcome, PlumeName, Prose, Question};
 
 /// Everything one agent is told about the one item it works on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +9,7 @@ pub struct Assignment {
     pub plume: PlumeName,
     /// The folder the session was started in, now holding the item's files.
     pub workspace: PathBuf,
+    /// If its card has a question to explain, that is this session's job, before the one below.
     pub item: ItemDetail,
     pub parent: Option<Parent>,
     /// The item's prerequisites that are done.
