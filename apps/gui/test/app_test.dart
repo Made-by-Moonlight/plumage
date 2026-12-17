@@ -130,6 +130,54 @@ void main() {
     expect(find.text('token-rotation'), findsOneWidget);
   });
 
+  testWidgets('offers to start Plumage only where it is stopped', (
+    tester,
+  ) async {
+    final start = find.widgetWithText(FilledButton, 'Start Plumage');
+    const away = BoardFailure.serverUnreachable;
+    var starts = 0;
+    Future<void> show({
+      BoardFailure? failure = away,
+      ServerHere server = ServerHere.stopped,
+      bool isStarting = false,
+      String? startFailure,
+    }) => tester.pumpWidget(
+      app(
+        boardFailure: failure,
+        questionsFailure: failure,
+        server: server,
+        isStarting: isStarting,
+        startFailure: startFailure,
+        onStart: () => starts++,
+      ),
+    );
+
+    for (final server in [ServerHere.unknown, ServerHere.running]) {
+      await show(server: server);
+      expect(start, findsNothing);
+    }
+    expect(find.textContaining('does not answer yet'), findsOneWidget);
+    await show(failure: BoardFailure.boardUnavailable);
+    expect(start, findsNothing);
+
+    await show();
+    expect(
+      find.text('Plumage is not running on this machine.'),
+      findsOneWidget,
+    );
+    await tester.tap(start);
+    await show(isStarting: true);
+    expect(find.text('Starting Plumage…'), findsOneWidget);
+    expect(start, findsNothing);
+    await openQuestions(tester);
+    await show(failure: null, startFailure: 'the roost did not start');
+    expect(find.textContaining('the roost did not start'), findsOneWidget);
+    await tester.tap(start);
+    expect(starts, 2);
+    await show(failure: null);
+    expect(start, findsNothing);
+  });
+
   testWidgets('a waiting item leads to its question', (tester) async {
     await tester.pumpWidget(
       app(board: boardWith([waitingCard]), open: [second, first]),

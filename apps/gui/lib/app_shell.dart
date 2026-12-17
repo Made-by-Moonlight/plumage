@@ -15,6 +15,7 @@ class AppShell extends StatefulWidget {
     required this.boardFailure,
     required this.questions,
     required this.questionsFailure,
+    required this.offer,
     required this.onReact,
   });
 
@@ -23,6 +24,7 @@ class AppShell extends StatefulWidget {
   final BoardFailure? boardFailure;
   final QuestionsDto? questions;
   final BoardFailure? questionsFailure;
+  final StartOffer offer;
   final Reactor onReact;
 
   @override
@@ -82,11 +84,13 @@ class _AppShellState extends State<AppShell> {
                     Section.board => BoardScreen(
                       board: widget.board,
                       failure: widget.boardFailure,
+                      offer: widget.offer,
                       onOpenQuestion: openQuestion,
                     ),
                     Section.questions => QuestionsScreen(
                       questions: widget.questions,
                       failure: widget.questionsFailure,
+                      offer: widget.offer,
                       drafts: drafts,
                       selected: selected,
                       onSelect: (id) => setState(() => selected = id),

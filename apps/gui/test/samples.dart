@@ -1,5 +1,6 @@
 import 'package:core_bridge/core_bridge.dart';
 import 'package:plumage_gui/app_shell.dart';
+import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/questions_screen.dart';
 
@@ -147,6 +148,10 @@ PlumageApp app({
   List<QuestionDto> unclear = const [],
   List<QuestionDto> settled = const [],
   BoardFailure? questionsFailure,
+  ServerHere server = ServerHere.unknown,
+  bool isStarting = false,
+  String? startFailure,
+  void Function()? onStart,
   Reactor? onReact,
 }) => PlumageApp(
   home: AppShell(
@@ -155,6 +160,12 @@ PlumageApp app({
     boardFailure: boardFailure,
     questions: QuestionsDto(open: open, unclear: unclear, settled: settled),
     questionsFailure: questionsFailure,
+    offer: StartOffer(
+      server: server,
+      isStarting: isStarting,
+      failure: startFailure,
+      onStart: onStart ?? () {},
+    ),
     onReact: onReact ?? (_, _, _) async => null,
   ),
 );

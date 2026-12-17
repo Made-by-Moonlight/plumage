@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -71926302;
+  int get rustContentHash => -26131588;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -100,6 +100,10 @@ abstract class RustLibApi extends BaseApi {
     required String questionId,
     required String missing,
   });
+
+  Future<ServerHere> crateApiBoardClientServerHere({required BoardClient that});
+
+  Future<void> crateApiBoardClientStartPlumage({required BoardClient that});
 
   Future<void> crateApiInitApp();
 
@@ -298,6 +302,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<ServerHere> crateApiBoardClientServerHere({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_server_here,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientServerHereConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientServerHereConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_server_here",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiBoardClientStartPlumage({required BoardClient that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_start_failure,
+        ),
+        constMeta: kCrateApiBoardClientStartPlumageConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientStartPlumageConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_start_plumage",
+        argNames: ["that"],
+      );
+
+  @override
   Future<void> crateApiInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -306,7 +380,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 8,
             port: port_,
           );
         },
@@ -565,6 +639,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       unclear: dco_decode_list_question_dto(arr[1]),
       settled: dco_decode_list_question_dto(arr[2]),
     );
+  }
+
+  @protected
+  ServerHere dco_decode_server_here(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return ServerHere.values[raw as int];
+  }
+
+  @protected
+  StartFailure dco_decode_start_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return StartFailure(reason: dco_decode_String(arr[0]));
   }
 
   @protected
@@ -919,6 +1008,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ServerHere sse_decode_server_here(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return ServerHere.values[inner];
+  }
+
+  @protected
+  StartFailure sse_decode_start_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return StartFailure(reason: var_reason);
+  }
+
+  @protected
   StatementDto sse_decode_statement_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_question = sse_decode_String(deserializer);
@@ -1238,6 +1341,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_server_here(ServerHere self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_start_failure(StartFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
+  }
+
+  @protected
   void sse_encode_statement_dto(StatementDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.question, serializer);
@@ -1326,4 +1441,10 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
     questionId: questionId,
     missing: missing,
   );
+
+  Future<ServerHere> serverHere() =>
+      RustLib.instance.api.crateApiBoardClientServerHere(that: this);
+
+  Future<void> startPlumage() =>
+      RustLib.instance.api.crateApiBoardClientStartPlumage(that: this);
 }

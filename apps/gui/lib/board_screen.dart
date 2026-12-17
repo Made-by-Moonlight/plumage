@@ -9,11 +9,13 @@ class BoardScreen extends StatelessWidget {
     super.key,
     required this.board,
     required this.failure,
+    required this.offer,
     required this.onOpenQuestion,
   });
 
   final BoardDto? board;
   final BoardFailure? failure;
+  final StartOffer offer;
   final ValueChanged<String> onOpenQuestion;
 
   @override
@@ -27,8 +29,8 @@ class BoardScreen extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (problem != null) ...[
-              FailureBanner(message: failureMessage(problem)),
+            if (BoardNotice.isNeeded(problem, offer)) ...[
+              BoardNotice(failure: problem, offer: offer),
               const SizedBox(height: 20),
             ],
             if (shown == null)

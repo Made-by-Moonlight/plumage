@@ -1,11 +1,15 @@
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use flutter_rust_bridge::frb;
-use plumage_client_api::GrpcBoardApi;
+use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
     AnswerQuestionError, AskedQuestion, BoardActions, BoardView, Card, CardState, Column,
-    ColumnKind, ListQuestionsError, LoadBoardError, QuestionsView, RequestContextError, age_label,
+    ColumnKind, ListQuestionsError, LoadBoardError, LocalServices, Machine, QuestionsView,
+    RequestContextError, ServiceState, age_label, full_reason,
 };
+use plumage_client_control::{RoostSocket, default_home};
+use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, ItemKind, PlumeName, QuestionId, Remark, Stage, Statement, Step, TextError, Turn,
     UnixMillis,
@@ -134,9 +138,46 @@ pub struct QuestionsDto {
     pub settled: Vec<QuestionDto>,
 }
 
+pub enum ServerHere {
+    Unknown,
+    Stopped,
+    Running,
+}
+
+pub struct StartFailure {
+    pub reason: String,
+}
+
+struct Local {
+    roost: RoostSocket,
+    services: LocalServices<SystemdUnits>,
+}
+
 #[frb(opaque)]
 pub struct BoardClient {
     api: GrpcBoardApi,
+    local: Option<Local>,
+}
+
+fn local(server: &str) -> Option<Local> {
+    let list = std::env::var("PLUMAGE_SERVICES").unwrap_or_default();
+    let manager = match SystemdUnits::from_list(&list) {
+        Ok(_) if list.is_empty() => return None,
+        Ok(manager) => manager,
+        Err(error) => {
+            eprintln!("plumage-desktop: PLUMAGE_SERVICES is not usable: {error}");
+            return None;
+        }
+    };
+    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let home = variable("PLUMAGE_HOME").or_else(|| default_home(variable))?;
+    Some(Local {
+        roost: RoostSocket::of(&home),
+        services: LocalServices {
+            manager,
+            server_is_here: is_on_this_machine(server),
+        },
+    })
 }
 
 fn runtime() -> Result<&'static Runtime, BoardFailure> {
@@ -151,8 +192,45 @@ impl BoardClient {
     pub fn connect(server: &str) -> Result<BoardClient, BoardFailure> {
         let _inside_runtime = runtime()?.enter();
         GrpcBoardApi::new(server)
-            .map(|api| BoardClient { api })
+            .map(|api| BoardClient {
+                api,
+                local: local(server),
+            })
             .map_err(|_bad_url| BoardFailure::BadServerUrl)
+    }
+
+    fn machine<'a>(
+        &'a self,
+        local: &'a Local,
+    ) -> Machine<'a, RoostSocket, GrpcBoardApi, SystemdUnits> {
+        Machine {
+            roost: &local.roost,
+            board: &self.api,
+            services: &local.services,
+        }
+    }
+
+    pub fn server_here(&self) -> ServerHere {
+        let (Ok(runtime), Some(local)) = (runtime(), &self.local) else {
+            return ServerHere::Unknown;
+        };
+        match runtime.block_on(self.machine(local).server()) {
+            Ok(ServiceState::Stopped | ServiceState::Stopping) => ServerHere::Stopped,
+            Ok(ServiceState::Running) => ServerHere::Running,
+            Ok(ServiceState::NotInstalled) | Err(_) => ServerHere::Unknown,
+        }
+    }
+
+    pub fn start_plumage(&self) -> Result<(), StartFailure> {
+        let failed = |reason: &str| StartFailure {
+            reason: reason.to_owned(),
+        };
+        let local = self.local.as_ref();
+        let local = local.ok_or_else(|| failed("its services are not known"))?;
+        runtime()
+            .map_err(|_unstartable| failed("the app has no async runtime"))?
+            .block_on(self.machine(local).start())
+            .map_err(|error| failed(&full_reason(&error)))
     }
 
     pub fn load(&self) -> Result<BoardDto, BoardFailure> {
