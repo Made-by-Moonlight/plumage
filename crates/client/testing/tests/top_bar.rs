@@ -4,11 +4,11 @@ mod top_bar {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        BoardApiError, Choice, Doing, Entry, Look, Next, Panel, PlumeStatus, RoostControl as _,
-        RoostControlError, TopBar, Window,
+        Asking, BoardApi as _, BoardApiError, Brief, Choice, Doing, Draft, Entry, Links, Look,
+        Next, Panel, PlumeStatus, RoostControl as _, RoostControlError, TopBar, Window,
     };
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl, InjectedFault};
-    use plumage_kernel::{Fault, ItemName, UnixMillis};
+    use plumage_kernel::{Choices, Fault, ItemName, Title, UnixMillis};
 
     type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock>;
 
@@ -19,6 +19,28 @@ mod top_bar {
             repo: "plumage".parse().unwrap(),
             doing,
             notices: notices.iter().map(ToString::to_string).collect(),
+        }
+    }
+
+    fn draft(name: &ItemName) -> Draft {
+        Draft {
+            name: name.clone(),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            verifies: Some(item()),
+            tags: Vec::new(),
+            brief: Brief::default(),
+            links: Links::default(),
+        }
+    }
+
+    fn asking() -> Asking {
+        Asking {
+            question: "Which one?".parse().unwrap(),
+            considered: "Both fit.".parse().unwrap(),
+            choices: Choices::default(),
+            so_far: None,
+            branch: None,
+            commit: None,
         }
     }
 
@@ -117,6 +139,39 @@ mod top_bar {
                 "[Quit this icon; plumes carry on]",
             ]
         );
+    }
+
+    #[test]
+    fn counts_the_questions_that_wait_until_they_are_answered() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        let holder = "barn".parse().unwrap();
+        for raw in ["one", "two"] {
+            let name: ItemName = raw.parse().unwrap();
+            block_on(scene.board.add(&draft(&name))).unwrap();
+            block_on(scene.board.claim(&name, &holder)).unwrap();
+            block_on(scene.board.ask(&name, &holder, &asking())).unwrap();
+        }
+        let panel = scene.looked();
+        assert_eq!((panel.questions, panel.face().is_asking), (2, true));
+        assert_eq!(
+            panel.headline,
+            "0 of 1 plume at work; 2 questions wait for your answer"
+        );
+        assert!(has(&panel, "2 questions wait for your answer"));
+
+        let answer = |id: &str| {
+            let answer = "That one.".parse().unwrap();
+            block_on(scene.board.answer(&id.parse().unwrap(), &holder, &answer)).unwrap();
+        };
+        answer("one-q1");
+        assert!(has(&scene.looked(), "1 question waits for your answer"));
+        scene.board.go_offline(true);
+        assert_eq!(scene.looked().questions, 1);
+        scene.board.go_offline(false);
+        answer("two-q1");
+        let panel = scene.looked();
+        assert_eq!((panel.questions, panel.face().is_asking), (0, false));
+        assert_eq!(panel.headline, "0 of 1 plume at work");
     }
 
     #[test]

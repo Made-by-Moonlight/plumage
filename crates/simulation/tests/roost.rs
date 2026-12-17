@@ -441,7 +441,8 @@ mod roost {
         async fn until_judged(&self, raw: &str, expected: Verdict) -> PlumeName {
             let verdict_on = async || match self.card(raw).await {
                 Some(CardState::Done { plume, verdict, .. }) => Some((plume, verdict)),
-                Some(CardState::Open | CardState::Claimed { .. }) | None => None,
+                Some(CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. })
+                | None => None,
             };
             until("a verdict is given", async || verdict_on().await.is_some()).await;
             let (judge, verdict) = verdict_on().await.unwrap();

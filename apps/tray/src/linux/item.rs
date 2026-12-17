@@ -1,4 +1,4 @@
-use plumage_client_app::{Look, Panel};
+use plumage_client_app::{Face, Look, Panel};
 use tokio::sync::watch;
 use zbus::object_server::SignalEmitter;
 use zbus::{ObjectPath, interface};
@@ -20,8 +20,11 @@ pub struct StatusNotifierItem {
     menu: ObjectPath<'static>,
 }
 
-pub fn status(look: Look) -> &'static str {
-    match look {
+pub fn status(face: Face) -> &'static str {
+    if face.is_asking {
+        return "NeedsAttention";
+    }
+    match face.look {
         Look::Fine | Look::Paused | Look::NoRoost => "Active",
         Look::Problem => "NeedsAttention",
     }
@@ -53,9 +56,7 @@ impl StatusNotifierItem {
 
     fn pixmaps(&self) -> Vec<Pixmap> {
         let panel = self.panels.borrow();
-        let drawn = self
-            .icons
-            .draw(panel.look, panel.at_work, Counting::ON_THIS_SYSTEM);
+        let drawn = self.icons.draw(panel.face(), Counting::ON_THIS_SYSTEM);
         drawn.iter().map(pixmap).collect()
     }
 }
@@ -79,7 +80,7 @@ impl StatusNotifierItem {
 
     #[zbus(property)]
     fn status(&self) -> &'static str {
-        status(self.panels.borrow().look)
+        status(self.panels.borrow().face())
     }
 
     #[zbus(property)]

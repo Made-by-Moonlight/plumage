@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis, Verdict};
 
-use crate::age_label;
+use crate::{Question, age_label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pausing {
@@ -13,6 +13,7 @@ pub struct Pausing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardState {
     Open,
+    Waiting(Box<Question>),
     Claimed {
         plume: PlumeName,
         renewed_at: UnixMillis,
@@ -41,12 +42,31 @@ pub struct Card {
 impl Card {
     pub fn holder(&self) -> Option<&PlumeName> {
         match &self.state {
-            CardState::Open => None,
+            CardState::Open | CardState::Waiting(_) => None,
             CardState::Claimed { plume, .. } | CardState::Done { plume, .. } => Some(plume),
         }
     }
 
+    pub fn hands(&self) -> String {
+        match &self.state {
+            CardState::Open => "unclaimed".to_owned(),
+            CardState::Waiting(_) => "waiting".to_owned(),
+            CardState::Claimed { plume, .. } | CardState::Done { plume, .. } => plume.to_string(),
+        }
+    }
+
+    pub fn question(&self) -> Option<&Question> {
+        match &self.state {
+            CardState::Waiting(question) => Some(question),
+            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+        }
+    }
+
     pub fn subtitle(&self) -> String {
+        if let Some(question) = self.question() {
+            let words: Vec<&str> = question.text.as_str().split_whitespace().collect();
+            return format!("Paused on: {}", words.join(" "));
+        }
         match &self.verifies {
             Some(work) => format!("Checks {work}"),
             None => self.title.as_str().to_owned(),
@@ -57,6 +77,11 @@ impl Card {
         match &self.state {
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
+            CardState::Waiting(question) => format!(
+                "{} asked {} ago",
+                question.plume,
+                age_label(now, question.asked_at)
+            ),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),
                 ..
@@ -78,6 +103,7 @@ impl Card {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColumnKind {
+    WaitingForAnswer,
     InProgress,
     Open,
     DoneRecently,
@@ -86,6 +112,7 @@ pub enum ColumnKind {
 impl ColumnKind {
     pub fn heading(self) -> &'static str {
         match self {
+            ColumnKind::WaitingForAnswer => "Waiting on a design decision",
             ColumnKind::InProgress => "In progress",
             ColumnKind::Open => "Open",
             ColumnKind::DoneRecently => "Done in the last day",
@@ -102,6 +129,7 @@ pub struct Column {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardView {
     pub now: UnixMillis,
+    pub waiting: Column,
     pub columns: [Column; 3],
 }
 
@@ -109,6 +137,7 @@ const RECENT: Duration = Duration::from_hours(24);
 
 impl BoardView {
     pub fn arrange(now: UnixMillis, cards: Vec<Card>) -> Self {
+        let mut waiting = Vec::new();
         let mut in_progress = Vec::new();
         let mut open = Vec::new();
         let mut done = Vec::new();
@@ -116,10 +145,12 @@ impl BoardView {
             match &card.state {
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
+                CardState::Waiting(_) => waiting.push(card),
                 CardState::Done { at, .. } if now.since(*at) < RECENT => done.push(card),
                 CardState::Done { .. } => {}
             }
         }
+        waiting.sort_by_key(|card| card.question().map(|question| question.asked_at));
         in_progress.sort_by(|a, b| a.name.cmp(&b.name));
         open.sort_by(|a, b| {
             b.added_at
@@ -129,6 +160,10 @@ impl BoardView {
         done.sort_by_key(|card| std::cmp::Reverse(done_at(card)));
         Self {
             now,
+            waiting: Column {
+                kind: ColumnKind::WaitingForAnswer,
+                cards: waiting,
+            },
             columns: [
                 Column {
                     kind: ColumnKind::InProgress,
@@ -147,22 +182,26 @@ impl BoardView {
     }
 
     pub fn card_count(&self) -> usize {
-        self.columns.iter().map(|column| column.cards.len()).sum()
+        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        columns.map(|column| column.cards.len()).sum()
     }
 }
 
 fn done_at(card: &Card) -> UnixMillis {
     match &card.state {
         CardState::Done { at, .. } => *at,
-        CardState::Open | CardState::Claimed { .. } => UnixMillis::new(0),
+        CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. } => UnixMillis::new(0),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use plumage_kernel::{ItemKind, ItemName, PlumeName, Title, UnixMillis, Verdict};
+    use plumage_kernel::{
+        Choices, ItemKind, ItemName, PlumeName, QuestionId, Title, UnixMillis, Verdict,
+    };
 
     use super::{BoardView, Card, CardState, ColumnKind};
+    use crate::Question;
 
     const HOUR: i64 = 3_600_000;
 
@@ -251,6 +290,35 @@ mod tests {
         assert_eq!(names(&view, 1), ["new-open", "old-open"]);
         assert_eq!(names(&view, 2), ["done-late", "done-early"]);
         assert_eq!(view.card_count(), 5);
+    }
+
+    fn asked(name: &str, at: i64) -> Card {
+        let item = ItemName::parse(name).unwrap();
+        let question = Question {
+            id: QuestionId::of(&item, 1),
+            item,
+            plume: tawny(),
+            asked_at: UnixMillis::new(at),
+            text: "Hello\nor hi?".parse().unwrap(),
+            considered: "Both are used.".parse().unwrap(),
+            choices: Choices::default(),
+            answer: None,
+        };
+        card(name, 0, CardState::Waiting(Box::new(question)))
+    }
+
+    #[test]
+    fn items_with_an_open_question_stand_apart_longest_waiting_first() {
+        let now = UnixMillis::new(3 * HOUR);
+        let view = BoardView::arrange(now, vec![asked("a", 2 * HOUR), asked("b", HOUR)]);
+        let waiting = &view.waiting.cards;
+        assert_eq!(view.waiting.kind.heading(), "Waiting on a design decision");
+        assert_eq!(view.card_count(), 2);
+        assert_eq!(waiting[0].name.as_str(), "b");
+        assert_eq!(waiting[0].subtitle(), "Paused on: Hello or hi?");
+        assert_eq!(waiting[0].when(now), "tawny asked 2 h ago");
+        assert_eq!(waiting[0].holder(), None);
+        assert_eq!(waiting[0].hands(), "waiting");
     }
 
     #[test]

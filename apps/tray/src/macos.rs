@@ -80,7 +80,7 @@ fn build(entries: &[Entry]) -> Result<(Menu, Vec<Option<MenuItem>>), BarError> {
 }
 
 fn picture(icons: &Icons, panel: &Panel) -> Result<Icon, BarError> {
-    let drawn = icons.draw(panel.look, panel.at_work, Counting::ON_THIS_SYSTEM);
+    let drawn = icons.draw(panel.face(), Counting::ON_THIS_SYSTEM);
     let (side, pixels) = drawn
         .into_iter()
         .max_by_key(|picture| picture.side)
@@ -116,7 +116,7 @@ impl Shown {
     }
 
     fn update(&mut self, icons: &Icons, panel: Panel) -> Result<(), BarError> {
-        if (self.panel.look, self.panel.at_work) != (panel.look, panel.at_work) {
+        if self.panel.face() != panel.face() {
             let picture = picture(icons, &panel)?;
             self.icon.set_icon(Some(picture)).map_err(BarError::Icon)?;
             self.icon.set_title(count(&panel));

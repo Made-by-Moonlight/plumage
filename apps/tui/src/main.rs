@@ -2,6 +2,7 @@ mod commands;
 mod detail;
 mod interactive;
 mod plumes;
+mod questions;
 mod theme;
 mod view;
 
@@ -12,8 +13,8 @@ use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
-    Tag, Verdict,
+    AnswerText, CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
+    ReleaseReason, RepoName, Tag, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -93,8 +94,6 @@ enum Reason {
     WorkspaceFailed,
     #[value(help = "It waits for smaller items split from it")]
     Split,
-    #[value(help = "It waits for a person to answer a question")]
-    AskedQuestion,
 }
 
 impl From<Reason> for ReleaseReason {
@@ -103,7 +102,6 @@ impl From<Reason> for ReleaseReason {
             Reason::GaveUp => ReleaseReason::GaveUp,
             Reason::WorkspaceFailed => ReleaseReason::WorkspaceFailed,
             Reason::Split => ReleaseReason::Split,
-            Reason::AskedQuestion => ReleaseReason::AskedQuestion,
         }
     }
 }
@@ -252,6 +250,19 @@ enum BoardCommand {
         plume: PlumeName,
         #[arg(long, help = "Why, for each point that was to be judged")]
         reasons: Prose,
+    },
+    #[command(about = "Print the questions that plumes asked, the open ones first.")]
+    Questions,
+    #[command(about = "Answer a plume's question, so that plumes can go on with its item.")]
+    Answer {
+        #[arg(help = "As `plumage questions` prints it, such as token-rotation-q1")]
+        question: QuestionId,
+        answer: AnswerText,
+        #[arg(
+            long = "as",
+            help = "The name to answer under; made from your login name if left out"
+        )]
+        person: Option<PlumeName>,
     },
     #[command(about = "Let plumes take an item that waits for a person.")]
     Allow { name: ItemName },

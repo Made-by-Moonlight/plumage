@@ -28,6 +28,17 @@ Links
   reworks        old-rotation
   decision       docs/repo-design.md
 
+Questions
+  token-rotation-q1, ethan-tawny asked 1 min ago
+  question       Should tokens rotate at midnight,
+                 or a day after they were made?
+  considered     Both keep the outcome true.
+  choices        At midnight
+                 A day later
+  answered by    barn, 30 s ago
+  answer         At midnight.
+                 In UTC.
+
 Progress
   tawny, 1 min ago
     done         Wrote the job.

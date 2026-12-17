@@ -20,7 +20,8 @@ pub const PROMPT_AGAIN: &str = "You were interrupted. Every command you had runn
 /// For an agent that ended its turn with its item still open. It is asked once.
 pub const ASK: &str = "You ended your turn, but your item is still open. Do one of these now. If it is done, call \
      `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
-     `save_handoff`. If you cannot do it, call `release` and say why. Then end your turn.";
+     `save_handoff`. If only a person can decide how to go on, call `ask`. If you cannot do it, \
+     call `release` and say why. Then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
 
@@ -93,6 +94,7 @@ fn is_over(standing: &Standing) -> bool {
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
+        | Standing::Asked { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }
         | Standing::ClaimLost { .. } => true,

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use plumage_client_app::{AgentCall, Handoff};
-use plumage_kernel::{Prose, TextError, Verdict};
+use plumage_client_app::{AgentCall, Handoff, Inquiry};
+use plumage_kernel::{Choices, ChoicesError, Line, Prose, QuestionText, TextError, Verdict};
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -10,13 +10,15 @@ use serde_json::{Map, Value, json};
 const WHOAMI: &str = "whoami";
 const SAVE_HANDOFF: &str = "save_handoff";
 const SUBMIT: &str = "submit";
+const ASK: &str = "ask";
 const RELEASE: &str = "release";
 const VERDICT: &str = "verdict";
+const CHOICES: &str = "choices";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit` and `release`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask` and `release`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -26,6 +28,8 @@ pub(crate) enum CallProblem {
         field: &'static str,
         problem: TextError,
     },
+    #[error("`choices` is wrong: {0}")]
+    Choices(#[source] ChoicesError),
 }
 
 #[derive(Deserialize)]
@@ -48,6 +52,15 @@ struct SubmitArguments {
 enum VerdictArgument {
     Pass,
     Fail,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskArguments {
+    question: String,
+    considered: String,
+    choices: Option<Vec<String>>,
+    done: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -80,6 +93,26 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                     VerdictArgument::Fail => Verdict::Fail,
                 }),
             })
+        }
+        ASK => {
+            let AskArguments {
+                question,
+                considered,
+                choices,
+                done,
+            } = read(arguments)?;
+            let text = |field| move |problem| CallProblem::Text { field, problem };
+            let choices = choices.unwrap_or_default();
+            let choices = choices.iter().filter(|choice| !choice.trim().is_empty());
+            let choices = choices
+                .map(|choice| Line::parse(choice).map_err(text(CHOICES)))
+                .collect::<Result<_, _>>()?;
+            Ok(AgentCall::Ask(Inquiry {
+                question: QuestionText::parse(&question).map_err(text("question"))?,
+                considered: prose("considered", &considered)?,
+                choices: Choices::new(choices).map_err(CallProblem::Choices)?,
+                so_far: optional("done", done)?,
+            }))
         }
         RELEASE => {
             let ReleaseArguments { why } = read(arguments)?;
@@ -142,6 +175,33 @@ pub(crate) fn definitions() -> Vec<Tool> {
             )],
         ),
         tool(
+            ASK,
+            "Put one question to a person when you cannot go on without a decision: the answer \
+             changes the result, and you cannot find it out yourself. Your files are saved and the \
+             item waits for the answer. This ends your work: end your turn afterwards.",
+            &[
+                (
+                    "question",
+                    "One question, which makes sense to someone who has not seen your work.",
+                ),
+                (
+                    "considered",
+                    "What you looked at and thought about, and what hangs on the answer.",
+                ),
+            ],
+            &[
+                (
+                    CHOICES,
+                    "A few short answers to pick from, best first, if you see some. Others can \
+                     still be given.",
+                ),
+                (
+                    "done",
+                    "What is finished so far, for whoever goes on with the answer.",
+                ),
+            ],
+        ),
+        tool(
             RELEASE,
             "Give the item back because you cannot do it. Your files are saved for whoever takes \
              it next. This ends your work: end your turn afterwards.",
@@ -164,10 +224,15 @@ fn tool(
         .iter()
         .chain(optional)
         .map(|(field, meaning)| {
-            let schema = if *field == VERDICT {
-                json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
-            } else {
-                json!({"type": "string", "description": meaning})
+            let schema = match *field {
+                VERDICT => {
+                    json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
+                }
+                CHOICES => {
+                    let items = json!({"type": "string"});
+                    json!({"type": "array", "items": items, "description": meaning})
+                }
+                _ => json!({"type": "string", "description": meaning}),
             };
             ((*field).to_owned(), schema)
         })
@@ -227,6 +292,16 @@ mod tests {
                 json!({"done": "x", "lft": "y"}),
                 "unknown field `lft`",
             ),
+            (
+                "ask",
+                json!({"question": "Which?", "considered": "x", "choices": vec!["y"; 9]}),
+                "at most 8 choices",
+            ),
+            (
+                "ask",
+                json!({"question": "Which?", "considered": "x", "choices": ["a\nb"]}),
+                "`choices` is wrong",
+            ),
             ("finish", json!({}), "no tool called `finish`"),
         ] {
             let problem = parse(tool, object(arguments)).unwrap_err().to_string();
@@ -251,6 +326,21 @@ mod tests {
             let call = parse("submit", object(arguments)).unwrap();
             assert!(matches!(call, AgentCall::Submit { verdict, .. } if verdict == expected));
         }
+    }
+
+    #[test]
+    fn a_question_comes_with_its_choices() {
+        let arguments = json!({
+            "question": "Hello or hi?",
+            "considered": "Both are used.",
+            "choices": ["Hello", "", "Hi"],
+        });
+        let AgentCall::Ask(inquiry) = parse("ask", object(arguments)).unwrap() else {
+            panic!("expected a question");
+        };
+        let choices = inquiry.choices.as_slice().iter().map(ToString::to_string);
+        assert_eq!(choices.collect::<Vec<_>>(), ["Hello", "Hi"]);
+        assert_eq!(inquiry.so_far, None);
     }
 
     #[test]

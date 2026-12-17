@@ -4,11 +4,11 @@ mod wire;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement, ProgressNote,
-    Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
+    ProgressNote, Questions, Snapshot, Submission,
 };
-use plumage_client_domain::{Card, CheckRun, ItemDetail};
-use plumage_kernel::{CommitId, Fault, ItemName, PlumeName, UnixMillis};
+use plumage_client_domain::{Card, CheckRun, ItemDetail, Question};
+use plumage_kernel::{AnswerText, CommitId, Fault, ItemName, PlumeName, QuestionId, UnixMillis};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use tonic::transport::{Channel, Endpoint};
@@ -254,6 +254,50 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map_err(status::into_api_error)?;
         wire::check_report(&response.into_inner()).map_err(unreadable)
+    }
+
+    async fn ask(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        asking: &Asking,
+    ) -> Result<Question, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .ask_question(wire::ask_request(name, plume, asking))
+            .await
+            .map_err(status::into_api_error)?;
+        wire::required_question(response.into_inner().question.as_ref()).map_err(unreadable)
+    }
+
+    async fn answer(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+    ) -> Result<Question, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .answer_question(pb::AnswerQuestionRequest {
+                id: id.to_string(),
+                answer: answer.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::required_question(response.into_inner().question.as_ref()).map_err(unreadable)
+    }
+
+    async fn questions(&self) -> Result<Questions, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .list_questions(pb::ListQuestionsRequest {})
+            .await
+            .map_err(status::into_api_error)?;
+        wire::questions(&response.into_inner()).map_err(unreadable)
     }
 
     async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {

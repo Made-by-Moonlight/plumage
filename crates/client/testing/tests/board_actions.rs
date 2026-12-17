@@ -2,16 +2,17 @@
 mod board_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
-        ActOnClaimError, AddItemError, AllowItemError, AssignItemError, Assignee, BoardActions,
-        BoardApiError, ClaimAction, ClaimItemError, Draft, JudgeItemError, Judgement,
-        LoadBoardError, ProgressNote, ReportChecksError, SaveProgressError, ShowItemError,
-        Submission, SubmitItemError,
+        ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
+        Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
+        ClaimItemError, Draft, JudgeItemError, Judgement, ListQuestionsError, LoadBoardError,
+        ProgressNote, ReportChecksError, SaveProgressError, ShowItemError, Submission,
+        SubmitItemError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
     use plumage_kernel::{
-        CheckCommand, CheckOutput, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
-        ReleaseReason, RepoName, Title, UnixMillis, Verdict,
+        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
+        QuestionId, ReleaseReason, RepoName, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -38,6 +39,21 @@ mod board_actions {
 
     fn fault() -> Fault {
         Fault::new(InjectedFault)
+    }
+
+    fn question_id() -> QuestionId {
+        QuestionId::of(&name("x"), 1)
+    }
+
+    fn asking() -> Asking {
+        Asking {
+            question: "Hello or hi?".parse().unwrap(),
+            considered: "Both are used.".parse().unwrap(),
+            choices: Choices::default(),
+            so_far: None,
+            branch: None,
+            commit: None,
+        }
     }
 
     fn every_api_error() -> Vec<BoardApiError> {
@@ -67,6 +83,11 @@ mod board_actions {
             BoardApiError::BoardUnavailable,
             BoardApiError::Unreachable(fault()),
             BoardApiError::BadResponse(fault()),
+            BoardApiError::AwaitsAnswer {
+                question: question_id(),
+            },
+            BoardApiError::QuestionNotFound,
+            BoardApiError::AlreadyAnswered { by: tawny() },
         ]
     }
 
@@ -214,7 +235,10 @@ mod board_actions {
                 "misplaced",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -296,7 +320,10 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -314,6 +341,7 @@ mod board_actions {
                 Err(ClaimItemError::AlreadyDone) => "done",
                 Err(ClaimItemError::OwnWork) => "own work",
                 Err(ClaimItemError::NeedsPerson) => "needs a person",
+                Err(ClaimItemError::AwaitsAnswer { .. }) => "awaits an answer",
                 Err(ClaimItemError::Contended) => "contended",
                 Err(ClaimItemError::InvalidFields(_)) => "invalid",
                 Err(ClaimItemError::ServerUnreachable(_)) => "unreachable",
@@ -350,7 +378,10 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "awaits an answer",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -406,7 +437,10 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -499,7 +533,10 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -557,7 +594,10 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced"
             ]
         );
     }
@@ -677,6 +717,7 @@ mod board_actions {
             api.fail_next(error);
             match block_on(actions.allow(&name("x"))) {
                 Err(AllowItemError::NotFound) => placed.push("not found"),
+                Err(AllowItemError::AwaitsAnswer { .. }) => placed.push("awaits an answer"),
                 Err(AllowItemError::Contended) => placed.push("contended"),
                 Err(AllowItemError::InvalidFields(_)) => placed.push("invalid"),
                 Err(AllowItemError::BoardUnavailable) => placed.push("unavailable"),
@@ -694,7 +735,8 @@ mod board_actions {
                 "invalid",
                 "unavailable",
                 "unreachable",
-                "bad response"
+                "bad response",
+                "awaits an answer"
             ]
         );
     }
@@ -760,5 +802,120 @@ mod board_actions {
             reported(&[]),
             (true, vec![run("just check", true), run("just test", true)])
         );
+    }
+
+    #[test]
+    fn asking_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.ask(&name("x"), &tawny(), &asking())) {
+                Err(AskQuestionError::NotFound) => placed.push("not found"),
+                Err(AskQuestionError::NotClaimed) => placed.push("not claimed"),
+                Err(AskQuestionError::ClaimedByOther { .. }) => placed.push("held"),
+                Err(AskQuestionError::LeaseExpired) => placed.push("lapsed"),
+                Err(AskQuestionError::AlreadyDone) => placed.push("done"),
+                Err(AskQuestionError::Contended) => placed.push("contended"),
+                Err(AskQuestionError::InvalidFields(_)) => placed.push("invalid"),
+                Err(AskQuestionError::BoardUnavailable) => placed.push("unavailable"),
+                Err(AskQuestionError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(AskQuestionError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(AskQuestionError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "held",
+                "done",
+                "not claimed",
+                "lapsed",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+            ]
+        );
+    }
+
+    #[test]
+    fn answering_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.answer(&question_id(), &tawny(), &"Hello.".parse().unwrap())) {
+                Err(AnswerQuestionError::NotFound) => placed.push("not found"),
+                Err(AnswerQuestionError::AlreadyAnswered { .. }) => placed.push("answered"),
+                Err(AnswerQuestionError::Contended) => placed.push("contended"),
+                Err(AnswerQuestionError::InvalidFields(_)) => placed.push("invalid"),
+                Err(AnswerQuestionError::BoardUnavailable) => placed.push("unavailable"),
+                Err(AnswerQuestionError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(AnswerQuestionError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(AnswerQuestionError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "not found",
+                "answered",
+            ]
+        );
+    }
+
+    #[test]
+    fn listing_questions_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.questions()) {
+                Err(ListQuestionsError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ListQuestionsError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ListQuestionsError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ListQuestionsError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(placed, ["unavailable", "unreachable", "bad response",]);
+    }
+
+    #[test]
+    fn a_question_waits_on_the_board_until_it_is_answered() {
+        let api = FakeBoardApi::new(UnixMillis::new(1000));
+        let actions = BoardActions { api: &api };
+        block_on(actions.add(&draft("x"))).unwrap();
+        block_on(actions.claim(&name("x"), &tawny())).unwrap();
+        let asked = block_on(actions.ask(&name("x"), &tawny(), &asking())).unwrap();
+
+        let view = block_on(actions.load()).unwrap();
+        assert_eq!(view.waiting.cards[0].question(), Some(&asked));
+        assert!(matches!(
+            block_on(actions.claim(&name("x"), &tawny())),
+            Err(ClaimItemError::AwaitsAnswer { question }) if question == asked.id
+        ));
+        let questions = block_on(actions.questions()).unwrap();
+        assert_eq!((questions.open.len(), questions.answered.len()), (1, 0));
+
+        let answer = "Hello.".parse().unwrap();
+        block_on(actions.answer(&asked.id, &tawny(), &answer)).unwrap();
+        assert_eq!(block_on(actions.load()).unwrap().waiting.cards, []);
+        let questions = block_on(actions.questions()).unwrap();
+        assert_eq!((questions.open.len(), questions.answered.len()), (0, 1));
+        block_on(actions.claim(&name("x"), &tawny())).unwrap();
     }
 }

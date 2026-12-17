@@ -3,7 +3,7 @@ use plumage_kernel::{
     RepoName, UnixMillis,
 };
 
-use crate::Card;
+use crate::{Card, Question};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -64,4 +64,5 @@ pub struct ItemDetail {
     pub links: Links,
     pub progress: Vec<ProgressEntry>,
     pub result: Option<WorkResult>,
+    pub questions: Vec<Question>,
 }

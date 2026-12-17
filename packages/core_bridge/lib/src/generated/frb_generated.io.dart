@@ -47,10 +47,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
+  AnswerDto dco_decode_answer_dto(dynamic raw);
+
+  @protected
+  AnswerFailure dco_decode_answer_failure(dynamic raw);
+
+  @protected
+  AnswerProblem dco_decode_answer_problem(dynamic raw);
+
+  @protected
   BoardDto dco_decode_board_dto(dynamic raw);
 
   @protected
   BoardFailure dco_decode_board_failure(dynamic raw);
+
+  @protected
+  AnswerDto dco_decode_box_autoadd_answer_dto(dynamic raw);
 
   @protected
   CardDto dco_decode_card_dto(dynamic raw);
@@ -83,7 +95,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<QuestionDto> dco_decode_list_question_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  AnswerDto? dco_decode_opt_box_autoadd_answer_dto(dynamic raw);
+
+  @protected
+  QuestionDto dco_decode_question_dto(dynamic raw);
+
+  @protected
+  QuestionsDto dco_decode_questions_dto(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -116,10 +140,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
+  AnswerDto sse_decode_answer_dto(SseDeserializer deserializer);
+
+  @protected
+  AnswerFailure sse_decode_answer_failure(SseDeserializer deserializer);
+
+  @protected
+  AnswerProblem sse_decode_answer_problem(SseDeserializer deserializer);
+
+  @protected
   BoardDto sse_decode_board_dto(SseDeserializer deserializer);
 
   @protected
   BoardFailure sse_decode_board_failure(SseDeserializer deserializer);
+
+  @protected
+  AnswerDto sse_decode_box_autoadd_answer_dto(SseDeserializer deserializer);
 
   @protected
   CardDto sse_decode_card_dto(SseDeserializer deserializer);
@@ -152,7 +188,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<QuestionDto> sse_decode_list_question_dto(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  AnswerDto? sse_decode_opt_box_autoadd_answer_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  QuestionDto sse_decode_question_dto(SseDeserializer deserializer);
+
+  @protected
+  QuestionsDto sse_decode_questions_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -191,10 +241,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
+  void sse_encode_answer_dto(AnswerDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_answer_failure(AnswerFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_answer_problem(AnswerProblem self, SseSerializer serializer);
+
+  @protected
   void sse_encode_board_dto(BoardDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_board_failure(BoardFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_answer_dto(
+    AnswerDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_card_dto(CardDto self, SseSerializer serializer);
@@ -233,7 +298,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_question_dto(
+    List<QuestionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_answer_dto(
+    AnswerDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_question_dto(QuestionDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_questions_dto(QuestionsDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

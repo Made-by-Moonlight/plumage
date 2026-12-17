@@ -151,10 +151,10 @@ impl Shown {
         let before = std::mem::replace(&mut self.current, panel);
         let now = &self.current;
         let item = self.item.signal_emitter();
-        if (before.look, before.at_work) != (now.look, now.at_work) {
+        if before.face() != now.face() {
             StatusNotifierItem::new_icon(item).await?;
-            let status = item::status(now.look);
-            if item::status(before.look) != status {
+            let status = item::status(now.face());
+            if item::status(before.face()) != status {
                 StatusNotifierItem::new_status(item, status).await?;
             }
         }
