@@ -232,12 +232,59 @@ else
   screen=$!
   reaches_the_server() { ss -Htnp state established dport = :7457 | grep plumage-desktop; }
   until_it_works reaches_the_server
-  pkill -f "^$(brew --prefix)/opt/plumage-desktop/bin/plumage-desktop"
+  pkill -f '^[^ ]*/libexec/plumage-desktop( |$)'
   wait "$screen" || true
   screen=
 fi
 
 if [[ $(uname) != Darwin ]]; then
+  step "Quit from the top bar, and start again from the launcher"
+  label=$(basename "$(brew --prefix)"/opt/plumage/*.service .service)
+  units=("$label.service" "$label-server.service" "$label-tray.service")
+  at_login() { systemctl --user show --property=Id,UnitFileState "${units[@]}"; }
+  all_run() {
+    [[ $(systemctl --user is-active "${units[@]}" | grep -cx active) == "${#units[@]}" ]] || return 1
+    "$plumage" board && "$plumage" plumes
+  }
+  click_quit() {
+    local icon
+    icon=$(busctl --user --no-legend list | awk '$3 == "plumage-tray" { print $1; exit }')
+    busctl --user call -- "$icon" /MenuBar com.canonical.dbusmenu Event isvu 4 clicked i 0 0
+  }
+  nothing_runs() { ! pgrep -f 'plumage-(roost|relay|server|tray|desktop|claude|codex)( |$)'; }
+  launchers=$(brew --prefix)/share/applications
+  test -f "$launchers/com.madebymoonlight.plumage.desktop"
+  starter=$launchers/com.madebymoonlight.plumage.start.desktop
+  test -f "$(sed -n 's/^Icon=//p' "$starter")"
+  read -ra starts < <(sed -n 's/^Exec=//p' "$starter")
+  launch() { env -i HOME="$HOME" PATH=/usr/bin:/bin XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" "${starts[@]}"; }
+
+  systemctl --user enable "$label-server.service"
+  before=$(at_login)
+  "$plumage" pause
+  until_it_works click_quit
+  until_it_works nothing_runs
+  sleep 10
+  nothing_runs
+  launch & one=$!
+  launch & other=$!
+  wait "$one"
+  wait "$other"
+  until_it_works all_run
+  says "paused"
+  "$plumage" resume
+  "$plumage" show try-it | grep "It was tried"
+  diff <(echo "$before") <(at_login)
+
+  step "Start again what Homebrew's services no longer know"
+  for service in plumage-tray plumage plumage-server; do brew services stop "$tap/$service"; done
+  nothing_runs
+  launch
+  until_it_works all_run
+  if systemctl --user is-enabled "${units[@]}" | grep -x enabled; then
+    echo "Starting Plumage made a service start at every login" >&2
+    exit 1
+  fi
   pgrep -x plumage-tray
   brew services stop "$tap/plumage-tray"
 fi
