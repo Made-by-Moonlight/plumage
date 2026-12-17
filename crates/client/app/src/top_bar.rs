@@ -51,14 +51,35 @@ pub enum Entry {
     Line,
 }
 
+/// What the icon is drawn from. It has to be drawn again when this changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Face {
+    pub look: Look,
+    pub at_work: usize,
+    /// A person has a question to answer.
+    pub is_asking: bool,
+}
+
 /// Everything the top bar shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Panel {
     pub look: Look,
     /// How many plumes have an item in hand right now.
     pub at_work: usize,
+    /// How many questions wait for a person, as far as the server last said.
+    pub questions: usize,
     pub headline: String,
     pub menu: Vec<Entry>,
+}
+
+impl Panel {
+    pub fn face(&self) -> Face {
+        Face {
+            look: self.look,
+            at_work: self.at_work,
+            is_asking: self.questions > 0,
+        }
+    }
 }
 
 /// What is left to do for the program that draws the bar.
@@ -102,6 +123,7 @@ enum Busy {
 struct Seen {
     roost: Option<Result<RoostStatus, Absent>>,
     server: Option<Result<(), ServerTrouble>>,
+    questions: usize,
     window: Option<Window>,
     busy: Option<Busy>,
     trouble: Option<(String, UnixMillis)>,
@@ -165,7 +187,10 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
     /// Looks at the board's server once. The answer is a line for the log if it came or went.
     pub async fn ask_server(&self) -> Option<String> {
         let (now, news) = match (BoardActions { api: &self.board }).load().await {
-            Ok(_) => (Ok(()), "the board's server answers".to_owned()),
+            Ok(board) => {
+                self.seen().questions = board.waiting.cards.len();
+                (Ok(()), "the board's server answers".to_owned())
+            }
             Err(error) => {
                 let trouble = match error {
                     LoadBoardError::ServerUnreachable(_) => ServerTrouble::Unreachable,
@@ -229,8 +254,12 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
     pub fn panel(&self) -> Panel {
         let now = self.clock.now();
         let seen = self.seen();
-        let (look, at_work, headline) = overview(seen.roost.as_ref(), now);
+        let (look, at_work, mut headline) = overview(seen.roost.as_ref(), now);
         let mut menu = vec![Entry::Text(headline.clone())];
+        if let Some(waiting) = waiting_questions(seen.questions) {
+            headline = format!("{headline}; {waiting}");
+            menu.push(Entry::Text(waiting));
+        }
         if let Some(Ok(roost)) = &seen.roost {
             let plumes = roost.plumes.iter();
             menu.extend(plumes.map(|plume| text(&plume_line(plume, now))));
@@ -254,6 +283,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
         Panel {
             look,
             at_work,
+            questions: seen.questions,
             headline,
             menu,
         }
@@ -289,6 +319,14 @@ fn overview(roost: Option<&Result<RoostStatus, Absent>>, now: UnixMillis) -> (Lo
         format!("{at_work} of {all} {plumes} at work")
     };
     (look, at_work, headline)
+}
+
+fn waiting_questions(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 question waits for your answer".to_owned()),
+        many => Some(format!("{many} questions wait for your answer")),
+    }
 }
 
 fn plume_line(plume: &PlumeStatus, now: UnixMillis) -> String {

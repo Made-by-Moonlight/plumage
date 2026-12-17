@@ -2,18 +2,18 @@
 mod agent_session {
     use futures_executor::block_on;
     use plumage_client_app::{
-        ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AssignItemError, Assignee,
-        Assignment, Beginning, BoardApi, BoardApiError, ClaimAction, Draft, FilesKept,
-        GiveBackError, Handoff, Job, JudgeItemError, LoadBoardError, OpenSessionError,
-        PrepareError, ProgressNote, RemoteAddress, RepoSource, ResumeError, ReviewError, SaveError,
-        SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing, Submission,
-        SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+        ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AskPersonError, AskQuestionError,
+        AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, ClaimAction,
+        Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError, LoadBoardError,
+        OpenSessionError, PrepareError, ProgressNote, RemoteAddress, RepoSource, ResumeError,
+        ReviewError, SaveError, SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing,
+        Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{FakeBoardApi, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
-        BranchName, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title,
+        BranchName, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, RepoName, Title,
         UnixMillis, Verdict,
     };
 
@@ -40,6 +40,15 @@ mod agent_session {
             done: prose(done),
             learned: Some(prose("The clock is injected.")),
             left: None,
+        }
+    }
+
+    fn inquiry() -> Inquiry {
+        Inquiry {
+            question: "Hello or hi?".parse().unwrap(),
+            considered: prose("Both are used."),
+            choices: Choices::new(vec!["Hello".parse().unwrap()]).unwrap(),
+            so_far: None,
         }
     }
 
@@ -108,6 +117,11 @@ mod agent_session {
             block_on(self.board.claim(&item, &by)).unwrap();
             block_on(self.board.submit(&item, &by, &submission)).unwrap();
             self.board.finish(&item);
+        }
+
+        fn answer(&self, id: &str, text: &str) {
+            let (id, answer) = (id.parse().unwrap(), text.parse().unwrap());
+            block_on(self.board.answer(&id, &plume("barn"), &answer)).unwrap();
         }
 
         fn seat(&self, who: &str) -> Seat {
@@ -187,6 +201,10 @@ mod agent_session {
             Err(SubmitWorkError::SessionOver)
         ));
         assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::SessionOver)
+        ));
+        assert!(matches!(
             block_on(session.release(prose("x"))),
             Err(GiveBackError::SessionOver)
         ));
@@ -197,6 +215,7 @@ mod agent_session {
                 summary: prose("x"),
                 verdict: None,
             },
+            AgentCall::Ask(inquiry()),
             AgentCall::Release { why: prose("x") },
         ] {
             assert!(say(session, call).text.ends_with("End your turn now."));
@@ -1117,5 +1136,124 @@ mod agent_session {
         let text = say(&mut session, AgentCall::Whoami).text;
         assert!(text.contains("(5 older notes are left out)"));
         assert!(!text.contains("Step 4.") && text.contains("Step 5.") && text.contains("Step 24."));
+    }
+
+    #[test]
+    fn a_question_ends_the_session_and_its_answer_reaches_whoever_carries_on() {
+        let world = World::with_item("greeting");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "draft", "half");
+        let said = say(&mut session, AgentCall::Ask(inquiry()));
+        assert!(!said.failed, "{}", said.text);
+        assert!(said.text.contains("greeting-q1"), "{}", said.text);
+        assert!(matches!(
+            session.standing(),
+            Standing::Asked { item, question } if item == name("greeting") && question.as_str() == "greeting-q1"
+        ));
+        assert_over(&mut session);
+        let item = world.item("greeting");
+        assert!(matches!(item.card.state, CardState::Waiting(_)));
+        assert!(item.progress[0].branch.is_some());
+        for who in ["tawny", "snowy"] {
+            assert!(matches!(
+                block_on(world.open(who).whoami()),
+                Ok(Whoami::NoWork)
+            ));
+        }
+
+        world.answer("greeting-q1", "Hello.\nWith a full stop.");
+        let mut next = world.open("snowy");
+        let told = say(&mut next, AgentCall::Whoami).text;
+        let decided = told.find("| Decided by a person:").unwrap();
+        assert!(told.find("Read them first").unwrap() < decided);
+        assert!(decided < told.find("| Notes so far").unwrap());
+        assert!(
+            told.contains(
+                "| tawny asked: Hello or hi?\n| barn answered, 0 s ago: Hello.\n| With a full stop."
+            ),
+            "{told}"
+        );
+        assert!(told.contains("The files hold work saved earlier"), "{told}");
+    }
+
+    #[test]
+    fn a_question_is_asked_once_when_the_reply_is_lost() {
+        let world = World::with_item("greeting");
+        let mut session = world.working("tawny");
+        world.board.lose_next_question();
+        let said = say(&mut session, AgentCall::Ask(inquiry()));
+        assert!(said.failed && said.text.contains("Make the same call again"));
+        assert!(matches!(
+            session.standing(),
+            Standing::Working {
+                unheard: Some(_),
+                ..
+            }
+        ));
+        assert!(!say(&mut session, AgentCall::Ask(inquiry())).failed);
+        assert_eq!(world.item("greeting").questions.len(), 1);
+    }
+
+    #[test]
+    fn nothing_is_asked_without_an_item_or_without_its_files() {
+        let world = World::with_item("greeting");
+        let mut session = world.open("tawny");
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::NoItemYet)
+        ));
+        assigned(&mut session);
+        world.files.fail_next_save(SaveError::Busy);
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::FilesNotSaved(SaveError::Busy))
+        ));
+        assert_eq!(world.count("ask"), 0);
+        world.board.fail_next(BoardApiError::Contended);
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::NotAsked(AskQuestionError::Contended))
+        ));
+        world.board.fail_next(BoardApiError::LeaseExpired);
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::ClaimLost)
+        ));
+        assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
+    }
+
+    #[test]
+    fn a_verifier_asks_and_sees_what_was_answered_about_the_work() {
+        let world = World::with_item("work");
+        let mut builder = world.working("tawny");
+        assert!(!say(&mut builder, AgentCall::Ask(inquiry())).failed);
+        world.answer("work-q1", "Hello.");
+        let commit = world.land("greeting", "Hello");
+        world.finish("work", "It greets.", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+
+        let mut verifier = world.working("snowy");
+        assert!(!say(&mut verifier, AgentCall::Ask(inquiry())).failed);
+        assert_eq!(world.item("verify-work").progress[0].branch, None);
+        world.answer("verify-work-q1", "As written.");
+        let told = say(&mut world.open("snowy"), AgentCall::Whoami).text;
+        let about_the_work = told.find("barn answered, 0 s ago: Hello.").unwrap();
+        assert!(about_the_work < told.find("barn answered, 0 s ago: As written.").unwrap());
+    }
+
+    #[test]
+    fn whoever_puts_work_right_sees_what_was_answered_about_it() {
+        let world = World::with_item("work");
+        assert!(!say(&mut world.working("tawny"), AgentCall::Ask(inquiry())).failed);
+        world.answer("work-q1", "Hello.");
+        let commit = world.land("greeting", "Hi");
+        world.finish("work", "It greets.", Some(commit.clone()));
+        let links = Links {
+            reworks: Some(name("work")),
+            ..Links::default()
+        };
+        world.add_from("work-rework-1", links, Some(commit));
+        let told = say(&mut world.open("snowy"), AgentCall::Whoami).text;
+        assert!(told.contains("barn answered, 0 s ago: Hello."), "{told}");
     }
 }

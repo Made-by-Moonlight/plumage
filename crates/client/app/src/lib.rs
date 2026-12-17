@@ -12,14 +12,14 @@ mod top_bar;
 mod workspace;
 
 pub use agent::{
-    AgentAnswer, AgentCall, AgentSession, Assignment, Beginning, FilesKept, Finished,
-    GiveBackError, Handoff, Job, OpenSessionError, Parent, SaveHandoffError, Seat, Standing,
-    SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+    AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, FilesKept,
+    Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent, SaveHandoffError,
+    Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
 };
 pub use board::{
-    ActOnClaimError, AddItemError, AllowItemError, AssignItemError, BoardActions, ClaimItemError,
-    JudgeItemError, LoadBoardError, ReportChecksError, SaveProgressError, ShowItemError,
-    SubmitItemError,
+    ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
+    AssignItemError, BoardActions, ClaimItemError, JudgeItemError, ListQuestionsError,
+    LoadBoardError, ReportChecksError, SaveProgressError, ShowItemError, SubmitItemError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use harness::{
@@ -29,12 +29,13 @@ pub use harness::{
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
-    BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind, ItemDetail, Links,
-    Pausing, ProgressEntry, WorkResult, age_label,
+    Answer, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column,
+    ColumnKind, ItemDetail, Links, Pausing, ProgressEntry, Question, QuestionsView, WorkResult,
+    age_label,
 };
 pub use port::{
-    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement, ProgressNote,
-    Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
+    ProgressNote, Questions, Snapshot, Submission,
 };
 pub use reason::full_reason;
 pub use roost::{
@@ -42,7 +43,7 @@ pub use roost::{
     Offered, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed, Roost,
     RoostControl, RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
-pub use top_bar::{Choice, Entry, Look, Next, Panel, TopBar, Window};
+pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
     PrepareError, Prepared, PublishError, Published, RemoteAddress, RepoSource, ResumeError,

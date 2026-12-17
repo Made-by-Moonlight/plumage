@@ -2,19 +2,20 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_domain::{CardState, ItemDetail};
+use plumage_client_domain::{CardState, ItemDetail, Question};
 use plumage_kernel::{
-    BranchName, CommitId, ItemName, PlumeName, Prose, ReleaseReason, Tag, Verdict,
+    BranchName, Choices, CommitId, ItemName, PlumeName, Prose, QuestionId, QuestionText,
+    ReleaseReason, Tag, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
 use super::wording;
 use crate::{
-    ActOnClaimError, AssignItemError, Assignee, BoardActions, BoardApi, ClaimAction,
-    JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening, Place, PrepareError, Prepared,
-    ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError,
-    SavedKind, SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError, WorkOrder,
-    Workspaces, full_reason,
+    ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
+    ClaimAction, JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening, Place,
+    PrepareError, Prepared, ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder,
+    SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, Submission,
+    SubmitItemError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, and the repo it works in.
@@ -57,6 +58,11 @@ pub enum Standing {
     GaveUp {
         item: ItemName,
         why: Prose,
+    },
+    /// A person has to decide something. The item is no longer the plume's, and waits.
+    Asked {
+        item: ItemName,
+        question: QuestionId,
     },
     /// The agent was told to stop before it started.
     WorkspaceFailed {
@@ -160,6 +166,15 @@ pub struct Handoff {
     pub left: Option<Prose>,
 }
 
+/// What an agent wants a person to decide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Inquiry {
+    pub question: QuestionText,
+    pub considered: Prose,
+    pub choices: Choices,
+    pub so_far: Option<Prose>,
+}
+
 /// What happened to the files when a note was saved.
 #[derive(Debug)]
 pub enum FilesKept {
@@ -212,6 +227,22 @@ pub enum SubmitWorkError {
     VerdictRefused(#[source] JudgeItemError),
 }
 
+/// A question was not put to a person.
+#[derive(Debug, thiserror::Error)]
+pub enum AskPersonError {
+    #[error("this session has no item yet")]
+    NoItemYet,
+    #[error("this session's item is behind it")]
+    SessionOver,
+    #[error("the plume no longer holds the item")]
+    ClaimLost,
+    /// Whoever carries on with the answer would have to start over.
+    #[error("the files could not be saved")]
+    FilesNotSaved(#[source] SaveError),
+    #[error("the question was not recorded")]
+    NotAsked(#[source] AskQuestionError),
+}
+
 /// An item was not given back.
 #[derive(Debug, thiserror::Error)]
 pub enum GiveBackError {
@@ -237,6 +268,8 @@ enum Stage {
     },
     Over(Standing),
 }
+
+const MOST_EARLIER_WORK: usize = 5;
 
 enum NoItem {
     Yet,
@@ -390,6 +423,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         for needed in &item.links.needs {
             finished.extend(Finished::of(self.read(needed).await?));
         }
+        let answered = self.answers_about(&item).await?;
         let ready = match &item.card.verifies {
             Some(work) => {
                 let work = self.read(work).await?;
@@ -417,6 +451,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             item,
             parent,
             finished,
+            answered,
             job,
         });
         self.stage = Stage::Working {
@@ -425,6 +460,22 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             handed_off: false,
         };
         Ok(Whoami::Assigned(assignment))
+    }
+
+    async fn answers_about(&self, item: &ItemDetail) -> Result<Vec<Question>, WhoamiError> {
+        let mut behind = Vec::new();
+        let mut next = item.card.verifies.clone().or(item.links.reworks.clone());
+        while let Some(name) = next
+            && behind.len() < MOST_EARLIER_WORK
+        {
+            let work = self.read(&name).await?;
+            behind.push(work.questions);
+            next = work.card.verifies.or(work.links.reworks);
+        }
+        let mut asked = behind.into_iter().rev().flatten().collect::<Vec<_>>();
+        asked.extend(item.questions.iter().cloned());
+        asked.retain(|question| question.answer.is_some());
+        Ok(asked)
     }
 
     async fn renew(&self, item: &ItemName) -> Result<(), WhoamiError> {
@@ -822,6 +873,62 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
+    /// Puts a question to a person and ends the session. The files are saved first, and without
+    /// them nothing is asked, so that the plume that gets the item with the answer carries on.
+    pub async fn ask(&mut self, inquiry: Inquiry) -> Result<QuestionId, AskPersonError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => AskPersonError::NoItemYet,
+            NoItem::Anymore => AskPersonError::SessionOver,
+        })?;
+        let item = assignment.item.card.name.clone();
+        let (work, files) = self.keep_files(&assignment.job).await;
+        if let FilesKept::Failed(why) = files {
+            return Err(AskPersonError::FilesNotSaved(why));
+        }
+        let (branch, commit) = work.map(|work| (work.branch, work.commit)).unzip();
+        let asking = Asking {
+            question: inquiry.question,
+            considered: inquiry.considered,
+            choices: inquiry.choices,
+            so_far: inquiry.so_far,
+            branch,
+            commit,
+        };
+        let asked = BoardActions { api: &self.board }
+            .ask(&item, &self.seat.plume, &asking)
+            .await;
+        self.heard(
+            asked
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_question(error)),
+        );
+        match asked {
+            Ok(asked) => {
+                let question = asked.id.clone();
+                self.stage = Stage::Over(Standing::Asked { item, question });
+                Ok(asked.id)
+            }
+            Err(
+                AskQuestionError::NotFound
+                | AskQuestionError::NotClaimed
+                | AskQuestionError::ClaimedByOther { .. }
+                | AskQuestionError::LeaseExpired
+                | AskQuestionError::AlreadyDone,
+            ) => {
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(AskPersonError::ClaimLost)
+            }
+            Err(
+                error @ (AskQuestionError::Contended
+                | AskQuestionError::InvalidFields(_)
+                | AskQuestionError::ServerUnreachable(_)
+                | AskQuestionError::BoardUnavailable
+                | AskQuestionError::ServerMisbehaved(_)),
+            ) => Err(AskPersonError::NotAsked(error)),
+        }
+    }
+
     /// Gives the item up. The reason goes in its progress log, with a branch holding the files.
     pub async fn release(&mut self, why: Prose) -> Result<FilesKept, GiveBackError> {
         let assignment = self.assignment().map_err(|missing| match missing {
@@ -957,6 +1064,21 @@ fn server_failed_a_submission(error: &SubmitItemError) -> bool {
         | SubmitItemError::MissingVerdict
         | SubmitItemError::MissingCommit
         | SubmitItemError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_a_question(error: &AskQuestionError) -> bool {
+    match error {
+        AskQuestionError::Contended
+        | AskQuestionError::ServerUnreachable(_)
+        | AskQuestionError::BoardUnavailable
+        | AskQuestionError::ServerMisbehaved(_) => true,
+        AskQuestionError::NotFound
+        | AskQuestionError::NotClaimed
+        | AskQuestionError::ClaimedByOther { .. }
+        | AskQuestionError::LeaseExpired
+        | AskQuestionError::AlreadyDone
+        | AskQuestionError::InvalidFields(_) => false,
     }
 }
 

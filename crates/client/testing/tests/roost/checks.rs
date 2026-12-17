@@ -1,8 +1,8 @@
 use plumage_client_app::{
-    CheckEnd, CheckoutError, Conversation, PromptError, RunCheckError, Tally,
+    CheckEnd, CheckoutError, Conversation, Inquiry, PromptError, RunCheckError, Tally,
 };
 use plumage_client_testing::{FakeChecks, check_contract};
-use plumage_kernel::{CheckOutput, CommitId};
+use plumage_kernel::{CheckOutput, Choices, CommitId};
 
 use super::*;
 
@@ -32,7 +32,7 @@ impl World {
     fn tries(&self, raw: &str) -> u32 {
         match self.item(raw).card.state {
             CardState::Claimed { failed_tries, .. } => failed_tries,
-            CardState::Open | CardState::Done { .. } => 0,
+            CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => 0,
         }
     }
 
@@ -573,7 +573,7 @@ fn an_agent_that_just_stops_is_asked_once_in_the_same_session() {
     assert_eq!(world.sessions(), 1);
     let prompts = world.0.harnesses.prompts();
     assert_eq!(prompts.len(), 2);
-    for choice in ["`submit`", "`save_handoff`", "`release`"] {
+    for choice in ["`submit`", "`save_handoff`", "`ask`", "`release`"] {
         assert!(prompts[1].contains(choice));
     }
 
@@ -694,4 +694,46 @@ fn a_conversation_that_was_cut_short_after_failing_hears_of_it_from_whoami() {
     let prompts = world.0.harnesses.prompts();
     assert!(prompts[1].contains("try 1 of 3"));
     assert!(prompts[2].starts_with("You were interrupted."));
+}
+
+fn ask(question: &str) -> FakeStep {
+    FakeStep::Call(AgentCall::Ask(Inquiry {
+        question: question.parse().unwrap(),
+        considered: prose("Both fit."),
+        choices: Choices::default(),
+        so_far: None,
+    }))
+}
+
+#[test]
+fn asking_is_neither_giving_up_nor_leaving_work_unfinished() {
+    let world = World::with_item("a");
+    for number in 1..=6 {
+        world.0.harnesses.next_agent(agent([WHOAMI, ask("Which?")]));
+        world.doing_after(MINUTE);
+        assert!(matches!(world.item("a").card.state, CardState::Waiting(_)));
+        assert_eq!(world.sessions(), number, "nobody is started on it");
+        let record = world.record();
+        assert_eq!(record.duty, Duty::Free);
+        assert_eq!(record.tally, Tally::default());
+        let id = format!("a-q{number}").parse().unwrap();
+        let answer = "That.".parse().unwrap();
+        block_on(world.0.board.answer(&id, &plume("barn"), &answer)).unwrap();
+    }
+    world.0.harnesses.next_agent(builder());
+    let status = world.doing_after(MINUTE);
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.count("release"), 0);
+}
+
+#[test]
+fn a_roost_that_never_heard_its_question_was_asked_lets_the_item_go() {
+    let world = World::with_item("a");
+    world.0.board.lose_next_question();
+    world.0.harnesses.next_agent(agent([WHOAMI, ask("Which?")]));
+    world.doing_after(HOUR);
+    assert_eq!(world.sessions(), 1);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.item("a").questions.len(), 1);
+    assert!(matches!(world.item("a").card.state, CardState::Waiting(_)));
 }

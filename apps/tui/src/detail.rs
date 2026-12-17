@@ -5,6 +5,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::UnixMillis;
 
+use crate::questions::question_rows;
+
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
     let body: String = rows.into_iter().flatten().collect();
     if body.is_empty() {
@@ -14,14 +16,14 @@ fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> Str
     }
 }
 
-fn row<T: Display>(label: &str, value: Option<&T>) -> Option<String> {
+pub fn row<T: Display>(label: &str, value: Option<&T>) -> Option<String> {
     value.map(|value| {
         let text = value.to_string().replace('\n', &format!("\n{:17}", ""));
         format!("  {label:<14} {text}\n")
     })
 }
 
-fn rows<T: Display>(label: &str, values: &[T]) -> Option<String> {
+pub fn rows<T: Display>(label: &str, values: &[T]) -> Option<String> {
     (!values.is_empty()).then(|| {
         values
             .iter()
@@ -32,10 +34,7 @@ fn rows<T: Display>(label: &str, values: &[T]) -> Option<String> {
 }
 
 fn state(card: &Card, now: UnixMillis) -> String {
-    card.holder().map_or_else(
-        || format!("unclaimed, {}", card.when(now)),
-        |plume| format!("{plume}, {}", card.when(now)),
-    )
+    format!("{}, {}", card.hands(), card.when(now))
 }
 
 fn entry_text(entry: &ProgressEntry, now: UnixMillis) -> String {
@@ -64,7 +63,10 @@ fn result_text(result: &WorkResult, card: &Card, now: UnixMillis) -> String {
     let runs = result.checked.iter().flat_map(|checked| &checked.runs);
     let failed_tries = match &card.state {
         CardState::Claimed { failed_tries, .. } if *failed_tries > 0 => Some(failed_tries),
-        CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+        CardState::Open
+        | CardState::Waiting(_)
+        | CardState::Claimed { .. }
+        | CardState::Done { .. } => None,
     };
     section(
         "Result",
@@ -98,6 +100,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         links,
         progress,
         result,
+        questions,
     } = item;
     [
         format!(
@@ -138,6 +141,18 @@ pub fn item_text(item: &ItemDetail) -> String {
             ],
         ),
         section(
+            "Questions",
+            questions.iter().flat_map(|question| {
+                let asked = format!(
+                    "  {}, {} asked {} ago\n",
+                    question.id,
+                    question.plume,
+                    age_label(*now, question.asked_at)
+                );
+                std::iter::once(Some(asked)).chain(question_rows(question, *now))
+            }),
+        ),
+        section(
             "Progress",
             progress.iter().map(|entry| Some(entry_text(entry, *now))),
         ),
@@ -157,6 +172,7 @@ mod tests {
     use plumage_kernel::{CommitId, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
 
     use super::item_text;
+    use crate::questions::tests::answered;
 
     fn bare() -> ItemDetail {
         ItemDetail {
@@ -175,6 +191,7 @@ mod tests {
             links: Links::default(),
             progress: Vec::new(),
             result: None,
+            questions: Vec::new(),
         }
     }
 
@@ -236,6 +253,8 @@ mod tests {
                 runs: vec![run("just check", true), run("just test", false)],
             }),
         });
+
+        item.questions = vec![answered("token-rotation", 1)];
 
         insta::assert_snapshot!(item_text(&item));
     }

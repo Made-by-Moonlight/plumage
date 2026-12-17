@@ -70,7 +70,21 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         }
         ErrorReason::ItemDone => BoardApiError::ItemDone,
         ErrorReason::OwnWork => BoardApiError::OwnWork,
-        ErrorReason::NeedsPerson => BoardApiError::NeedsPerson,
+        ErrorReason::NeedsPerson => match info.metadata.get("question") {
+            None => BoardApiError::NeedsPerson,
+            Some(question) => match wire::question_id("question", question) {
+                Ok(question) => BoardApiError::AwaitsAnswer { question },
+                Err(error) => bad(error),
+            },
+        },
+        ErrorReason::QuestionNotFound => BoardApiError::QuestionNotFound,
+        ErrorReason::AlreadyAnswered => {
+            let by = info.metadata.get("by").map_or("", String::as_str);
+            match wire::plume("by", by) {
+                Ok(by) => BoardApiError::AlreadyAnswered { by },
+                Err(error) => bad(error),
+            }
+        }
         ErrorReason::MissingVerdict => BoardApiError::MissingVerdict,
         ErrorReason::VerdictOnWork => BoardApiError::VerdictOnWork,
         ErrorReason::MissingCommit => BoardApiError::MissingCommit,
@@ -145,6 +159,30 @@ mod tests {
             into_api_error(with_reason(reason, &[])),
             BoardApiError::BadResponse(_)
         ));
+    }
+
+    #[test]
+    fn reads_the_question_and_who_answered_from_metadata() {
+        let needs_person = ErrorReason::NeedsPerson.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(needs_person, &[])),
+            BoardApiError::NeedsPerson
+        ));
+        assert!(matches!(
+            into_api_error(with_reason(needs_person, &[("question", "x-q1")])),
+            BoardApiError::AwaitsAnswer { question } if question.as_str() == "x-q1"
+        ));
+        let answered = ErrorReason::AlreadyAnswered.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(answered, &[("by", "barn")])),
+            BoardApiError::AlreadyAnswered { by } if by.as_str() == "barn"
+        ));
+        for (reason, metadata) in [(needs_person, [("question", "")]), (answered, [("by", "")])] {
+            assert!(matches!(
+                into_api_error(with_reason(reason, &metadata)),
+                BoardApiError::BadResponse(_)
+            ));
+        }
     }
 
     #[test]

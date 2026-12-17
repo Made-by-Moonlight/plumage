@@ -3,15 +3,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _, Draft, Judgement,
-    ProgressNote, Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _, Draft,
+    Judgement, ProgressNote, Questions, Snapshot, Submission,
 };
 use plumage_client_domain::{
-    Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry, WorkResult,
+    Answer, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
+    Question, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CommitId, Fault, ItemKind, ItemName, PlumeName, ReleaseReason, UnixMillis,
-    Verdict,
+    AnswerText, CheckCommand, CommitId, Fault, ItemKind, ItemName, PlumeName, Prose, QuestionId,
+    ReleaseReason, UnixMillis, Verdict,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -25,7 +26,10 @@ fn claimed(plume: &PlumeName, now: UnixMillis, before: &CardState) -> CardState 
             failed_tries,
             ..
         } if by == plume => *failed_tries,
-        CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => 0,
+        CardState::Claimed { .. }
+        | CardState::Open
+        | CardState::Waiting(_)
+        | CardState::Done { .. } => 0,
     };
     CardState::Claimed {
         plume: plume.clone(),
@@ -59,7 +63,10 @@ fn paused(now: UnixMillis, state: &CardState) -> CardState {
                 until: now.plus(PAUSE_LIMIT),
             }),
         },
-        CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => state.clone(),
+        CardState::Claimed { .. }
+        | CardState::Open
+        | CardState::Waiting(_)
+        | CardState::Done { .. } => state.clone(),
     }
 }
 
@@ -71,6 +78,7 @@ struct State {
     submitters: HashMap<ItemName, PlumeName>,
     reports: usize,
     lost_replies: usize,
+    lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
@@ -92,7 +100,13 @@ impl State {
             (CardState::Claimed { renewed_at, .. }, Some(lease)) => {
                 renewed_at.plus(lease) <= self.clock.now()
             }
-            (CardState::Claimed { .. } | CardState::Open | CardState::Done { .. }, _) => false,
+            (
+                CardState::Claimed { .. }
+                | CardState::Open
+                | CardState::Waiting(_)
+                | CardState::Done { .. },
+                _,
+            ) => false,
         }
     }
 
@@ -118,7 +132,9 @@ impl State {
             CardState::Claimed { plume: by, .. } if !self.has_lapsed(card) => {
                 Err(BoardApiError::ClaimedByOther { by: by.clone() })
             }
-            CardState::Claimed { .. } | CardState::Open => Err(BoardApiError::NotClaimed),
+            CardState::Claimed { .. } | CardState::Open | CardState::Waiting(_) => {
+                Err(BoardApiError::NotClaimed)
+            }
             CardState::Done { .. } => Err(BoardApiError::ItemDone),
         }
     }
@@ -178,6 +194,10 @@ impl FakeBoardApi {
 
     pub fn lose_next_report(&self) {
         self.state().lost_replies += 1;
+    }
+
+    pub fn lose_next_question(&self) {
+        self.state().lost_questions += 1;
     }
 
     pub fn is_lapsed(&self, name: &ItemName) -> bool {
@@ -287,6 +307,7 @@ impl FakeBoardApi {
             links: draft.links.clone(),
             progress: Vec::new(),
             result: None,
+            questions: Vec::new(),
         });
         Ok(card)
     }
@@ -333,9 +354,18 @@ impl FakeBoardApi {
     }
 
     fn claim_now(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {
-        let free = |state: &State| match state.check_hold(name, plume) {
-            Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
-            Err(error) => Err(error),
+        let free = |state: &State| {
+            let mut items = state.items.iter();
+            let item = items.find(|item| &item.card.name == name);
+            if let Some(question) = item.and_then(|item| item.card.question()) {
+                return Err(BoardApiError::AwaitsAnswer {
+                    question: question.id.clone(),
+                });
+            }
+            match state.check_hold(name, plume) {
+                Ok(()) | Err(BoardApiError::LeaseExpired | BoardApiError::NotClaimed) => Ok(()),
+                Err(error) => Err(error),
+            }
         };
         self.change("claim", name, free, |now, state| claimed(plume, now, state))
     }
@@ -401,7 +431,7 @@ fn reported(item: &ItemDetail, passed: bool) -> CheckReport {
         passed,
         failed_tries: match item.card.state {
             CardState::Claimed { failed_tries, .. } => failed_tries,
-            CardState::Open | CardState::Done { .. } => 0,
+            CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => 0,
         },
         verification: passed.then(|| ItemName::for_verification(&item.card.name, 1)),
     }
@@ -456,7 +486,10 @@ impl FakeBoardApi {
         }
         match &mut item.card.state {
             CardState::Claimed { failed_tries, .. } if !passed => *failed_tries += 1,
-            CardState::Claimed { .. } | CardState::Open | CardState::Done { .. } => {
+            CardState::Claimed { .. }
+            | CardState::Open
+            | CardState::Waiting(_)
+            | CardState::Done { .. } => {
                 item.card.state = done(plume, now, None);
             }
         }
@@ -467,6 +500,118 @@ impl FakeBoardApi {
             return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
         }
         Ok(report)
+    }
+}
+
+fn note(by: &PlumeName, at: UnixMillis, done: Prose) -> ProgressEntry {
+    ProgressEntry {
+        plume: by.clone(),
+        at,
+        done,
+        learned: None,
+        left: None,
+        branch: None,
+        commit: None,
+    }
+}
+
+impl FakeBoardApi {
+    fn ask_now(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        asking: &Asking,
+    ) -> Result<Question, BoardApiError> {
+        let mut state = self.state();
+        state.called("ask")?;
+        let held = state.check_hold(name, plume);
+        let now = state.clock.now();
+        let mut items = state.items.iter_mut();
+        let item = items
+            .find(|item| &item.card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        if let Err(refusal) = held {
+            let mut known = item.questions.iter().rev();
+            return known
+                .find(|known| {
+                    &known.plume == plume
+                        && known.text == asking.question
+                        && known.considered == asking.considered
+                })
+                .cloned()
+                .ok_or(refusal);
+        }
+        let number = u32::try_from(item.questions.len()).unwrap_or(u32::MAX - 1) + 1;
+        let question = Question {
+            id: QuestionId::of(name, number),
+            item: name.clone(),
+            plume: plume.clone(),
+            asked_at: now,
+            text: asking.question.clone(),
+            considered: asking.considered.clone(),
+            choices: asking.choices.clone(),
+            answer: None,
+        };
+        item.questions.push(question.clone());
+        item.progress.push(ProgressEntry {
+            learned: Some(asking.considered.clone()),
+            branch: asking.branch.clone(),
+            commit: asking.commit.clone(),
+            ..note(plume, now, Prose::asked(&question.id, &question.text))
+        });
+        item.card.state = CardState::Waiting(Box::new(question.clone()));
+        if state.lost_questions > 0 {
+            state.lost_questions -= 1;
+            return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        }
+        Ok(question)
+    }
+
+    fn answer_now(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        text: &AnswerText,
+    ) -> Result<Question, BoardApiError> {
+        let mut state = self.state();
+        state.called("answer")?;
+        let now = state.clock.now();
+        for item in &mut state.items {
+            let Some(question) = item.questions.iter_mut().find(|known| &known.id == id) else {
+                continue;
+            };
+            if let Some(answer) = &question.answer {
+                return Err(BoardApiError::AlreadyAnswered {
+                    by: answer.by.clone(),
+                });
+            }
+            question.answer = Some(Answer {
+                text: text.clone(),
+                by: by.clone(),
+                at: now,
+            });
+            let answered = Prose::answered(id, &question.text, text);
+            item.progress.push(note(by, now, answered));
+            item.card.state = CardState::Open;
+            return Ok(question.clone());
+        }
+        Err(BoardApiError::QuestionNotFound)
+    }
+
+    fn questions_now(&self) -> Result<Questions, BoardApiError> {
+        let mut state = self.state();
+        state.called("questions")?;
+        let asked = state.items.iter().flat_map(|item| {
+            item.questions.iter().map(|question| AskedQuestion {
+                question: question.clone(),
+                title: item.card.title.clone(),
+                outcome: item.brief.outcome.clone(),
+            })
+        });
+        Ok(Questions {
+            now: state.clock.now(),
+            asked: asked.collect(),
+        })
     }
 }
 
@@ -578,6 +723,31 @@ impl BoardApi for FakeBoardApi {
     ) -> Result<CheckReport, BoardApiError> {
         self.answering().await;
         self.report_checks_now(name, plume, commit, runs)
+    }
+
+    async fn ask(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        asking: &Asking,
+    ) -> Result<Question, BoardApiError> {
+        self.answering().await;
+        self.ask_now(name, plume, asking)
+    }
+
+    async fn answer(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+    ) -> Result<Question, BoardApiError> {
+        self.answering().await;
+        self.answer_now(id, by, answer)
+    }
+
+    async fn questions(&self) -> Result<Questions, BoardApiError> {
+        self.answering().await;
+        self.questions_now()
     }
 
     async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {

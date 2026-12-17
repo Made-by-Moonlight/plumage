@@ -2,7 +2,7 @@ use plumage_client_app::{BoardView, Card, Column};
 use plumage_kernel::ItemKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 
@@ -31,6 +31,7 @@ pub fn draw(frame: &mut Frame, screen: &Screen) {
     .areas(area);
     draw_header(frame, header, screen);
     if let Some(board) = screen.board {
+        let body = draw_waiting(frame, body, board);
         let columns: [Rect; 3] = Layout::horizontal([Constraint::Ratio(1, 3); 3])
             .spacing(1)
             .areas(body);
@@ -74,20 +75,58 @@ fn draw_header(frame: &mut Frame, area: Rect, screen: &Screen) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn draw_column(frame: &mut Frame, area: Rect, column: &Column, board: &BoardView) {
-    let block = Block::new()
+fn draw_waiting(frame: &mut Frame, body: Rect, board: &BoardView) -> Rect {
+    let cards = &board.waiting.cards;
+    if cards.is_empty() {
+        return body;
+    }
+    let lines = cards.iter().flat_map(|card| {
+        [
+            Line::from(vec![
+                Span::styled("◇ ", Style::new().fg(theme::ATTENTION)),
+                Span::styled(
+                    card.name.to_string(),
+                    Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("  {}", card.when(board.now)),
+                    Style::new().fg(theme::TEXT_MUTED),
+                ),
+            ]),
+            Line::from(Span::styled(
+                format!("  {}", card.subtitle()),
+                Style::new().fg(theme::ATTENTION),
+            )),
+        ]
+    });
+    let lines: Vec<Line> = lines.collect();
+    let block = heading(&board.waiting, theme::ATTENTION);
+    let wanted = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let height = wanted.saturating_add(2).min(body.height / 2);
+    let [band, rest] =
+        Layout::vertical([Constraint::Length(height), Constraint::Min(0)]).areas(body);
+    frame.render_widget(Paragraph::new(lines).block(block), band);
+    rest
+}
+
+fn heading(column: &Column, colour: Color) -> Block<'static> {
+    Block::new()
         .borders(Borders::TOP)
         .border_style(Style::new().fg(theme::LINE))
         .title(Line::from(vec![
             Span::styled(
                 column.kind.heading(),
-                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+                Style::new().fg(colour).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 format!(" {}", column.cards.len()),
                 Style::new().fg(theme::TEXT_MUTED),
             ),
-        ]));
+        ]))
+}
+
+fn draw_column(frame: &mut Frame, area: Rect, column: &Column, board: &BoardView) {
+    let block = heading(column, theme::TEXT);
     let lines: Vec<Line> = column
         .cards
         .iter()
@@ -106,9 +145,6 @@ fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
         ItemKind::Work => ("■", theme::WORK),
         ItemKind::Verification => ("□", theme::VERIFICATION),
     };
-    let holder = card
-        .holder()
-        .map_or_else(|| "unclaimed".to_owned(), ToString::to_string);
     let tags = card
         .tags
         .iter()
@@ -128,7 +164,10 @@ fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
             Style::new().fg(theme::TEXT_2),
         )),
         Line::from(vec![
-            Span::styled(format!("  {holder}"), Style::new().fg(theme::TEXT_2)),
+            Span::styled(
+                format!("  {}", card.hands()),
+                Style::new().fg(theme::TEXT_2),
+            ),
             Span::styled(
                 format!("  {}", card.when(board.now)),
                 Style::new().fg(theme::TEXT_MUTED),
@@ -150,6 +189,7 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::{Screen, Status, draw};
+    use crate::questions::tests::question;
 
     fn card(name: &str, kind: ItemKind, state: CardState) -> Card {
         Card {
@@ -207,6 +247,22 @@ mod tests {
             ],
         );
 
+        insta::assert_snapshot!(render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: Some(&board),
+            status: Status::Loaded,
+        }));
+    }
+
+    #[test]
+    fn shows_questions_above_the_columns() {
+        let item = card(
+            "token-rotation",
+            ItemKind::Work,
+            CardState::Waiting(Box::new(question("token-rotation", 1))),
+        );
+        let open = card("verify-x", ItemKind::Verification, CardState::Open);
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![item, open]);
         insta::assert_snapshot!(render(&Screen {
             server: "http://127.0.0.1:7457",
             board: Some(&board),

@@ -93,7 +93,10 @@ impl<P: RoostPorts> Keeper<P> {
                 ..
             } if *by == plume => Some(*pausing),
             CardState::Claimed { plume: by, .. } if *by == plume => self.pause(&name).await?,
-            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => {
+            CardState::Open
+            | CardState::Waiting(_)
+            | CardState::Claimed { .. }
+            | CardState::Done { .. } => {
                 let reached_the_limit = self.pause_ends.is_some_and(|until| until <= now);
                 if submitted {
                     self.pause_anew(&name).await?
@@ -135,7 +138,7 @@ impl<P: RoostPorts> Keeper<P> {
         match self.board().act(item, &plume, ClaimAction::Pause).await {
             Ok(card) => match card.state {
                 CardState::Claimed { paused, .. } => Ok(paused),
-                CardState::Open | CardState::Done { .. } => Ok(None),
+                CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => Ok(None),
             },
             Err(
                 ActOnClaimError::NotFound

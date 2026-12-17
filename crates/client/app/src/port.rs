@@ -1,9 +1,9 @@
 use std::future::Future;
 
-use plumage_client_domain::{Brief, Card, CheckRun, ItemDetail, Links};
+use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, Question};
 use plumage_kernel::{
-    BranchName, CommitId, Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Tag, Title,
-    UnixMillis, Verdict,
+    AnswerText, BranchName, Choices, CommitId, Fault, ItemName, PlumeName, Prose, QuestionId,
+    QuestionText, ReleaseReason, RepoName, Tag, Title, UnixMillis, Verdict,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -56,6 +56,26 @@ pub struct ProgressNote {
     /// Where the unfinished work is kept.
     pub branch: Option<BranchName>,
     pub commit: Option<CommitId>,
+}
+
+/// What a plume asks a person, and its unfinished work for whoever carries on with the answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub question: QuestionText,
+    /// What it thought about before it asked.
+    pub considered: Prose,
+    pub choices: Choices,
+    pub so_far: Option<Prose>,
+    /// Where the unfinished work is kept.
+    pub branch: Option<BranchName>,
+    pub commit: Option<CommitId>,
+}
+
+/// The questions as the server has them, with its own clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Questions {
+    pub now: UnixMillis,
+    pub asked: Vec<AskedQuestion>,
 }
 
 /// The work a plume says it finished.
@@ -111,6 +131,12 @@ pub enum BoardApiError {
     OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("there is no question with this id")]
+    QuestionNotFound,
+    #[error("{by} already answered this question")]
+    AlreadyAnswered { by: PlumeName },
     #[error("a verification is submitted with a verdict: pass or fail")]
     MissingVerdict,
     #[error("only a verification has a verdict")]
@@ -211,6 +237,27 @@ pub trait BoardApi: Send + Sync {
         commit: Option<&CommitId>,
         runs: &[CheckRun],
     ) -> impl Future<Output = Result<CheckReport, BoardApiError>> + Send;
+
+    /// Puts a question to a person and ends the plume's hold on the item, which nobody can take
+    /// until the question is answered. It does not count as giving up. Repeating the same question is
+    /// safe.
+    fn ask(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        asking: &Asking,
+    ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
+
+    /// Answers a question, which opens its item again. Repeating the same answer is safe.
+    fn answer(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+    ) -> impl Future<Output = Result<Question, BoardApiError>> + Send;
+
+    /// Every open question, oldest first, and then the ones answered last.
+    fn questions(&self) -> impl Future<Output = Result<Questions, BoardApiError>> + Send;
 
     /// Lets plumes take an item that waited for a person. Repeating it is safe.
     fn allow(&self, name: &ItemName) -> impl Future<Output = Result<Card, BoardApiError>> + Send;

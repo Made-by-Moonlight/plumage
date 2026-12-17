@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use plumage_client_app::Look;
+use plumage_client_app::{Face, Look};
 
 const SMALL: &[u8] = include_bytes!("../icons/plumage-24.png");
 const LARGE: &[u8] = include_bytes!("../icons/plumage-48.png");
@@ -8,6 +8,7 @@ const LARGE: &[u8] = include_bytes!("../icons/plumage-48.png");
 const NAVY: [u8; 3] = [0x2a, 0x1f, 0x6b];
 const AMBER: [u8; 3] = [0x9a, 0x5b, 0x00];
 const RED: [u8; 3] = [0xd9, 0x2d, 0x20];
+const YELLOW: [u8; 3] = [0xf5, 0xb5, 0x1e];
 const WHITE: [u8; 3] = [0xff; 3];
 
 const SAMPLES: u32 = 4;
@@ -36,6 +37,12 @@ impl Counting {
     };
 }
 
+#[derive(Debug, Clone, Copy)]
+enum Corner {
+    Top,
+    Bottom,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture {
     pub side: u32,
@@ -55,18 +62,21 @@ impl Icons {
         })
     }
 
-    pub fn draw(&self, look: Look, at_work: usize, counting: Counting) -> Vec<Picture> {
-        let badge = badge(look, at_work, counting);
+    pub fn draw(&self, face: Face, counting: Counting) -> Vec<Picture> {
+        let badge = badge(face, counting);
         let sizes = self.sizes.iter().cloned();
         sizes
             .map(|mut picture| {
-                match look {
+                match face.look {
                     Look::Fine | Look::Problem => {}
                     Look::Paused => picture.fade(3),
                     Look::NoRoost => picture.fade(2),
                 }
                 if let Some((sign, colour)) = badge {
-                    picture.stamp(sign, colour);
+                    picture.stamp(Corner::Bottom, sign, colour);
+                }
+                if face.is_asking {
+                    picture.stamp(Corner::Top, [0; 5], YELLOW);
                 }
                 picture
             })
@@ -93,8 +103,9 @@ fn read(png: &[u8]) -> Result<Picture, IconError> {
     })
 }
 
-fn badge(look: Look, at_work: usize, counting: Counting) -> Option<([u8; 5], [u8; 3])> {
-    match look {
+fn badge(face: Face, counting: Counting) -> Option<([u8; 5], [u8; 3])> {
+    let at_work = face.at_work;
+    match face.look {
         Look::NoRoost => None,
         Look::Paused => Some(([0b000, 0b101, 0b101, 0b101, 0b000], AMBER)),
         Look::Problem => Some(([0b010, 0b010, 0b010, 0b000, 0b010], RED)),
@@ -133,16 +144,19 @@ impl Picture {
         }
     }
 
-    fn stamp(&mut self, sign: [u8; 5], colour: [u8; 3]) {
+    fn stamp(&mut self, corner: Corner, sign: [u8; 5], colour: [u8; 3]) {
         let side = self.side;
         let cell = side / 12;
-        let across = cell * 7;
-        let corner = side - across;
-        let sign_left = corner + (across - SIGN_WIDTH * cell) / 2;
-        let sign_top = corner + (across - SIGN_HEIGHT * cell) / 2;
+        let (across, top) = match corner {
+            Corner::Top => (cell * 5, 0),
+            Corner::Bottom => (cell * 7, side - cell * 7),
+        };
+        let left = side - across;
+        let sign_left = left + (across - SIGN_WIDTH * cell) / 2;
+        let sign_top = top + (across - SIGN_HEIGHT * cell) / 2;
         let places = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
         for ((x, y), pixel) in places.zip(&mut self.pixels) {
-            let covered = disc_covers(x, y, corner, across);
+            let covered = disc_covers((x, left), (y, top), across);
             if covered == 0 {
                 continue;
             }
@@ -166,32 +180,45 @@ impl Picture {
     }
 }
 
-fn disc_covers(x: u32, y: u32, corner: u32, across: u32) -> u32 {
+fn disc_covers((x, left): (u32, u32), (y, top): (u32, u32), across: u32) -> u32 {
     let steps = 2 * SAMPLES;
-    let middle = corner * steps + across * SAMPLES;
     let radius = across * SAMPLES;
-    let distance = |pixel: u32, sample: u32| (pixel * steps + 2 * sample + 1).abs_diff(middle);
+    let distance = |pixel: u32, sample: u32, from: u32| {
+        (pixel * steps + 2 * sample + 1).abs_diff(from * steps + radius)
+    };
     let samples = (0..SAMPLES).flat_map(|down| (0..SAMPLES).map(move |right| (right, down)));
     let inside = samples.filter(|(right, down)| {
-        distance(x, *right).pow(2) + distance(y, *down).pow(2) <= radius.pow(2)
+        distance(x, *right, left).pow(2) + distance(y, *down, top).pow(2) <= radius.pow(2)
     });
     u32::try_from(inside.count()).unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::Look;
+    use plumage_client_app::{Face, Look};
 
     use super::{Counting, Icons};
+
+    fn face((look, at_work, is_asking): (Look, usize, bool)) -> Face {
+        Face {
+            look,
+            at_work,
+            is_asking,
+        }
+    }
 
     #[test]
     fn every_state_and_count_looks_different() {
         let icons = Icons::load().unwrap();
-        let mut states: Vec<(Look, usize)> = (0..=10).map(|count| (Look::Fine, count)).collect();
-        states.extend([Look::Problem, Look::Paused, Look::NoRoost].map(|look| (look, 0)));
+        let mut states = Vec::new();
+        for is_asking in [false, true] {
+            states.extend((0..=10).map(|count| (Look::Fine, count, is_asking)));
+            let others = [Look::Problem, Look::Paused, Look::NoRoost];
+            states.extend(others.map(|look| (look, 0, is_asking)));
+        }
         let drawn: Vec<_> = states
             .iter()
-            .map(|(look, at_work)| icons.draw(*look, *at_work, Counting::InTheIcon))
+            .map(|state| icons.draw(face(*state), Counting::InTheIcon))
             .collect();
         for (index, one) in drawn.iter().enumerate() {
             let sides: Vec<_> = one
@@ -206,7 +233,8 @@ mod tests {
     #[test]
     fn a_count_shown_beside_the_icon_is_not_drawn_in_it() {
         let icons = Icons::load().unwrap();
-        let plain = icons.draw(Look::Fine, 0, Counting::InTheIcon);
-        assert_eq!(icons.draw(Look::Fine, 3, Counting::Beside), plain);
+        let plain = icons.draw(face((Look::Fine, 0, false)), Counting::InTheIcon);
+        let beside = icons.draw(face((Look::Fine, 3, false)), Counting::Beside);
+        assert_eq!(beside, plain);
     }
 }

@@ -8,6 +8,7 @@ use zbus::connection::Builder;
 use zbus::fdo::PropertiesProxy;
 use zbus::{Connection, Guid, OwnedVariant, proxy};
 
+use super::item::status;
 use super::menu::changed_in_place;
 use super::{MENU_PATH, Shown, serve};
 use crate::icon::Icons;
@@ -29,6 +30,7 @@ fn panel(headline: &str, can_pause: bool) -> Panel {
     Panel {
         look: Look::Problem,
         at_work: 1,
+        questions: 0,
         headline: headline.to_owned(),
         menu: vec![
             Entry::Text(headline.to_owned()),
@@ -115,6 +117,20 @@ async fn the_desktop_reads_the_icon_and_finds_the_menu() {
         .map(|(w, h, bytes)| (*w, *h, bytes.len()))
         .collect();
     assert_eq!(sizes, [(24, 24, 24 * 24 * 4), (48, 48, 48 * 48 * 4)]);
+}
+
+#[test]
+fn a_waiting_question_needs_attention_whatever_the_plumes_do() {
+    let face = |questions| {
+        let panel = Panel {
+            look: Look::Fine,
+            questions,
+            ..panel("1 of 2 plumes at work", true)
+        };
+        panel.face()
+    };
+    assert_eq!(status(face(0)), "Active");
+    assert_eq!(status(face(2)), "NeedsAttention");
 }
 
 #[test]

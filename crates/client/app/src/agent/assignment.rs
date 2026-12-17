@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_client_domain::{CardState, ItemDetail};
+use plumage_client_domain::{CardState, ItemDetail, Question};
 use plumage_kernel::{BranchName, CommitId, ItemName, Outcome, PlumeName, Prose};
 
 /// Everything one agent is told about the one item it works on.
@@ -13,6 +13,9 @@ pub struct Assignment {
     pub parent: Option<Parent>,
     /// The item's prerequisites that are done.
     pub finished: Vec<Finished>,
+    /// What people answered about this item, the work it verifies and the work it puts right,
+    /// oldest first.
+    pub answered: Vec<Question>,
     pub job: Job,
 }
 
@@ -80,7 +83,7 @@ impl Finished {
                 outcome: item.brief.outcome,
                 summary: item.result.map(|result| result.summary),
             }),
-            CardState::Open | CardState::Claimed { .. } => None,
+            CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. } => None,
         }
     }
 }

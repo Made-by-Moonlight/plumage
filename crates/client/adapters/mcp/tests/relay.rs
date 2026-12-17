@@ -226,7 +226,10 @@ mod relay {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["whoami", "save_handoff", "submit", "release"]);
+        assert_eq!(
+            names,
+            ["whoami", "save_handoff", "submit", "ask", "release"]
+        );
         assert!(matches!(guest.standing(), Standing::NothingAsked));
 
         let (failed, text) = harness.whoami().await;

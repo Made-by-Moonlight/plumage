@@ -7,29 +7,84 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `board_dto`, `card_dto`, `runtime`
+// These functions are ignored because they are not marked as `pub`: `board_dto`, `card_dto`, `column_dto`, `not_answered`, `question_dto`, `questions_dto`, `refused_answer`, `runtime`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
+  Future<void> answer({required String questionId, required String text});
+
   static Future<BoardClient> connect({required String server}) =>
       RustLib.instance.api.crateApiBoardClientConnect(server: server);
 
   Future<BoardDto> load();
+
+  Future<QuestionsDto> questions();
+}
+
+class AnswerDto {
+  final String text;
+  final String given;
+
+  const AnswerDto({required this.text, required this.given});
+
+  @override
+  int get hashCode => text.hashCode ^ given.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AnswerDto &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          given == other.given;
+}
+
+class AnswerFailure implements FrbException {
+  final AnswerProblem problem;
+  final String? answeredBy;
+
+  const AnswerFailure({required this.problem, this.answeredBy});
+
+  @override
+  int get hashCode => problem.hashCode ^ answeredBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AnswerFailure &&
+          runtimeType == other.runtimeType &&
+          problem == other.problem &&
+          answeredBy == other.answeredBy;
+}
+
+enum AnswerProblem {
+  blank,
+  tooLong,
+  unreadable,
+  questionGone,
+  alreadyAnswered,
+  contended,
+  runtimeUnavailable,
+  serverUnreachable,
+  boardUnavailable,
+  serverMisbehaved,
 }
 
 class BoardDto {
+  final ColumnDto waiting;
   final List<ColumnDto> columns;
 
-  const BoardDto({required this.columns});
+  const BoardDto({required this.waiting, required this.columns});
 
   @override
-  int get hashCode => columns.hashCode;
+  int get hashCode => waiting.hashCode ^ columns.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is BoardDto &&
           runtimeType == other.runtimeType &&
+          waiting == other.waiting &&
           columns == other.columns;
 }
 
@@ -49,6 +104,7 @@ class CardDto {
   final String? holder;
   final String when;
   final List<String> tags;
+  final String? questionId;
 
   const CardDto({
     required this.name,
@@ -58,6 +114,7 @@ class CardDto {
     this.holder,
     required this.when,
     required this.tags,
+    this.questionId,
   });
 
   @override
@@ -68,7 +125,8 @@ class CardDto {
       status.hashCode ^
       holder.hashCode ^
       when.hashCode ^
-      tags.hashCode;
+      tags.hashCode ^
+      questionId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -81,12 +139,13 @@ class CardDto {
           status == other.status &&
           holder == other.holder &&
           when == other.when &&
-          tags == other.tags;
+          tags == other.tags &&
+          questionId == other.questionId;
 }
 
 enum CardKind { work, verification }
 
-enum CardStatus { open, inProgress, done }
+enum CardStatus { open, waiting, inProgress, done }
 
 class ColumnDto {
   final ColumnId id;
@@ -112,4 +171,77 @@ class ColumnDto {
           cards == other.cards;
 }
 
-enum ColumnId { inProgress, open, doneRecently }
+enum ColumnId { waiting, inProgress, open, doneRecently }
+
+class QuestionDto {
+  final String id;
+  final String item;
+  final String itemTitle;
+  final String? outcome;
+  final String plume;
+  final String age;
+  final String question;
+  final String considered;
+  final List<String> choices;
+  final AnswerDto? answer;
+
+  const QuestionDto({
+    required this.id,
+    required this.item,
+    required this.itemTitle,
+    this.outcome,
+    required this.plume,
+    required this.age,
+    required this.question,
+    required this.considered,
+    required this.choices,
+    this.answer,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      item.hashCode ^
+      itemTitle.hashCode ^
+      outcome.hashCode ^
+      plume.hashCode ^
+      age.hashCode ^
+      question.hashCode ^
+      considered.hashCode ^
+      choices.hashCode ^
+      answer.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QuestionDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          item == other.item &&
+          itemTitle == other.itemTitle &&
+          outcome == other.outcome &&
+          plume == other.plume &&
+          age == other.age &&
+          question == other.question &&
+          considered == other.considered &&
+          choices == other.choices &&
+          answer == other.answer;
+}
+
+class QuestionsDto {
+  final List<QuestionDto> open;
+  final List<QuestionDto> answered;
+
+  const QuestionsDto({required this.open, required this.answered});
+
+  @override
+  int get hashCode => open.hashCode ^ answered.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is QuestionsDto &&
+          runtimeType == other.runtimeType &&
+          open == other.open &&
+          answered == other.answered;
+}

@@ -5,9 +5,10 @@ use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, Draft, Judgement,
     Links, Submission,
 };
-use plumage_kernel::{ItemName, Title};
+use plumage_kernel::{ItemName, PlumeName, Title};
 
 use crate::detail::item_text;
+use crate::questions::questions_text;
 use crate::{AddArgs, BoardCommand};
 
 pub fn report(error: &dyn Error) -> String {
@@ -36,6 +37,19 @@ fn report_text(name: &ItemName, report: &CheckReport) -> String {
     }
 }
 
+fn print<E: Error>(result: Result<String, E>) -> ExitCode {
+    match result {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("plumage: {}", report(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn say<E: Error>(result: Result<String, E>) -> ExitCode {
     match result {
         Ok(text) => {
@@ -50,18 +64,17 @@ fn say<E: Error>(result: Result<String, E>) -> ExitCode {
 }
 
 pub fn board_text(view: &BoardView) -> String {
-    view.columns
-        .iter()
+    let waiting = (!view.waiting.cards.is_empty()).then_some(&view.waiting);
+    waiting
+        .into_iter()
+        .chain(&view.columns)
         .flat_map(|column| {
             let heading = format!("{} ({})\n", column.kind.heading(), column.cards.len());
             let cards = column.cards.iter().map(|card| {
-                let holder = card
-                    .holder()
-                    .map_or_else(|| "unclaimed".to_owned(), ToString::to_string);
                 format!(
                     "  {:<28} {:<14} {}\n      {}\n",
                     card.name.as_str(),
-                    holder,
+                    card.hands(),
                     card.when(view.now),
                     card.subtitle()
                 )
@@ -99,26 +112,10 @@ fn draft(args: AddArgs, title: Title) -> Draft {
 pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
-        BoardCommand::Board => match actions.load().await {
-            Ok(view) => {
-                print!("{}", board_text(&view));
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("plumage: {}", report(&error));
-                ExitCode::FAILURE
-            }
-        },
-        BoardCommand::Show { name } => match actions.show(&name).await {
-            Ok(item) => {
-                print!("{}", item_text(&item));
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("plumage: {}", report(&error));
-                ExitCode::FAILURE
-            }
-        },
+        BoardCommand::Board => print(actions.load().await.map(|view| board_text(&view))),
+        BoardCommand::Show { name } => {
+            print(actions.show(&name).await.map(|item| item_text(&item)))
+        }
         BoardCommand::Add(args) => match Title::parse(&args.title) {
             Ok(title) => finish(actions.add(&draft(*args, title)).await, "added"),
             Err(error) => {
@@ -184,6 +181,23 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 Some(rework) => format!("{name} closed; {rework} will put the work right"),
                 None => format!("{name} closed"),
             }))
+        }
+        BoardCommand::Questions => print(
+            actions
+                .questions()
+                .await
+                .map(|questions| questions_text(&questions)),
+        ),
+        BoardCommand::Answer {
+            question,
+            answer,
+            person,
+        } => {
+            let login = || std::env::var("USER").unwrap_or_default();
+            let person = person.unwrap_or_else(|| PlumeName::for_person(&login()));
+            let answered = actions.answer(&question, &person, &answer).await;
+            say(answered
+                .map(|answered| format!("answered {question}; {} is open again", answered.item)))
         }
         BoardCommand::Allow { name } => finish(actions.allow(&name).await, "allowed"),
     }

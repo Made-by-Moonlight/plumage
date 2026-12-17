@@ -23,7 +23,7 @@ impl World {
     fn paused_until(&self, raw: &str) -> Option<UnixMillis> {
         match self.item(raw).card.state {
             CardState::Claimed { paused, .. } => paused.map(|pausing| pausing.until),
-            CardState::Open | CardState::Done { .. } => None,
+            CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => None,
         }
     }
 

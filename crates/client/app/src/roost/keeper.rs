@@ -359,7 +359,8 @@ impl<P: RoostPorts> Keeper<P> {
                 ClaimItemError::NotFound
                 | ClaimItemError::ClaimedByOther { .. }
                 | ClaimItemError::OwnWork
-                | ClaimItemError::NeedsPerson,
+                | ClaimItemError::NeedsPerson
+                | ClaimItemError::AwaitsAnswer { .. },
             ) => Ok(Hold::Lost),
             Err(
                 error @ (ClaimItemError::Contended
@@ -512,7 +513,7 @@ impl<P: RoostPorts> Keeper<P> {
                 })?;
                 Ok(Rest::No)
             }
-            Standing::Judged { .. } | Standing::GaveUp { .. } => {
+            Standing::Judged { .. } | Standing::GaveUp { .. } | Standing::Asked { .. } => {
                 self.retry.reset();
                 self.finished()?;
                 Ok(Rest::No)
@@ -726,6 +727,7 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         | Standing::Working { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
+        | Standing::Asked { .. }
         | Standing::NoWork
         | Standing::ClaimLost { .. }
         | Standing::RemoteUnreachable { .. }
@@ -737,7 +739,7 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
 fn tries_on(item: &ItemDetail) -> u32 {
     match item.card.state {
         CardState::Claimed { failed_tries, .. } => failed_tries,
-        CardState::Open | CardState::Done { .. } => 0,
+        CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => 0,
     }
 }
 

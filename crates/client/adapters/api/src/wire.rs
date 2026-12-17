@@ -1,14 +1,14 @@
 use std::fmt::Display;
 
-use plumage_client_app::{CheckReport, ProgressNote};
+use plumage_client_app::{Asking, CheckReport, ProgressNote, Questions};
 use plumage_client_domain::{
-    Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing, ProgressEntry,
-    WorkResult,
+    Answer, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
+    ProgressEntry, Question, WorkResult,
 };
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, CommitIdError, ItemKind, ItemName, Line,
-    NameError, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Tag, TextError, Title,
-    TitleError, UnixMillis, Verdict,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, CommitId,
+    CommitIdError, ItemKind, ItemName, Line, NameError, Outcome, PlumeName, Prose, QuestionId,
+    QuestionText, ReleaseReason, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -38,6 +38,10 @@ pub enum WireError {
         #[source]
         source: CommitIdError,
     },
+    #[error("the response has no question")]
+    MissingQuestion,
+    #[error("a question has impossible choices")]
+    BadChoices(#[source] ChoicesError),
     #[error("verdict {0} is not one this client knows")]
     UnknownVerdict(i32),
     #[error("error reason {0:?} is not one this client knows")]
@@ -63,10 +67,70 @@ fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
     }
 }
 
+pub fn question_id(field: &'static str, raw: &str) -> Result<QuestionId, WireError> {
+    QuestionId::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+fn answer(answer: &pb::Answer) -> Result<Answer, WireError> {
+    Ok(Answer {
+        text: text("answer", AnswerText::parse)(&answer.text)?,
+        by: plume("by", &answer.by)?,
+        at: UnixMillis::new(answer.at_ms),
+    })
+}
+
+fn question(question: &pb::Question) -> Result<Question, WireError> {
+    let choices = each(&question.choices, text("choices", Line::parse))?;
+    Ok(Question {
+        id: question_id("id", &question.id)?,
+        item: name("item", &question.item)?,
+        plume: plume("plume", &question.plume)?,
+        asked_at: UnixMillis::new(question.asked_at_ms),
+        text: text("question", QuestionText::parse)(&question.question)?,
+        considered: text("considered", Prose::parse)(&question.considered)?,
+        choices: Choices::new(choices).map_err(WireError::BadChoices)?,
+        answer: question.answer.as_ref().map(answer).transpose()?,
+    })
+}
+
+pub fn required_question(sent: Option<&pb::Question>) -> Result<Question, WireError> {
+    sent.ok_or(WireError::MissingQuestion).and_then(question)
+}
+
+pub fn questions(response: &pb::ListQuestionsResponse) -> Result<Questions, WireError> {
+    let asked = response.questions.iter().map(|asked| {
+        Ok(AskedQuestion {
+            question: required_question(asked.question.as_ref())?,
+            title: Title::parse(&asked.title).map_err(WireError::BadTitle)?,
+            outcome: given(&asked.outcome, text("outcome", Outcome::parse))?,
+        })
+    });
+    Ok(Questions {
+        now: UnixMillis::new(response.now_ms),
+        asked: asked.collect::<Result<_, _>>()?,
+    })
+}
+
+pub fn ask_request(name: &ItemName, plume: &PlumeName, asking: &Asking) -> pb::AskQuestionRequest {
+    pb::AskQuestionRequest {
+        name: name.to_string(),
+        plume: plume.to_string(),
+        question: asking.question.to_string(),
+        considered: asking.considered.to_string(),
+        choices: all_sent(asking.choices.as_slice()),
+        done: sent(asking.so_far.as_ref()),
+        branch: sent(asking.branch.as_ref()),
+        commit: sent(asking.commit.as_ref()),
+    }
+}
+
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
-        Some(pb::item::State::Open(_)) => CardState::Open,
+        Some(pb::item::State::Open(_)) => match &item.question {
+            None => CardState::Open,
+            Some(asked) => CardState::Waiting(Box::new(question(asked)?)),
+        },
         Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
             plume: plume("plume", &claim.plume)?,
             renewed_at: UnixMillis::new(claim.renewed_at_ms),
@@ -212,6 +276,11 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .map(progress)
             .collect::<Result<_, _>>()?,
         result: response.result.as_ref().map(result).transpose()?,
+        questions: response
+            .questions
+            .iter()
+            .map(question)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -316,6 +385,7 @@ mod tests {
             added_at_ms: 5,
             state,
             needs_person: false,
+            question: None,
         }
     }
 
@@ -347,6 +417,7 @@ mod tests {
             links: None,
             progress: Vec::new(),
             result: None,
+            questions: Vec::new(),
         })
         .unwrap();
 
@@ -379,6 +450,7 @@ mod tests {
             links: Some(pb::Links::default()),
             progress: Vec::new(),
             result: None,
+            questions: Vec::new(),
         };
         let mut bad = full();
         bad.item = None;

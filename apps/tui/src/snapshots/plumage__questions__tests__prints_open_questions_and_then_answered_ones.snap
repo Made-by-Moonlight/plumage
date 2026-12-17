@@ -1,0 +1,28 @@
+---
+source: apps/tui/src/questions.rs
+expression: questions_text(&view)
+---
+1 question waits for an answer. Use `plumage answer <id> <answer>`.
+
+token-rotation-q2  ethan-tawny asked 1 min ago
+  title          Rotate plume tokens daily
+  outcome        No token lives longer than a day.
+  question       Should tokens rotate at midnight,
+                 or a day after they were made?
+  considered     Both keep the outcome true.
+  choices        At midnight
+                 A day later
+
+Answered last
+
+token-rotation-q1  ethan-tawny asked 1 min ago
+  title          Rotate plume tokens daily
+  outcome        No token lives longer than a day.
+  question       Should tokens rotate at midnight,
+                 or a day after they were made?
+  considered     Both keep the outcome true.
+  choices        At midnight
+                 A day later
+  answered by    barn, 30 s ago
+  answer         At midnight.
+                 In UTC.
