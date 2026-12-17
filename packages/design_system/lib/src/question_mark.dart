@@ -2,11 +2,17 @@ import 'package:flutter/widgets.dart';
 
 import 'colors.dart';
 
+enum QuestionLook { awaitsPerson, awaitsPlume, settled }
+
 class QuestionMark extends StatelessWidget {
-  const QuestionMark({super.key, required this.label, this.isOpen = true});
+  const QuestionMark({
+    super.key,
+    required this.label,
+    this.look = QuestionLook.awaitsPerson,
+  });
 
   final String label;
-  final bool isOpen;
+  final QuestionLook look;
 
   @override
   Widget build(BuildContext context) {
@@ -15,10 +21,14 @@ class QuestionMark extends StatelessWidget {
       container: true,
       label: label,
       child: CustomPaint(
-        size: const Size.square(12),
+        size: const Size.square(14),
         painter: _DiamondPainter(
-          color: isOpen ? colors.attention : colors.done,
-          isDashed: isOpen,
+          color: switch (look) {
+            QuestionLook.awaitsPerson => colors.attention,
+            QuestionLook.awaitsPlume => colors.work,
+            QuestionLook.settled => colors.done,
+          },
+          isDashed: look != QuestionLook.settled,
         ),
       ),
     );

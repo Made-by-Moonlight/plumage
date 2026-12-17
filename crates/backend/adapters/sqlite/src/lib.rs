@@ -18,7 +18,7 @@ use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, Sql
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
 use history::{CheckRunRow, ProgressRow, ResultRow};
-use question::QuestionRow;
+use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow};
 
 #[derive(Debug, thiserror::Error)]
@@ -46,21 +46,17 @@ macro_rules! select {
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
-             needs_person, failed_tries, verdict, question_id, \
-             question_plume, asked_at, question, considered, choices \
-             FROM items LEFT JOIN (SELECT id AS question_id, item AS question_item, plume AS question_plume, \
-             asked_at, question, considered, choices FROM questions WHERE answer IS NULL) AS waiting \
-             ON question_item = name ",
+             needs_person, failed_tries, verdict FROM items ",
             $rest
         )
     };
 }
 
-macro_rules! questions {
+macro_rules! turns {
     ($rest:literal) => {
         concat!(
-            "SELECT id, item, plume, asked_at, question, considered, choices, answer, answered_by, \
-             answered_at FROM questions ",
+            "SELECT id, item, kind, by_name, at, body, why_it_matters, facts, choices, leads_to \
+             FROM questions JOIN question_turns ON question = id ",
             $rest
         )
     };
@@ -270,53 +266,73 @@ async fn write_question(
     connection: &mut SqliteConnection,
     question: &Question,
 ) -> Result<(), sqlx::Error> {
-    let answer = question.answer.as_ref();
     sqlx::query(
-        "INSERT INTO questions (id, item, plume, asked_at, question, considered, choices, \
-         answer, answered_by, answered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
-         ON CONFLICT (id) DO UPDATE SET answer = excluded.answer, answered_by = excluded.answered_by, \
-         answered_at = excluded.answered_at",
+        "INSERT INTO questions (id, item, settled_at) VALUES (?1, ?2, ?3) \
+         ON CONFLICT (id) DO UPDATE SET settled_at = excluded.settled_at",
     )
     .bind(question.id.as_str())
     .bind(question.item.as_str())
-    .bind(question.asked_by.as_str())
-    .bind(question.asked_at.get())
-    .bind(question.text.as_str())
-    .bind(question.considered.as_str())
-    .bind(question::choices_column(&question.choices))
-    .bind(answer.map(|answer| answer.text.as_str()))
-    .bind(answer.map(|answer| answer.by.as_str()))
-    .bind(answer.map(|answer| answer.at.get()))
-    .execute(connection)
-    .await
-    .map(|_| ())
+    .bind(question.settled_at().map(UnixMillis::get))
+    .execute(&mut *connection)
+    .await?;
+    for (number, turn) in (0_i64..).zip(TurnColumns::of(question)) {
+        sqlx::query(
+            "INSERT INTO question_turns (question, number, kind, by_name, at, body, why_it_matters, \
+             facts, choices, leads_to) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+             ON CONFLICT (question, number) DO NOTHING",
+        )
+        .bind(question.id.as_str())
+        .bind(number)
+        .bind(turn.kind)
+        .bind(turn.by)
+        .bind(turn.at)
+        .bind(turn.body)
+        .bind(turn.why_it_matters)
+        .bind(turn.facts)
+        .bind(turn.choices)
+        .bind(turn.leads_to)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
 }
 
-fn read_questions(rows: Vec<QuestionRow>) -> Result<Vec<Question>, ItemStoreError> {
-    rows.into_iter()
-        .map(QuestionRow::into_question)
-        .collect::<Result<_, _>>()
-        .map_err(corrupt)
+fn read_questions(rows: Vec<TurnRow>) -> Result<Vec<Question>, ItemStoreError> {
+    into_questions(rows).map_err(corrupt)
+}
+
+async fn read_item(
+    connection: &mut SqliteConnection,
+    name: &ItemName,
+) -> Result<Option<Stored>, ItemStoreError> {
+    let row: Option<ItemRow> = sqlx::query_as(select!("WHERE name = ?1"))
+        .bind(name.as_str())
+        .fetch_optional(&mut *connection)
+        .await
+        .map_err(unreadable)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let open: Vec<TurnRow> = sqlx::query_as(turns!(
+        "WHERE item = ?1 AND settled_at IS NULL ORDER BY number"
+    ))
+    .bind(name.as_str())
+    .fetch_all(connection)
+    .await
+    .map_err(unreadable)?;
+    let mut open = by_item(read_questions(open)?);
+    row.into_stored(&mut open).map(Some).map_err(corrupt)
 }
 
 impl ItemStore for SqliteItemStore {
     async fn get(&self, name: &ItemName) -> Result<Option<Stored>, ItemStoreError> {
-        let row: Option<ItemRow> = sqlx::query_as(select!("WHERE name = ?1"))
-            .bind(name.as_str())
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(unreadable)?;
-        row.map(ItemRow::into_stored).transpose().map_err(corrupt)
+        let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
+        read_item(&mut snapshot, name).await
     }
 
     async fn detail(&self, name: &ItemName) -> Result<Option<Detail>, ItemStoreError> {
         let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
-        let row: Option<ItemRow> = sqlx::query_as(select!("WHERE name = ?1"))
-            .bind(name.as_str())
-            .fetch_optional(&mut *snapshot)
-            .await
-            .map_err(unreadable)?;
-        let Some(row) = row else {
+        let Some(Stored { item, .. }) = read_item(&mut snapshot, name).await? else {
             return Ok(None);
         };
         let progress: Vec<ProgressRow> = sqlx::query_as(
@@ -342,16 +358,15 @@ impl ItemStore for SqliteItemStore {
         .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
-        let questions: Vec<QuestionRow> = sqlx::query_as(questions!(
-            "WHERE item = ?1 ORDER BY asked_at, length(id), id"
-        ))
-        .bind(name.as_str())
-        .fetch_all(&mut *snapshot)
-        .await
-        .map_err(unreadable)?;
+        let questions: Vec<TurnRow> =
+            sqlx::query_as(turns!("WHERE item = ?1 ORDER BY length(id), id, number"))
+                .bind(name.as_str())
+                .fetch_all(&mut *snapshot)
+                .await
+                .map_err(unreadable)?;
         snapshot.commit().await.map_err(unreadable)?;
         Ok(Some(Detail {
-            item: row.into_stored().map_err(corrupt)?.item,
+            item,
             progress: progress
                 .into_iter()
                 .map(ProgressRow::into_entry)
@@ -366,34 +381,41 @@ impl ItemStore for SqliteItemStore {
     }
 
     async fn list(&self) -> Result<Vec<Stored>, ItemStoreError> {
+        let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
         let rows: Vec<ItemRow> = sqlx::query_as(select!("ORDER BY name"))
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *snapshot)
             .await
             .map_err(unreadable)?;
+        let open: Vec<TurnRow> =
+            sqlx::query_as(turns!("WHERE settled_at IS NULL ORDER BY id, number"))
+                .fetch_all(&mut *snapshot)
+                .await
+                .map_err(unreadable)?;
+        let mut open = by_item(read_questions(open)?);
         rows.into_iter()
-            .map(ItemRow::into_stored)
+            .map(|row| row.into_stored(&mut open))
             .collect::<Result<_, _>>()
             .map_err(corrupt)
     }
 
     async fn question(&self, id: &QuestionId) -> Result<Option<Question>, ItemStoreError> {
-        let row: Option<QuestionRow> = sqlx::query_as(questions!("WHERE id = ?1"))
+        let rows: Vec<TurnRow> = sqlx::query_as(turns!("WHERE id = ?1 ORDER BY number"))
             .bind(id.as_str())
-            .fetch_optional(&self.pool)
+            .fetch_all(&self.pool)
             .await
             .map_err(unreadable)?;
-        row.map(QuestionRow::into_question)
-            .transpose()
-            .map_err(corrupt)
+        read_questions(rows).map(|questions| questions.into_iter().next())
     }
 
-    async fn questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
-        let rows: Vec<QuestionRow> = sqlx::query_as(questions!(
-            "WHERE answer IS NULL OR id IN (SELECT id FROM questions WHERE answer IS NOT NULL \
-             ORDER BY answered_at DESC, asked_at, id LIMIT ?1) \
-             ORDER BY answer IS NOT NULL, answered_at DESC, asked_at, id"
+    async fn questions(&self, most_settled: usize) -> Result<Vec<Question>, ItemStoreError> {
+        let rows: Vec<TurnRow> = sqlx::query_as(turns!(
+            "WHERE settled_at IS NULL OR id IN (SELECT id FROM questions WHERE settled_at IS NOT NULL \
+             ORDER BY settled_at DESC, id LIMIT ?1) \
+             ORDER BY settled_at IS NOT NULL, settled_at DESC, \
+             (SELECT first.at FROM question_turns AS first WHERE first.question = id AND first.number = 0), \
+             id, number"
         ))
-        .bind(i64::try_from(most_answered).unwrap_or(i64::MAX))
+        .bind(i64::try_from(most_settled).unwrap_or(i64::MAX))
         .fetch_all(&self.pool)
         .await
         .map_err(unreadable)?;

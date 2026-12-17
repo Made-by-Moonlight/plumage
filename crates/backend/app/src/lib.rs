@@ -10,10 +10,13 @@ mod claim_item;
 mod get_item;
 mod list_board;
 mod list_questions;
+mod on_question;
 mod ports;
 mod report_checks;
+mod request_context;
 mod save_progress;
 mod submit_item;
+mod withdraw_question;
 
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
@@ -30,8 +33,10 @@ pub use ports::{
     UpdateError,
 };
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
+pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
+pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.
 pub const MAX_ATTEMPTS: usize = 3;

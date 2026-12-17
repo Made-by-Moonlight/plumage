@@ -1,7 +1,9 @@
-use plumage_backend_domain::{AnswerError, Question};
+use plumage_backend_domain::{Question, Settled, Step};
 use plumage_kernel::{AnswerText, Fault, PlumeName, QuestionId};
 
-use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::on_question::{OnQuestion, on_question};
+use crate::ports::Recorded;
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
 /// An answer was not recorded.
 #[derive(Debug, thiserror::Error)]
@@ -10,6 +12,8 @@ pub enum AnswerQuestionError {
     NotFound,
     #[error("{by} already answered this question")]
     AlreadyAnswered { by: PlumeName },
+    #[error("{by} withdrew this question")]
+    Withdrawn { by: PlumeName },
     #[error("plumes kept changing the item this question is about; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -18,7 +22,8 @@ pub enum AnswerQuestionError {
 
 /// A person answers a question. The answer, its note in the item's progress log and the opening
 /// of the item are one write. A question is answered once; sending the very same answer again, as
-/// after a lost reply, is fine.
+/// after a lost reply, is fine. A person who asked for more context may answer before they get it:
+/// a plume that is explaining keeps the item and goes on with the answer.
 pub struct AnswerQuestion<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -31,39 +36,22 @@ impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
         by: &PlumeName,
         answer: &AnswerText,
     ) -> Result<Question, AnswerQuestionError> {
+        let step = Step::Answered(answer.clone());
         for _ in 0..MAX_ATTEMPTS {
-            let question = self
-                .store
-                .question(id)
-                .await
-                .map_err(unavailable)?
-                .ok_or(AnswerQuestionError::NotFound)?;
-            if let Some(kept) = &question.answer
-                && &kept.by == by
-                && &kept.text == answer
-            {
-                return Ok(question);
+            let found = on_question(self.store, id).await.map_err(unavailable)?;
+            let (question, stored) = match found {
+                OnQuestion::Unknown => return Err(AnswerQuestionError::NotFound),
+                OnQuestion::Moved => continue,
+                OnQuestion::Found { question, stored } => (question, stored),
+            };
+            if question.ends_with(by, &step) {
+                return Ok(*question);
             }
-            let stored = self
-                .store
-                .get(&question.item)
-                .await
-                .map_err(unavailable)?
-                .ok_or(AnswerQuestionError::NotFound)?;
             let noted = stored
                 .item
                 .answer(&question, by, self.clock.now(), answer)
-                .map_err(|refusal| match refusal {
-                    AnswerError::AlreadyAnswered { by } => {
-                        AnswerQuestionError::AlreadyAnswered { by }
-                    }
-                })?;
-            let change = Change {
-                progress: Some(noted.entry),
-                question: Some(noted.question.clone()),
-                ..Change::to(noted.item, Some(stored.revision))
-            };
-            match self.store.apply(&[change]).await {
+                .map_err(refused)?;
+            match self.store.apply(&[noted.change(stored.revision)]).await {
                 Ok(()) => return Ok(noted.question),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
@@ -78,5 +66,12 @@ impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
 fn unavailable(error: ItemStoreError) -> AnswerQuestionError {
     match error {
         ItemStoreError::Unavailable(fault) => AnswerQuestionError::Unavailable(fault),
+    }
+}
+
+fn refused(settled: Settled) -> AnswerQuestionError {
+    match settled {
+        Settled::Answered { by } => AnswerQuestionError::AlreadyAnswered { by },
+        Settled::Withdrawn { by } => AnswerQuestionError::Withdrawn { by },
     }
 }

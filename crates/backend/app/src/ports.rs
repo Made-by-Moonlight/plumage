@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
+use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -49,7 +49,8 @@ pub struct Change {
     pub progress: Option<ProgressEntry>,
     /// Takes the place of the item's result.
     pub result: Option<WorkResult>,
-    /// Takes the place of the item's question with this id, or is a new one.
+    /// Takes the place of the item's question with this id, or is a new one. Turns are only ever
+    /// added to a question.
     pub question: Option<Question>,
 }
 
@@ -61,6 +62,20 @@ impl Change {
             progress: None,
             result: None,
             question: None,
+        }
+    }
+}
+
+pub(crate) trait Recorded {
+    fn change(&self, read_at: Revision) -> Change;
+}
+
+impl Recorded for Noted {
+    fn change(&self, read_at: Revision) -> Change {
+        Change {
+            progress: Some(self.entry.clone()),
+            question: Some(self.question.clone()),
+            ..Change::to(self.item.clone(), Some(read_at))
         }
     }
 }
@@ -121,11 +136,11 @@ pub trait ItemStore: Send + Sync {
         id: &QuestionId,
     ) -> impl Future<Output = Result<Option<Question>, ItemStoreError>> + Send;
 
-    /// Every open question, oldest first, and then the ones answered last, newest first and at
+    /// Every open question, oldest first, and then the ones settled last, newest first and at
     /// most this many.
     fn questions(
         &self,
-        most_answered: usize,
+        most_settled: usize,
     ) -> impl Future<Output = Result<Vec<Question>, ItemStoreError>> + Send;
 
     /// Stores a new item at [`Revision::FIRST`].
@@ -151,7 +166,7 @@ pub trait ItemStore: Send + Sync {
     ) -> impl Future<Output = Result<(), TakeError>> + Send;
 
     /// Makes every change, or none of them if any cannot be made. One call is one transaction, so
-    /// nobody ever sees some of the changes without the others. An item is read as waiting exactly
-    /// while it has an open question.
+    /// nobody ever sees some of the changes without the others. An item is read with its
+    /// open question, if it has one, and as waiting exactly while that awaits a person.
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }

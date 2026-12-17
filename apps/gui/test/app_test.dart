@@ -15,6 +15,7 @@ Finder rail(Section section) =>
 
 final mark = find.byKey(const Key('questions-wait'));
 final answerField = find.byType(TextField);
+final moreContext = find.widgetWithText(OutlinedButton, 'Ask for more context');
 final send = find.widgetWithText(FilledButton, 'Send');
 
 String typed(WidgetTester tester) =>
@@ -43,14 +44,24 @@ void main() {
       expect(failureMessage(failure), isNotEmpty);
     }
     final messages = AnswerProblem.values
-        .map((problem) => answerFailureMessage(AnswerFailure(problem: problem)))
+        .map(
+          (problem) => answerFailureMessage(
+            Reaction.answer,
+            AnswerFailure(problem: problem),
+          ),
+        )
         .toSet();
     expect(messages, hasLength(AnswerProblem.values.length));
     const taken = AnswerFailure(
       problem: AnswerProblem.alreadyAnswered,
-      answeredBy: 'barn',
+      settledBy: 'barn',
     );
-    expect(answerFailureMessage(taken), contains('barn answered first'));
+    for (final reaction in Reaction.values) {
+      expect(
+        answerFailureMessage(reaction, taken),
+        contains('barn answered first'),
+      );
+    }
   });
 
   test('a choice fills the answer and keeps what was typed', () {
@@ -72,8 +83,9 @@ void main() {
         app(
           board: boardWith(List.filled(6, waitingCard)),
           open: [first, second],
-          closed: [answered],
-          onAnswer: (_, _) async =>
+          unclear: [unclear],
+          settled: [answered],
+          onReact: (_, _, _) async =>
               const AnswerFailure(problem: AnswerProblem.serverUnreachable),
         ),
       );
@@ -129,18 +141,19 @@ void main() {
 
     expect(find.text('tawny asked 3 min ago'), findsOneWidget);
     expect(find.text('The readme uses both words.'), findsOneWidget);
+    expect(find.text('A formal page.'), findsOneWidget);
     expect(find.textContaining('The page greets'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, 'Hello'), findsOneWidget);
   });
 
   testWidgets('a choice is sent and the question is done with', (tester) async {
     final sent = <(String, String)>[];
-    Future<AnswerFailure?> keep(String id, String text) async {
+    Future<AnswerFailure?> keep(Reaction _, String id, String text) async {
       sent.add((id, text));
       return null;
     }
 
-    await tester.pumpWidget(app(open: [first], onAnswer: keep));
+    await tester.pumpWidget(app(open: [first], onReact: keep));
     await openQuestions(tester);
     expect(tester.widget<FilledButton>(send).onPressed, isNull);
     await tapOn(tester, find.widgetWithText(OutlinedButton, 'Hi'));
@@ -156,12 +169,12 @@ void main() {
   testWidgets('typed text survives a failure, a refresh and other questions', (
     tester,
   ) async {
-    Future<AnswerFailure?> refuse(String id, String text) async =>
+    Future<AnswerFailure?> refuse(Reaction _, String id, String text) async =>
         const AnswerFailure(problem: AnswerProblem.serverUnreachable);
     Widget showing({BoardFailure? failure, List<QuestionDto>? open}) => app(
       open: open ?? [first, second],
       questionsFailure: failure,
-      onAnswer: refuse,
+      onReact: refuse,
     );
 
     await tester.pumpWidget(showing());
@@ -173,7 +186,12 @@ void main() {
     expect(find.textContaining('Your answer was not sent'), findsOneWidget);
     expect(typed(tester), 'Hello.\nWith a stop.');
 
+    await tester.showKeyboard(answerField);
     await tester.pumpWidget(showing(failure: BoardFailure.serverUnreachable));
+    final editor = tester.widget<EditableText>(
+      find.descendant(of: answerField, matching: find.byType(EditableText)),
+    );
+    expect(editor.focusNode.hasFocus, isTrue);
     expect(typed(tester), 'Hello.\nWith a stop.');
     await tester.tap(find.text('Is a footer wanted?'));
     await tester.pump();
@@ -188,18 +206,19 @@ void main() {
     final taken = question(
       'greeting-q1',
       'Hello or hi?',
-      answer: const AnswerDto(text: 'Hi', given: 'barn, 1 s ago'),
+      later: [turn(TurnKind.answered, 'barn', words: 'Hi')],
+      stage: QuestionStage.settled,
     );
     await tester.pumpWidget(
-      app(open: [second], closed: [taken], onAnswer: refuse),
+      app(open: [second], settled: [taken], onReact: refuse),
     );
-    expect(find.text('Answered by barn, 1 s ago'), findsOneWidget);
+    expect(find.text('barn answered 3 min ago'), findsOneWidget);
     expect(find.text('What you typed and did not send'), findsOneWidget);
     expect(find.text('Hello.\nWith a stop.'), findsOneWidget);
   });
 
   testWidgets('answered questions can be read', (tester) async {
-    await tester.pumpWidget(app(closed: [answered]));
+    await tester.pumpWidget(app(settled: [answered]));
     expect(mark, findsNothing);
     await openQuestions(tester);
     expect(find.text('Nothing waits for you.'), findsOneWidget);
@@ -207,12 +226,87 @@ void main() {
     expect(answerField, findsNothing);
   });
 
+  testWidgets('more context is asked for without a note and only once', (
+    tester,
+  ) async {
+    final sent = <(Reaction, String)>[];
+    Future<AnswerFailure?> keep(
+      Reaction reaction,
+      String _,
+      String text,
+    ) async {
+      sent.add((reaction, text));
+      return null;
+    }
+
+    await tester.pumpWidget(app(open: [first], onReact: keep));
+    await openQuestions(tester);
+    await tapOn(tester, moreContext);
+    await tester.pump();
+    expect(sent, [(Reaction.moreContext, '')]);
+    expect(find.textContaining('A plume explains this next'), findsOneWidget);
+    expect(moreContext, findsNothing);
+    expect(mark, findsNothing);
+
+    await tester.pumpWidget(app(unclear: [unclear], onReact: keep));
+    expect(mark, findsNothing);
+    expect(find.text('Nothing waits for you.'), findsOneWidget);
+    expect(find.text('Waiting for tawny to explain'), findsNWidgets(2));
+    expect(find.text('Who reads it?'), findsOneWidget);
+    expect(moreContext, findsNothing);
+    await tester.enterText(answerField, 'Hello.');
+    await tester.pump();
+    await tapOn(tester, send);
+    await tester.pump();
+    expect(sent.last, (Reaction.answer, 'Hello.'));
+
+    await tester.pumpWidget(app(open: [explained], onReact: keep));
+    expect(mark, findsOneWidget);
+    expect(find.text('snowy explained 3 min ago'), findsOneWidget);
+    expect(find.text('Which word greets children?'), findsNWidgets(2));
+    expect(find.text('Before that'), findsOneWidget);
+    expect(find.textContaining('Hello or hi?'), findsOneWidget);
+    expect(find.text('barn wanted more context 3 min ago'), findsOneWidget);
+    expect(moreContext, findsOneWidget);
+  });
+
+  testWidgets('what is typed goes along as the note and survives a failure', (
+    tester,
+  ) async {
+    final failures = <AnswerFailure?>[
+      const AnswerFailure(problem: AnswerProblem.serverUnreachable),
+      null,
+    ];
+    final sent = <String>[];
+    Future<AnswerFailure?> react(Reaction _, String _, String text) async {
+      sent.add(text);
+      return failures.removeAt(0);
+    }
+
+    await tester.pumpWidget(app(open: [first], onReact: react));
+    await openQuestions(tester);
+    await tester.enterText(answerField, 'Who reads it?');
+    await tester.pump();
+    await tapOn(tester, moreContext);
+    await tester.pump();
+    expect(
+      find.textContaining('Your request for more context was not sent'),
+      findsOneWidget,
+    );
+    expect(typed(tester), 'Who reads it?');
+    await tapOn(tester, moreContext);
+    await tester.pump();
+    expect(sent, ['Who reads it?', 'Who reads it?']);
+    await tester.pumpWidget(app(open: [explained], onReact: react));
+    expect(typed(tester), '');
+  });
+
   testWidgets('works with the keyboard alone', (tester) async {
     final sent = <String>[];
     await tester.pumpWidget(
       app(
         open: [first],
-        onAnswer: (_, text) async {
+        onReact: (_, _, text) async {
           sent.add(text);
           return null;
         },
@@ -226,7 +320,7 @@ void main() {
     await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.enter);
-    expect(find.text('What it considered'), findsOneWidget);
+    expect(find.text('Why it matters'), findsOneWidget);
     for (var tabs = 0; tabs < 12 && typed(tester).isEmpty; tabs++) {
       await press(LogicalKeyboardKey.tab);
       final focused = FocusManager.instance.primaryFocus?.context;

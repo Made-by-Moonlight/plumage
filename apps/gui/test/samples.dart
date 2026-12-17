@@ -59,46 +59,102 @@ BoardDto boardWith(List<CardDto> waiting) => BoardDto(
   columns: columns,
 );
 
+StatementDto statement(String text, {List<ChoiceDto> choices = const []}) =>
+    StatementDto(
+      question: text,
+      whyItMatters: 'It is the first word a reader sees.',
+      facts: 'The readme uses both words.',
+      choices: choices,
+    );
+
+TurnDto turn(
+  TurnKind kind,
+  String by, {
+  String? words,
+  StatementDto? statement,
+}) => TurnDto(
+  kind: kind,
+  by: by,
+  age: '3 min ago',
+  words: words,
+  statement: statement,
+);
+
 QuestionDto question(
   String id,
   String text, {
-  List<String> choices = const [],
-  AnswerDto? answer,
-}) => QuestionDto(
-  id: id,
-  item: 'greeting',
-  itemTitle: 'Greet the reader',
-  outcome: 'The page greets whoever opens it.',
-  plume: 'tawny',
-  age: '3 min ago',
-  question: text,
-  considered: 'The readme uses both words.',
-  choices: choices,
-  answer: answer,
-);
+  List<ChoiceDto> choices = const [],
+  List<TurnDto> later = const [],
+  QuestionStage stage = QuestionStage.awaitsPerson,
+  String? awaitedPlume,
+}) {
+  final asked = statement(text, choices: choices);
+  final turns = [turn(TurnKind.asked, 'tawny', statement: asked), ...later];
+  final latest = turns.lastWhere((turn) => turn.statement != null);
+  return QuestionDto(
+    id: id,
+    item: 'greeting',
+    itemTitle: 'Greet the reader',
+    outcome: 'The page greets whoever opens it.',
+    plume: 'tawny',
+    age: '3 min ago',
+    stage: stage,
+    awaitedPlume: awaitedPlume,
+    statement: latest.statement!,
+    turns: turns,
+  );
+}
 
-final first = question('greeting-q1', 'Hello or hi?', choices: ['Hello', 'Hi']);
+const choices = [
+  ChoiceDto(text: 'Hello', leadsTo: 'A formal page.'),
+  ChoiceDto(text: 'Hi', leadsTo: 'A casual page.'),
+];
+final first = question('greeting-q1', 'Hello or hi?', choices: choices);
 final second = question('footer-q1', 'Is a footer wanted?');
+final wanted = turn(TurnKind.moreWanted, 'barn', words: 'Who reads it?');
+final unclear = question(
+  'greeting-q1',
+  'Hello or hi?',
+  choices: choices,
+  later: [wanted],
+  stage: QuestionStage.awaitsPlume,
+  awaitedPlume: 'Waiting for tawny to explain',
+);
+final explained = question(
+  'greeting-q1',
+  'Hello or hi?',
+  choices: choices,
+  later: [
+    wanted,
+    turn(
+      TurnKind.explained,
+      'snowy',
+      statement: statement('Which word greets children?'),
+    ),
+  ],
+);
 final answered = question(
   'title-q1',
   'Which title?',
-  answer: const AnswerDto(text: 'The short one.', given: 'barn, 2 h ago'),
+  later: [turn(TurnKind.answered, 'barn', words: 'The short one.')],
+  stage: QuestionStage.settled,
 );
 
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
   List<QuestionDto> open = const [],
-  List<QuestionDto> closed = const [],
+  List<QuestionDto> unclear = const [],
+  List<QuestionDto> settled = const [],
   BoardFailure? questionsFailure,
-  AnswerSender? onAnswer,
+  Reactor? onReact,
 }) => PlumageApp(
   home: AppShell(
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
-    questions: QuestionsDto(open: open, answered: closed),
+    questions: QuestionsDto(open: open, unclear: unclear, settled: settled),
     questionsFailure: questionsFailure,
-    onAnswer: onAnswer ?? (_, _) async => null,
+    onReact: onReact ?? (_, _, _) async => null,
   ),
 );

@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
 use plumage_client_app::{AgentCall, Handoff, Inquiry};
-use plumage_kernel::{Choices, ChoicesError, Line, Prose, QuestionText, TextError, Verdict};
+use plumage_kernel::{
+    Choice, Choices, ChoicesError, Line, Prose, QuestionText, Remark, Statement, TextError, Verdict,
+};
 use rmcp::model::Tool;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,6 +13,7 @@ const WHOAMI: &str = "whoami";
 const SAVE_HANDOFF: &str = "save_handoff";
 const SUBMIT: &str = "submit";
 const ASK: &str = "ask";
+const WITHDRAW_QUESTION: &str = "withdraw_question";
 const RELEASE: &str = "release";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
@@ -18,7 +21,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask` and `release`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question` and `release`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -58,9 +61,23 @@ enum VerdictArgument {
 #[serde(deny_unknown_fields)]
 struct AskArguments {
     question: String,
-    considered: String,
-    choices: Option<Vec<String>>,
+    why_it_matters: String,
+    facts: String,
+    choices: Option<Vec<ChoiceArgument>>,
     done: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChoiceArgument {
+    choice: String,
+    leads_to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WithdrawArguments {
+    why: String,
 }
 
 #[derive(Deserialize)]
@@ -97,22 +114,36 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         ASK => {
             let AskArguments {
                 question,
-                considered,
+                why_it_matters,
+                facts,
                 choices,
                 done,
             } = read(arguments)?;
-            let text = |field| move |problem| CallProblem::Text { field, problem };
-            let choices = choices.unwrap_or_default();
-            let choices = choices.iter().filter(|choice| !choice.trim().is_empty());
             let choices = choices
-                .map(|choice| Line::parse(choice).map_err(text(CHOICES)))
+                .unwrap_or_default()
+                .iter()
+                .map(|offered| {
+                    Ok(Choice {
+                        text: text("choice", Line::parse(&offered.choice))?,
+                        leads_to: text("leads_to", Line::parse(&offered.leads_to))?,
+                    })
+                })
                 .collect::<Result<_, _>>()?;
             Ok(AgentCall::Ask(Inquiry {
-                question: QuestionText::parse(&question).map_err(text("question"))?,
-                considered: prose("considered", &considered)?,
-                choices: Choices::new(choices).map_err(CallProblem::Choices)?,
+                statement: Statement {
+                    question: text("question", QuestionText::parse(&question))?,
+                    why_it_matters: prose("why_it_matters", &why_it_matters)?,
+                    facts: prose("facts", &facts)?,
+                    choices: Choices::new(choices).map_err(CallProblem::Choices)?,
+                },
                 so_far: optional("done", done)?,
             }))
+        }
+        WITHDRAW_QUESTION => {
+            let WithdrawArguments { why } = read(arguments)?;
+            Ok(AgentCall::WithdrawQuestion {
+                why: text("why", Remark::parse(&why))?,
+            })
         }
         RELEASE => {
             let ReleaseArguments { why } = read(arguments)?;
@@ -128,8 +159,12 @@ fn read<T: DeserializeOwned>(arguments: Map<String, Value>) -> Result<T, CallPro
     serde_json::from_value(Value::Object(arguments)).map_err(CallProblem::Arguments)
 }
 
+fn text<T>(field: &'static str, parsed: Result<T, TextError>) -> Result<T, CallProblem> {
+    parsed.map_err(|problem| CallProblem::Text { field, problem })
+}
+
 fn prose(field: &'static str, raw: &str) -> Result<Prose, CallProblem> {
-    Prose::parse(raw).map_err(|problem| CallProblem::Text { field, problem })
+    text(field, Prose::parse(raw))
 }
 
 fn optional(field: &'static str, raw: Option<String>) -> Result<Option<Prose>, CallProblem> {
@@ -177,29 +212,41 @@ pub(crate) fn definitions() -> Vec<Tool> {
         tool(
             ASK,
             "Put one question to a person when you cannot go on without a decision: the answer \
-             changes the result, and you cannot find it out yourself. Your files are saved and the \
-             item waits for the answer. This ends your work: end your turn afterwards.",
+             changes the result, and you cannot find it out yourself. Or explain the question that \
+             `whoami` told you to explain. Write for someone who has not seen the code. Your files \
+             are saved and the item waits for the person. This ends your work: end your turn \
+             afterwards.",
             &[
+                ("question", "What is to be decided, as one question."),
                 (
-                    "question",
-                    "One question, which makes sense to someone who has not seen your work.",
+                    "why_it_matters",
+                    "What hangs on it for the item: what the person would notice.",
                 ),
                 (
-                    "considered",
-                    "What you looked at and thought about, and what hangs on the answer.",
+                    "facts",
+                    "What you found out, with the files or places to look at, and why that does not \
+                     settle it.",
                 ),
             ],
             &[
                 (
                     CHOICES,
-                    "A few short answers to pick from, best first, if you see some. Others can \
-                     still be given.",
+                    "The answers you see, best first, each with what it would lead to. The person \
+                     can still answer something else.",
                 ),
                 (
                     "done",
                     "What is finished so far, for whoever goes on with the answer.",
                 ),
             ],
+        ),
+        tool(
+            WITHDRAW_QUESTION,
+            "Only when `whoami` told you to explain a question: take it back, because the repo or \
+             the item settles it and nobody has to answer. You keep the item. Call `whoami` again \
+             afterwards and go on with it.",
+            &[("why", "What settles it, and where that is written.")],
+            &[],
         ),
         tool(
             RELEASE,
@@ -229,7 +276,15 @@ fn tool(
                     json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
                 }
                 CHOICES => {
-                    let items = json!({"type": "string"});
+                    let items = json!({
+                        "type": "object",
+                        "properties": {
+                            "choice": {"type": "string", "description": "A short answer."},
+                            "leads_to": {"type": "string", "description": "What happens then."},
+                        },
+                        "required": ["choice", "leads_to"],
+                        "additionalProperties": false,
+                    });
                     json!({"type": "array", "items": items, "description": meaning})
                 }
                 _ => json!({"type": "string", "description": meaning}),
@@ -294,13 +349,36 @@ mod tests {
             ),
             (
                 "ask",
-                json!({"question": "Which?", "considered": "x", "choices": vec!["y"; 9]}),
+                json!({"question": "Which?", "why_it_matters": "x", "facts": "x",
+                    "choices": vec![json!({"choice": "y", "leads_to": "z"}); 9]}),
                 "at most 8 choices",
             ),
             (
                 "ask",
-                json!({"question": "Which?", "considered": "x", "choices": ["a\nb"]}),
-                "`choices` is wrong",
+                json!({"question": "Which?", "why_it_matters": "x", "facts": "x",
+                    "choices": [{"choice": "y"}]}),
+                "missing field `leads_to`",
+            ),
+            (
+                "ask",
+                json!({"question": "Which?", "why_it_matters": "x", "facts": "x",
+                    "choices": [{"choice": "y", "leads_to": " "}]}),
+                "`leads_to` is wrong",
+            ),
+            (
+                "ask",
+                json!({"question": "Which?", "facts": "x"}),
+                "missing field `why_it_matters`",
+            ),
+            (
+                "ask",
+                json!({"question": "Which?", "why_it_matters": "x", "facts": "  "}),
+                "`facts` is wrong",
+            ),
+            (
+                "ask",
+                json!({"question": "", "why_it_matters": "x", "facts": "x"}),
+                "`question` is wrong",
             ),
             ("finish", json!({}), "no tool called `finish`"),
         ] {
@@ -332,14 +410,22 @@ mod tests {
     fn a_question_comes_with_its_choices() {
         let arguments = json!({
             "question": "Hello or hi?",
-            "considered": "Both are used.",
-            "choices": ["Hello", "", "Hi"],
+            "why_it_matters": "Every page starts with it.",
+            "facts": "README.md uses both.",
+            "choices": [
+                {"choice": "Hello", "leads_to": "A formal page."},
+                {"choice": "Hi", "leads_to": "A casual page."},
+            ],
         });
         let AgentCall::Ask(inquiry) = parse("ask", object(arguments)).unwrap() else {
             panic!("expected a question");
         };
-        let choices = inquiry.choices.as_slice().iter().map(ToString::to_string);
-        assert_eq!(choices.collect::<Vec<_>>(), ["Hello", "Hi"]);
+        let choices = inquiry.statement.choices.as_slice().iter();
+        let choices = choices.map(|choice| format!("{}: {}", choice.text, choice.leads_to));
+        assert_eq!(
+            choices.collect::<Vec<_>>(),
+            ["Hello: A formal page.", "Hi: A casual page."]
+        );
         assert_eq!(inquiry.so_far, None);
     }
 

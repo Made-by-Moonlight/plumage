@@ -2,13 +2,14 @@ use std::fmt::Display;
 
 use plumage_client_app::{Asking, CheckReport, ProgressNote, Questions};
 use plumage_client_domain::{
-    Answer, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
-    ProgressEntry, Question, WorkResult,
+    AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
+    ProgressEntry, WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, CommitId,
-    CommitIdError, ItemKind, ItemName, Line, NameError, Outcome, PlumeName, Prose, QuestionId,
-    QuestionText, ReleaseReason, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
+    CommitIdError, ItemKind, ItemName, Line, NameError, Opening, Outcome, PlumeName, Prose,
+    Question, QuestionId, QuestionText, ReleaseReason, Remark, RepoName, Stage, Statement, Step,
+    Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -40,6 +41,10 @@ pub enum WireError {
     },
     #[error("the response has no question")]
     MissingQuestion,
+    #[error("question {question} has nobody asking it")]
+    NothingAsked { question: String },
+    #[error("a turn of a question says nothing")]
+    MissingStep,
     #[error("a question has impossible choices")]
     BadChoices(#[source] ChoicesError),
     #[error("verdict {0} is not one this client knows")]
@@ -71,25 +76,56 @@ pub fn question_id(field: &'static str, raw: &str) -> Result<QuestionId, WireErr
     QuestionId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn answer(answer: &pb::Answer) -> Result<Answer, WireError> {
-    Ok(Answer {
-        text: text("answer", AnswerText::parse)(&answer.text)?,
-        by: plume("by", &answer.by)?,
-        at: UnixMillis::new(answer.at_ms),
+fn statement(sent: &pb::Statement) -> Result<Statement, WireError> {
+    let choices = sent.choices.iter().map(|choice| {
+        Ok(Choice {
+            text: text("choices.text", Line::parse)(&choice.text)?,
+            leads_to: text("choices.leads_to", Line::parse)(&choice.leads_to)?,
+        })
+    });
+    let choices = choices.collect::<Result<_, WireError>>()?;
+    Ok(Statement {
+        question: text("question", QuestionText::parse)(&sent.question)?,
+        why_it_matters: text("why_it_matters", Prose::parse)(&sent.why_it_matters)?,
+        facts: text("facts", Prose::parse)(&sent.facts)?,
+        choices: Choices::new(choices).map_err(WireError::BadChoices)?,
     })
 }
 
-fn question(question: &pb::Question) -> Result<Question, WireError> {
-    let choices = each(&question.choices, text("choices", Line::parse))?;
+fn turn(sent: &pb::QuestionTurn) -> Result<Turn, WireError> {
+    use pb::question_turn::Step as Sent;
+    let step = match sent.step.as_ref().ok_or(WireError::MissingStep)? {
+        Sent::Stated(stated) => Step::Stated(statement(stated)?),
+        Sent::MoreWanted(wanted) => {
+            Step::MoreWanted(given(&wanted.missing, text("missing", Remark::parse))?)
+        }
+        Sent::Answered(answer) => Step::Answered(text("answered", AnswerText::parse)(answer)?),
+        Sent::Withdrawn(reason) => Step::Withdrawn(text("withdrawn", Remark::parse)(reason)?),
+    };
+    Ok(Turn {
+        by: plume("by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        step,
+    })
+}
+
+fn question(sent: &pb::Question) -> Result<Question, WireError> {
+    let mut turns = sent.turns.iter().map(turn);
+    let Some(Turn {
+        by,
+        at,
+        step: Step::Stated(statement),
+    }) = turns.next().transpose()?
+    else {
+        return Err(WireError::NothingAsked {
+            question: sent.id.clone(),
+        });
+    };
     Ok(Question {
-        id: question_id("id", &question.id)?,
-        item: name("item", &question.item)?,
-        plume: plume("plume", &question.plume)?,
-        asked_at: UnixMillis::new(question.asked_at_ms),
-        text: text("question", QuestionText::parse)(&question.question)?,
-        considered: text("considered", Prose::parse)(&question.considered)?,
-        choices: Choices::new(choices).map_err(WireError::BadChoices)?,
-        answer: question.answer.as_ref().map(answer).transpose()?,
+        id: question_id("id", &sent.id)?,
+        item: name("item", &sent.item)?,
+        opening: Opening { by, at, statement },
+        later: turns.collect::<Result<_, _>>()?,
     })
 }
 
@@ -103,6 +139,9 @@ pub fn questions(response: &pb::ListQuestionsResponse) -> Result<Questions, Wire
             question: required_question(asked.question.as_ref())?,
             title: Title::parse(&asked.title).map_err(WireError::BadTitle)?,
             outcome: given(&asked.outcome, text("outcome", Outcome::parse))?,
+            explainer: (!asked.explainer.is_empty())
+                .then(|| plume("explainer", &asked.explainer))
+                .transpose()?,
         })
     });
     Ok(Questions {
@@ -111,13 +150,29 @@ pub fn questions(response: &pb::ListQuestionsResponse) -> Result<Questions, Wire
     })
 }
 
+fn statement_request(statement: &Statement) -> pb::Statement {
+    let choices = statement
+        .choices
+        .as_slice()
+        .iter()
+        .map(|choice| pb::Choice {
+            text: choice.text.to_string(),
+            leads_to: choice.leads_to.to_string(),
+        });
+    pb::Statement {
+        question: statement.question.to_string(),
+        why_it_matters: statement.why_it_matters.to_string(),
+        facts: statement.facts.to_string(),
+        choices: choices.collect(),
+    }
+}
+
 pub fn ask_request(name: &ItemName, plume: &PlumeName, asking: &Asking) -> pb::AskQuestionRequest {
     pb::AskQuestionRequest {
         name: name.to_string(),
         plume: plume.to_string(),
-        question: asking.question.to_string(),
-        considered: asking.considered.to_string(),
-        choices: all_sent(asking.choices.as_slice()),
+        statement: Some(statement_request(&asking.statement)),
+        explains: sent(asking.explains.as_ref()),
         done: sent(asking.so_far.as_ref()),
         branch: sent(asking.branch.as_ref()),
         commit: sent(asking.commit.as_ref()),
@@ -125,12 +180,15 @@ pub fn ask_request(name: &ItemName, plume: &PlumeName, asking: &Asking) -> pb::A
 }
 
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
+    let open_question = item.question.as_ref().map(question).transpose()?;
+    let open_question = open_question.map(Box::new);
+    let (awaited, to_explain) = match open_question {
+        Some(question) if question.stage() == Stage::AwaitsPerson => (Some(question), None),
+        question => (None, question),
+    };
     let state = match item.state {
         None => return Err(WireError::MissingState { item: item.name }),
-        Some(pb::item::State::Open(_)) => match &item.question {
-            None => CardState::Open,
-            Some(asked) => CardState::Waiting(Box::new(question(asked)?)),
-        },
+        Some(pb::item::State::Open(_)) => awaited.map_or(CardState::Open, CardState::Waiting),
         Some(pb::item::State::Claimed(claim)) => CardState::Claimed {
             plume: plume("plume", &claim.plume)?,
             renewed_at: UnixMillis::new(claim.renewed_at_ms),
@@ -172,6 +230,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         added_at: UnixMillis::new(item.added_at_ms),
         state,
         needs_person: item.needs_person,
+        to_explain,
     })
 }
 
@@ -387,6 +446,55 @@ mod tests {
             needs_person: false,
             question: None,
         }
+    }
+
+    fn sent_question(turns: Vec<pb::question_turn::Step>) -> pb::Question {
+        let turns = turns.into_iter().map(|step| pb::QuestionTurn {
+            by: "tawny".to_owned(),
+            at_ms: 7,
+            step: Some(step),
+        });
+        pb::Question {
+            id: "x-q1".to_owned(),
+            item: "x".to_owned(),
+            turns: turns.collect(),
+        }
+    }
+
+    #[test]
+    fn a_question_says_who_its_item_waits_for() {
+        use pb::question_turn::Step;
+        let stated = Step::Stated(pb::Statement {
+            question: "Daily or weekly?".to_owned(),
+            why_it_matters: "It sets how long a token lives.".to_owned(),
+            facts: "Both fit.".to_owned(),
+            choices: Vec::new(),
+        });
+        let wanted = Step::MoreWanted(pb::MoreWanted::default());
+        let read = |turns| {
+            card(pb::Item {
+                question: Some(sent_question(turns)),
+                ..item(Some(pb::item::State::Open(pb::Open {})))
+            })
+        };
+        let waiting = read(vec![stated.clone()]).unwrap();
+        assert!(matches!(waiting.state, CardState::Waiting(_)));
+        assert_eq!(waiting.to_explain, None);
+        let unclear = read(vec![stated, wanted.clone()]).unwrap();
+        assert_eq!(unclear.state, CardState::Open);
+        assert!(unclear.to_explain.is_some());
+        for turns in [Vec::new(), vec![wanted]] {
+            assert!(matches!(
+                read(turns),
+                Err(WireError::NothingAsked { question }) if question == "x-q1"
+            ));
+        }
+        let mut silent = sent_question(vec![Step::Answered("Daily.".to_owned())]);
+        silent.turns[0].step = None;
+        assert!(matches!(
+            super::required_question(Some(&silent)),
+            Err(WireError::MissingStep)
+        ));
     }
 
     #[test]

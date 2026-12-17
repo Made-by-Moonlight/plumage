@@ -5,35 +5,56 @@ import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
 
-typedef AnswerSender = Future<AnswerFailure?> Function(String id, String text);
+typedef Reactor = Future<AnswerFailure?> Function(
+  Reaction reaction,
+  String id,
+  String text,
+);
+
+typedef Sent = ({int turns, Reaction reaction});
+typedef Refused = ({int turns, Reaction reaction, AnswerFailure failure});
 
 class Drafts {
   final Map<String, TextEditingController> _texts = {};
-  final Map<String, AnswerFailure> _failures = {};
+  final Map<String, Refused> _refused = {};
   final Set<String> _sending = {};
-  final Set<String> _sent = {};
+  final Map<String, Sent> _sent = {};
 
   TextEditingController textOf(String id) =>
       _texts.putIfAbsent(id, TextEditingController.new);
 
-  AnswerFailure? failureOf(String id) => _failures[id];
+  Refused? refusedOf(QuestionDto question) {
+    final refused = _refused[question.id];
+    return refused?.turns == question.turns.length ? refused : null;
+  }
 
   bool isSending(String id) => _sending.contains(id);
 
-  bool isSent(String id) => _sent.contains(id);
+  Reaction? sentFor(QuestionDto question) {
+    final sent = _sent[question.id];
+    return sent?.turns == question.turns.length ? sent?.reaction : null;
+  }
 
   String start(String id) {
-    _failures.remove(id);
+    _refused.remove(id);
     _sending.add(id);
     return textOf(id).text;
   }
 
-  void finish(String id, AnswerFailure? failure) {
+  void finish(QuestionDto question, Reaction reaction, AnswerFailure? failure) {
+    final id = question.id;
     _sending.remove(id);
-    if (failure == null) {
-      _sent.add(id);
-    } else {
-      _failures[id] = failure;
+    if (failure != null) {
+      _refused[id] = (
+        turns: question.turns.length,
+        reaction: reaction,
+        failure: failure,
+      );
+      return;
+    }
+    _sent[id] = (turns: question.turns.length, reaction: reaction);
+    if (reaction == Reaction.moreContext) {
+      textOf(id).clear();
     }
   }
 
@@ -43,6 +64,30 @@ class Drafts {
     }
   }
 }
+
+List<QuestionDto> allQuestions(QuestionsDto? questions) => [
+  ...?questions?.open,
+  ...?questions?.unclear,
+  ...?questions?.settled,
+];
+
+QuestionLook lookOf(QuestionStage stage) => switch (stage) {
+  QuestionStage.awaitsPerson => QuestionLook.awaitsPerson,
+  QuestionStage.awaitsPlume => QuestionLook.awaitsPlume,
+  QuestionStage.settled => QuestionLook.settled,
+};
+
+String stageLabel(QuestionStage stage) => switch (stage) {
+  QuestionStage.awaitsPerson => 'Open question',
+  QuestionStage.awaitsPlume => 'Question that a plume explains',
+  QuestionStage.settled => 'Settled question',
+};
+
+Color stageColor(PlumageColors colors, QuestionStage stage) => switch (stage) {
+  QuestionStage.awaitsPerson => colors.attention,
+  QuestionStage.awaitsPlume => colors.work,
+  QuestionStage.settled => colors.textMuted,
+};
 
 String withChoice(String written, String choice, List<String> choices) {
   if (written.trim().isEmpty) {
@@ -62,7 +107,7 @@ class QuestionsScreen extends StatelessWidget {
     required this.drafts,
     required this.selected,
     required this.onSelect,
-    required this.onSend,
+    required this.onReact,
   });
 
   final QuestionsDto? questions;
@@ -70,10 +115,10 @@ class QuestionsScreen extends StatelessWidget {
   final Drafts drafts;
   final String? selected;
   final ValueChanged<String> onSelect;
-  final ValueChanged<String> onSend;
+  final void Function(Reaction reaction, QuestionDto question) onReact;
 
   QuestionDto? get shown {
-    final all = [...?questions?.open, ...?questions?.answered];
+    final all = allQuestions(questions);
     for (final question in all) {
       if (question.id == selected) {
         return question;
@@ -122,7 +167,7 @@ class QuestionsScreen extends StatelessWidget {
                           key: ValueKey(question.id),
                           question: question,
                           drafts: drafts,
-                          onSend: () => onSend(question.id),
+                          onReact: (reaction) => onReact(reaction, question),
                         ),
                       ),
                     ],
@@ -184,10 +229,15 @@ class QuestionList extends StatelessWidget {
             ),
           ),
         ...questions.open.map(row),
-        if (questions.answered.isNotEmpty) ...[
+        if (questions.unclear.isNotEmpty) ...[
           const SizedBox(height: 8),
-          heading('Answered', questions.answered.length, colors.text2),
-          ...questions.answered.map(row),
+          heading('Being explained', questions.unclear.length, colors.work),
+          ...questions.unclear.map(row),
+        ],
+        if (questions.settled.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          heading('Settled', questions.settled.length, colors.text2),
+          ...questions.settled.map(row),
         ],
       ],
     );
@@ -209,14 +259,13 @@ class QuestionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final isOpen = question.answer == null;
-    final color = isOpen ? colors.attention : colors.panel;
+    final isOpen = question.stage == QuestionStage.awaitsPerson;
     final edge = isOpen ? colors.attention.withValues(alpha: 0.4) : colors.line;
     return Semantics(
       button: true,
       selected: isShown,
       child: Material(
-        color: isOpen ? color.withValues(alpha: 0.1) : color,
+        color: isOpen ? colors.attention.withValues(alpha: 0.1) : colors.panel,
         shape: RoundedRectangleBorder(
           side: BorderSide(color: isShown ? colors.accent : edge),
           borderRadius: BorderRadius.circular(12),
@@ -233,8 +282,8 @@ class QuestionRow extends StatelessWidget {
                 Row(
                   children: [
                     QuestionMark(
-                      label: isOpen ? 'Open question' : 'Answered question',
-                      isOpen: isOpen,
+                      label: stageLabel(question.stage),
+                      look: lookOf(question.stage),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -252,14 +301,14 @@ class QuestionRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  question.question,
+                  question.statement.question,
                   maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(color: colors.text, fontSize: 14),
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${question.plume}, ${question.age}',
+                  question.awaitedPlume ?? '${question.plume}, ${question.age}',
                   style: TextStyle(color: colors.textMuted, fontSize: 12),
                 ),
               ],
@@ -276,97 +325,193 @@ class QuestionDetail extends StatelessWidget {
     super.key,
     required this.question,
     required this.drafts,
-    required this.onSend,
+    required this.onReact,
   });
 
   final QuestionDto question;
   final Drafts drafts;
-  final VoidCallback onSend;
+  final ValueChanged<Reaction> onReact;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final answer = question.answer;
-    final isOpen = answer == null;
+    final turns = question.turns;
+    final shown = turns.lastIndexWhere((turn) => turn.statement != null);
+    final awaited = question.awaitedPlume;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            decoration: BoxDecoration(
-              color: isOpen
-                  ? colors.attention.withValues(alpha: 0.09)
-                  : colors.panel,
-              border: Border.all(
-                color: isOpen
-                    ? colors.attention.withValues(alpha: 0.45)
-                    : colors.line,
-              ),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    QuestionMark(
-                      label: isOpen ? 'Open question' : 'Answered question',
-                      isOpen: isOpen,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${question.plume} asked ${question.age}',
-                        style: TextStyle(
-                          color: isOpen ? colors.attention : colors.textMuted,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SelectableText(
-                  question.question,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
+          AskedCard(
+            stage: question.stage,
+            heading: turnHeading(turns[shown]),
+            text: question.statement.question,
           ),
           const SizedBox(height: 20),
-          Labelled(label: 'What it considered', text: question.considered),
+          Labelled(
+            label: 'Why it matters',
+            text: question.statement.whyItMatters,
+          ),
+          const SizedBox(height: 16),
+          Labelled(label: 'What is known', text: question.statement.facts),
           const SizedBox(height: 16),
           Labelled(
             label: question.item,
             text: [question.itemTitle, ?question.outcome].join('\n'),
           ),
+          for (final turn in turns.skip(shown + 1)) ...[
+            const SizedBox(height: 16),
+            TurnText(turn: turn),
+          ],
           const SizedBox(height: 20),
-          if (answer != null)
-            GivenAnswer(
-              answer: answer,
-              unsent: drafts.textOf(question.id).text.trim(),
-            )
-          else if (drafts.isSent(question.id))
-            Text(
-              'Your answer was sent. The item is open again.',
-              style: TextStyle(color: colors.done, fontSize: 14),
-            )
-          else
-            AnswerBox(
-              choices: question.choices,
-              text: drafts.textOf(question.id),
-              failure: drafts.failureOf(question.id),
-              isSending: drafts.isSending(question.id),
-              onSend: onSend,
+          if (awaited != null) ...[
+            Text(awaited, style: TextStyle(color: colors.work, fontSize: 14)),
+            const SizedBox(height: 12),
+          ],
+          reaction(colors),
+          if (shown > 0) ...[
+            const SizedBox(height: 28),
+            Semantics(
+              header: true,
+              child: Text(
+                'Before that',
+                style: TextStyle(
+                  color: colors.text2,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
+            for (final turn in turns.take(shown)) ...[
+              const SizedBox(height: 16),
+              TurnText(turn: turn),
+            ],
+          ],
         ],
       ),
+    );
+  }
+
+  Widget reaction(PlumageColors colors) {
+    final id = question.id;
+    if (question.stage == QuestionStage.settled) {
+      final unsent = drafts.textOf(id).text.trim();
+      return unsent.isEmpty || unsent == question.turns.last.words?.trim()
+          ? const SizedBox.shrink()
+          : Labelled(label: 'What you typed and did not send', text: unsent);
+    }
+    return switch (drafts.sentFor(question)) {
+      Reaction.answer => Text(
+        'Your answer was sent. Plumes can go on with the item.',
+        style: TextStyle(color: colors.done, fontSize: 14),
+      ),
+      Reaction.moreContext => Text(
+        'A plume explains this next. The question comes back to you then.',
+        style: TextStyle(color: colors.done, fontSize: 14),
+      ),
+      null => AnswerBox(
+        choices: question.statement.choices,
+        text: drafts.textOf(id),
+        refused: drafts.refusedOf(question),
+        isSending: drafts.isSending(id),
+        canWantMore: question.stage == QuestionStage.awaitsPerson,
+        onReact: onReact,
+      ),
+    };
+  }
+}
+
+class AskedCard extends StatelessWidget {
+  const AskedCard({
+    super.key,
+    required this.stage,
+    required this.heading,
+    required this.text,
+  });
+
+  final QuestionStage stage;
+  final String heading;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = stage == QuestionStage.awaitsPerson;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: isOpen ? colors.attention.withValues(alpha: 0.09) : colors.panel,
+        border: Border.all(
+          color: isOpen
+              ? colors.attention.withValues(alpha: 0.45)
+              : colors.line,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              QuestionMark(label: stageLabel(stage), look: lookOf(stage)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  heading,
+                  style: TextStyle(
+                    color: stageColor(colors, stage),
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          SelectableText(
+            text,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 18,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String turnHeading(TurnDto turn) => switch (turn.kind) {
+  TurnKind.asked => '${turn.by} asked ${turn.age}',
+  TurnKind.explained => '${turn.by} explained ${turn.age}',
+  TurnKind.moreWanted => '${turn.by} wanted more context ${turn.age}',
+  TurnKind.answered => '${turn.by} answered ${turn.age}',
+  TurnKind.withdrawn =>
+    '${turn.by} withdrew it ${turn.age}, as it needs no answer',
+};
+
+class TurnText extends StatelessWidget {
+  const TurnText({super.key, required this.turn});
+
+  final TurnDto turn;
+
+  @override
+  Widget build(BuildContext context) {
+    final statement = turn.statement;
+    final words = turn.words;
+    return Labelled(
+      label: turnHeading(turn),
+      text: [
+        if (statement != null) ...[
+          statement.question,
+          statement.whyItMatters,
+          statement.facts,
+          for (final choice in statement.choices)
+            '${choice.text}: ${choice.leadsTo}',
+        ] else
+          words ?? 'Without saying what is missing.',
+      ].join('\n'),
     );
   }
 }
@@ -394,46 +539,28 @@ class Labelled extends StatelessWidget {
   }
 }
 
-class GivenAnswer extends StatelessWidget {
-  const GivenAnswer({super.key, required this.answer, required this.unsent});
-
-  final AnswerDto answer;
-  final String unsent;
-
-  @override
-  Widget build(BuildContext context) {
-    final wasTyped = unsent.isNotEmpty && unsent != answer.text.trim();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Labelled(label: 'Answered by ${answer.given}', text: answer.text),
-        if (wasTyped) ...[
-          const SizedBox(height: 16),
-          Labelled(label: 'What you typed and did not send', text: unsent),
-        ],
-      ],
-    );
-  }
-}
-
 class AnswerBox extends StatelessWidget {
   const AnswerBox({
     super.key,
     required this.choices,
     required this.text,
-    required this.failure,
+    required this.refused,
     required this.isSending,
-    required this.onSend,
+    required this.canWantMore,
+    required this.onReact,
   });
 
-  final List<String> choices;
+  final List<ChoiceDto> choices;
   final TextEditingController text;
-  final AnswerFailure? failure;
+  final Refused? refused;
   final bool isSending;
-  final VoidCallback onSend;
+  final bool canWantMore;
+  final ValueChanged<Reaction> onReact;
 
   void choose(String choice) {
-    final filled = withChoice(text.text, choice, choices);
+    final filled = withChoice(text.text, choice, [
+      for (final offered in choices) offered.text,
+    ]);
     text.value = TextEditingValue(
       text: filled,
       selection: TextSelection.collapsed(offset: filled.length),
@@ -443,7 +570,7 @@ class AnswerBox extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final problem = failure;
+    final problem = refused;
     OutlineInputBorder border(Color color) => OutlineInputBorder(
       borderRadius: BorderRadius.circular(10),
       borderSide: BorderSide(color: color),
@@ -457,7 +584,7 @@ class AnswerBox extends StatelessWidget {
         final canSend = !isSending && text.text.trim().isNotEmpty;
         void sendIfFilled() {
           if (canSend) {
-            onSend();
+            onReact(Reaction.answer);
           }
         }
 
@@ -473,33 +600,16 @@ class AnswerBox extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (choices.isNotEmpty) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final choice in choices)
-                      OutlinedButton(
-                        onPressed: isSending ? null : () => choose(choice),
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(0, 36),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          foregroundColor: colors.text,
-                          backgroundColor: colors.raised,
-                          side: BorderSide(
-                            color: choice == chosen
-                                ? colors.accent
-                                : colors.line,
-                          ),
-                          shape: shape,
-                        ),
-                        child: Text(choice),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
+                for (final choice in choices)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: ChoiceButton(
+                      choice: choice,
+                      isChosen: choice.text == chosen,
+                      onPressed: isSending ? null : () => choose(choice.text),
+                    ),
+                  ),
+                const SizedBox(height: 4),
               ],
               TextField(
                 controller: text,
@@ -508,7 +618,9 @@ class AnswerBox extends StatelessWidget {
                 maxLines: 12,
                 style: TextStyle(color: colors.text, fontSize: 14),
                 decoration: InputDecoration(
-                  hintText: 'Your answer',
+                  hintText: canWantMore
+                      ? 'Your answer, or what you miss to decide'
+                      : 'Your answer',
                   hintStyle: TextStyle(color: colors.textMuted),
                   filled: true,
                   fillColor: colors.panel,
@@ -518,7 +630,12 @@ class AnswerBox extends StatelessWidget {
               ),
               if (problem != null) ...[
                 const SizedBox(height: 12),
-                FailureBanner(message: answerFailureMessage(problem)),
+                FailureBanner(
+                  message: answerFailureMessage(
+                    problem.reaction,
+                    problem.failure,
+                  ),
+                ),
               ],
               const SizedBox(height: 12),
               Wrap(
@@ -527,7 +644,7 @@ class AnswerBox extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   FilledButton(
-                    onPressed: canSend ? onSend : null,
+                    onPressed: canSend ? () => onReact(Reaction.answer) : null,
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(0, 36),
                       foregroundColor: colors.onAccent,
@@ -536,8 +653,23 @@ class AnswerBox extends StatelessWidget {
                     ),
                     child: Text(isSending ? 'Sending…' : 'Send'),
                   ),
+                  if (canWantMore)
+                    OutlinedButton(
+                      onPressed: isSending
+                          ? null
+                          : () => onReact(Reaction.moreContext),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        foregroundColor: colors.text,
+                        side: BorderSide(color: colors.line),
+                        shape: shape,
+                      ),
+                      child: const Text('Ask for more context'),
+                    ),
                   Text(
-                    'Ctrl+Enter sends it. It settles the question for good.',
+                    canWantMore
+                        ? 'Ctrl+Enter sends your answer, which settles the question. Asking for more context takes along what you typed.'
+                        : 'You can answer already. Ctrl+Enter sends it.',
                     style: TextStyle(color: colors.textMuted, fontSize: 12),
                   ),
                 ],
@@ -546,6 +678,50 @@ class AnswerBox extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class ChoiceButton extends StatelessWidget {
+  const ChoiceButton({
+    super.key,
+    required this.choice,
+    required this.isChosen,
+    required this.onPressed,
+  });
+
+  final ChoiceDto choice;
+  final bool isChosen;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        foregroundColor: colors.text,
+        backgroundColor: colors.raised,
+        side: BorderSide(color: isChosen ? colors.accent : colors.line),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(choice.text),
+          const SizedBox(height: 2),
+          Text(
+            choice.leadsTo,
+            style: TextStyle(
+              color: colors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

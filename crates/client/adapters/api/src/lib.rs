@@ -7,8 +7,10 @@ use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
     ProgressNote, Questions, Snapshot, Submission,
 };
-use plumage_client_domain::{Card, CheckRun, ItemDetail, Question};
-use plumage_kernel::{AnswerText, CommitId, Fault, ItemName, PlumeName, QuestionId, UnixMillis};
+use plumage_client_domain::{Card, CheckRun, ItemDetail};
+use plumage_kernel::{
+    AnswerText, CommitId, Fault, ItemName, PlumeName, Question, QuestionId, Remark, UnixMillis,
+};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use tonic::transport::{Channel, Endpoint};
@@ -136,6 +138,7 @@ impl BoardApi for GrpcBoardApi {
                 plume: assignee.plume.to_string(),
                 repo: assignee.repo.to_string(),
                 tags: assignee.tags.iter().map(ToString::to_string).collect(),
+                explains_questions: true,
             })
             .await
             .map_err(status::into_api_error)?;
@@ -284,6 +287,44 @@ impl BoardApi for GrpcBoardApi {
                 id: id.to_string(),
                 answer: answer.to_string(),
                 by: by.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::required_question(response.into_inner().question.as_ref()).map_err(unreadable)
+    }
+
+    async fn request_context(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        missing: Option<&Remark>,
+    ) -> Result<Question, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .request_context(pb::RequestContextRequest {
+                id: id.to_string(),
+                by: by.to_string(),
+                missing: wire::sent(missing),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        wire::required_question(response.into_inner().question.as_ref()).map_err(unreadable)
+    }
+
+    async fn withdraw_question(
+        &self,
+        id: &QuestionId,
+        plume: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Question, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .withdraw_question(pb::WithdrawQuestionRequest {
+                id: id.to_string(),
+                plume: plume.to_string(),
+                reason: reason.to_string(),
             })
             .await
             .map_err(status::into_api_error)?;

@@ -110,18 +110,15 @@ impl InMemoryItemStore {
         Ok(questions.collect())
     }
 
-    fn latest_questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
-        let (mut open, mut answered): (Vec<_>, Vec<_>) = self
+    fn latest_questions(&self, most_settled: usize) -> Result<Vec<Question>, ItemStoreError> {
+        let (mut open, mut settled): (Vec<_>, Vec<_>) = self
             .questions_now()?
             .into_iter()
-            .partition(|question| question.answer.is_none());
-        open.sort_by(|a, b| (a.asked_at, &a.id).cmp(&(b.asked_at, &b.id)));
-        answered.sort_by_key(|question| {
-            let answered_at = question.answer.as_ref().map(|answer| answer.at);
-            (Reverse(answered_at), question.asked_at, question.id.clone())
-        });
-        answered.truncate(most_answered);
-        open.append(&mut answered);
+            .partition(|question| question.settled_at().is_none());
+        open.sort_by(|a, b| (a.opening.at, &a.id).cmp(&(b.opening.at, &b.id)));
+        settled.sort_by_key(|question| (Reverse(question.settled_at()), question.id.clone()));
+        settled.truncate(most_settled);
+        open.append(&mut settled);
         Ok(open)
     }
 
@@ -243,9 +240,9 @@ impl ItemStore for InMemoryItemStore {
 
     fn questions(
         &self,
-        most_answered: usize,
+        most_settled: usize,
     ) -> impl Future<Output = Result<Vec<Question>, ItemStoreError>> {
-        ready(self.latest_questions(most_answered))
+        ready(self.latest_questions(most_settled))
     }
 
     fn insert(&self, item: &Item) -> impl Future<Output = Result<(), InsertError>> {

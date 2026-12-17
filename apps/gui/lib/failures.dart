@@ -15,14 +15,20 @@ String failureMessage(BoardFailure failure) => switch (failure) {
         'One of them may be a newer version.',
 };
 
-String answerFailureMessage(AnswerFailure failure) {
+enum Reaction { answer, moreContext }
+
+String answerFailureMessage(Reaction reaction, AnswerFailure failure) {
+  final settledBy = failure.settledBy ?? 'someone';
   final why = switch (failure.problem) {
     AnswerProblem.blank => 'it is empty',
     AnswerProblem.tooLong => 'it is longer than 5,000 characters',
     AnswerProblem.unreadable => 'it holds characters that cannot be kept',
     AnswerProblem.questionGone => 'the server does not know this question',
-    AnswerProblem.alreadyAnswered =>
-      '${failure.answeredBy ?? 'someone'} answered first',
+    AnswerProblem.alreadyAnswered => '$settledBy answered first',
+    AnswerProblem.withdrawn =>
+      '$settledBy withdrew the question, because it needs no answer',
+    AnswerProblem.contextAlreadyWanted =>
+      '$settledBy already asked for more context',
     AnswerProblem.contended => 'the item kept changing; send it again',
     AnswerProblem.runtimeUnavailable =>
       'Plumage could not start its network runtime',
@@ -33,7 +39,10 @@ String answerFailureMessage(AnswerFailure failure) {
     AnswerProblem.serverMisbehaved =>
       'the server answered in a way this app does not understand',
   };
-  return 'Your answer was not sent: $why.';
+  return switch (reaction) {
+    Reaction.answer => 'Your answer was not sent: $why.',
+    Reaction.moreContext => 'Your request for more context was not sent: $why.',
+  };
 }
 
 class FailureBanner extends StatelessWidget {

@@ -228,7 +228,14 @@ mod relay {
             .collect();
         assert_eq!(
             names,
-            ["whoami", "save_handoff", "submit", "ask", "release"]
+            [
+                "whoami",
+                "save_handoff",
+                "submit",
+                "ask",
+                "withdraw_question",
+                "release"
+            ]
         );
         assert!(matches!(guest.standing(), Standing::NothingAsked));
 

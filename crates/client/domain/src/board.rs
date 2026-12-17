@@ -1,8 +1,8 @@
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis, Verdict};
+use plumage_kernel::{ItemKind, ItemName, PlumeName, Question, Tag, Title, UnixMillis, Verdict};
 
-use crate::{Question, age_label};
+use crate::age_label;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pausing {
@@ -37,6 +37,7 @@ pub struct Card {
     pub added_at: UnixMillis,
     pub state: CardState,
     pub needs_person: bool,
+    pub to_explain: Option<Box<Question>>,
 }
 
 impl Card {
@@ -64,8 +65,10 @@ impl Card {
 
     pub fn subtitle(&self) -> String {
         if let Some(question) = self.question() {
-            let words: Vec<&str> = question.text.as_str().split_whitespace().collect();
-            return format!("Paused on: {}", words.join(" "));
+            return format!("Paused on: {}", in_one_line(question));
+        }
+        if let Some(question) = &self.to_explain {
+            return format!("To explain first: {}", in_one_line(question));
         }
         match &self.verifies {
             Some(work) => format!("Checks {work}"),
@@ -79,8 +82,8 @@ impl Card {
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Waiting(question) => format!(
                 "{} asked {} ago",
-                question.plume,
-                age_label(now, question.asked_at)
+                question.asked_by(),
+                age_label(now, question.opening.at)
             ),
             CardState::Claimed {
                 paused: Some(Pausing { since, .. }),
@@ -99,6 +102,11 @@ impl Card {
             }
         }
     }
+}
+
+fn in_one_line(question: &Question) -> String {
+    let asked = question.statement().question.as_str();
+    asked.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,7 +158,7 @@ impl BoardView {
                 CardState::Done { .. } => {}
             }
         }
-        waiting.sort_by_key(|card| card.question().map(|question| question.asked_at));
+        waiting.sort_by_key(|card| card.question().map(|question| question.opening.at));
         in_progress.sort_by(|a, b| a.name.cmp(&b.name));
         open.sort_by(|a, b| {
             b.added_at
@@ -197,11 +205,11 @@ fn done_at(card: &Card) -> UnixMillis {
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        Choices, ItemKind, ItemName, PlumeName, QuestionId, Title, UnixMillis, Verdict,
+        Choices, ItemKind, ItemName, Opening, PlumeName, Question, QuestionId, Statement, Title,
+        UnixMillis, Verdict,
     };
 
     use super::{BoardView, Card, CardState, ColumnKind};
-    use crate::Question;
 
     const HOUR: i64 = 3_600_000;
 
@@ -215,6 +223,7 @@ mod tests {
             added_at: UnixMillis::new(added_at),
             state,
             needs_person: false,
+            to_explain: None,
         }
     }
 
@@ -297,12 +306,17 @@ mod tests {
         let question = Question {
             id: QuestionId::of(&item, 1),
             item,
-            plume: tawny(),
-            asked_at: UnixMillis::new(at),
-            text: "Hello\nor hi?".parse().unwrap(),
-            considered: "Both are used.".parse().unwrap(),
-            choices: Choices::default(),
-            answer: None,
+            opening: Opening {
+                by: tawny(),
+                at: UnixMillis::new(at),
+                statement: Statement {
+                    question: "Hello\nor hi?".parse().unwrap(),
+                    why_it_matters: "Every page starts with it.".parse().unwrap(),
+                    facts: "Both are used.".parse().unwrap(),
+                    choices: Choices::default(),
+                },
+            },
+            later: Vec::new(),
         };
         card(name, 0, CardState::Waiting(Box::new(question)))
     }
@@ -319,6 +333,21 @@ mod tests {
         assert_eq!(waiting[0].when(now), "tawny asked 2 h ago");
         assert_eq!(waiting[0].holder(), None);
         assert_eq!(waiting[0].hands(), "waiting");
+    }
+
+    #[test]
+    fn an_item_to_explain_is_anyones_and_says_so() {
+        let now = UnixMillis::new(HOUR);
+        let waiting = asked("a", 0);
+        let unclear = Card {
+            to_explain: waiting.question().cloned().map(Box::new),
+            state: CardState::Open,
+            ..waiting
+        };
+        let view = BoardView::arrange(now, vec![unclear.clone()]);
+        assert_eq!(view.waiting.cards, []);
+        assert_eq!(view.columns[1].cards, std::slice::from_ref(&unclear));
+        assert_eq!(unclear.subtitle(), "To explain first: Hello or hi?");
     }
 
     #[test]

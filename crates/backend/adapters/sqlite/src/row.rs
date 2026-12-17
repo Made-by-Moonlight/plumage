@@ -3,14 +3,14 @@ use std::num::TryFromIntError;
 
 use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
-    Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Task, Term,
+    Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, ItemName, Line, NameError, Outcome,
     PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
 };
 
-use crate::question::QuestionRow;
+use crate::question::OpenQuestions;
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
@@ -44,12 +44,6 @@ pub struct ItemRow {
     needs_person: bool,
     failed_tries: i64,
     verdict: Option<String>,
-    question_id: Option<String>,
-    question_plume: Option<String>,
-    asked_at: Option<i64>,
-    question: Option<String>,
-    considered: Option<String>,
-    choices: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -99,6 +93,8 @@ pub enum CorruptRow {
         #[source]
         source: CheckRunsError,
     },
+    #[error("stored item {row:?} has a question with an unknown kind of turn {kind:?}")]
+    Turn { row: String, kind: String },
     #[error("stored item {row:?} has a question with impossible choices")]
     Choices {
         row: String,
@@ -260,7 +256,18 @@ pub fn bad_commit(row: &str, column: &'static str) -> impl Fn(CommitIdError) -> 
 }
 
 impl ItemRow {
-    pub fn into_stored(self) -> Result<Stored, CorruptRow> {
+    pub fn into_stored(self, open: &mut OpenQuestions) -> Result<Stored, CorruptRow> {
+        let question = open.remove(&self.name).map(Box::new);
+        let awaits_person = question
+            .as_ref()
+            .is_some_and(|question| question.stage() == Stage::AwaitsPerson);
+        let state = self.state()?;
+        let (state, to_explain) = match (state, question) {
+            (ItemState::Open, Some(question)) if awaits_person => {
+                (ItemState::Waiting(question), None)
+            }
+            (state, question) => (state, question),
+        };
         let row = self.name.as_str();
         let name = ItemName::parse(row).map_err(bad_name(row, "name"))?;
         let title = Title::parse(&self.title).map_err(|source| CorruptRow::Title {
@@ -290,10 +297,11 @@ impl ItemRow {
                 brief: self.brief()?,
                 links: self.links()?,
                 added_at: UnixMillis::new(self.added_at),
-                state: self.state()?,
+                state,
                 given_up_by: plumes(&self.given_up_by).map_err(bad_name(row, "given_up_by"))?,
                 built_by: plumes(&self.built_by).map_err(bad_name(row, "built_by"))?,
                 needs_person: self.needs_person,
+                to_explain,
             },
             revision: Revision(revision),
         })
@@ -334,33 +342,6 @@ impl ItemRow {
         })
     }
 
-    fn open_question(&self) -> Result<Option<QuestionRow>, CorruptRow> {
-        let Some(id) = &self.question_id else {
-            return Ok(None);
-        };
-        let text = |value: &Option<String>, column| {
-            value.clone().ok_or_else(|| CorruptRow::Missing {
-                row: self.name.clone(),
-                column,
-            })
-        };
-        Ok(Some(QuestionRow {
-            id: id.clone(),
-            item: self.name.clone(),
-            plume: text(&self.question_plume, "question plume")?,
-            asked_at: self.asked_at.ok_or_else(|| CorruptRow::Missing {
-                row: self.name.clone(),
-                column: "asked_at",
-            })?,
-            question: text(&self.question, "question")?,
-            considered: text(&self.considered, "considered")?,
-            choices: text(&self.choices, "choices")?,
-            answer: None,
-            answered_by: None,
-            answered_at: None,
-        }))
-    }
-
     fn state(&self) -> Result<ItemState, CorruptRow> {
         let row = self.name.as_str();
         let missing = |column| CorruptRow::Missing {
@@ -376,10 +357,7 @@ impl ItemRow {
         let millis =
             |value: Option<i64>, column| value.map(UnixMillis::new).ok_or_else(|| missing(column));
         match self.state.as_str() {
-            "open" => Ok(match self.open_question()? {
-                None => ItemState::Open,
-                Some(question) => ItemState::Waiting(Box::new(question.into_question()?)),
-            }),
+            "open" => Ok(ItemState::Open),
             "claimed" => Ok(ItemState::Claimed(Claim {
                 plume: plume()?,
                 claimed_at: millis(self.claimed_at, "claimed_at")?,

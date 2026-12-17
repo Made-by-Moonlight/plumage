@@ -14,12 +14,13 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, FilesKept,
     Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent, SaveHandoffError,
-    Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WorkspaceProblem,
+    Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem,
 };
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, JudgeItemError, ListQuestionsError,
-    LoadBoardError, ReportChecksError, SaveProgressError, ShowItemError, SubmitItemError,
+    LoadBoardError, ReportChecksError, RequestContextError, SaveProgressError, ShowItemError,
+    SubmitItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use harness::{
@@ -29,9 +30,8 @@ pub use harness::{
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use plumage_client_domain::{
-    Answer, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column,
-    ColumnKind, ItemDetail, Links, Pausing, ProgressEntry, Question, QuestionsView, WorkResult,
-    age_label,
+    AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,
+    ItemDetail, Links, Pausing, ProgressEntry, QuestionsView, WorkResult, age_label,
 };
 pub use port::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,

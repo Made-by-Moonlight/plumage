@@ -15,4 +15,5 @@ pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
     PauseLimit, Task, Term,
 };
-pub use question::{Answer, AnswerError, Asking, Noted, Question};
+pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
+pub use question::{Asking, Noted, WantMoreError, WithdrawError};

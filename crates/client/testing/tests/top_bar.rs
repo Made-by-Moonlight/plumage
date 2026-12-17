@@ -8,7 +8,7 @@ mod top_bar {
         Next, Panel, PlumeStatus, RoostControl as _, RoostControlError, TopBar, Window,
     };
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl, InjectedFault};
-    use plumage_kernel::{Choices, Fault, ItemName, Title, UnixMillis};
+    use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
 
     type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock>;
 
@@ -33,11 +33,19 @@ mod top_bar {
         }
     }
 
+    fn statement(asked: &str) -> Statement {
+        Statement {
+            question: asked.parse().unwrap(),
+            why_it_matters: "Every page starts with it.".parse().unwrap(),
+            facts: "README.md uses both.".parse().unwrap(),
+            choices: Choices::default(),
+        }
+    }
+
     fn asking() -> Asking {
         Asking {
-            question: "Which one?".parse().unwrap(),
-            considered: "Both fit.".parse().unwrap(),
-            choices: Choices::default(),
+            statement: statement("Which one?"),
+            explains: None,
             so_far: None,
             branch: None,
             commit: None,
@@ -163,6 +171,12 @@ mod top_bar {
             let answer = "That one.".parse().unwrap();
             block_on(scene.board.answer(&id.parse().unwrap(), &holder, &answer)).unwrap();
         };
+        let unclear = "two-q1".parse().unwrap();
+        block_on(scene.board.request_context(&unclear, &holder, None)).unwrap();
+        assert_eq!(scene.looked().questions, 1, "nothing to do for the person");
+        block_on(scene.board.claim(&"two".parse().unwrap(), &holder)).unwrap();
+        block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
+        assert_eq!(scene.looked().questions, 2);
         answer("one-q1");
         assert!(has(&scene.looked(), "1 question waits for your answer"));
         scene.board.go_offline(true);

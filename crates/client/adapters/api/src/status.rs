@@ -2,12 +2,20 @@ use plumage_client_app::BoardApiError;
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
-use tonic_types::StatusExt;
+use tonic_types::{ErrorInfo, StatusExt};
 
 use crate::wire::{self, WireError};
 
 fn bad(error: WireError) -> BoardApiError {
     BoardApiError::BadResponse(Fault::new(error))
+}
+
+fn named<T>(
+    info: &ErrorInfo,
+    field: &'static str,
+    parse: impl Fn(&'static str, &str) -> Result<T, WireError>,
+) -> Result<T, WireError> {
+    parse(field, info.metadata.get(field).map_or("", String::as_str))
 }
 
 pub fn into_api_error(status: Status) -> BoardApiError {
@@ -78,13 +86,22 @@ pub fn into_api_error(status: Status) -> BoardApiError {
             },
         },
         ErrorReason::QuestionNotFound => BoardApiError::QuestionNotFound,
-        ErrorReason::AlreadyAnswered => {
-            let by = info.metadata.get("by").map_or("", String::as_str);
-            match wire::plume("by", by) {
-                Ok(by) => BoardApiError::AlreadyAnswered { by },
-                Err(error) => bad(error),
-            }
-        }
+        ErrorReason::AlreadyAnswered => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::AlreadyAnswered { by },
+            Err(error) => bad(error),
+        },
+        ErrorReason::QuestionWithdrawn => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::QuestionWithdrawn { by },
+            Err(error) => bad(error),
+        },
+        ErrorReason::ContextAlreadyWanted => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::ContextAlreadyWanted { by },
+            Err(error) => bad(error),
+        },
+        ErrorReason::QuestionOpen => match named(info, "question", wire::question_id) {
+            Ok(question) => BoardApiError::QuestionOpen { question },
+            Err(error) => bad(error),
+        },
         ErrorReason::MissingVerdict => BoardApiError::MissingVerdict,
         ErrorReason::VerdictOnWork => BoardApiError::VerdictOnWork,
         ErrorReason::MissingCommit => BoardApiError::MissingCommit,
@@ -177,7 +194,28 @@ mod tests {
             into_api_error(with_reason(answered, &[("by", "barn")])),
             BoardApiError::AlreadyAnswered { by } if by.as_str() == "barn"
         ));
-        for (reason, metadata) in [(needs_person, [("question", "")]), (answered, [("by", "")])] {
+        let withdrawn = ErrorReason::QuestionWithdrawn.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(withdrawn, &[("by", "tawny")])),
+            BoardApiError::QuestionWithdrawn { by } if by.as_str() == "tawny"
+        ));
+        let wanted = ErrorReason::ContextAlreadyWanted.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(wanted, &[("by", "barn")])),
+            BoardApiError::ContextAlreadyWanted { by } if by.as_str() == "barn"
+        ));
+        let open = ErrorReason::QuestionOpen.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(open, &[("question", "x-q1")])),
+            BoardApiError::QuestionOpen { question } if question.as_str() == "x-q1"
+        ));
+        for (reason, metadata) in [
+            (needs_person, [("question", "")]),
+            (answered, [("by", "")]),
+            (withdrawn, [("by", "")]),
+            (wanted, [("by", "")]),
+            (open, [("question", "")]),
+        ] {
             assert!(matches!(
                 into_api_error(with_reason(reason, &metadata)),
                 BoardApiError::BadResponse(_)

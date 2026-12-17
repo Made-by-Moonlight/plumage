@@ -2,6 +2,7 @@ mod commit_id;
 mod fault;
 mod item_kind;
 mod name;
+mod question;
 mod release_reason;
 mod text;
 mod time;
@@ -12,10 +13,11 @@ pub use commit_id::{CommitId, CommitIdError};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
 pub use name::{ItemName, NameError, PlumeName, QuestionId, Tag};
+pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use text::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, Line, Outcome, Prose,
-    QuestionText, RepoName, TextError,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
+    Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};

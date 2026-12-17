@@ -146,8 +146,8 @@ pub fn item_text(item: &ItemDetail) -> String {
                 let asked = format!(
                     "  {}, {} asked {} ago\n",
                     question.id,
-                    question.plume,
-                    age_label(*now, question.asked_at)
+                    question.asked_by(),
+                    age_label(*now, question.opening.at)
                 );
                 std::iter::once(Some(asked)).chain(question_rows(question, *now))
             }),
@@ -186,6 +186,7 @@ mod tests {
                 added_at: UnixMillis::new(0),
                 state: CardState::Open,
                 needs_person: false,
+                to_explain: None,
             },
             brief: Brief::default(),
             links: Links::default(),

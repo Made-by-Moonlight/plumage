@@ -1,14 +1,14 @@
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, GetItem, ItemStore, ListBoard, ListQuestions, NewItem, ReportChecks,
-    SaveProgress, Submission, SubmitItem,
+    RequestContext, SaveProgress, Submission, SubmitItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, QuestionText,
-    RepoName, Tag, Title,
+    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, RepoName,
+    Tag, Title,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -79,9 +79,12 @@ fn assignee(request: &pb::AssignItemRequest) -> Result<Assignee, Status> {
     let repo = reader.one("repo", RepoName::parse(&request.repo));
     let tags = reader.many("tags", &request.tags, Tag::parse);
     match (plume, repo) {
-        (Some(plume), Some(repo)) if reader.violations.is_empty() => {
-            Ok(Assignee { plume, repo, tags })
-        }
+        (Some(plume), Some(repo)) if reader.violations.is_empty() => Ok(Assignee {
+            plume,
+            repo,
+            tags,
+            explains_questions: request.explains_questions,
+        }),
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -121,35 +124,64 @@ struct Asked {
     item: ItemName,
     plume: PlumeName,
     asking: Asking,
+    explains: Option<QuestionId>,
 }
 
 fn asked(request: &pb::AskQuestionRequest) -> Result<Asked, Status> {
     let mut reader = Reader::default();
     let item = reader.one("name", ItemName::parse(&request.name));
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
-    let question = reader.one("question", QuestionText::parse(&request.question));
-    let considered = reader.one("considered", Prose::parse(&request.considered));
-    let choices = reader.choices(&request.choices);
+    let statement = reader.statement(request.statement.as_ref());
+    let explains = reader.optional("explains", &request.explains, QuestionId::parse);
     let so_far = reader.optional("done", &request.done, Prose::parse);
     let branch = reader.optional("branch", &request.branch, BranchName::parse);
     let commit = reader.optional("commit", &request.commit, CommitId::parse);
-    match (item, plume, question, considered, choices) {
-        (Some(item), Some(plume), Some(question), Some(considered), Some(choices))
-            if reader.violations.is_empty() =>
-        {
-            Ok(Asked {
-                item,
-                plume,
-                asking: Asking {
-                    question,
-                    considered,
-                    choices,
-                    so_far,
-                    branch,
-                    commit,
-                },
-            })
-        }
+    match (item, plume, statement) {
+        (Some(item), Some(plume), Some(statement)) if reader.violations.is_empty() => Ok(Asked {
+            item,
+            plume,
+            asking: Asking {
+                statement,
+                so_far,
+                branch,
+                commit,
+            },
+            explains,
+        }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Unclear {
+    id: QuestionId,
+    by: PlumeName,
+    missing: Option<Remark>,
+}
+
+fn unclear(request: &pb::RequestContextRequest) -> Result<Unclear, Status> {
+    let mut reader = Reader::default();
+    let id = reader.one("id", QuestionId::parse(&request.id));
+    let by = reader.one("by", PlumeName::parse(&request.by));
+    let missing = reader.optional("missing", &request.missing, Remark::parse);
+    match (id, by) {
+        (Some(id), Some(by)) if reader.violations.is_empty() => Ok(Unclear { id, by, missing }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Withdrawn {
+    id: QuestionId,
+    plume: PlumeName,
+    reason: Remark,
+}
+
+fn withdrawn(request: &pb::WithdrawQuestionRequest) -> Result<Withdrawn, Status> {
+    let mut reader = Reader::default();
+    let id = reader.one("id", QuestionId::parse(&request.id));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let reason = reader.one("reason", Remark::parse(&request.reason));
+    match (id, plume, reason) {
+        (Some(id), Some(plume), Some(reason)) => Ok(Withdrawn { id, plume, reason }),
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -444,12 +476,13 @@ where
             item,
             plume,
             asking,
+            explains,
         } = asked(request.get_ref())?;
         let question = AskQuestion {
             store: &self.store,
             clock: &self.clock,
         }
-        .run(&item, &plume, &asking)
+        .run(&item, &plume, &asking, explains.as_ref())
         .await
         .map_err(|error| status::ask(&error))?;
         Ok(Response::new(pb::AskQuestionResponse {
@@ -470,6 +503,40 @@ where
         .await
         .map_err(|error| status::answer(&error))?;
         Ok(Response::new(pb::AnswerQuestionResponse {
+            question: Some(wire::question(&question)),
+        }))
+    }
+
+    async fn request_context(
+        &self,
+        request: Request<pb::RequestContextRequest>,
+    ) -> Result<Response<pb::RequestContextResponse>, Status> {
+        let Unclear { id, by, missing } = unclear(request.get_ref())?;
+        let question = RequestContext {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&id, &by, missing.as_ref())
+        .await
+        .map_err(|error| status::request_context(&error))?;
+        Ok(Response::new(pb::RequestContextResponse {
+            question: Some(wire::question(&question)),
+        }))
+    }
+
+    async fn withdraw_question(
+        &self,
+        request: Request<pb::WithdrawQuestionRequest>,
+    ) -> Result<Response<pb::WithdrawQuestionResponse>, Status> {
+        let Withdrawn { id, plume, reason } = withdrawn(request.get_ref())?;
+        let question = WithdrawQuestion {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&id, &plume, &reason)
+        .await
+        .map_err(|error| status::withdraw(&error))?;
+        Ok(Response::new(pb::WithdrawQuestionResponse {
             question: Some(wire::question(&question)),
         }))
     }

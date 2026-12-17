@@ -9,13 +9,14 @@ mod board {
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, GetItem,
         GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        ListQuestions, ListQuestionsError, NewItem, ReportChecks, ReportChecksError, Revision,
-        SaveProgress, SaveProgressError, Submission, SubmitItem, SubmitItemError, TakeError,
-        UpdateError,
+        ListQuestions, ListQuestionsError, NewItem, ReportChecks, ReportChecksError,
+        RequestContext, RequestContextError, Revision, SaveProgress, SaveProgressError, Submission,
+        SubmitItem, SubmitItemError, TakeError, UpdateError, WithdrawQuestion,
+        WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links,
-        PauseLimit, ProgressNote, Question, Task,
+        PauseLimit, ProgressNote, Question, Stage, Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
@@ -137,6 +138,7 @@ mod board {
                 plume: plume(who),
                 repo: RepoName::parse("plumage").unwrap(),
                 tags: BTreeSet::new(),
+                explains_questions: true,
             };
             block_on(assign.run(&assignee)).map(|item| item.map(|item| item.name.to_string()))
         }
@@ -234,19 +236,58 @@ mod board {
         }
 
         fn ask(&self, raw: &str, who: &str, question: &str) -> Result<Question, AskQuestionError> {
+            self.put(raw, who, question, None)
+        }
+
+        fn put(
+            &self,
+            raw: &str,
+            who: &str,
+            question: &str,
+            explains: Option<&str>,
+        ) -> Result<Question, AskQuestionError> {
             let ask = AskQuestion {
                 store: &self.store,
                 clock: &self.clock,
             };
             let asking = Asking {
-                question: question.parse().unwrap(),
-                considered: Prose::parse("Both fit the outcome.").unwrap(),
-                choices: Choices::default(),
+                statement: Statement {
+                    question: question.parse().unwrap(),
+                    why_it_matters: Prose::parse("Everything is named after it.").unwrap(),
+                    facts: Prose::parse("Both fit the outcome.").unwrap(),
+                    choices: Choices::default(),
+                },
                 so_far: None,
                 branch: None,
                 commit: Some(commit("c")),
             };
-            block_on(ask.run(&name(raw), &plume(who), &asking))
+            let explains = explains.map(|id| QuestionId::parse(id).unwrap());
+            block_on(ask.run(&name(raw), &plume(who), &asking, explains.as_ref()))
+        }
+
+        fn want_more(
+            &self,
+            id: &str,
+            by: &str,
+            missing: Option<&str>,
+        ) -> Result<Question, RequestContextError> {
+            let request = RequestContext {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let id = QuestionId::parse(id).unwrap();
+            let missing = missing.map(|raw| raw.parse().unwrap());
+            block_on(request.run(&id, &plume(by), missing.as_ref()))
+        }
+
+        fn withdraw(&self, id: &str, who: &str) -> Result<Question, WithdrawQuestionError> {
+            let withdraw = WithdrawQuestion {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let id = QuestionId::parse(id).unwrap();
+            let reason = "NAMES.md has it.".parse().unwrap();
+            block_on(withdraw.run(&id, &plume(who), &reason))
         }
 
         fn answer(&self, id: &str, by: &str, text: &str) -> Result<Question, AnswerQuestionError> {
@@ -1189,7 +1230,7 @@ mod board {
         let detail = world.detail("x");
         assert_eq!(detail.item.state, ItemState::Open);
         assert_eq!(detail.progress.len(), 2);
-        assert!(detail.questions[0].answer.is_some());
+        assert!(detail.questions[0].settled_at().is_some());
         assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
         let next = world.ask("x", "tawny", "And where?").unwrap();
         assert_eq!(next.id.as_str(), "x-q2");
@@ -1281,6 +1322,147 @@ mod board {
         assert!(matches!(
             world.answer("x-q1", "barn", "That."),
             Err(AnswerQuestionError::Unavailable(_))
+        ));
+    }
+
+    fn unclear(missing: Option<&str>) -> World {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.assign("tawny").unwrap();
+        world.ask("x", "tawny", "Which name?").unwrap();
+        world.want_more("x-q1", "barn", missing).unwrap();
+        world
+    }
+
+    #[test]
+    fn a_person_gets_more_context_before_they_answer() {
+        let world = unclear(Some("Which names are there?"));
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("x"));
+        assert!(matches!(
+            world.submit("x", "snowy", "a"),
+            Err(SubmitItemError::QuestionOpen { question }) if question.as_str() == "x-q1"
+        ));
+        let explained = world.put("x", "snowy", "Long or short?", Some("x-q1"));
+        let explained = explained.unwrap();
+        assert_eq!(explained.stage(), Stage::AwaitsPerson);
+        assert_eq!(world.assign("tawny").unwrap(), None);
+        let again = world.put("x", "snowy", "Long or short?", Some("x-q1"));
+        assert_eq!(again.unwrap(), explained);
+
+        world.answer("x-q1", "barn", "Short.").unwrap();
+        let detail = world.detail("x");
+        assert_eq!((detail.questions.len(), detail.progress.len()), (1, 4));
+        assert_eq!(detail.questions[0].later.len(), 3);
+        assert!(detail.item.given_up_by.is_empty());
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        world.submit("x", "tawny", "a").unwrap();
+    }
+
+    #[test]
+    fn more_context_is_wanted_once_at_a_time() {
+        let world = unclear(None);
+        let first = world.want_more("x-q1", "barn", None).unwrap();
+        assert_eq!(first.later.len(), 1);
+        for (by, missing) in [("barn", Some("Why?")), ("elf", None)] {
+            assert!(matches!(
+                world.want_more("x-q1", by, missing),
+                Err(RequestContextError::AlreadyWanted { by }) if by == plume("barn")
+            ));
+        }
+        assert!(matches!(
+            world.want_more("x-q2", "barn", None),
+            Err(RequestContextError::NotFound)
+        ));
+        world.assign("tawny").unwrap();
+        world.ask("x", "tawny", "Long or short?").unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.want_more("x-q1", "barn", None),
+            Err(RequestContextError::Contended)
+        ));
+        world.answer("x-q1", "barn", "Short.").unwrap();
+        assert!(matches!(
+            world.want_more("x-q1", "barn", None),
+            Err(RequestContextError::AlreadyAnswered { by }) if by == plume("barn")
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.want_more("x-q1", "barn", None),
+            Err(RequestContextError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn an_answer_may_come_while_a_plume_explains() {
+        let world = unclear(None);
+        world.assign("tawny").unwrap();
+        world.answer("x-q1", "barn", "Short.").unwrap();
+        assert!(matches!(
+            world.put("x", "tawny", "Long or short?", Some("x-q1")),
+            Err(AskQuestionError::AlreadyAnswered { by }) if by == plume("barn")
+        ));
+        assert!(matches!(
+            world.withdraw("x-q1", "tawny"),
+            Err(WithdrawQuestionError::AlreadyAnswered { by }) if by == plume("barn")
+        ));
+        assert_eq!(world.detail("x").questions.len(), 1);
+        world.submit("x", "tawny", "a").unwrap();
+    }
+
+    #[test]
+    fn a_question_that_needs_no_answer_is_withdrawn() {
+        let world = unclear(None);
+        assert!(matches!(
+            world.withdraw("x-q1", "tawny"),
+            Err(WithdrawQuestionError::NotClaimed)
+        ));
+        world.assign("tawny").unwrap();
+        assert!(matches!(
+            world.withdraw("x-q1", "snowy"),
+            Err(WithdrawQuestionError::ClaimedByOther { by }) if by == plume("tawny")
+        ));
+        assert!(matches!(
+            world.withdraw("x-q2", "tawny"),
+            Err(WithdrawQuestionError::NotFound)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.withdraw("x-q1", "tawny"),
+            Err(WithdrawQuestionError::Contended)
+        ));
+        world.clock.advance(Duration::from_secs(61));
+        assert!(matches!(
+            world.withdraw("x-q1", "tawny"),
+            Err(WithdrawQuestionError::LeaseExpired)
+        ));
+        world.assign("tawny").unwrap();
+        let withdrawn = world.withdraw("x-q1", "tawny").unwrap();
+        assert_eq!(world.withdraw("x-q1", "tawny").unwrap(), withdrawn);
+        assert!(matches!(
+            world.withdraw("x-q1", "snowy"),
+            Err(WithdrawQuestionError::Withdrawn { by }) if by == plume("tawny")
+        ));
+        assert!(matches!(
+            world.answer("x-q1", "barn", "Short."),
+            Err(AnswerQuestionError::Withdrawn { by }) if by == plume("tawny")
+        ));
+        assert!(matches!(
+            world.want_more("x-q1", "barn", None),
+            Err(RequestContextError::Withdrawn { by }) if by == plume("tawny")
+        ));
+        assert!(matches!(
+            world.put("x", "tawny", "Long or short?", Some("x-q1")),
+            Err(AskQuestionError::Withdrawn { by }) if by == plume("tawny")
+        ));
+        assert!(matches!(
+            world.put("x", "tawny", "Long or short?", Some("x-q9")),
+            Err(AskQuestionError::UnknownQuestion)
+        ));
+        world.submit("x", "tawny", "a").unwrap();
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.withdraw("x-q1", "tawny"),
+            Err(WithdrawQuestionError::Unavailable(_))
         ));
     }
 

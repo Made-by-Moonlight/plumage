@@ -49,9 +49,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String dco_decode_String(dynamic raw);
 
   @protected
-  AnswerDto dco_decode_answer_dto(dynamic raw);
-
-  @protected
   AnswerFailure dco_decode_answer_failure(dynamic raw);
 
   @protected
@@ -64,7 +61,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BoardFailure dco_decode_board_failure(dynamic raw);
 
   @protected
-  AnswerDto dco_decode_box_autoadd_answer_dto(dynamic raw);
+  StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
 
   @protected
   CardDto dco_decode_card_dto(dynamic raw);
@@ -74,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardStatus dco_decode_card_status(dynamic raw);
+
+  @protected
+  ChoiceDto dco_decode_choice_dto(dynamic raw);
 
   @protected
   ColumnDto dco_decode_column_dto(dynamic raw);
@@ -91,6 +91,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
+  List<ChoiceDto> dco_decode_list_choice_dto(dynamic raw);
+
+  @protected
   List<ColumnDto> dco_decode_list_column_dto(dynamic raw);
 
   @protected
@@ -100,16 +103,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<QuestionDto> dco_decode_list_question_dto(dynamic raw);
 
   @protected
+  List<TurnDto> dco_decode_list_turn_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
-  AnswerDto? dco_decode_opt_box_autoadd_answer_dto(dynamic raw);
+  StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
 
   @protected
   QuestionDto dco_decode_question_dto(dynamic raw);
 
   @protected
+  QuestionStage dco_decode_question_stage(dynamic raw);
+
+  @protected
   QuestionsDto dco_decode_questions_dto(dynamic raw);
+
+  @protected
+  StatementDto dco_decode_statement_dto(dynamic raw);
+
+  @protected
+  TurnDto dco_decode_turn_dto(dynamic raw);
+
+  @protected
+  TurnKind dco_decode_turn_kind(dynamic raw);
 
   @protected
   int dco_decode_u_8(dynamic raw);
@@ -142,9 +160,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String sse_decode_String(SseDeserializer deserializer);
 
   @protected
-  AnswerDto sse_decode_answer_dto(SseDeserializer deserializer);
-
-  @protected
   AnswerFailure sse_decode_answer_failure(SseDeserializer deserializer);
 
   @protected
@@ -157,7 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BoardFailure sse_decode_board_failure(SseDeserializer deserializer);
 
   @protected
-  AnswerDto sse_decode_box_autoadd_answer_dto(SseDeserializer deserializer);
+  StatementDto sse_decode_box_autoadd_statement_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   CardDto sse_decode_card_dto(SseDeserializer deserializer);
@@ -167,6 +184,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
+
+  @protected
+  ChoiceDto sse_decode_choice_dto(SseDeserializer deserializer);
 
   @protected
   ColumnDto sse_decode_column_dto(SseDeserializer deserializer);
@@ -184,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
+  List<ChoiceDto> sse_decode_list_choice_dto(SseDeserializer deserializer);
+
+  @protected
   List<ColumnDto> sse_decode_list_column_dto(SseDeserializer deserializer);
 
   @protected
@@ -193,10 +216,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<QuestionDto> sse_decode_list_question_dto(SseDeserializer deserializer);
 
   @protected
+  List<TurnDto> sse_decode_list_turn_dto(SseDeserializer deserializer);
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
-  AnswerDto? sse_decode_opt_box_autoadd_answer_dto(
+  StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   );
 
@@ -204,7 +230,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionDto sse_decode_question_dto(SseDeserializer deserializer);
 
   @protected
+  QuestionStage sse_decode_question_stage(SseDeserializer deserializer);
+
+  @protected
   QuestionsDto sse_decode_questions_dto(SseDeserializer deserializer);
+
+  @protected
+  StatementDto sse_decode_statement_dto(SseDeserializer deserializer);
+
+  @protected
+  TurnDto sse_decode_turn_dto(SseDeserializer deserializer);
+
+  @protected
+  TurnKind sse_decode_turn_kind(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_8(SseDeserializer deserializer);
@@ -243,9 +281,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_String(String self, SseSerializer serializer);
 
   @protected
-  void sse_encode_answer_dto(AnswerDto self, SseSerializer serializer);
-
-  @protected
   void sse_encode_answer_failure(AnswerFailure self, SseSerializer serializer);
 
   @protected
@@ -258,8 +293,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_board_failure(BoardFailure self, SseSerializer serializer);
 
   @protected
-  void sse_encode_box_autoadd_answer_dto(
-    AnswerDto self,
+  void sse_encode_box_autoadd_statement_dto(
+    StatementDto self,
     SseSerializer serializer,
   );
 
@@ -271,6 +306,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_choice_dto(ChoiceDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_column_dto(ColumnDto self, SseSerializer serializer);
@@ -286,6 +324,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_choice_dto(
+    List<ChoiceDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_column_dto(
@@ -306,11 +350,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_turn_dto(List<TurnDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
-  void sse_encode_opt_box_autoadd_answer_dto(
-    AnswerDto? self,
+  void sse_encode_opt_box_autoadd_statement_dto(
+    StatementDto? self,
     SseSerializer serializer,
   );
 
@@ -318,7 +365,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_question_dto(QuestionDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_question_stage(QuestionStage self, SseSerializer serializer);
+
+  @protected
   void sse_encode_questions_dto(QuestionsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_statement_dto(StatementDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_turn_dto(TurnDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_turn_kind(TurnKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_8(int self, SseSerializer serializer);

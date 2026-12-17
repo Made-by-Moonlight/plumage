@@ -2,10 +2,10 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use plumage_client_domain::{CardState, ItemDetail, Question};
+use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BranchName, Choices, CommitId, ItemName, PlumeName, Prose, QuestionId, QuestionText,
-    ReleaseReason, Tag, Verdict,
+    BranchName, CommitId, ItemName, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark,
+    Settled, Stage as QuestionStage, Statement, Tag, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
@@ -15,7 +15,7 @@ use crate::{
     ClaimAction, JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening, Place,
     PrepareError, Prepared, ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder,
     SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, Submission,
-    SubmitItemError, WorkOrder, Workspaces, full_reason,
+    SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, and the repo it works in.
@@ -169,9 +169,7 @@ pub struct Handoff {
 /// What an agent wants a person to decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inquiry {
-    pub question: QuestionText,
-    pub considered: Prose,
-    pub choices: Choices,
+    pub statement: Statement,
     pub so_far: Option<Prose>,
 }
 
@@ -218,6 +216,9 @@ pub enum SubmitWorkError {
     VerdictMissing,
     #[error("a builder has no verdict to give")]
     VerdictNotYours,
+    /// A person still has to decide, so what was built is a guess.
+    #[error("{question} is still open")]
+    QuestionOpen { question: QuestionId },
     #[error("the submission was not recorded")]
     NotRecorded(#[source] SubmitItemError),
     #[error("the verdict was not recorded")]
@@ -239,8 +240,28 @@ pub enum AskPersonError {
     /// Whoever carries on with the answer would have to start over.
     #[error("the files could not be saved")]
     FilesNotSaved(#[source] SaveError),
+    /// The question that was to be explained needs nothing more.
+    #[error("{by} settled the question meanwhile")]
+    Settled { by: PlumeName },
     #[error("the question was not recorded")]
     NotAsked(#[source] AskQuestionError),
+}
+
+/// A question was not taken back.
+#[derive(Debug, thiserror::Error)]
+pub enum WithdrawError {
+    #[error("this session has no item yet")]
+    NoItemYet,
+    #[error("this session's item is behind it")]
+    SessionOver,
+    #[error("this session has no question to explain")]
+    NothingToExplain,
+    #[error("the plume no longer holds the item")]
+    ClaimLost,
+    #[error("{by} settled the question meanwhile")]
+    Settled { by: PlumeName },
+    #[error("that the question needs no answer was not recorded")]
+    NotWithdrawn(#[source] WithdrawQuestionError),
 }
 
 /// An item was not given back.
@@ -368,6 +389,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     .map_err(WhoamiError::Reading);
                 *unheard = read.as_ref().err().map(|error| full_reason(error));
                 assignment.item = read?;
+                let item = &assignment.item;
+                assignment
+                    .answered
+                    .retain(|known| known.item != item.card.name);
+                assignment.answered.extend(answered_in(&item.questions));
                 if let Job::Build {
                     beginning,
                     conflicts,
@@ -474,8 +500,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
         let mut asked = behind.into_iter().rev().flatten().collect::<Vec<_>>();
         asked.extend(item.questions.iter().cloned());
-        asked.retain(|question| question.answer.is_some());
-        Ok(asked)
+        Ok(answered_in(&asked).collect())
     }
 
     async fn renew(&self, item: &ItemName) -> Result<(), WhoamiError> {
@@ -819,6 +844,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
                 Err(SubmitWorkError::ClaimLost)
             }
+            Err(SubmitItemError::QuestionOpen { question }) => {
+                Err(SubmitWorkError::QuestionOpen { question })
+            }
             Err(
                 error @ (SubmitItemError::MissingVerdict
                 | SubmitItemError::MissingCommit
@@ -857,6 +885,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
                 Err(SubmitWorkError::ClaimLost)
             }
+            Err(JudgeItemError::QuestionOpen { question }) => {
+                Err(SubmitWorkError::QuestionOpen { question })
+            }
             Err(
                 error @ (JudgeItemError::VerdictOnWork
                 | JudgeItemError::WorkNotBuilt
@@ -873,7 +904,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
-    /// Puts a question to a person and ends the session. The files are saved first, and without
+    /// Puts a question to a person, or explains the one the item has, and ends the session. The files are saved first, and without
     /// them nothing is asked, so that the plume that gets the item with the answer carries on.
     pub async fn ask(&mut self, inquiry: Inquiry) -> Result<QuestionId, AskPersonError> {
         let assignment = self.assignment().map_err(|missing| match missing {
@@ -881,15 +912,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             NoItem::Anymore => AskPersonError::SessionOver,
         })?;
         let item = assignment.item.card.name.clone();
+        let explains = assignment.item.card.to_explain.as_ref();
+        let explains = explains.map(|question| question.id.clone());
         let (work, files) = self.keep_files(&assignment.job).await;
         if let FilesKept::Failed(why) = files {
             return Err(AskPersonError::FilesNotSaved(why));
         }
         let (branch, commit) = work.map(|work| (work.branch, work.commit)).unzip();
         let asking = Asking {
-            question: inquiry.question,
-            considered: inquiry.considered,
-            choices: inquiry.choices,
+            statement: inquiry.statement,
+            explains,
             so_far: inquiry.so_far,
             branch,
             commit,
@@ -919,13 +951,66 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
                 Err(AskPersonError::ClaimLost)
             }
+            Err(AskQuestionError::AlreadyAnswered { by } | AskQuestionError::Withdrawn { by }) => {
+                Err(AskPersonError::Settled { by })
+            }
             Err(
-                error @ (AskQuestionError::Contended
+                error @ (AskQuestionError::UnknownQuestion
+                | AskQuestionError::Contended
                 | AskQuestionError::InvalidFields(_)
                 | AskQuestionError::ServerUnreachable(_)
                 | AskQuestionError::BoardUnavailable
                 | AskQuestionError::ServerMisbehaved(_)),
             ) => Err(AskPersonError::NotAsked(error)),
+        }
+    }
+
+    /// Says that nobody has to answer the question this session was to explain, and why. The plume
+    /// keeps the item and goes on with it.
+    pub async fn withdraw_question(&mut self, why: Remark) -> Result<QuestionId, WithdrawError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => WithdrawError::NoItemYet,
+            NoItem::Anymore => WithdrawError::SessionOver,
+        })?;
+        let item = assignment.item.card.name.clone();
+        let question = assignment.item.card.to_explain.as_ref();
+        let id = question.ok_or(WithdrawError::NothingToExplain)?.id.clone();
+        let withdrawn = BoardActions { api: &self.board }
+            .withdraw_question(&id, &self.seat.plume, &why)
+            .await;
+        self.heard(
+            withdrawn
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_withdrawal(error)),
+        );
+        match withdrawn {
+            Ok(_settled) => {
+                if let Stage::Working { assignment, .. } = &mut self.stage {
+                    assignment.item.card.to_explain = None;
+                }
+                Ok(id)
+            }
+            Err(
+                WithdrawQuestionError::NotClaimed
+                | WithdrawQuestionError::ClaimedByOther { .. }
+                | WithdrawQuestionError::LeaseExpired,
+            ) => {
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(WithdrawError::ClaimLost)
+            }
+            Err(
+                WithdrawQuestionError::AlreadyAnswered { by }
+                | WithdrawQuestionError::Withdrawn { by },
+            ) => Err(WithdrawError::Settled { by }),
+            Err(
+                error @ (WithdrawQuestionError::NotFound
+                | WithdrawQuestionError::Contended
+                | WithdrawQuestionError::InvalidFields(_)
+                | WithdrawQuestionError::ServerUnreachable(_)
+                | WithdrawQuestionError::BoardUnavailable
+                | WithdrawQuestionError::ServerMisbehaved(_)),
+            ) => Err(WithdrawError::NotWithdrawn(error)),
         }
     }
 
@@ -1057,6 +1142,7 @@ fn server_failed_a_submission(error: &SubmitItemError) -> bool {
         | SubmitItemError::BoardUnavailable
         | SubmitItemError::ServerMisbehaved(_) => true,
         SubmitItemError::NotFound
+        | SubmitItemError::QuestionOpen { .. }
         | SubmitItemError::NotClaimed
         | SubmitItemError::ClaimedByOther { .. }
         | SubmitItemError::LeaseExpired
@@ -1067,6 +1153,18 @@ fn server_failed_a_submission(error: &SubmitItemError) -> bool {
     }
 }
 
+fn answered_in(questions: &[Question]) -> impl Iterator<Item = Question> + '_ {
+    questions
+        .iter()
+        .filter(|question| {
+            matches!(
+                question.stage(),
+                QuestionStage::Settled(Settled::Answered { .. })
+            )
+        })
+        .cloned()
+}
+
 fn server_failed_a_question(error: &AskQuestionError) -> bool {
     match error {
         AskQuestionError::Contended
@@ -1074,11 +1172,30 @@ fn server_failed_a_question(error: &AskQuestionError) -> bool {
         | AskQuestionError::BoardUnavailable
         | AskQuestionError::ServerMisbehaved(_) => true,
         AskQuestionError::NotFound
+        | AskQuestionError::UnknownQuestion
+        | AskQuestionError::AlreadyAnswered { .. }
+        | AskQuestionError::Withdrawn { .. }
         | AskQuestionError::NotClaimed
         | AskQuestionError::ClaimedByOther { .. }
         | AskQuestionError::LeaseExpired
         | AskQuestionError::AlreadyDone
         | AskQuestionError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_a_withdrawal(error: &WithdrawQuestionError) -> bool {
+    match error {
+        WithdrawQuestionError::Contended
+        | WithdrawQuestionError::ServerUnreachable(_)
+        | WithdrawQuestionError::BoardUnavailable
+        | WithdrawQuestionError::ServerMisbehaved(_) => true,
+        WithdrawQuestionError::NotFound
+        | WithdrawQuestionError::AlreadyAnswered { .. }
+        | WithdrawQuestionError::Withdrawn { .. }
+        | WithdrawQuestionError::NotClaimed
+        | WithdrawQuestionError::ClaimedByOther { .. }
+        | WithdrawQuestionError::LeaseExpired
+        | WithdrawQuestionError::InvalidFields(_) => false,
     }
 }
 
@@ -1089,6 +1206,7 @@ fn server_failed_a_verdict(error: &JudgeItemError) -> bool {
         | JudgeItemError::BoardUnavailable
         | JudgeItemError::ServerMisbehaved(_) => true,
         JudgeItemError::NotFound
+        | JudgeItemError::QuestionOpen { .. }
         | JudgeItemError::NotClaimed
         | JudgeItemError::ClaimedByOther { .. }
         | JudgeItemError::LeaseExpired

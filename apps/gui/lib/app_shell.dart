@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'board_screen.dart';
+import 'failures.dart';
 import 'questions_screen.dart';
 import 'rail.dart';
 
@@ -14,7 +15,7 @@ class AppShell extends StatefulWidget {
     required this.boardFailure,
     required this.questions,
     required this.questionsFailure,
-    required this.onAnswer,
+    required this.onReact,
   });
 
   final String server;
@@ -22,7 +23,7 @@ class AppShell extends StatefulWidget {
   final BoardFailure? boardFailure;
   final QuestionsDto? questions;
   final BoardFailure? questionsFailure;
-  final AnswerSender onAnswer;
+  final Reactor onReact;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -44,17 +45,12 @@ class _AppShellState extends State<AppShell> {
     selected = id;
   });
 
-  String? get firstQuestion {
-    final questions = widget.questions;
-    return [...?questions?.open, ...?questions?.answered].firstOrNull?.id;
-  }
-
-  Future<void> send(String id) async {
-    final sending = drafts.start(id);
+  Future<void> react(Reaction reaction, QuestionDto question) async {
+    final sending = drafts.start(question.id);
     setState(() {});
-    final failure = await widget.onAnswer(id, sending);
+    final failure = await widget.onReact(reaction, question.id, sending);
     if (mounted) {
-      setState(() => drafts.finish(id, failure));
+      setState(() => drafts.finish(question, reaction, failure));
     }
   }
 
@@ -62,10 +58,10 @@ class _AppShellState extends State<AppShell> {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     if (section == Section.questions) {
-      selected ??= firstQuestion;
+      selected ??= allQuestions(widget.questions).firstOrNull?.id;
     }
     final open = widget.questions?.open ?? const <QuestionDto>[];
-    final waiting = open.where((one) => !drafts.isSent(one.id)).length;
+    final waiting = open.where((one) => drafts.sentFor(one) == null).length;
     return Scaffold(
       backgroundColor: colors.bg,
       body: Row(
@@ -94,7 +90,7 @@ class _AppShellState extends State<AppShell> {
                       drafts: drafts,
                       selected: selected,
                       onSelect: (id) => setState(() => selected = id),
-                      onSend: send,
+                      onReact: react,
                     ),
                   },
                 ),

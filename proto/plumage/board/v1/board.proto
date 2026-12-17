@@ -37,13 +37,21 @@ service BoardService {
   rpc ReportChecks(ReportChecksRequest) returns (ReportChecksResponse);
   // Puts a question to a person for a plume that cannot go on without an answer. In one step, the
   // question and a note with the saved work are kept and the plume's claim ends, which does not
-  // count as giving up. Nobody can take the item until AnswerQuestion. Asking the same again after a
-  // lost reply returns the question asked before.
+  // count as giving up. Nobody can take the item until AnswerQuestion or RequestContext. If the item
+  // has an open question that a person wants more context for, this is the explanation and goes on
+  // that question. Asking the same again after a lost reply returns the question asked before.
   rpc AskQuestion(AskQuestionRequest) returns (AskQuestionResponse);
   // A person answers a question, once. In the same step, the answer goes into the item's progress log
-  // and the item is open again. Repeating the very same answer is safe.
+  // and the item is open again, or stays with the plume that was explaining. Repeating the very same
+  // answer is safe.
   rpc AnswerQuestion(AnswerQuestionRequest) returns (AnswerQuestionResponse);
-  // Every open question, and the ones answered last.
+  // A person wants more context before they answer. The item can be assigned again, to explain its
+  // question with AskQuestion and not to be submitted. Repeating the very same request is safe.
+  rpc RequestContext(RequestContextRequest) returns (RequestContextResponse);
+  // The plume that was to explain a question found that nobody has to answer it. It keeps the item
+  // and goes on with it. Repeating the very same reason is safe.
+  rpc WithdrawQuestion(WithdrawQuestionRequest) returns (WithdrawQuestionResponse);
+  // Every open question, and the ones settled last.
   rpc ListQuestions(ListQuestionsRequest) returns (ListQuestionsResponse);
   // A person lets plumes take an item that needs one. Safe to repeat.
   rpc AllowItem(AllowItemRequest) returns (AllowItemResponse);
@@ -65,8 +73,9 @@ message Item {
   // No plume can take this item until a person does something: answers its question, if it has one
   // below, or else allows it, as after too many failed reworks.
   bool needs_person = 9;
-  // The question the item waits for. Such an item is sent as open, and as needing a person, for
-  // clients older than questions.
+  // The open question about the item. If it awaits a person, the item does too, and is sent as open
+  // and as needing a person for clients older than questions. If a person wants more context, the
+  // item is there to be taken by a plume that explains it.
   Question question = 10;
 }
 
@@ -76,22 +85,47 @@ message Question {
   // Such as `token-rotation-q1`.
   string id = 1;
   string item = 2;
-  string plume = 3;
-  int64 asked_at_ms = 4;
-  string question = 5;
-  // What the plume thought about before it asked.
-  string considered = 6;
-  // Answers to pick from, if it offered any. Others are as good.
-  repeated string choices = 7;
-  // Not set while the question is open.
-  Answer answer = 8;
+  // What was said about it, oldest first. The first one is a statement. The last one tells who it
+  // waits for: the person after a statement, a plume after `more_wanted`, nobody after the others.
+  repeated QuestionTurn turns = 3;
 }
 
-message Answer {
+message QuestionTurn {
+  // A plume, or the name a person goes by.
+  string by = 1;
+  int64 at_ms = 2;
+  oneof step {
+    // A plume asks, or explains what it asked.
+    Statement stated = 3;
+    // A person wants more context before they answer.
+    MoreWanted more_wanted = 4;
+    // The answer of a person.
+    string answered = 5;
+    // Why the question needs no answer after all.
+    string withdrawn = 6;
+  }
+}
+
+// A question for somebody who has not seen the code.
+message Statement {
+  // What is to be decided.
+  string question = 1;
+  string why_it_matters = 2;
+  // What the plume found out, with the files to look at.
+  string facts = 3;
+  // Answers to pick from, if there are any. Others are as good. At most 8.
+  repeated Choice choices = 4;
+}
+
+message Choice {
   string text = 1;
-  // The name a person goes by.
-  string by = 2;
-  int64 at_ms = 3;
+  // What happens if it is picked.
+  string leads_to = 2;
+}
+
+message MoreWanted {
+  // What is missing. May be left out.
+  string missing = 1;
 }
 
 message Claimed {
@@ -230,6 +264,8 @@ message AssignItemRequest {
   string repo = 2;
   // Items sharing any of these come first.
   repeated string tags = 3;
+  // This plume is told to explain an item's open question. Others are not offered such items.
+  bool explains_questions = 4;
 }
 
 message AssignItemResponse {
@@ -333,15 +369,14 @@ message ReportChecksResponse {
 message AskQuestionRequest {
   string name = 1;
   string plume = 2;
-  string question = 3;
-  string considered = 4;
-  // At most 8.
-  repeated string choices = 5;
+  Statement statement = 3;
+  // The id of the question this explains, so that it is never taken for a new one.
+  string explains = 4;
   // What is done so far, for whoever carries on. May be left out.
-  string done = 6;
+  string done = 5;
   // Where the unfinished work is kept.
-  string branch = 7;
-  string commit = 8;
+  string branch = 6;
+  string commit = 7;
 }
 
 message AskQuestionResponse {
@@ -359,6 +394,28 @@ message AnswerQuestionResponse {
   Question question = 1;
 }
 
+message RequestContextRequest {
+  string id = 1;
+  // The name of the person who wants more.
+  string by = 2;
+  // What they miss. May be left out.
+  string missing = 3;
+}
+
+message RequestContextResponse {
+  Question question = 1;
+}
+
+message WithdrawQuestionRequest {
+  string id = 1;
+  string plume = 2;
+  string reason = 3;
+}
+
+message WithdrawQuestionResponse {
+  Question question = 1;
+}
+
 message ListQuestionsRequest {}
 
 message AskedQuestion {
@@ -367,11 +424,14 @@ message AskedQuestion {
   string title = 2;
   // For a verification, the outcome of the work it verifies.
   string outcome = 3;
+  // The plume at work on explaining it, if one is.
+  string explainer = 4;
 }
 
 message ListQuestionsResponse {
   int64 now_ms = 1;
-  // The open ones first, oldest first; then at most 30 answered ones, newest first.
+  // The ones that await a person first, then the ones that await a plume, each oldest first; then at
+  // most 30 settled ones, newest first.
   repeated AskedQuestion questions = 2;
 }
 
