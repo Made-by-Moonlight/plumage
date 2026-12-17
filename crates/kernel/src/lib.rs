@@ -11,9 +11,12 @@ mod verdict;
 pub use commit_id::{CommitId, CommitIdError};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
-pub use name::{ItemName, NameError, PlumeName, Tag};
+pub use name::{ItemName, NameError, PlumeName, QuestionId, Tag};
 pub use release_reason::ReleaseReason;
-pub use text::{BranchName, CheckCommand, CheckOutput, Line, Outcome, Prose, RepoName, TextError};
+pub use text::{
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, Line, Outcome, Prose,
+    QuestionText, RepoName, TextError,
+};
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use verdict::Verdict;

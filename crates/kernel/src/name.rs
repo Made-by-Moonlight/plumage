@@ -16,13 +16,13 @@ pub enum NameError {
 
 const MAX_NAME_LEN: usize = 64;
 
-fn validate(raw: &str) -> Result<(), NameError> {
+fn validate(raw: &str, max: usize) -> Result<(), NameError> {
     let mut chars = raw.chars();
     let Some(first) = chars.next() else {
         return Err(NameError::Empty);
     };
-    if raw.chars().count() > MAX_NAME_LEN {
-        return Err(NameError::TooLong { max: MAX_NAME_LEN });
+    if raw.chars().count() > max {
+        return Err(NameError::TooLong { max });
     }
     if !first.is_ascii_lowercase() {
         return Err(NameError::MustStartWithLetter);
@@ -41,7 +41,7 @@ macro_rules! name_type {
 
         impl $name {
             pub fn parse(raw: &str) -> Result<Self, NameError> {
-                validate(raw).map(|()| Self(raw.to_owned()))
+                validate(raw, MAX_NAME_LEN).map(|()| Self(raw.to_owned()))
             }
 
             pub fn as_str(&self) -> &str {
@@ -101,9 +101,89 @@ impl ItemName {
     }
 }
 
+const ASKED: &str = "-q";
+const MAX_QUESTION_ID_LEN: usize = MAX_NAME_LEN + 12;
+
+/// Names one question that a plume asked about an item, such as `token-rotation-q1`. No two
+/// questions share one, whatever items they are about.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QuestionId(String);
+
+impl QuestionId {
+    /// The item's question with this number, counted from 1.
+    pub fn of(item: &ItemName, number: u32) -> Self {
+        Self(format!("{item}{ASKED}{number}"))
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, NameError> {
+        validate(raw, MAX_QUESTION_ID_LEN).map(|()| Self(raw.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl FromStr for QuestionId {
+    type Err = NameError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for QuestionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PlumeName {
+    /// What a person is called on the board, made from the name they log in to their machine with.
+    /// `person` if nothing of it can be used.
+    pub fn for_person(login: &str) -> Self {
+        let name: String = login
+            .to_lowercase()
+            .chars()
+            .map(|c| match c {
+                'a'..='z' | '0'..='9' => c,
+                _ => '-',
+            })
+            .skip_while(|c| !c.is_ascii_lowercase())
+            .take(MAX_NAME_LEN)
+            .collect();
+        Self::parse(name.trim_end_matches('-')).unwrap_or_else(|_unusable| Self("person".into()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{ItemName, NameError, PlumeName, Tag};
+    use super::{ItemName, NameError, PlumeName, QuestionId, Tag};
+
+    #[test]
+    fn a_question_id_names_its_item_and_number() {
+        let longest = ItemName::parse(&"a".repeat(64)).unwrap();
+        for item in [ItemName::parse("token-rotation").unwrap(), longest] {
+            let id = QuestionId::of(&item, u32::MAX);
+            assert_eq!(id.as_str().parse(), Ok(id));
+        }
+        let first = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
+        assert_eq!(first.to_string(), "token-rotation-q1");
+        assert_eq!(QuestionId::parse(""), Err(NameError::Empty));
+    }
+
+    #[test]
+    fn a_person_goes_by_a_valid_name() {
+        for (login, name) in [
+            ("tawny", "tawny"),
+            ("Tawny.Owl", "tawny-owl"),
+            ("42_barn_", "barn"),
+            ("梟", "person"),
+            ("", "person"),
+        ] {
+            assert_eq!(PlumeName::for_person(login).as_str(), name);
+        }
+    }
 
     #[test]
     fn names_made_from_another_are_valid() {

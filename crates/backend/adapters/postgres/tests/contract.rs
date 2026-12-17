@@ -188,6 +188,32 @@ mod postgres {
     }
 
     #[tokio::test]
+    async fn items_stored_before_questions_can_be_asked_about() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(5, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO item_progress (item, revision, plume, logged_at, done) \
+             VALUES ('old-claim', 3, 'tawny', 6, 'Started')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::asks_about_items_from_before_questions(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
     async fn branches_stored_before_git_rules_still_load() {
         let cluster = Cluster::start();
         let url = cluster.url();

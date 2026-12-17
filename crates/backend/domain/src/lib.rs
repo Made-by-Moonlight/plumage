@@ -3,6 +3,7 @@ mod brief;
 mod finishing;
 mod history;
 mod item;
+mod question;
 
 pub use backlog::{Assignee, Backlog, MOST_REWORKS, Offer, Rank};
 pub use brief::{Brief, DefaultChecks, Links};
@@ -14,3 +15,4 @@ pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
     PauseLimit, Task, Term,
 };
+pub use question::{Answer, AnswerError, Asking, Noted, Question};

@@ -1,11 +1,15 @@
 use plumage_backend_app::{
-    ActOnClaim, AddItem, AllowItem, AssignItem, ClaimAction, ClaimItem, Clock, GetItem, ItemStore,
-    ListBoard, NewItem, ReportChecks, SaveProgress, Submission, SubmitItem,
+    ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
+    ClaimItem, Clock, GetItem, ItemStore, ListBoard, ListQuestions, NewItem, ReportChecks,
+    SaveProgress, Submission, SubmitItem,
 };
 use plumage_backend_domain::{
-    Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
+    Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
-use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title};
+use plumage_kernel::{
+    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, QuestionText,
+    RepoName, Tag, Title,
+};
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
 use tonic::{Request, Response, Status};
@@ -109,6 +113,60 @@ fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
                 commit,
             },
         }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Asked {
+    item: ItemName,
+    plume: PlumeName,
+    asking: Asking,
+}
+
+fn asked(request: &pb::AskQuestionRequest) -> Result<Asked, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let question = reader.one("question", QuestionText::parse(&request.question));
+    let considered = reader.one("considered", Prose::parse(&request.considered));
+    let choices = reader.choices(&request.choices);
+    let so_far = reader.optional("done", &request.done, Prose::parse);
+    let branch = reader.optional("branch", &request.branch, BranchName::parse);
+    let commit = reader.optional("commit", &request.commit, CommitId::parse);
+    match (item, plume, question, considered, choices) {
+        (Some(item), Some(plume), Some(question), Some(considered), Some(choices))
+            if reader.violations.is_empty() =>
+        {
+            Ok(Asked {
+                item,
+                plume,
+                asking: Asking {
+                    question,
+                    considered,
+                    choices,
+                    so_far,
+                    branch,
+                    commit,
+                },
+            })
+        }
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Answered {
+    id: QuestionId,
+    by: PlumeName,
+    text: AnswerText,
+}
+
+fn answered(request: &pb::AnswerQuestionRequest) -> Result<Answered, Status> {
+    let mut reader = Reader::default();
+    let id = reader.one("id", QuestionId::parse(&request.id));
+    let by = reader.one("by", PlumeName::parse(&request.by));
+    let text = reader.one("answer", AnswerText::parse(&request.answer));
+    match (id, by, text) {
+        (Some(id), Some(by), Some(text)) => Ok(Answered { id, by, text }),
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -376,6 +434,58 @@ where
             failed_tries: report.failed_tries,
             verification: wire::text(report.verification.as_ref()),
         }))
+    }
+
+    async fn ask_question(
+        &self,
+        request: Request<pb::AskQuestionRequest>,
+    ) -> Result<Response<pb::AskQuestionResponse>, Status> {
+        let Asked {
+            item,
+            plume,
+            asking,
+        } = asked(request.get_ref())?;
+        let question = AskQuestion {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&item, &plume, &asking)
+        .await
+        .map_err(|error| status::ask(&error))?;
+        Ok(Response::new(pb::AskQuestionResponse {
+            question: Some(wire::question(&question)),
+        }))
+    }
+
+    async fn answer_question(
+        &self,
+        request: Request<pb::AnswerQuestionRequest>,
+    ) -> Result<Response<pb::AnswerQuestionResponse>, Status> {
+        let Answered { id, by, text } = answered(request.get_ref())?;
+        let question = AnswerQuestion {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run(&id, &by, &text)
+        .await
+        .map_err(|error| status::answer(&error))?;
+        Ok(Response::new(pb::AnswerQuestionResponse {
+            question: Some(wire::question(&question)),
+        }))
+    }
+
+    async fn list_questions(
+        &self,
+        _request: Request<pb::ListQuestionsRequest>,
+    ) -> Result<Response<pb::ListQuestionsResponse>, Status> {
+        let questions = ListQuestions {
+            store: &self.store,
+            clock: &self.clock,
+        }
+        .run()
+        .await
+        .map_err(|error| status::questions(&error))?;
+        Ok(Response::new(wire::questions(&questions)))
     }
 
     async fn allow_item(

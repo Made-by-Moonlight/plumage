@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::ItemName;
+use crate::{ItemName, QuestionId};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -107,6 +107,18 @@ text_type!(
     10_000
 );
 text_type!(
+    /// What a plume asks a person, at most 2,000 characters.
+    QuestionText,
+    Shape::Prose,
+    2_000
+);
+text_type!(
+    /// What a person answered, at most 5,000 characters.
+    AnswerText,
+    Shape::Prose,
+    5_000
+);
+text_type!(
     /// What one of an item's checks printed, without terminal colours, at most 100,000 characters.
     CheckOutput,
     Shape::Prose,
@@ -185,6 +197,45 @@ impl fmt::Display for BranchName {
     }
 }
 
+impl Prose {
+    /// For the progress log of an item that waits for an answer.
+    pub fn asked(id: &QuestionId, question: &QuestionText) -> Self {
+        Self(format!("Asked a person, as {id}: {question}"))
+    }
+
+    /// For the progress log of an item whose question was answered.
+    pub fn answered(id: &QuestionId, question: &QuestionText, answer: &AnswerText) -> Self {
+        Self(format!("Answered {id}: {question}\nThe answer: {answer}"))
+    }
+}
+
+/// Why the choices offered with a question cannot be kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChoicesError {
+    #[error("a question can offer at most {max} choices")]
+    TooMany { max: usize },
+}
+
+const MOST_CHOICES: usize = 8;
+
+/// Answers a person can pick from. There may be none, and they may always answer something else.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Choices(Vec<Line>);
+
+impl Choices {
+    pub fn new(choices: Vec<Line>) -> Result<Self, ChoicesError> {
+        if choices.len() > MOST_CHOICES {
+            Err(ChoicesError::TooMany { max: MOST_CHOICES })
+        } else {
+            Ok(Self(choices))
+        }
+    }
+
+    pub fn as_slice(&self) -> &[Line] {
+        &self.0
+    }
+}
+
 impl CheckOutput {
     /// Stands in for the output of a check that a person reported on, so it cannot be taken for
     /// one Plumage ran.
@@ -195,8 +246,34 @@ impl CheckOutput {
 
 #[cfg(test)]
 mod tests {
-    use super::{BranchName, CheckCommand, CheckOutput, Line, Outcome, Prose, RepoName, TextError};
-    use crate::ItemName;
+    use super::{
+        AnswerText, BranchName, CheckCommand, CheckOutput, Choices, ChoicesError, Line, Outcome,
+        Prose, QuestionText, RepoName, TextError,
+    };
+    use crate::{ItemName, QuestionId};
+
+    #[test]
+    fn the_longest_question_and_answer_still_fit_in_the_log() {
+        let id = QuestionId::of(&ItemName::parse(&"a".repeat(64)).unwrap(), u32::MAX);
+        let question = QuestionText::parse(&"é".repeat(2_000)).unwrap();
+        let answer = AnswerText::parse(&"é".repeat(5_000)).unwrap();
+        for logged in [
+            Prose::asked(&id, &question),
+            Prose::answered(&id, &question, &answer),
+        ] {
+            assert_eq!(Prose::parse(logged.as_str()), Ok(logged));
+        }
+    }
+
+    #[test]
+    fn a_question_offers_a_few_choices_at_most() {
+        let lines = |count| vec![Line::parse("Daily").unwrap(); count];
+        assert_eq!(Choices::new(lines(8)).unwrap().as_slice().len(), 8);
+        assert_eq!(
+            Choices::new(lines(9)),
+            Err(ChoicesError::TooMany { max: 8 })
+        );
+    }
 
     #[test]
     fn what_stands_in_for_output_is_valid_output() {

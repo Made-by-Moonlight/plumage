@@ -1,18 +1,23 @@
 use std::fmt::Display;
 
-use plumage_backend_app::ItemView;
+use plumage_backend_app::{ItemView, Questions};
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, Item, ItemState, Links, ProgressEntry, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, Item, ItemState, Links, ProgressEntry, Question, Task, Term,
+    WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose, ReleaseReason,
-    RepoName, Tag, Verdict,
+    CheckCommand, CheckOutput, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
+    ReleaseReason, RepoName, Tag, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
 pub fn item(item: &Item) -> pb::Item {
+    let waiting = match &item.state {
+        ItemState::Waiting(question) => Some(question),
+        ItemState::Open | ItemState::Claimed(_) | ItemState::Done(_) => None,
+    };
     let state = match &item.state {
-        ItemState::Open => pb::item::State::Open(pb::Open {}),
+        ItemState::Open | ItemState::Waiting(_) => pb::item::State::Open(pb::Open {}),
         ItemState::Claimed(claim) => pb::item::State::Claimed(pb::Claimed {
             plume: claim.plume.to_string(),
             claimed_at_ms: claim.claimed_at.get(),
@@ -45,7 +50,37 @@ pub fn item(item: &Item) -> pb::Item {
         tags: item.tags.iter().map(Tag::to_string).collect(),
         added_at_ms: item.added_at.get(),
         state: Some(state),
-        needs_person: item.needs_person,
+        needs_person: item.needs_person || waiting.is_some(),
+        question: waiting.map(|asked| question(asked)),
+    }
+}
+
+pub fn question(question: &Question) -> pb::Question {
+    pb::Question {
+        id: question.id.to_string(),
+        item: question.item.to_string(),
+        plume: question.asked_by.to_string(),
+        asked_at_ms: question.asked_at.get(),
+        question: question.text.to_string(),
+        considered: question.considered.to_string(),
+        choices: texts(question.choices.as_slice()),
+        answer: question.answer.as_ref().map(|answer| pb::Answer {
+            text: answer.text.to_string(),
+            by: answer.by.to_string(),
+            at_ms: answer.at.get(),
+        }),
+    }
+}
+
+pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
+    let asked = questions.asked.iter().map(|asked| pb::AskedQuestion {
+        question: Some(question(&asked.question)),
+        title: asked.title.as_str().to_owned(),
+        outcome: text(asked.outcome.as_ref()),
+    });
+    pb::ListQuestionsResponse {
+        now_ms: questions.now.get(),
+        questions: asked.collect(),
     }
 }
 
@@ -122,6 +157,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         links: Some(links(&detail.item.links)),
         progress: detail.progress.iter().map(progress).collect(),
         result: detail.result.as_ref().map(result),
+        questions: detail.questions.iter().map(question).collect(),
     }
 }
 
@@ -237,6 +273,11 @@ impl Reader {
             })
             .collect();
         self.one("checks", CheckRuns::new(runs))
+    }
+
+    pub fn choices(&mut self, raw: &[String]) -> Option<Choices> {
+        let choices = self.many("choices", raw, Line::parse);
+        self.one("choices", Choices::new(choices))
     }
 
     pub fn links(&mut self, links: Option<&pb::Links>) -> Links {

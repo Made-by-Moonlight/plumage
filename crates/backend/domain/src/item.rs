@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    ItemKind, ItemName, PlumeName, ReleaseReason, Tag, Title, UnixMillis, Verdict,
+    ItemKind, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title, UnixMillis, Verdict,
 };
 
-use crate::{Brief, Links, ProgressEntry, ProgressNote};
+use crate::{Brief, Links, ProgressEntry, ProgressNote, Question};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
@@ -73,6 +73,7 @@ pub struct Completion {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemState {
     Open,
+    Waiting(Box<Question>),
     Claimed(Claim),
     Done(Completion),
 }
@@ -132,6 +133,8 @@ pub enum ClaimError {
     OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -178,13 +181,16 @@ impl Item {
     pub fn state_at(&self, now: UnixMillis) -> ItemState {
         match &self.state {
             ItemState::Claimed(claim) if !claim.is_live(now) => ItemState::Open,
-            ItemState::Open | ItemState::Claimed(_) | ItemState::Done(_) => self.state.clone(),
+            ItemState::Open
+            | ItemState::Waiting(_)
+            | ItemState::Claimed(_)
+            | ItemState::Done(_) => self.state.clone(),
         }
     }
 
     pub fn builders(&self) -> impl Iterator<Item = &PlumeName> {
         let last = match &self.state {
-            ItemState::Open => None,
+            ItemState::Open | ItemState::Waiting(_) => None,
             ItemState::Claimed(claim) => Some(&claim.plume),
             ItemState::Done(completion) => Some(&completion.by),
         };
@@ -194,7 +200,7 @@ impl Item {
     pub fn failed_tries(&self) -> u32 {
         match &self.state {
             ItemState::Claimed(claim) => claim.failed_tries,
-            ItemState::Open | ItemState::Done(_) => 0,
+            ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => 0,
         }
     }
 
@@ -218,11 +224,19 @@ impl Item {
         }
         let failed_tries = match &self.state {
             ItemState::Claimed(claim) if &claim.plume == plume => claim.failed_tries,
-            ItemState::Open | ItemState::Claimed(_) | ItemState::Done(_) => 0,
+            ItemState::Open
+            | ItemState::Waiting(_)
+            | ItemState::Claimed(_)
+            | ItemState::Done(_) => 0,
         };
         let claimed_at = match self.state_at(now) {
             ItemState::Open if self.needs_person => return Err(ClaimError::NeedsPerson),
             ItemState::Open => now,
+            ItemState::Waiting(question) => {
+                return Err(ClaimError::AwaitsAnswer {
+                    question: question.id,
+                });
+            }
             ItemState::Claimed(claim) if &claim.plume == plume => claim.claimed_at,
             ItemState::Claimed(claim) => {
                 return Err(ClaimError::ClaimedByOther { by: claim.plume });
@@ -314,7 +328,7 @@ impl Item {
 
     pub(crate) fn held_by(&self, plume: &PlumeName, now: UnixMillis) -> Result<&Claim, HoldError> {
         match &self.state {
-            ItemState::Open => Err(HoldError::NotClaimed),
+            ItemState::Open | ItemState::Waiting(_) => Err(HoldError::NotClaimed),
             ItemState::Done(_) => Err(HoldError::AlreadyDone),
             ItemState::Claimed(claim) if &claim.plume != plume => {
                 if claim.is_live(now) {

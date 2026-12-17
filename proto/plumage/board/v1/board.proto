@@ -35,6 +35,16 @@ service BoardService {
   // passed, the work is closed and its verification opened in the same step. If not, the plume keeps
   // it and may submit again. The first report on a submission stands; repeating it is safe.
   rpc ReportChecks(ReportChecksRequest) returns (ReportChecksResponse);
+  // Puts a question to a person for a plume that cannot go on without an answer. In one step, the
+  // question and a note with the saved work are kept and the plume's claim ends, which does not
+  // count as giving up. Nobody can take the item until AnswerQuestion. Asking the same again after a
+  // lost reply returns the question asked before.
+  rpc AskQuestion(AskQuestionRequest) returns (AskQuestionResponse);
+  // A person answers a question, once. In the same step, the answer goes into the item's progress log
+  // and the item is open again. Repeating the very same answer is safe.
+  rpc AnswerQuestion(AnswerQuestionRequest) returns (AnswerQuestionResponse);
+  // Every open question, and the ones answered last.
+  rpc ListQuestions(ListQuestionsRequest) returns (ListQuestionsResponse);
   // A person lets plumes take an item that needs one. Safe to repeat.
   rpc AllowItem(AllowItemRequest) returns (AllowItemResponse);
 }
@@ -52,11 +62,37 @@ message Item {
     Claimed claimed = 7;
     Done done = 8;
   }
-  // No plume can take this item until a person allows it, as after too many failed reworks.
+  // No plume can take this item until a person does something: answers its question, if it has one
+  // below, or else allows it, as after too many failed reworks.
   bool needs_person = 9;
+  // The question the item waits for. Such an item is sent as open, and as needing a person, for
+  // clients older than questions.
+  Question question = 10;
 }
 
 message Open {}
+
+message Question {
+  // Such as `token-rotation-q1`.
+  string id = 1;
+  string item = 2;
+  string plume = 3;
+  int64 asked_at_ms = 4;
+  string question = 5;
+  // What the plume thought about before it asked.
+  string considered = 6;
+  // Answers to pick from, if it offered any. Others are as good.
+  repeated string choices = 7;
+  // Not set while the question is open.
+  Answer answer = 8;
+}
+
+message Answer {
+  string text = 1;
+  // The name a person goes by.
+  string by = 2;
+  int64 at_ms = 3;
+}
 
 message Claimed {
   string plume = 1;
@@ -161,6 +197,8 @@ message GetItemResponse {
   repeated ProgressEntry progress = 5;
   // Not set until a result is recorded.
   WorkResult result = 6;
+  // Every question asked about the item, oldest first.
+  repeated Question questions = 7;
 }
 
 message AddItemRequest {
@@ -226,7 +264,8 @@ enum ReleaseReason {
   RELEASE_REASON_WORKSPACE_FAILED = 2;
   // The item waits for smaller items split from it.
   RELEASE_REASON_SPLIT = 3;
-  // The plume cannot go on until a person answers a question.
+  // The plume cannot go on until a person answers a question. From clients older than AskQuestion,
+  // which keeps the question and holds the item back; this does neither.
   RELEASE_REASON_ASKED_QUESTION = 4;
   // The claim was paused and the pause reached the server's limit.
   RELEASE_REASON_PAUSED_TOO_LONG = 5;
@@ -289,6 +328,51 @@ message ReportChecksResponse {
   uint32 failed_tries = 2;
   // The item that asks another plume to verify the work, if the checks passed.
   string verification = 3;
+}
+
+message AskQuestionRequest {
+  string name = 1;
+  string plume = 2;
+  string question = 3;
+  string considered = 4;
+  // At most 8.
+  repeated string choices = 5;
+  // What is done so far, for whoever carries on. May be left out.
+  string done = 6;
+  // Where the unfinished work is kept.
+  string branch = 7;
+  string commit = 8;
+}
+
+message AskQuestionResponse {
+  Question question = 1;
+}
+
+message AnswerQuestionRequest {
+  string id = 1;
+  string answer = 2;
+  // The name of the person who answers.
+  string by = 3;
+}
+
+message AnswerQuestionResponse {
+  Question question = 1;
+}
+
+message ListQuestionsRequest {}
+
+message AskedQuestion {
+  Question question = 1;
+  // Of the item it is about.
+  string title = 2;
+  // For a verification, the outcome of the work it verifies.
+  string outcome = 3;
+}
+
+message ListQuestionsResponse {
+  int64 now_ms = 1;
+  // The open ones first, oldest first; then at most 30 answered ones, newest first.
+  repeated AskedQuestion questions = 2;
 }
 
 message AllowItemRequest {

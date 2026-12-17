@@ -29,7 +29,8 @@ enum ErrorReason {
   // A new item's parent, prerequisite or reworked item does not exist.
   // ErrorInfo.metadata["item"] names it.
   ERROR_REASON_UNKNOWN_LINKED_ITEM = 14;
-  // No plume can take the item until a person allows it.
+  // No plume can take the item until a person allows it or, if ErrorInfo.metadata["question"] names
+  // a question, until that is answered.
   ERROR_REASON_NEEDS_PERSON = 15;
   // A verification was submitted without a verdict.
   ERROR_REASON_MISSING_VERDICT = 16;
@@ -47,4 +48,7 @@ enum ErrorReason {
   ERROR_REASON_NOT_SUBMITTED = 22;
   // The results were not for exactly the checks the item names.
   ERROR_REASON_CHECKS_DIFFER = 23;
+  ERROR_REASON_QUESTION_NOT_FOUND = 24;
+  // A question is answered once. ErrorInfo.metadata["by"] names who did.
+  ERROR_REASON_ALREADY_ANSWERED = 25;
 }

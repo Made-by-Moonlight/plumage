@@ -3,10 +3,13 @@
 mod act_on_claim;
 mod add_item;
 mod allow_item;
+mod answer_question;
+mod ask_question;
 mod assign_item;
 mod claim_item;
 mod get_item;
 mod list_board;
+mod list_questions;
 mod ports;
 mod report_checks;
 mod save_progress;
@@ -15,10 +18,13 @@ mod submit_item;
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use allow_item::{AllowItem, AllowItemError};
+pub use answer_question::{AnswerQuestion, AnswerQuestionError};
+pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
 pub use claim_item::{ClaimItem, ClaimItemError};
 pub use get_item::{GetItem, GetItemError, ItemView};
 pub use list_board::{Board, ListBoard, ListBoardError};
+pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
     UpdateError,
