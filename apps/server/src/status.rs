@@ -1,8 +1,9 @@
 use plumage_backend_app::{
-    ActOnClaimError, AddItemError, AllowItemError, AssignItemError, ClaimItemError, GetItemError,
-    ListBoardError, ReportChecksError, SaveProgressError, SubmitItemError,
+    ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
+    AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
+    ReportChecksError, SaveProgressError, SubmitItemError,
 };
-use plumage_kernel::Fault;
+use plumage_kernel::{Fault, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -46,6 +47,15 @@ fn claimed_by(by: &plumage_kernel::PlumeName) -> Status {
         ErrorReason::ClaimedByOther,
         format!("{by} holds this item"),
         vec![("plume".to_owned(), by.to_string())],
+    )
+}
+
+fn awaits_answer(question: &QuestionId, message: String) -> Status {
+    status_with(
+        Code::FailedPrecondition,
+        ErrorReason::NeedsPerson,
+        message,
+        vec![("question".to_owned(), question.to_string())],
     )
 }
 
@@ -122,6 +132,7 @@ pub fn claim(error: &ClaimItemError) -> Status {
         ClaimItemError::NeedsPerson => {
             status(Code::FailedPrecondition, ErrorReason::NeedsPerson, message)
         }
+        ClaimItemError::AwaitsAnswer { question } => awaits_answer(question, message),
         ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ClaimItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -246,8 +257,51 @@ pub fn allow(error: &AllowItemError) -> Status {
     let message = error.to_string();
     match error {
         AllowItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        AllowItemError::AwaitsAnswer { question } => awaits_answer(question, message),
         AllowItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         AllowItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn ask(error: &AskQuestionError) -> Status {
+    let message = error.to_string();
+    match error {
+        AskQuestionError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        AskQuestionError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        AskQuestionError::ClaimedByOther { by } => claimed_by(by),
+        AskQuestionError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        AskQuestionError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        AskQuestionError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        AskQuestionError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn answer(error: &AnswerQuestionError) -> Status {
+    let message = error.to_string();
+    match error {
+        AnswerQuestionError::NotFound => {
+            status(Code::NotFound, ErrorReason::QuestionNotFound, message)
+        }
+        AnswerQuestionError::AlreadyAnswered { by } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::AlreadyAnswered,
+            message,
+            vec![("by".to_owned(), by.to_string())],
+        ),
+        AnswerQuestionError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        AnswerQuestionError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn questions(error: &ListQuestionsError) -> Status {
+    match error {
+        ListQuestionsError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -256,10 +310,11 @@ mod tests {
     use std::fmt::Write;
 
     use plumage_backend_app::{
-        ActOnClaimError, AddItemError, AllowItemError, AssignItemError, ClaimItemError,
-        GetItemError, ListBoardError, ReportChecksError, SaveProgressError, SubmitItemError,
+        ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
+        AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
+        ReportChecksError, SaveProgressError, SubmitItemError,
     };
-    use plumage_kernel::{Fault, ItemName, PlumeName};
+    use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
     use tonic_types::StatusExt;
 
@@ -289,6 +344,64 @@ mod tests {
 
     fn tawny() -> PlumeName {
         PlumeName::parse("tawny").unwrap()
+    }
+
+    fn first_question() -> QuestionId {
+        QuestionId::of(&ItemName::parse("x").unwrap(), 1)
+    }
+
+    #[test]
+    fn maps_question_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "AskQuestionError::NotFound",
+                super::ask(&AskQuestionError::NotFound)
+            ),
+            (
+                "AskQuestionError::NotClaimed",
+                super::ask(&AskQuestionError::NotClaimed)
+            ),
+            (
+                "AskQuestionError::ClaimedByOther",
+                super::ask(&AskQuestionError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "AskQuestionError::LeaseExpired",
+                super::ask(&AskQuestionError::LeaseExpired)
+            ),
+            (
+                "AskQuestionError::AlreadyDone",
+                super::ask(&AskQuestionError::AlreadyDone)
+            ),
+            (
+                "AskQuestionError::Contended",
+                super::ask(&AskQuestionError::Contended)
+            ),
+            (
+                "AskQuestionError::Unavailable",
+                super::ask(&AskQuestionError::Unavailable(fault()))
+            ),
+            (
+                "AnswerQuestionError::NotFound",
+                super::answer(&AnswerQuestionError::NotFound)
+            ),
+            (
+                "AnswerQuestionError::AlreadyAnswered",
+                super::answer(&AnswerQuestionError::AlreadyAnswered { by: tawny() }),
+            ),
+            (
+                "AnswerQuestionError::Contended",
+                super::answer(&AnswerQuestionError::Contended)
+            ),
+            (
+                "AnswerQuestionError::Unavailable",
+                super::answer(&AnswerQuestionError::Unavailable(fault()))
+            ),
+            (
+                "ListQuestionsError::Unavailable",
+                super::questions(&ListQuestionsError::Unavailable(fault()))
+            ),
+        ]));
     }
 
     #[test]
@@ -378,6 +491,12 @@ mod tests {
             (
                 "ClaimItemError::NeedsPerson",
                 super::claim(&ClaimItemError::NeedsPerson)
+            ),
+            (
+                "ClaimItemError::AwaitsAnswer",
+                super::claim(&ClaimItemError::AwaitsAnswer {
+                    question: first_question()
+                })
             ),
             (
                 "ClaimItemError::Contended",
@@ -586,6 +705,12 @@ mod tests {
             (
                 "AllowItemError::NotFound",
                 super::allow(&AllowItemError::NotFound)
+            ),
+            (
+                "AllowItemError::AwaitsAnswer",
+                super::allow(&AllowItemError::AwaitsAnswer {
+                    question: first_question()
+                })
             ),
             (
                 "AllowItemError::Contended",

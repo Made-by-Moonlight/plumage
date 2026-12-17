@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Backlog, ClaimError, Item, Lease, Task};
-use plumage_kernel::{Fault, ItemName, PlumeName};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 
 use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
@@ -17,6 +17,8 @@ pub enum ClaimItemError {
     OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -56,6 +58,9 @@ impl<S: ItemStore, C: Clock> ClaimItem<'_, S, C> {
                     ClaimError::AlreadyDone => ClaimItemError::AlreadyDone,
                     ClaimError::OwnWork => ClaimItemError::OwnWork,
                     ClaimError::NeedsPerson => ClaimItemError::NeedsPerson,
+                    ClaimError::AwaitsAnswer { question } => {
+                        ClaimItemError::AwaitsAnswer { question }
+                    }
                 })?;
             match self.store.update(&claimed, stored.revision).await {
                 Ok(()) => return Ok(claimed),

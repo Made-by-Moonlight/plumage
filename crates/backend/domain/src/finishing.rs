@@ -156,7 +156,7 @@ impl Item {
     pub fn has_judged(&self, plume: &PlumeName, verdict: Verdict) -> bool {
         match &self.state {
             ItemState::Done(done) => &done.by == plume && done.verdict == Some(verdict),
-            ItemState::Open | ItemState::Claimed(_) => false,
+            ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_) => false,
         }
     }
 

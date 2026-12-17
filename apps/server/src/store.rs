@@ -2,10 +2,10 @@ use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
     UpdateError,
 };
-use plumage_backend_domain::Item;
+use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
-use plumage_kernel::{ItemName, PlumeName, UnixMillis};
+use plumage_kernel::{ItemName, PlumeName, QuestionId, UnixMillis};
 
 pub enum AnyStore {
     Sqlite(SqliteItemStore),
@@ -59,6 +59,20 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.list().await,
             AnyStore::Postgres(store) => store.list().await,
+        }
+    }
+
+    async fn question(&self, id: &QuestionId) -> Result<Option<Question>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.question(id).await,
+            AnyStore::Postgres(store) => store.question(id).await,
+        }
+    }
+
+    async fn questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.questions(most_answered).await,
+            AnyStore::Postgres(store) => store.questions(most_answered).await,
         }
     }
 

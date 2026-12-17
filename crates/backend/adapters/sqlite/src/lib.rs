@@ -1,4 +1,5 @@
 mod history;
+mod question;
 mod row;
 
 use std::str::FromStr;
@@ -8,15 +9,16 @@ use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
     UpdateError,
 };
-use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
+use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
 use plumage_kernel::{
-    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, Prose, UnixMillis,
+    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis,
 };
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
 use history::{CheckRunRow, ProgressRow, ResultRow};
+use question::QuestionRow;
 use row::{Columns, CorruptRow, ItemRow};
 
 #[derive(Debug, thiserror::Error)]
@@ -44,7 +46,21 @@ macro_rules! select {
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
-             needs_person, failed_tries, verdict FROM items ",
+             needs_person, failed_tries, verdict, question_id, \
+             question_plume, asked_at, question, considered, choices \
+             FROM items LEFT JOIN (SELECT id AS question_id, item AS question_item, plume AS question_plume, \
+             asked_at, question, considered, choices FROM questions WHERE answer IS NULL) AS waiting \
+             ON question_item = name ",
+            $rest
+        )
+    };
+}
+
+macro_rules! questions {
+    ($rest:literal) => {
+        concat!(
+            "SELECT id, item, plume, asked_at, question, considered, choices, answer, answered_by, \
+             answered_at FROM questions ",
             $rest
         )
     };
@@ -250,6 +266,39 @@ async fn write_result(
     Ok(())
 }
 
+async fn write_question(
+    connection: &mut SqliteConnection,
+    question: &Question,
+) -> Result<(), sqlx::Error> {
+    let answer = question.answer.as_ref();
+    sqlx::query(
+        "INSERT INTO questions (id, item, plume, asked_at, question, considered, choices, \
+         answer, answered_by, answered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
+         ON CONFLICT (id) DO UPDATE SET answer = excluded.answer, answered_by = excluded.answered_by, \
+         answered_at = excluded.answered_at",
+    )
+    .bind(question.id.as_str())
+    .bind(question.item.as_str())
+    .bind(question.asked_by.as_str())
+    .bind(question.asked_at.get())
+    .bind(question.text.as_str())
+    .bind(question.considered.as_str())
+    .bind(question::choices_column(&question.choices))
+    .bind(answer.map(|answer| answer.text.as_str()))
+    .bind(answer.map(|answer| answer.by.as_str()))
+    .bind(answer.map(|answer| answer.at.get()))
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
+fn read_questions(rows: Vec<QuestionRow>) -> Result<Vec<Question>, ItemStoreError> {
+    rows.into_iter()
+        .map(QuestionRow::into_question)
+        .collect::<Result<_, _>>()
+        .map_err(corrupt)
+}
+
 impl ItemStore for SqliteItemStore {
     async fn get(&self, name: &ItemName) -> Result<Option<Stored>, ItemStoreError> {
         let row: Option<ItemRow> = sqlx::query_as(select!("WHERE name = ?1"))
@@ -293,6 +342,13 @@ impl ItemStore for SqliteItemStore {
         .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
+        let questions: Vec<QuestionRow> = sqlx::query_as(questions!(
+            "WHERE item = ?1 ORDER BY asked_at, length(id), id"
+        ))
+        .bind(name.as_str())
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
         snapshot.commit().await.map_err(unreadable)?;
         Ok(Some(Detail {
             item: row.into_stored().map_err(corrupt)?.item,
@@ -305,6 +361,7 @@ impl ItemStore for SqliteItemStore {
                 .map(|row| row.into_result(runs))
                 .transpose()
                 .map_err(corrupt)?,
+            questions: read_questions(questions)?,
         }))
     }
 
@@ -317,6 +374,30 @@ impl ItemStore for SqliteItemStore {
             .map(ItemRow::into_stored)
             .collect::<Result<_, _>>()
             .map_err(corrupt)
+    }
+
+    async fn question(&self, id: &QuestionId) -> Result<Option<Question>, ItemStoreError> {
+        let row: Option<QuestionRow> = sqlx::query_as(questions!("WHERE id = ?1"))
+            .bind(id.as_str())
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(unreadable)?;
+        row.map(QuestionRow::into_question)
+            .transpose()
+            .map_err(corrupt)
+    }
+
+    async fn questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
+        let rows: Vec<QuestionRow> = sqlx::query_as(questions!(
+            "WHERE answer IS NULL OR id IN (SELECT id FROM questions WHERE answer IS NOT NULL \
+             ORDER BY answered_at DESC, asked_at, id LIMIT ?1) \
+             ORDER BY answer IS NOT NULL, answered_at DESC, asked_at, id"
+        ))
+        .bind(i64::try_from(most_answered).unwrap_or(i64::MAX))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        read_questions(rows)
     }
 
     async fn insert(&self, item: &Item) -> Result<(), InsertError> {
@@ -386,6 +467,11 @@ impl ItemStore for SqliteItemStore {
             if let Some(entry) = &change.progress {
                 let revision = change.expected.map_or(Revision::FIRST, Revision::next);
                 write_progress(&mut transaction, name, entry, revision)
+                    .await
+                    .map_err(unwritable)?;
+            }
+            if let Some(question) = &change.question {
+                write_question(&mut transaction, question)
                     .await
                     .map_err(unwritable)?;
             }

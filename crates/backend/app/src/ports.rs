@@ -1,7 +1,7 @@
 use std::future::Future;
 
-use plumage_backend_domain::{Item, ProgressEntry, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
 
 /// The time now. Comes in through a port so tests and simulations control it.
 pub trait Clock: Send + Sync {
@@ -35,6 +35,8 @@ pub struct Detail {
     /// Oldest first.
     pub progress: Vec<ProgressEntry>,
     pub result: Option<WorkResult>,
+    /// Oldest first. Only the last one may be open.
+    pub questions: Vec<Question>,
 }
 
 /// One of the writes [`ItemStore::apply`] makes together.
@@ -47,6 +49,8 @@ pub struct Change {
     pub progress: Option<ProgressEntry>,
     /// Takes the place of the item's result.
     pub result: Option<WorkResult>,
+    /// Takes the place of the item's question with this id, or is a new one.
+    pub question: Option<Question>,
 }
 
 impl Change {
@@ -56,6 +60,7 @@ impl Change {
             expected,
             progress: None,
             result: None,
+            question: None,
         }
     }
 }
@@ -102,7 +107,7 @@ pub trait ItemStore: Send + Sync {
         name: &ItemName,
     ) -> impl Future<Output = Result<Option<Stored>, ItemStoreError>> + Send;
 
-    /// One item with its progress log and result, which `get` and `list` leave out.
+    /// One item with its progress log, result and questions, which `get` and `list` leave out.
     fn detail(
         &self,
         name: &ItemName,
@@ -110,6 +115,18 @@ pub trait ItemStore: Send + Sync {
 
     /// Every item, ordered by name.
     fn list(&self) -> impl Future<Output = Result<Vec<Stored>, ItemStoreError>> + Send;
+
+    fn question(
+        &self,
+        id: &QuestionId,
+    ) -> impl Future<Output = Result<Option<Question>, ItemStoreError>> + Send;
+
+    /// Every open question, oldest first, and then the ones answered last, newest first and at
+    /// most this many.
+    fn questions(
+        &self,
+        most_answered: usize,
+    ) -> impl Future<Output = Result<Vec<Question>, ItemStoreError>> + Send;
 
     /// Stores a new item at [`Revision::FIRST`].
     fn insert(&self, item: &Item) -> impl Future<Output = Result<(), InsertError>> + Send;
@@ -134,6 +151,7 @@ pub trait ItemStore: Send + Sync {
     ) -> impl Future<Output = Result<(), TakeError>> + Send;
 
     /// Makes every change, or none of them if any cannot be made. One call is one transaction, so
-    /// nobody ever sees some of the changes without the others.
+    /// nobody ever sees some of the changes without the others. An item is read as waiting exactly
+    /// while it has an open question.
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }

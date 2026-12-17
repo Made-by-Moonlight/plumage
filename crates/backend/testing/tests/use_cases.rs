@@ -5,20 +5,22 @@ mod board {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError, AssignItem,
+        ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError,
+        AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, GetItem,
-        GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError, NewItem,
-        ReportChecks, ReportChecksError, Revision, SaveProgress, SaveProgressError, Submission,
-        SubmitItem, SubmitItemError, TakeError, UpdateError,
+        GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
+        ListQuestions, ListQuestionsError, NewItem, ReportChecks, ReportChecksError, Revision,
+        SaveProgress, SaveProgressError, Submission, SubmitItem, SubmitItemError, TakeError,
+        UpdateError,
     };
     use plumage_backend_domain::{
-        Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links,
-        PauseLimit, ProgressNote, Task,
+        Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links,
+        PauseLimit, ProgressNote, Question, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName,
-        Title, UnixMillis, Verdict,
+        CheckCommand, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, QuestionId,
+        ReleaseReason, RepoName, Title, UnixMillis, Verdict,
     };
 
     const LEASE: Lease = Lease {
@@ -229,6 +231,45 @@ mod board {
             self.claim(verification.as_str(), verifier).unwrap();
             let rework = self.judge(verification.as_str(), verifier, Verdict::Fail);
             rework.unwrap().unwrap()
+        }
+
+        fn ask(&self, raw: &str, who: &str, question: &str) -> Result<Question, AskQuestionError> {
+            let ask = AskQuestion {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let asking = Asking {
+                question: question.parse().unwrap(),
+                considered: Prose::parse("Both fit the outcome.").unwrap(),
+                choices: Choices::default(),
+                so_far: None,
+                branch: None,
+                commit: Some(commit("c")),
+            };
+            block_on(ask.run(&name(raw), &plume(who), &asking))
+        }
+
+        fn answer(&self, id: &str, by: &str, text: &str) -> Result<Question, AnswerQuestionError> {
+            let answer = AnswerQuestion {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let id = QuestionId::parse(id).unwrap();
+            block_on(answer.run(&id, &plume(by), &text.parse().unwrap()))
+        }
+
+        fn questions(&self) -> Result<Vec<(String, Option<String>)>, ListQuestionsError> {
+            let list = ListQuestions {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(list.run()).map(|questions| {
+                let asked = questions.asked.into_iter().map(|asked| {
+                    let outcome = asked.outcome.map(|outcome| outcome.to_string());
+                    (asked.question.id.to_string(), outcome)
+                });
+                asked.collect()
+            })
         }
 
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
@@ -1114,6 +1155,159 @@ mod board {
         assert!(matches!(
             world.judge("verify-x", "tawny", Verdict::Pass),
             Err(SubmitItemError::OwnWork)
+        ));
+    }
+
+    #[test]
+    fn a_question_holds_the_item_back_until_a_person_answers() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        let asked = world.ask("x", "tawny", "Which name?").unwrap();
+        assert_eq!(asked.id.as_str(), "x-q1");
+
+        for who in ["tawny", "snowy"] {
+            assert_eq!(world.assign(who).unwrap(), None);
+            assert!(matches!(
+                world.claim("x", who),
+                Err(ClaimItemError::AwaitsAnswer { question }) if question == asked.id
+            ));
+            assert!(matches!(
+                world.act("x", who, ClaimAction::Renew),
+                Err(ActOnClaimError::NotClaimed)
+            ));
+        }
+        assert!(matches!(
+            world.allow("x"),
+            Err(AllowItemError::AwaitsAnswer { question }) if question == asked.id
+        ));
+        let item = world.get("x").unwrap();
+        assert_eq!(item.state, ItemState::Waiting(Box::new(asked)));
+        assert!(item.given_up_by.is_empty());
+
+        world.answer("x-q1", "barn", "Use the short one.").unwrap();
+        let detail = world.detail("x");
+        assert_eq!(detail.item.state, ItemState::Open);
+        assert_eq!(detail.progress.len(), 2);
+        assert!(detail.questions[0].answer.is_some());
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        let next = world.ask("x", "tawny", "And where?").unwrap();
+        assert_eq!(next.id.as_str(), "x-q2");
+    }
+
+    #[test]
+    fn asking_again_after_a_lost_reply_asks_once() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        let asked = world.ask("x", "tawny", "Which name?").unwrap();
+        assert_eq!(world.ask("x", "tawny", "Which name?").unwrap(), asked);
+        assert!(matches!(
+            world.ask("x", "tawny", "Which colour?"),
+            Err(AskQuestionError::NotClaimed)
+        ));
+        assert!(matches!(
+            world.ask("x", "snowy", "Which name?"),
+            Err(AskQuestionError::NotClaimed)
+        ));
+        let detail = world.detail("x");
+        assert_eq!((detail.questions.len(), detail.progress.len()), (1, 1));
+    }
+
+    #[test]
+    fn a_question_needs_a_live_claim() {
+        let world = World::new();
+        assert!(matches!(
+            world.ask("x", "tawny", "Which?"),
+            Err(AskQuestionError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        assert!(matches!(
+            world.ask("x", "snowy", "Which?"),
+            Err(AskQuestionError::ClaimedByOther { by }) if by == plume("tawny")
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.ask("x", "tawny", "Which?"),
+            Err(AskQuestionError::Contended)
+        ));
+        world.store.lose_next_updates(1);
+        world.ask("x", "tawny", "Which?").unwrap();
+        world.answer("x-q1", "barn", "That.").unwrap();
+        world.claim("x", "tawny").unwrap();
+        world.clock.advance(Duration::from_secs(61));
+        assert!(matches!(
+            world.ask("x", "tawny", "Why?"),
+            Err(AskQuestionError::LeaseExpired)
+        ));
+        world.build("x", "tawny");
+        assert!(matches!(
+            world.ask("x", "tawny", "Why?"),
+            Err(AskQuestionError::AlreadyDone)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.ask("x", "tawny", "Why?"),
+            Err(AskQuestionError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn a_question_takes_one_answer() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.answer("x-q1", "barn", "That."),
+            Err(AnswerQuestionError::NotFound)
+        ));
+        world.claim("x", "tawny").unwrap();
+        world.ask("x", "tawny", "Which?").unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.answer("x-q1", "barn", "That."),
+            Err(AnswerQuestionError::Contended)
+        ));
+        let answered = world.answer("x-q1", "barn", "That.").unwrap();
+        assert_eq!(world.answer("x-q1", "barn", "That.").unwrap(), answered);
+        assert_eq!(world.detail("x").progress.len(), 2);
+        for (who, text) in [("barn", "This."), ("elf", "That.")] {
+            assert!(matches!(
+                world.answer("x-q1", who, text),
+                Err(AnswerQuestionError::AlreadyAnswered { by }) if by == plume("barn")
+            ));
+        }
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.answer("x-q1", "barn", "That."),
+            Err(AnswerQuestionError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn lists_open_questions_first_with_what_the_work_is_for() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.add("y", Task::Work).unwrap();
+        world.claim("y", "tawny").unwrap();
+        world.ask("y", "tawny", "Which?").unwrap();
+        world.answer("y-q1", "barn", "That.").unwrap();
+        assert_eq!(world.build("x", "tawny"), name("verify-x"));
+        world.claim("verify-x", "snowy").unwrap();
+        world.ask("verify-x", "snowy", "Is that meant?").unwrap();
+
+        let outcome = Some("No token lives longer than a day.".to_owned());
+        assert_eq!(
+            world.questions().unwrap(),
+            [
+                ("verify-x-q1".to_owned(), outcome.clone()),
+                ("y-q1".to_owned(), outcome)
+            ]
+        );
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.questions(),
+            Err(ListQuestionsError::Unavailable(_))
         ));
     }
 }

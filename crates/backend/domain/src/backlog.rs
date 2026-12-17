@@ -82,7 +82,10 @@ impl<'a> Backlog<'a> {
                 ItemState::Claimed(claim) if &claim.plume == plume => {
                     Some((claim.claimed_at, *item))
                 }
-                ItemState::Open | ItemState::Claimed(_) | ItemState::Done(_) => None,
+                ItemState::Open
+                | ItemState::Waiting(_)
+                | ItemState::Claimed(_)
+                | ItemState::Done(_) => None,
             })
             .min_by_key(|(claimed_at, _)| *claimed_at)
             .map(|(_, item)| item)
@@ -117,6 +120,7 @@ impl<'a> Backlog<'a> {
                 ClaimError::OwnWork
                 | ClaimError::AlreadyDone
                 | ClaimError::NeedsPerson
+                | ClaimError::AwaitsAnswer { .. }
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
@@ -331,7 +335,7 @@ impl<'a> Backlog<'a> {
 fn verdict_on(item: &Item) -> Option<Verdict> {
     match &item.state {
         ItemState::Done(done) => done.verdict,
-        ItemState::Open | ItemState::Claimed(_) => None,
+        ItemState::Open | ItemState::Waiting(_) | ItemState::Claimed(_) => None,
     }
 }
 

@@ -6,9 +6,11 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, CommitId, CommitIdError, ItemName, Line, NameError, Outcome, PlumeName, Prose,
-    RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, ItemName, Line, NameError, Outcome,
+    PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
 };
+
+use crate::question::QuestionRow;
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ItemRow {
@@ -42,6 +44,12 @@ pub struct ItemRow {
     needs_person: bool,
     failed_tries: i64,
     verdict: Option<String>,
+    question_id: Option<String>,
+    question_plume: Option<String>,
+    asked_at: Option<i64>,
+    question: Option<String>,
+    considered: Option<String>,
+    choices: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -91,6 +99,12 @@ pub enum CorruptRow {
         #[source]
         source: CheckRunsError,
     },
+    #[error("stored item {row:?} has a question with impossible choices")]
+    Choices {
+        row: String,
+        #[source]
+        source: ChoicesError,
+    },
     #[error("stored item {row:?} has a negative revision")]
     Revision {
         row: String,
@@ -135,7 +149,7 @@ pub fn revision_column(revision: Revision) -> i64 {
     i64::try_from(revision.0).unwrap_or(i64::MAX)
 }
 
-fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> String {
+pub fn joined<'t>(parts: impl Iterator<Item = &'t str>, separator: &str) -> String {
     parts.collect::<Vec<_>>().join(separator)
 }
 
@@ -178,7 +192,7 @@ impl<'a> Columns<'a> {
             verdict: None,
         };
         match &item.state {
-            ItemState::Open => base,
+            ItemState::Open | ItemState::Waiting(_) => base,
             ItemState::Claimed(claim) => Columns {
                 state: "claimed",
                 plume: Some(claim.plume.as_str()),
@@ -210,7 +224,7 @@ pub fn optional<T, E>(
     raw.map(parse).transpose()
 }
 
-fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Vec<T>, E> {
+pub fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Vec<T>, E> {
     raw.split('\n')
         .filter(|line| !line.is_empty())
         .map(parse)
@@ -320,6 +334,33 @@ impl ItemRow {
         })
     }
 
+    fn open_question(&self) -> Result<Option<QuestionRow>, CorruptRow> {
+        let Some(id) = &self.question_id else {
+            return Ok(None);
+        };
+        let text = |value: &Option<String>, column| {
+            value.clone().ok_or_else(|| CorruptRow::Missing {
+                row: self.name.clone(),
+                column,
+            })
+        };
+        Ok(Some(QuestionRow {
+            id: id.clone(),
+            item: self.name.clone(),
+            plume: text(&self.question_plume, "question plume")?,
+            asked_at: self.asked_at.ok_or_else(|| CorruptRow::Missing {
+                row: self.name.clone(),
+                column: "asked_at",
+            })?,
+            question: text(&self.question, "question")?,
+            considered: text(&self.considered, "considered")?,
+            choices: text(&self.choices, "choices")?,
+            answer: None,
+            answered_by: None,
+            answered_at: None,
+        }))
+    }
+
     fn state(&self) -> Result<ItemState, CorruptRow> {
         let row = self.name.as_str();
         let missing = |column| CorruptRow::Missing {
@@ -335,7 +376,10 @@ impl ItemRow {
         let millis =
             |value: Option<i64>, column| value.map(UnixMillis::new).ok_or_else(|| missing(column));
         match self.state.as_str() {
-            "open" => Ok(ItemState::Open),
+            "open" => Ok(match self.open_question()? {
+                None => ItemState::Open,
+                Some(question) => ItemState::Waiting(Box::new(question.into_question()?)),
+            }),
             "claimed" => Ok(ItemState::Claimed(Claim {
                 plume: plume()?,
                 claimed_at: millis(self.claimed_at, "claimed_at")?,

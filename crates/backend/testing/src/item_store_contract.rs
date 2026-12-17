@@ -9,12 +9,13 @@ use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
 };
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
-    PauseLimit, ProgressEntry, ProgressNote, Task, Term, WorkResult,
+    Asking, Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
+    Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
-    RepoName, Tag, TextError, Title, UnixMillis, Verdict,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choices, CommitId, ItemName, Line, Outcome,
+    PlumeName, Prose, QuestionId, QuestionText, RepoName, Tag, TextError, Title, UnixMillis,
+    Verdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -234,6 +235,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         item: gamma.clone(),
         progress: Vec::new(),
         result: None,
+        questions: Vec::new(),
     };
     ensure(fresh == untouched, "reads a new item in full", &fresh)?;
 
@@ -300,6 +302,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         item: released,
         progress: vec![first_entry, last_entry],
         result: Some(result),
+        questions: Vec::new(),
     };
     ensure(
         full == expected,
@@ -632,7 +635,7 @@ pub async fn reads_submissions_from_before_verdicts<S: ItemStore>(store: &S) -> 
         match &stored.item.state {
             ItemState::Done(done) => ensure(done.verdict.is_none(), check, &stored)?,
             ItemState::Claimed(claim) => ensure(claim.failed_tries == 0, check, &stored)?,
-            ItemState::Open => ensure(false, check, &stored)?,
+            ItemState::Open | ItemState::Waiting(_) => ensure(false, check, &stored)?,
         }
         must(store.update(&stored.item, stored.revision).await, check)?;
         read_back(store, &stored.item, check).await?;
@@ -671,6 +674,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
             },
             progress: Vec::new(),
             result: None,
+            questions: Vec::new(),
         };
         ensure(detail == bare, check, &detail)?;
     }
@@ -782,6 +786,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     Box::pin(applies_all_or_nothing(store)).await?;
     takes_one_item_per_plume(store).await?;
     keeps_pauses(store).await?;
+    Box::pin(keeps_questions(store)).await?;
     Box::pin(settles_races(store)).await?;
 
     let listed = must(store.list().await, "lists")?;
@@ -801,4 +806,161 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
         "lists every item in name order",
         names,
     )
+}
+
+struct Exchange {
+    asked: Noted,
+    answered: Noted,
+}
+
+fn exchange(held: &Item, number: usize, asked_at: i64) -> Result<Exchange, Breach> {
+    let asking = Asking {
+        question: text(QuestionText::parse("Daily?\nOr weekly?"))?,
+        considered: text(Prose::parse("Both fit the outcome."))?,
+        choices: must(
+            Choices::new(vec![
+                text(Line::parse("Daily, at \"night\""))?,
+                text(Line::parse("Weekly"))?,
+            ]),
+            "fixture choices are valid",
+        )?,
+        so_far: None,
+        branch: Some(text(BranchName::parse("plume/delta"))?),
+        commit: Some(commit()?),
+    };
+    let asked = must(
+        held.ask(
+            &plume("tawny")?,
+            UnixMillis::new(asked_at),
+            &asking,
+            number - 1,
+        ),
+        "fixture question",
+    )?;
+    let answer = text(AnswerText::parse("Daily.\nAt night."))?;
+    let answered = asked.item.answer(
+        &asked.question,
+        &plume("barn")?,
+        UnixMillis::new(asked_at + 1),
+        &answer,
+    );
+    Ok(Exchange {
+        answered: must(answered, "fixture answer")?,
+        asked,
+    })
+}
+
+fn noting(noted: &Noted, at: Revision) -> Change {
+    Change {
+        progress: Some(noted.entry.clone()),
+        question: Some(noted.question.clone()),
+        ..Change::to(noted.item.clone(), Some(at))
+    }
+}
+
+async fn asks_and_answers<S: ItemStore>(store: &S, held: Stored) -> Result<(), Breach> {
+    let mut at = held.revision;
+    let mut kept = Vec::new();
+    let mut log = detail_of(store, &held.item, "reads a held item")
+        .await?
+        .progress;
+    for number in 1..=2 {
+        let now = 1_000 * i64::try_from(number).unwrap_or(1);
+        let held = must(
+            Item {
+                state: ItemState::Open,
+                ..held.item.clone()
+            }
+            .claim(&plume("tawny")?, UnixMillis::new(now), LEASE, &NOBODY),
+            "fixture claim",
+        )?;
+        must(store.update(&held, at).await, "claims again")?;
+        at = at.next();
+        let Exchange { asked, answered } = exchange(&held, number, now + 1)?;
+
+        let lost = store.apply(&[noting(&asked, at.next())]).await;
+        ensure(
+            matches!(lost, Err(UpdateError::Stale)),
+            "refuses a question at an old revision",
+            &lost,
+        )?;
+        let detail = detail_of(store, &held, "keeps nothing of a refused question").await?;
+        ensure(
+            detail.questions == kept && detail.progress == log && detail.item == held,
+            "keeps nothing of a refused question",
+            &detail,
+        )?;
+
+        let check = "an item with an open question waits";
+        must(store.apply(&[noting(&asked, at)]).await, check)?;
+        at = at.next();
+        log.push(asked.entry.clone());
+        read_back(store, &asked.item, check).await?;
+        let listed = must(store.list().await, check)?;
+        ensure(
+            listed.iter().any(|stored| stored.item == asked.item),
+            check,
+            &listed,
+        )?;
+        let detail = detail_of(store, &asked.item, check).await?;
+        ensure(
+            detail.questions.last() == Some(&asked.question) && detail.progress == log,
+            check,
+            &detail,
+        )?;
+        let open = must(store.question(&asked.question.id).await, check)?;
+        ensure(open.as_ref() == Some(&asked.question), check, &open)?;
+        let latest = must(store.questions(1).await, "lists open questions first")?;
+        let expected: Vec<Question> = [asked.question].into_iter().chain(kept.clone()).collect();
+        ensure(latest == expected, "lists open questions first", &latest)?;
+
+        let check = "an answer opens the item";
+        must(store.apply(&[noting(&answered, at)]).await, check)?;
+        at = at.next();
+        log.push(answered.entry.clone());
+        kept.push(answered.question);
+        read_back(store, &answered.item, check).await?;
+        let detail = detail_of(store, &answered.item, check).await?;
+        ensure(
+            detail.questions == kept && detail.progress == log,
+            check,
+            &detail,
+        )?;
+    }
+    let latest = must(store.questions(1).await, "lists the last answered first")?;
+    ensure(
+        latest.as_slice() == kept.get(1..).unwrap_or_default(),
+        "lists the last answered first",
+        &latest,
+    )?;
+    let check = "has no unknown question";
+    let unknown = QuestionId::of(&held.item.name, 9);
+    let unknown = must(store.question(&unknown).await, check)?;
+    ensure(unknown.is_none(), check, &unknown)
+}
+
+async fn keeps_questions<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads a held item";
+    let held = must(store.get(&name("beta")?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    asks_and_answers(store, held).await
+}
+
+pub async fn asks_about_items_from_before_questions<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads items from before questions";
+    let held = must(store.get(&name("old-claim")?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    let detail = detail_of(store, &held.item, check).await?;
+    ensure(
+        detail.questions.is_empty()
+            && detail.progress.len() == 1
+            && matches!(held.item.state, ItemState::Claimed(_)),
+        check,
+        &detail,
+    )?;
+    asks_and_answers(store, held).await
 }

@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::future::{Future, ready};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -7,8 +8,8 @@ use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
     UpdateError,
 };
-use plumage_backend_domain::{Item, ItemState, ProgressEntry, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -18,6 +19,7 @@ struct Entry {
     item: Item,
     progress: Vec<ProgressEntry>,
     result: Option<WorkResult>,
+    questions: Vec<Question>,
 }
 
 impl Entry {
@@ -33,6 +35,7 @@ impl Entry {
             item: self.item.clone(),
             progress: self.progress.clone(),
             result: self.result.clone(),
+            questions: self.questions.clone(),
         }
     }
 }
@@ -98,6 +101,30 @@ impl InMemoryItemStore {
         Ok(self.items().values().map(Entry::stored).collect())
     }
 
+    fn questions_now(&self) -> Result<Vec<Question>, ItemStoreError> {
+        if let Some(fault) = self.fault() {
+            return Err(ItemStoreError::Unavailable(fault));
+        }
+        let items = self.items();
+        let questions = items.values().flat_map(|entry| entry.questions.clone());
+        Ok(questions.collect())
+    }
+
+    fn latest_questions(&self, most_answered: usize) -> Result<Vec<Question>, ItemStoreError> {
+        let (mut open, mut answered): (Vec<_>, Vec<_>) = self
+            .questions_now()?
+            .into_iter()
+            .partition(|question| question.answer.is_none());
+        open.sort_by(|a, b| (a.asked_at, &a.id).cmp(&(b.asked_at, &b.id)));
+        answered.sort_by_key(|question| {
+            let answered_at = question.answer.as_ref().map(|answer| answer.at);
+            (Reverse(answered_at), question.asked_at, question.id.clone())
+        });
+        answered.truncate(most_answered);
+        open.append(&mut answered);
+        Ok(open)
+    }
+
     fn insert_now(&self, item: &Item) -> Result<(), InsertError> {
         if let Some(fault) = self.fault() {
             return Err(InsertError::Unavailable(fault));
@@ -113,6 +140,7 @@ impl InMemoryItemStore {
                 item: item.clone(),
                 progress: Vec::new(),
                 result: None,
+                questions: Vec::new(),
             },
         );
         Ok(())
@@ -132,8 +160,13 @@ impl InMemoryItemStore {
             if before.as_ref().map(|entry| entry.revision) != change.expected {
                 return Err(UpdateError::Stale);
             }
-            let (progress, result) =
-                before.map_or_else(Default::default, |entry| (entry.progress, entry.result));
+            let (progress, result, mut questions) = before.map_or_else(Default::default, |entry| {
+                (entry.progress, entry.result, entry.questions)
+            });
+            if let Some(question) = &change.question {
+                questions.retain(|known| known.id != question.id);
+                questions.push(question.clone());
+            }
             let revision = change.expected.map_or(Revision::FIRST, Revision::next);
             written.insert(
                 change.item.name.clone(),
@@ -145,6 +178,7 @@ impl InMemoryItemStore {
                         .chain(change.progress.clone())
                         .collect(),
                     result: change.result.clone().or(result),
+                    questions,
                 },
             );
         }
@@ -197,6 +231,21 @@ impl ItemStore for InMemoryItemStore {
 
     fn list(&self) -> impl Future<Output = Result<Vec<Stored>, ItemStoreError>> {
         ready(self.list_now())
+    }
+
+    fn question(
+        &self,
+        id: &QuestionId,
+    ) -> impl Future<Output = Result<Option<Question>, ItemStoreError>> {
+        let questions = self.questions_now();
+        ready(questions.map(|all| all.into_iter().find(|question| &question.id == id)))
+    }
+
+    fn questions(
+        &self,
+        most_answered: usize,
+    ) -> impl Future<Output = Result<Vec<Question>, ItemStoreError>> {
+        ready(self.latest_questions(most_answered))
     }
 
     fn insert(&self, item: &Item) -> impl Future<Output = Result<(), InsertError>> {

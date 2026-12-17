@@ -1,5 +1,5 @@
-use plumage_backend_domain::Item;
-use plumage_kernel::{Fault, ItemName};
+use plumage_backend_domain::{Item, ItemState};
+use plumage_kernel::{Fault, ItemName, QuestionId};
 
 use crate::{ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
@@ -7,6 +7,9 @@ use crate::{ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 pub enum AllowItemError {
     #[error("there is no item with this name")]
     NotFound,
+    /// Only an answer frees the item.
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -30,6 +33,11 @@ impl<S: ItemStore> AllowItem<'_, S> {
                     ItemStoreError::Unavailable(fault) => AllowItemError::Unavailable(fault),
                 })?
                 .ok_or(AllowItemError::NotFound)?;
+            if let ItemState::Waiting(question) = stored.item.state {
+                return Err(AllowItemError::AwaitsAnswer {
+                    question: question.id,
+                });
+            }
             if !stored.item.needs_person {
                 return Ok(stored.item);
             }
