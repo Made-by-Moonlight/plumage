@@ -4,12 +4,14 @@ use std::time::Duration;
 use plumage_kernel::UnixMillis;
 
 use crate::{
-    BoardActions, BoardApi, Clock, Doing, LoadBoardError, PlumeStatus, RoostControl,
-    RoostControlError, RoostStatus, age_label, full_reason,
+    BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
+    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, age_label,
+    full_reason,
 };
 
 const LONGEST_LINE: usize = 72;
 const TROUBLE_IS_SHOWN_FOR: Duration = Duration::from_mins(1);
+const NOT_QUITTING_IS_SHOWN_FOR: Duration = Duration::from_mins(10);
 
 /// What the icon has to tell apart at a glance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,9 +30,11 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
-    /// Takes the icon away and changes nothing else. Plumes are paused or running as a person last
-    /// left them, also after the next login, so quitting must not pause them.
+    /// Stops all of Plumage on this machine. Plumes are paused or running as a person last left
+    /// them, also after the next login, so quitting must not pause them.
     Quit,
+    /// Takes the icon away and changes nothing else. Offered only where quitting is not possible.
+    Leave,
 }
 
 /// The program that shows the whole board on this machine.
@@ -83,9 +87,11 @@ impl Panel {
 }
 
 /// What is left to do for the program that draws the bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Next {
     Stay,
+    /// Stay, and write this in the log, because the menu shortens it.
+    Report(String),
     Open,
     Leave,
 }
@@ -127,24 +133,31 @@ struct Seen {
     window: Option<Window>,
     busy: Option<Busy>,
     trouble: Option<(String, UnixMillis)>,
+    is_quitting: bool,
+    /// Why Plumage is still here, in lines for the menu. Shown longer than other trouble, because
+    /// quitting may take a minute and the person may have looked away.
+    did_not_quit: Option<(Vec<String>, UnixMillis)>,
 }
 
 /// Plumage in the desktop's top bar. It asks the roost and the board's server separately, so it
 /// goes on working while either of them is away.
 #[derive(Debug)]
-pub struct TopBar<R, B, C> {
+pub struct TopBar<R, B, C, S> {
     roost: R,
     board: B,
     clock: C,
+    services: Option<LocalServices<S>>,
     seen: Mutex<Seen>,
 }
 
-impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
-    pub fn new(roost: R, board: B, clock: C) -> Self {
+impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, S> {
+    /// Without `services` nothing tells which programs are Plumage's own, so only the icon can go.
+    pub fn new(roost: R, board: B, clock: C, services: Option<LocalServices<S>>) -> Self {
         Self {
             roost,
             board,
             clock,
+            services,
             seen: Mutex::default(),
         }
     }
@@ -214,10 +227,19 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
     /// `false` if another one still is; then do not [`carry_out`](Self::carry_out) this one.
     pub fn accept(&self, choice: Choice) -> bool {
         let mut seen = self.seen();
+        if seen.is_quitting {
+            return false;
+        }
         let busy = match choice {
             Choice::Pause => Busy::Pausing,
             Choice::Resume => Busy::Resuming,
-            Choice::Open | Choice::Quit => return true,
+            Choice::Quit => {
+                seen.is_quitting = true;
+                seen.trouble = None;
+                seen.did_not_quit = None;
+                return true;
+            }
+            Choice::Open | Choice::Leave => return true,
         };
         if seen.busy.is_some() {
             return false;
@@ -227,11 +249,13 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
         true
     }
 
-    /// Does what was accepted. Pausing may take a while.
+    /// Does what was accepted. Pausing and quitting may take a while. The roost writes down that it
+    /// is paused before it ends anything, so quitting need not wait for a pause.
     pub async fn carry_out(&self, choice: Choice) -> Next {
         let done = match choice {
             Choice::Open => return Next::Open,
-            Choice::Quit => return Next::Leave,
+            Choice::Leave => return Next::Leave,
+            Choice::Quit => return self.quit().await,
             Choice::Pause => self.roost.pause().await,
             Choice::Resume => self.roost.resume().await,
         };
@@ -241,8 +265,39 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
             .map(|error| (full_reason(&error), self.clock.now()));
         let mut seen = self.seen();
         seen.busy = None;
-        seen.trouble = trouble;
+        if !seen.is_quitting {
+            seen.trouble = trouble;
+        }
         Next::Stay
+    }
+
+    async fn quit(&self) -> Next {
+        let Some(services) = &self.services else {
+            return Next::Leave;
+        };
+        let machine = Machine {
+            roost: &self.roost,
+            board: &self.board,
+            services,
+        };
+        let Err(error) = machine.quit().await else {
+            return Next::Leave;
+        };
+        self.ask_roost().await;
+        self.ask_server().await;
+        let what = format!("Plumage did not quit: {}", full_reason(&error));
+        let mut lines = vec![what.clone()];
+        match error {
+            QuitPlumageError::StillRuns(_) => {
+                lines
+                    .push("It is not one of its services; stop it where it was started".to_owned());
+            }
+            QuitPlumageError::NotStopped { .. } => {}
+        }
+        let mut seen = self.seen();
+        seen.is_quitting = false;
+        seen.did_not_quit = Some((lines, self.clock.now()));
+        Next::Report(what)
     }
 
     /// Says in the menu why the window could not be opened.
@@ -272,6 +327,18 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
         {
             menu.push(text(&format!("That did not work: {why}")));
         }
+        let did_not_quit = seen
+            .did_not_quit
+            .iter()
+            .filter(|(_, since)| now.since(*since) < NOT_QUITTING_IS_SHOWN_FOR);
+        let did_not_quit: Vec<Entry> = did_not_quit
+            .flat_map(|(lines, _)| lines.iter().map(|line| text(line)))
+            .collect();
+        let can_leave = self.services.is_none() || !did_not_quit.is_empty();
+        menu.extend(did_not_quit);
+        if seen.is_quitting {
+            headline = String::from("Quitting Plumage…");
+        }
         menu.push(Entry::Line);
         menu.push(text(&match &seen.server {
             None => "Board server: asking…".to_owned(),
@@ -279,7 +346,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock> TopBar<R, B, C> {
             Some(Err(trouble)) => format!("Board server: {}", trouble.words()),
         }));
         menu.push(Entry::Line);
-        menu.extend(choices(&seen));
+        menu.extend(choices(&seen, self.services.is_some(), can_leave));
         Panel {
             look,
             at_work,
@@ -339,11 +406,11 @@ fn plume_line(plume: &PlumeStatus, now: UnixMillis) -> String {
     format!("{}: {doing}{notes}", plume.plume)
 }
 
-fn choices(seen: &Seen) -> Vec<Entry> {
-    let entry = |choice, label: &str, enabled| Entry::Choice {
+fn choices(seen: &Seen, can_quit: bool, can_leave: bool) -> Vec<Entry> {
+    let entry = |choice, label: &str, enabled: bool| Entry::Choice {
         choice,
         label: label.to_owned(),
-        enabled,
+        enabled: enabled && !seen.is_quitting,
     };
     let mut choices = Vec::new();
     let mut runs_plumes = false;
@@ -363,12 +430,22 @@ fn choices(seen: &Seen) -> Vec<Entry> {
         };
         choices.push(entry(Choice::Open, label, true));
     }
-    let quit = if runs_plumes {
-        "Quit this icon; plumes carry on"
-    } else {
-        "Quit this icon"
+    if can_quit {
+        let label = if seen.is_quitting {
+            "Quitting…"
+        } else {
+            "Quit Plumage"
+        };
+        choices.push(entry(Choice::Quit, label, true));
+    }
+    let leave = match (can_quit, runs_plumes) {
+        (true, _) => "Quit this icon only",
+        (false, true) => "Quit this icon; plumes carry on",
+        (false, false) => "Quit this icon",
     };
-    choices.push(entry(Choice::Quit, quit, true));
+    if can_leave {
+        choices.push(entry(Choice::Leave, leave, true));
+    }
     choices
 }
 

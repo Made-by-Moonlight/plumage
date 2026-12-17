@@ -11,9 +11,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Parser;
-use plumage_client_api::{BadServerUrl, GrpcBoardApi};
-use plumage_client_app::{TopBar, full_reason};
+use plumage_client_api::{BadServerUrl, GrpcBoardApi, is_on_this_machine};
+use plumage_client_app::{LocalServices, Machine, StartPlumageError, TopBar, full_reason};
 use plumage_client_control::{RoostSocket, default_home};
+use plumage_client_systemd::{BadServices, SystemdUnits};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
@@ -36,6 +37,19 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "PLUMAGE_SERVICES",
+        value_name = "LIST",
+        help = "The systemd services that are Plumage's, as server=FILE:roost=FILE:icon=FILE with \
+                whole paths; the package sets this. Without it only the icon can be quit"
+    )]
+    services: Option<String>,
+    #[arg(
+        long,
+        help = "Start the server, the roost and the icon as far as they are installed, then end"
+    )]
+    start: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -45,6 +59,12 @@ enum StartError {
     #[error("there is no home folder to find the roost in; name its folder with --home")]
     NoHome,
     #[error(transparent)]
+    Services(BadServices),
+    #[error("nothing says which services are Plumage's; name them with --services")]
+    NoServices,
+    #[error(transparent)]
+    NotStarted(StartPlumageError),
+    #[error(transparent)]
     Icons(IconError),
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
@@ -53,7 +73,7 @@ enum StartError {
     Bar(macos::BarError),
 }
 
-type Bar = TopBar<RoostSocket, GrpcBoardApi, SystemClock>;
+type Bar = TopBar<RoostSocket, GrpcBoardApi, SystemClock, SystemdUnits>;
 
 struct Ready {
     bar: Bar,
@@ -71,7 +91,26 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(Args { server, home }: Args) -> Result<(), StartError> {
+async fn start_plumage(
+    roost: &RoostSocket,
+    board: &GrpcBoardApi,
+    services: &LocalServices<SystemdUnits>,
+) -> Result<(), StartError> {
+    let machine = Machine {
+        roost,
+        board,
+        services,
+    };
+    let started = machine.start().await;
+    #[cfg(target_os = "linux")]
+    if let Err(error) = &started {
+        linux::tell("Plumage did not start", &full_reason(error)).await;
+    }
+    started.map_err(StartError::NotStarted)
+}
+
+fn start(args: Args) -> Result<(), StartError> {
+    let Args { server, home, .. } = args;
     let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
     let mut applications = vec![PathBuf::from("/Applications")];
     applications.extend(variable("HOME").map(|home| home.join("Applications")));
@@ -88,8 +127,20 @@ fn start(Args { server, home }: Args) -> Result<(), StartError> {
     let runtime = Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = GrpcBoardApi::new(&server).map_err(StartError::Server)?;
+    let roost = RoostSocket::of(&home);
+    let named = args.services.filter(|list| !list.is_empty());
+    let units = named.as_deref().map(SystemdUnits::from_list);
+    let units = units.transpose().map_err(StartError::Services)?;
+    let services = units.map(|manager| LocalServices {
+        manager,
+        server_is_here: is_on_this_machine(&server),
+    });
+    if args.start {
+        let services = services.ok_or(StartError::NoServices)?;
+        return runtime.block_on(start_plumage(&roost, &board, &services));
+    }
     let ready = Ready {
-        bar: TopBar::new(RoostSocket::of(&home), board, SystemClock),
+        bar: TopBar::new(roost, board, SystemClock, services),
         surroundings,
         icons: Icons::load().map_err(StartError::Icons)?,
     };

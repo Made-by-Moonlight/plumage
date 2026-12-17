@@ -20,6 +20,8 @@ use menu::Menu;
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
 const ITEM_PATH: &str = "/StatusNotifierItem";
 const MENU_PATH: &str = "/MenuBar";
+const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
+const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const BEFORE_CONNECTING_AGAIN: Duration = Duration::from_secs(5);
 
 #[proxy(
@@ -62,6 +64,37 @@ pub async fn show_in_the_bar(
             last = words;
         }
         sleep(BEFORE_CONNECTING_AGAIN).await;
+    }
+}
+
+pub async fn tell(title: &str, words: &str) {
+    let told = async {
+        let (new, no_icon, shown_as_long_as_usual) = (0_u32, "", -1_i32);
+        let no_buttons: [&str; 0] = [];
+        let hints = Properties::new();
+        let notice = (
+            "Plumage",
+            new,
+            no_icon,
+            title,
+            words,
+            no_buttons.as_slice(),
+            hints,
+            shown_as_long_as_usual,
+        );
+        let connection = Connection::session().await?;
+        connection
+            .call_method(
+                Some(NOTIFICATIONS),
+                NOTIFICATIONS_PATH,
+                Some(NOTIFICATIONS),
+                "Notify",
+                &notice,
+            )
+            .await
+    };
+    if let Err(error) = told.await {
+        eprintln!("plumage-tray: the desktop could not be told either: {error}");
     }
 }
 

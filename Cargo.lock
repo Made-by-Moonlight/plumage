@@ -2467,6 +2467,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-systemd"
+version = "0.3.0"
+dependencies = [
+ "plumage-client-app",
+ "plumage-kernel",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-client-testing"
 version = "0.3.0"
 dependencies = [
@@ -2580,6 +2591,7 @@ dependencies = [
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",
+ "plumage-client-systemd",
  "plumage-client-testing",
  "plumage-kernel",
  "png",
@@ -2621,6 +2633,8 @@ dependencies = [
  "flutter_rust_bridge",
  "plumage-client-api",
  "plumage-client-app",
+ "plumage-client-control",
+ "plumage-client-systemd",
  "plumage-kernel",
  "tokio",
 ]

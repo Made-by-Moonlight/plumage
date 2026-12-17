@@ -1,7 +1,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plumage_client_app::{BoardApi, Choice, Clock, Next, Panel, RoostControl, TopBar};
+use plumage_client_app::{
+    BoardApi, Choice, Clock, Next, Panel, RoostControl, ServiceManager, TopBar,
+};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
@@ -11,14 +13,21 @@ use crate::open::Surroundings;
 const BETWEEN_LOOKS_AT_THE_ROOST: Duration = Duration::from_secs(2);
 const BETWEEN_LOOKS_AT_THE_SERVER: Duration = Duration::from_secs(15);
 
-struct Screen<R, B, C, S> {
-    bar: TopBar<R, B, C>,
+struct Screen<R, B, C, M, S> {
+    bar: TopBar<R, B, C, M>,
     surroundings: Surroundings,
     show: S,
     shown: Mutex<Option<Panel>>,
 }
 
-impl<R: RoostControl, B: BoardApi, C: Clock, S: Fn(Panel)> Screen<R, B, C, S> {
+impl<R, B, C, M, S> Screen<R, B, C, M, S>
+where
+    R: RoostControl,
+    B: BoardApi,
+    C: Clock,
+    M: ServiceManager,
+    S: Fn(Panel),
+{
     fn refresh(&self) {
         let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
         let panel = self.bar.panel();
@@ -70,8 +79,8 @@ fn log(news: Option<String>) {
     }
 }
 
-pub async fn keep<R, B, C>(
-    bar: TopBar<R, B, C>,
+pub async fn keep<R, B, C, M>(
+    bar: TopBar<R, B, C, M>,
     surroundings: Surroundings,
     mut choices: UnboundedReceiver<Choice>,
     show: impl Fn(Panel) + Send + Sync + 'static,
@@ -79,6 +88,7 @@ pub async fn keep<R, B, C>(
     R: RoostControl + 'static,
     B: BoardApi + 'static,
     C: Clock + 'static,
+    M: ServiceManager + 'static,
 {
     let screen = Arc::new(Screen {
         bar,
@@ -104,6 +114,7 @@ pub async fn keep<R, B, C>(
             }
             Some(done) = doing.join_next() => match done {
                 Ok(Next::Stay) => {}
+                Ok(Next::Report(line)) => log(Some(line)),
                 Ok(Next::Leave) => return,
                 Ok(Next::Open) => {
                     let here = Arc::clone(&screen);
@@ -122,8 +133,10 @@ pub async fn keep<R, B, C>(
 mod tests {
     use std::time::Duration;
 
-    use plumage_client_app::{Choice, Doing, Look, PlumeStatus, TopBar};
-    use plumage_client_testing::{FakeBoardApi, FakeRoostControl};
+    use plumage_client_app::{
+        Choice, Doing, LocalServices, Look, PlumeStatus, Program, ServiceError, TopBar,
+    };
+    use plumage_client_testing::{FakeBoardApi, FakeRoostControl, FakeServices};
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
@@ -140,7 +153,13 @@ mod tests {
             doing: Doing::LookingForWork,
             notices: Vec::new(),
         }]);
-        let bar = TopBar::new(roost.clone(), FakeBoardApi::default(), SystemClock);
+        let board = FakeBoardApi::default();
+        let manager = FakeServices::running(&roost, &board);
+        let services = LocalServices {
+            manager: manager.clone(),
+            server_is_here: true,
+        };
+        let bar = TopBar::new(roost.clone(), board, SystemClock, Some(services));
         let (choose, choices) = mpsc::unbounded_channel();
         let (show, mut shown) = mpsc::unbounded_channel();
         let kept = tokio::spawn(keep(bar, Surroundings::default(), choices, move |panel| {
@@ -154,10 +173,22 @@ mod tests {
             wait_for(Look::Fine).await;
             choose.send(Choice::Pause).unwrap();
             wait_for(Look::Paused).await;
+            manager.refuse_next(ServiceError::Refused("no".to_owned()));
+            choose.send(Choice::Quit).unwrap();
+            while manager.orders().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            choose.send(Choice::Resume).unwrap();
+            wait_for(Look::Fine).await;
             choose.send(Choice::Quit).unwrap();
             kept.await.unwrap();
         };
         timeout(Duration::from_mins(1), all).await.unwrap();
-        assert_eq!(roost.orders(), ["pause"]);
+        assert_eq!(roost.orders(), ["pause", "resume"]);
+        let stop = |program| ("stop", program);
+        assert_eq!(
+            manager.orders(),
+            [Program::Roost, Program::Roost, Program::Server].map(stop)
+        );
     }
 }

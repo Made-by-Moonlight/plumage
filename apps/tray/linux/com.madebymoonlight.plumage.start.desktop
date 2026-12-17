@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Start Plumage
+Comment=Start the board server, the plumes and the top bar icon again after quitting
+Exec=plumage-tray --start
+Icon=com.madebymoonlight.plumage.start
+Terminal=false
+StartupNotify=false
+Categories=Development;

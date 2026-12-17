@@ -17,6 +17,7 @@ members = [
   "crates/client/adapters/git",
   "crates/client/adapters/mcp",
   "crates/client/adapters/records",
+  "crates/client/adapters/systemd",
   "crates/client/bridge",
   "crates/simulation",
   "apps/server",
@@ -50,6 +51,7 @@ plumage-client-control = { path = "crates/client/adapters/control" }
 plumage-client-git = { path = "crates/client/adapters/git" }
 plumage-client-mcp = { path = "crates/client/adapters/mcp" }
 plumage-client-records = { path = "crates/client/adapters/records" }
+plumage-client-systemd = { path = "crates/client/adapters/systemd" }
 plumage-roost = { path = "apps/roost" }
 plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }
 plumage-backend-postgres = { path = "crates/backend/adapters/postgres" }

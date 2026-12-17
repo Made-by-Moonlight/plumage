@@ -11,6 +11,7 @@ plumage-kernel.workspace = true
 plumage-client-app.workspace = true
 plumage-client-api.workspace = true
 plumage-client-control.workspace = true
+plumage-client-systemd.workspace = true
 clap.workspace = true
 png = "0.18.1"
 thiserror.workspace = true
