@@ -7,7 +7,8 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bad_text`, `board_dto`, `card_dto`, `column_dto`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `refused_answer`, `refused_request`, `runtime`, `settled`, `statement_dto`, `turn_dto`
+// These functions are ignored because they are not marked as `pub`: `bad_text`, `board_dto`, `card_dto`, `column_dto`, `local`, `machine`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `refused_answer`, `refused_request`, `runtime`, `settled`, `statement_dto`, `turn_dto`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
@@ -24,6 +25,10 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String questionId,
     required String missing,
   });
+
+  Future<ServerHere> serverHere();
+
+  Future<void> startPlumage();
 }
 
 class AnswerFailure implements FrbException {
@@ -259,6 +264,24 @@ class QuestionsDto {
           open == other.open &&
           unclear == other.unclear &&
           settled == other.settled;
+}
+
+enum ServerHere { unknown, stopped, running }
+
+class StartFailure implements FrbException {
+  final String reason;
+
+  const StartFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StartFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
 }
 
 class StatementDto {

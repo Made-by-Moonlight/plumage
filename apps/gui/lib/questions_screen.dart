@@ -104,6 +104,7 @@ class QuestionsScreen extends StatelessWidget {
     super.key,
     required this.questions,
     required this.failure,
+    required this.offer,
     required this.drafts,
     required this.selected,
     required this.onSelect,
@@ -112,6 +113,7 @@ class QuestionsScreen extends StatelessWidget {
 
   final QuestionsDto? questions;
   final BoardFailure? failure;
+  final StartOffer offer;
   final Drafts drafts;
   final String? selected;
   final ValueChanged<String> onSelect;
@@ -135,10 +137,10 @@ class QuestionsScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (problem != null)
+        if (BoardNotice.isNeeded(problem, offer))
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
-            child: FailureBanner(message: failureMessage(problem)),
+            child: BoardNotice(failure: problem, offer: offer),
           ),
         Expanded(
           child: question == null

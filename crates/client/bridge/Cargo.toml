@@ -14,6 +14,8 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 plumage-kernel.workspace = true
 plumage-client-app.workspace = true
 plumage-client-api.workspace = true
+plumage-client-control.workspace = true
+plumage-client-systemd.workspace = true
 flutter_rust_bridge = "=2.13.0"
 tokio.workspace = true
 

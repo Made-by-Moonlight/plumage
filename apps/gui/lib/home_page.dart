@@ -23,6 +23,9 @@ class _HomePageState extends State<HomePage> {
   BoardFailure? boardFailure;
   QuestionsDto? questions;
   BoardFailure? questionsFailure;
+  ServerHere serverHere = ServerHere.unknown;
+  bool isStarting = false;
+  String? startFailure;
   Timer? timer;
 
   @override
@@ -72,9 +75,39 @@ class _HomePageState extends State<HomePage> {
         });
       }
     } on BoardFailure catch (failure) {
+      final here = failure == BoardFailure.serverUnreachable
+          ? await current.serverHere()
+          : ServerHere.unknown;
       if (mounted) {
-        setState(() => boardFailure = failure);
+        setState(() {
+          boardFailure = failure;
+          serverHere = here;
+        });
       }
+    }
+  }
+
+  Future<void> startPlumage() async {
+    final current = client;
+    if (current == null || isStarting) {
+      return;
+    }
+    setState(() {
+      isStarting = true;
+      startFailure = null;
+    });
+    String? reason;
+    try {
+      await current.startPlumage();
+    } on StartFailure catch (failure) {
+      reason = failure.reason;
+    }
+    await load();
+    if (mounted) {
+      setState(() {
+        isStarting = false;
+        startFailure = reason;
+      });
     }
   }
 
@@ -126,6 +159,12 @@ class _HomePageState extends State<HomePage> {
       boardFailure: boardFailure,
       questions: questions,
       questionsFailure: questionsFailure,
+      offer: StartOffer(
+        server: serverHere,
+        isStarting: isStarting,
+        failure: startFailure,
+        onStart: () => unawaited(startPlumage()),
+      ),
       onReact: react,
     );
   }

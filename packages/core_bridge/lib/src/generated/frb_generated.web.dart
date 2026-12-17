@@ -121,6 +121,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionsDto dco_decode_questions_dto(dynamic raw);
 
   @protected
+  ServerHere dco_decode_server_here(dynamic raw);
+
+  @protected
+  StartFailure dco_decode_start_failure(dynamic raw);
+
+  @protected
   StatementDto dco_decode_statement_dto(dynamic raw);
 
   @protected
@@ -234,6 +240,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   QuestionsDto sse_decode_questions_dto(SseDeserializer deserializer);
+
+  @protected
+  ServerHere sse_decode_server_here(SseDeserializer deserializer);
+
+  @protected
+  StartFailure sse_decode_start_failure(SseDeserializer deserializer);
 
   @protected
   StatementDto sse_decode_statement_dto(SseDeserializer deserializer);
@@ -369,6 +381,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_questions_dto(QuestionsDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_server_here(ServerHere self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_start_failure(StartFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_statement_dto(StatementDto self, SseSerializer serializer);
