@@ -1,0 +1,73 @@
+import 'package:flutter/widgets.dart';
+
+enum RailGlyph { board, questions }
+
+class RailIcon extends StatelessWidget {
+  const RailIcon({super.key, required this.glyph, required this.color});
+
+  final RailGlyph glyph;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size.square(22),
+      painter: _RailPainter(glyph: glyph, color: color),
+    );
+  }
+}
+
+class _RailPainter extends CustomPainter {
+  const _RailPainter({required this.glyph, required this.color});
+
+  final RailGlyph glyph;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(switch (glyph) {
+      RailGlyph.board => _board(),
+      RailGlyph.questions => _bubble(),
+    }, stroke);
+  }
+
+  Path _board() => Path()
+    ..moveTo(5, 6)
+    ..lineTo(19, 6)
+    ..moveTo(5, 12)
+    ..lineTo(19, 12)
+    ..moveTo(5, 18)
+    ..lineTo(14, 18)
+    ..addOval(Rect.fromCircle(center: const Offset(18, 18), radius: 1.5));
+
+  Path _bubble() {
+    const corner = Radius.circular(2.5);
+    return Path()
+      ..moveTo(4, 6.5)
+      ..arcToPoint(const Offset(6.5, 4), radius: corner)
+      ..lineTo(17.5, 4)
+      ..arcToPoint(const Offset(20, 6.5), radius: corner)
+      ..lineTo(20, 13.5)
+      ..arcToPoint(const Offset(17.5, 16), radius: corner)
+      ..lineTo(10, 16)
+      ..lineTo(5.5, 20)
+      ..lineTo(5.5, 16)
+      ..arcToPoint(const Offset(4, 14.5), radius: const Radius.circular(1.5))
+      ..close()
+      ..moveTo(8.5, 9)
+      ..lineTo(15.5, 9)
+      ..moveTo(8.5, 12)
+      ..lineTo(12.5, 12);
+  }
+
+  @override
+  bool shouldRepaint(_RailPainter old) =>
+      old.glyph != glyph || old.color != color;
+}

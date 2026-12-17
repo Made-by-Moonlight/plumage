@@ -17,6 +17,10 @@ class PlumageColors {
     required this.attention,
     required this.working,
     required this.done,
+    required this.waiting,
+    required this.markLeft,
+    required this.markRight,
+    required this.markMiddle,
   });
 
   static const night = PlumageColors(
@@ -34,6 +38,10 @@ class PlumageColors {
     attention: Color(0xFFF5C451),
     working: Color(0xFF6FD6A6),
     done: Color(0xFF6FD6A6),
+    waiting: Color(0xFFE08F6E),
+    markLeft: Color(0xFF5CC8E0),
+    markRight: Color(0xFFE5B06A),
+    markMiddle: Color(0xFFA08CFF),
   );
 
   final Color bg;
@@ -50,6 +58,10 @@ class PlumageColors {
   final Color attention;
   final Color working;
   final Color done;
+  final Color waiting;
+  final Color markLeft;
+  final Color markRight;
+  final Color markMiddle;
 }
 
 class PlumageTheme extends InheritedWidget {
