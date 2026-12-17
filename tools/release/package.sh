@@ -42,14 +42,27 @@ for program in "${programs[@]}"; do
   [[ $said == "$program $version" ]] || { echo "package.sh: $program says it is '$said'" >&2; exit 1; }
 done
 
-pack() {
-  local stem=$1-$version-$target
+lay_out() {
+  stem=$1-$version-$target
+  files=target/release-files/$stem
   shift
-  rm -rf "target/release-files/$stem"
-  mkdir -p "target/release-files/$stem" target/dist
-  cp LICENSE "${@/#/$built/}" "target/release-files/$stem/"
+  rm -rf "$files"
+  mkdir -p "$files" target/dist
+  cp LICENSE "${@/#/$built/}" "$files/"
+}
+pack() {
   COPYFILE_DISABLE=1 tar -C target/release-files -czf "target/dist/$stem.tar.gz" "$stem"
   echo "target/dist/$stem.tar.gz"
 }
-pack plumage plumage plumage-roost plumage-relay plumage-server
-[[ $target != *-linux-gnu ]] || pack plumage-tray plumage-tray
+lay_out plumage plumage plumage-roost plumage-relay plumage-server
+pack
+if [[ $target == *-linux-gnu ]]; then
+  start=com.madebymoonlight.plumage.start
+  lay_out plumage-tray plumage-tray
+  install -D -m 644 "apps/tray/linux/$start.desktop" "$files/share/applications/$start.desktop"
+  for size in 64 128 256; do
+    install -D -m 644 "apps/gui/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png" \
+      "$files/share/icons/hicolor/${size}x$size/apps/$start.png"
+  done
+  pack
+fi
