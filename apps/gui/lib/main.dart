@@ -2,7 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'board_page.dart';
+import 'home_page.dart';
 
 const defaultServer = String.fromEnvironment(
   'PLUMAGE_SERVER',
@@ -19,7 +19,7 @@ String serverIn(List<String> arguments) {
 
 Future<void> main(List<String> arguments) async {
   await loadCore();
-  runApp(PlumageApp(home: BoardPage(server: serverIn(arguments))));
+  runApp(PlumageApp(home: HomePage(server: serverIn(arguments))));
 }
 
 class PlumageApp extends StatelessWidget {

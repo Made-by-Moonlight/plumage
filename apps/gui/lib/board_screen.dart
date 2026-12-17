@@ -2,69 +2,57 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-String failureMessage(BoardFailure failure) => switch (failure) {
-  BoardFailure.badServerUrl => 'The server address is not a valid URL.',
-  BoardFailure.runtimeUnavailable =>
-    'Plumage could not start its network runtime.',
-  BoardFailure.serverUnreachable =>
-    'Cannot reach the server. Showing the last board we saw.',
-  BoardFailure.boardUnavailable =>
-    'The server is up but cannot reach its board database.',
-  BoardFailure.serverMisbehaved => 'The server answered in a way this app does not understand. It may be a newer version.',
-};
+import 'failures.dart';
 
 class BoardScreen extends StatelessWidget {
   const BoardScreen({
     super.key,
-    required this.server,
     required this.board,
     required this.failure,
+    required this.onOpenQuestion,
   });
 
-  final String server;
   final BoardDto? board;
   final BoardFailure? failure;
+  final ValueChanged<String> onOpenQuestion;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final shown = board;
     final problem = failure;
-    return Scaffold(
-      backgroundColor: colors.bg,
-      body: Padding(
-        padding: const EdgeInsets.all(32),
+    return LayoutBuilder(
+      builder: (context, space) => Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Board',
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 28,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Plumes choose their own work. $server',
-              style: TextStyle(color: colors.textMuted, fontSize: 14),
-            ),
             if (problem != null) ...[
-              const SizedBox(height: 16),
               FailureBanner(message: failureMessage(problem)),
+              const SizedBox(height: 20),
             ],
-            const SizedBox(height: 24),
-            Expanded(
-              child: shown == null
-                  ? Center(
-                      child: Text(
-                        problem == null ? 'Loading the board…' : '',
-                        style: TextStyle(color: colors.textMuted),
-                      ),
-                    )
-                  : BoardColumns(board: shown),
-            ),
+            if (shown == null)
+              Expanded(
+                child: Center(
+                  child: Text(
+                    problem == null ? 'Loading the board…' : '',
+                    style: TextStyle(color: colors.textMuted),
+                  ),
+                ),
+              )
+            else ...[
+              if (shown.waiting.cards.isNotEmpty) ...[
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: space.maxHeight / 3),
+                  child: WaitingSection(
+                    waiting: shown.waiting,
+                    onOpenQuestion: onOpenQuestion,
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+              Expanded(child: BoardColumns(board: shown)),
+            ],
           ],
         ),
       ),
@@ -72,23 +60,133 @@ class BoardScreen extends StatelessWidget {
   }
 }
 
-class FailureBanner extends StatelessWidget {
-  const FailureBanner({super.key, required this.message});
+class WaitingSection extends StatelessWidget {
+  const WaitingSection({
+    super.key,
+    required this.waiting,
+    required this.onOpenQuestion,
+  });
 
-  final String message;
+  final ColumnDto waiting;
+  final ValueChanged<String> onOpenQuestion;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.panel,
-        border: Border.all(color: colors.attention),
-        borderRadius: BorderRadius.circular(8),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ColumnHeading(column: waiting, color: colors.waiting),
+        const SizedBox(height: 10),
+        Flexible(
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: waiting.cards.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (_, index) {
+              final card = waiting.cards[index];
+              final question = card.questionId;
+              return WaitingRow(
+                card: card,
+                onTap: question == null ? null : () => onOpenQuestion(question),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class WaitingRow extends StatelessWidget {
+  const WaitingRow({super.key, required this.card, required this.onTap});
+
+  final CardDto card;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      button: true,
+      child: Material(
+        color: colors.attention.withValues(alpha: 0.09),
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: colors.attention.withValues(alpha: 0.4)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusColor: colors.accent.withValues(alpha: 0.25),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Row(
+              children: [
+                const QuestionMark(label: 'Open question'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        card.name,
+                        style: TextStyle(
+                          color: colors.text,
+                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        card.subtitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.attention),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  card.when,
+                  style: TextStyle(color: colors.textMuted, fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      child: Text(message, style: TextStyle(color: colors.text)),
+    );
+  }
+}
+
+class ColumnHeading extends StatelessWidget {
+  const ColumnHeading({super.key, required this.column, required this.color});
+
+  final ColumnDto column;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Wrap(
+      spacing: 8,
+      children: [
+        Text(
+          column.heading,
+          style: TextStyle(
+            color: color,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        Text(
+          '${column.cards.length}',
+          style: TextStyle(color: colors.textMuted, fontSize: 14),
+        ),
+      ],
     );
   }
 }
@@ -123,23 +221,7 @@ class BoardColumn extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 8,
-          children: [
-            Text(
-              column.heading,
-              style: TextStyle(
-                color: colors.text,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            Text(
-              '${column.cards.length}',
-              style: TextStyle(color: colors.textMuted, fontSize: 15),
-            ),
-          ],
-        ),
+        ColumnHeading(column: column, color: colors.text),
         const SizedBox(height: 12),
         Expanded(
           child: ListView.separated(
@@ -168,7 +250,7 @@ class BoardCard extends StatelessWidget {
     final holderColor = switch (card.status) {
       CardStatus.inProgress => colors.working,
       CardStatus.done => colors.done,
-      CardStatus.open => colors.textMuted,
+      CardStatus.open || CardStatus.waiting => colors.textMuted,
     };
     return Container(
       padding: const EdgeInsets.all(14),
