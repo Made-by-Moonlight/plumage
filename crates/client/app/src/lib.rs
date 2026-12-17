@@ -5,6 +5,7 @@ mod agent;
 mod board;
 mod check;
 mod harness;
+mod machine;
 mod port;
 mod reason;
 mod roost;
@@ -28,6 +29,10 @@ pub use harness::{
     InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
     PromptError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
+};
+pub use machine::{
+    LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
+    StartPlumageError,
 };
 pub use plumage_client_domain::{
     AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,

@@ -1,6 +1,7 @@
 mod status;
 mod wire;
 
+use std::net::IpAddr;
 use std::time::Duration;
 
 use plumage_client_app::{
@@ -13,6 +14,7 @@ use plumage_kernel::{
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+use tonic::codegen::http::Uri;
 use tonic::transport::{Channel, Endpoint};
 
 pub use status::into_api_error as status_to_api_error;
@@ -27,6 +29,15 @@ pub struct BadServerUrl {
     url: String,
     #[source]
     source: tonic::transport::Error,
+}
+
+pub fn is_on_this_machine(server: &str) -> bool {
+    let Ok(url) = server.parse::<Uri>() else {
+        return false;
+    };
+    let host = url.host().unwrap_or_default();
+    let address = host.trim_matches(['[', ']']).parse::<IpAddr>();
+    host.eq_ignore_ascii_case("localhost") || address.is_ok_and(|address| address.is_loopback())
 }
 
 #[derive(Debug, Clone)]
@@ -361,7 +372,30 @@ mod tests {
     use plumage_client_app::{BoardApi, BoardApiError};
     use tokio::net::TcpListener;
 
-    use super::GrpcBoardApi;
+    use super::{GrpcBoardApi, is_on_this_machine};
+
+    #[test]
+    fn only_a_loopback_address_is_this_machine() {
+        for here in [
+            "http://127.0.0.1:7457",
+            "http://127.1.2.3:1/",
+            "http://LocalHost:7457",
+            "http://[::1]:7457",
+        ] {
+            assert!(is_on_this_machine(here), "{here}");
+        }
+        for elsewhere in [
+            "http://10.0.0.7:7457",
+            "http://127.0.0.1.example.com:7457",
+            "http://localhost@board.example.com:7457",
+            "https://board.example.com",
+            "http://[2001:db8::1]:7457",
+            "not a server",
+            "",
+        ] {
+            assert!(!is_on_this_machine(elsewhere), "{elsewhere}");
+        }
+    }
 
     #[tokio::test]
     async fn a_server_that_never_answers_is_given_up_on() {

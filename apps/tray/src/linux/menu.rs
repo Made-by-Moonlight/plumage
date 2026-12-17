@@ -30,11 +30,18 @@ fn id_of(choice: Choice) -> i32 {
         Choice::Resume => 2,
         Choice::Open => 3,
         Choice::Quit => 4,
+        Choice::Leave => 5,
     }
 }
 
 fn choice_of(id: i32) -> Option<Choice> {
-    let all = [Choice::Pause, Choice::Resume, Choice::Open, Choice::Quit];
+    let all = [
+        Choice::Pause,
+        Choice::Resume,
+        Choice::Open,
+        Choice::Quit,
+        Choice::Leave,
+    ];
     all.into_iter().find(|choice| id_of(*choice) == id)
 }
 

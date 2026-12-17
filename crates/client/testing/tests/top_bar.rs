@@ -4,13 +4,16 @@ mod top_bar {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        Asking, BoardApi as _, BoardApiError, Brief, Choice, Doing, Draft, Entry, Links, Look,
-        Next, Panel, PlumeStatus, RoostControl as _, RoostControlError, TopBar, Window,
+        Asking, BoardApi as _, BoardApiError, Brief, Choice, Doing, Draft, Entry, Links,
+        LocalServices, Look, Next, Panel, PlumeStatus, Program, RoostControl as _,
+        RoostControlError, ServiceError, ServiceState, TopBar, Window,
     };
-    use plumage_client_testing::{FakeBoardApi, FakeClock, FakeRoostControl, InjectedFault};
+    use plumage_client_testing::{
+        FakeBoardApi, FakeClock, FakeRoostControl, FakeServices, InjectedFault,
+    };
     use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
 
-    type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock>;
+    type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock, FakeServices>;
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
         PlumeStatus {
@@ -64,20 +67,32 @@ mod top_bar {
         roost: FakeRoostControl,
         board: FakeBoardApi,
         clock: FakeClock,
+        services: FakeServices,
         bar: Bar,
     }
 
     fn scene(plumes: Vec<PlumeStatus>) -> Scene {
         let roost = FakeRoostControl::with(plumes);
         let (board, clock) = (FakeBoardApi::default(), FakeClock::default());
-        let bar = TopBar::new(roost.clone(), board.clone(), clock.clone());
+        let services = FakeServices::running(&roost, &board);
+        let known = LocalServices {
+            manager: services.clone(),
+            server_is_here: true,
+        };
+        let bar = TopBar::new(roost.clone(), board.clone(), clock.clone(), Some(known));
         bar.can_open(Some(Window::App));
         Scene {
             roost,
             board,
             clock,
+            services,
             bar,
         }
+    }
+
+    fn without_services(roost: &FakeRoostControl) -> Bar {
+        let board = FakeBoardApi::default();
+        TopBar::new(roost.clone(), board, FakeClock::default(), None)
     }
 
     impl Scene {
@@ -144,7 +159,7 @@ mod top_bar {
                 "--",
                 "[Pause all plumes]",
                 "[Open Plumage]",
-                "[Quit this icon; plumes carry on]",
+                "[Quit Plumage]",
             ]
         );
     }
@@ -249,7 +264,7 @@ mod top_bar {
                 "Board server: asking…",
                 "--",
                 "[Open Plumage]",
-                "[Quit this icon]",
+                "[Quit Plumage]",
             ]
         );
 
@@ -270,7 +285,7 @@ mod top_bar {
                 "Board server: connected",
                 "--",
                 "[Open Plumage]",
-                "[Quit this icon]",
+                "[Quit Plumage]",
             ]
         );
 
@@ -320,7 +335,6 @@ mod top_bar {
         assert!(has(&scene.bar.panel(), "(Pausing…)"));
         assert!(!scene.bar.accept(Choice::Pause));
         assert!(!scene.bar.accept(Choice::Resume));
-        assert!(scene.bar.accept(Choice::Quit));
 
         assert_eq!(block_on(scene.bar.carry_out(Choice::Pause)), Next::Stay);
         scene.clock.set(UnixMillis::new(7_200_000));
@@ -329,7 +343,6 @@ mod top_bar {
         assert_eq!(panel.headline, "1 plume, paused for 2 h");
         assert!(has(&panel, "tawny: paused"));
         assert!(has(&panel, "[Resume]"));
-        assert!(has(&panel, "[Quit this icon]"));
 
         assert!(scene.bar.accept(Choice::Resume));
         assert!(has(&scene.bar.panel(), "(Resuming…)"));
@@ -360,28 +373,130 @@ mod top_bar {
         assert_eq!(scene.failure(), None);
     }
 
+    fn status(scene: &Scene) -> (Option<UnixMillis>, Doing) {
+        scene.roost.come_back();
+        let status = block_on(scene.roost.status()).unwrap();
+        (status.paused, status.plumes[0].doing.clone())
+    }
+
     #[test]
-    fn quitting_leaves_plumes_as_the_person_last_left_them() {
+    fn quitting_stops_the_services_and_leaves_plumes_as_the_person_last_left_them() {
+        let stops = [("stop", Program::Roost), ("stop", Program::Server)];
         let running = scene(vec![plume("tawny", working(), &[])]);
         running.looked();
         assert_eq!(running.choose(Choice::Quit), Next::Leave);
+        assert_eq!(running.services.orders(), stops);
         assert_eq!(running.roost.orders(), [""; 0]);
-        let status = block_on(running.roost.status()).unwrap();
-        assert_eq!((status.paused, &status.plumes[0].doing), (None, &working()));
+        assert_eq!(status(&running), (None, working()));
 
         let paused = scene(vec![plume("tawny", working(), &[])]);
         assert_eq!(paused.choose(Choice::Pause), Next::Stay);
         assert_eq!(paused.choose(Choice::Quit), Next::Leave);
         assert_eq!(paused.roost.orders(), ["pause"]);
-        assert!(block_on(paused.roost.status()).unwrap().paused.is_some());
+        assert!(status(&paused).0.is_some());
+    }
+
+    #[test]
+    fn quitting_shows_at_once_and_nothing_else_can_be_chosen_meanwhile() {
+        let scene = scene(vec![plume("tawny", working(), &[])]);
+        scene.looked();
+        assert!(scene.bar.accept(Choice::Quit));
+        let panel = scene.bar.panel();
+        assert_eq!(panel.headline, "Quitting Plumage…");
+        let menu = lines(&panel);
+        let choices = ["(Pause all plumes)", "(Open Plumage)", "(Quitting…)"];
+        assert!(menu.ends_with(&choices.map(str::to_owned)), "{menu:?}");
+        for choice in [
+            Choice::Pause,
+            Choice::Resume,
+            Choice::Open,
+            Choice::Quit,
+            Choice::Leave,
+        ] {
+            assert!(!scene.bar.accept(choice), "{choice:?}");
+        }
+    }
+
+    #[test]
+    fn quitting_does_not_wait_for_a_pause_and_outlives_its_end() {
+        let scene = scene(vec![plume("tawny", working(), &[])]);
+        scene.looked();
+        assert!(scene.bar.accept(Choice::Pause));
+        assert!(scene.bar.accept(Choice::Quit));
+        scene.roost.refuse_next(RoostControlError::Stopping);
+        assert_eq!(block_on(scene.bar.carry_out(Choice::Pause)), Next::Stay);
+        assert!(has(&scene.bar.panel(), "(Quitting…)"));
+        assert_eq!(scene.failure(), None);
+        assert_eq!(block_on(scene.bar.carry_out(Choice::Quit)), Next::Leave);
+    }
+
+    #[test]
+    fn says_for_longer_why_it_did_not_quit() {
+        let scene = scene(vec![plume("tawny", working(), &[])]);
+        let refusal = ServiceError::Refused("Job canceled.".to_owned());
+        scene.services.refuse_next(refusal);
+        let why = "Plumage did not quit: the roost did not stop: Job canceled.";
+        assert_eq!(scene.choose(Choice::Quit), Next::Report(why.to_owned()));
+        let later = |minutes| UnixMillis::new(0).plus(Duration::from_mins(minutes));
+        scene.clock.set(later(9));
+        let panel = scene.looked();
+        assert_eq!(panel.headline, "1 of 1 plume at work");
+        assert!(has(&panel, why));
+        let ways_out = ["[Quit Plumage]", "[Quit this icon only]"];
+        assert!(lines(&panel).ends_with(&ways_out.map(str::to_owned)));
+        assert!(scene.bar.accept(Choice::Leave));
+        scene.clock.set(later(10));
+        assert!(!has(&scene.bar.panel(), why));
+        assert!(!has(&scene.bar.panel(), "[Quit this icon only]"));
+        scene.clock.set(later(9));
+
+        assert!(scene.bar.accept(Choice::Quit));
+        assert!(!has(&scene.bar.panel(), why));
+        assert!(!has(&scene.bar.panel(), "(Quit this icon only)"));
+        assert_eq!(block_on(scene.bar.carry_out(Choice::Quit)), Next::Leave);
+    }
+
+    #[test]
+    fn what_was_not_started_as_a_service_is_named_and_left_alone() {
+        let by_hand = "It is not one of its services; stop it where it was started";
+        let scene = scene(vec![plume("tawny", working(), &[])]);
+        scene.services.set(Program::Roost, ServiceState::Stopped);
+        let why = "Plumage did not quit: the roost still runs";
+        assert_eq!(scene.choose(Choice::Quit), Next::Report(why.to_owned()));
+        assert_eq!(scene.services.orders(), []);
+        assert!(has(&scene.bar.panel(), why) && has(&scene.bar.panel(), by_hand));
+
+        scene.services.set(Program::Roost, ServiceState::Running);
+        scene
+            .services
+            .set(Program::Server, ServiceState::NotInstalled);
+        let why = "Plumage did not quit: the board server still runs";
+        assert_eq!(scene.choose(Choice::Quit), Next::Report(why.to_owned()));
+        assert_eq!(scene.services.orders(), [("stop", Program::Roost)]);
+        let panel = scene.looked();
+        assert_eq!(panel.headline, "The roost is not running");
+        assert!(has(&panel, why) && has(&panel, by_hand));
+    }
+
+    #[test]
+    fn only_the_icon_can_go_where_nothing_names_the_services() {
+        let roost = FakeRoostControl::with(vec![plume("tawny", working(), &[])]);
+        let bar = without_services(&roost);
+        assert!(has(&bar.panel(), "[Quit this icon]"));
+        block_on(bar.ask_roost());
+        assert!(has(&bar.panel(), "[Quit this icon; plumes carry on]"));
+        for choice in [Choice::Leave, Choice::Quit] {
+            assert!(bar.accept(choice));
+            assert_eq!(block_on(bar.carry_out(choice)), Next::Leave);
+        }
+        assert!(block_on(roost.status()).is_ok());
     }
 
     #[test]
     fn a_machine_without_plumes_harness_or_window_still_has_a_menu() {
         let roost = FakeRoostControl::default();
         roost.advise("no harness is installed on this machine");
-        let board = FakeBoardApi::default();
-        let bar = TopBar::new(roost, board, FakeClock::default());
+        let bar = without_services(&roost);
         block_on(bar.ask_roost());
         assert_eq!(bar.panel().look, Look::Problem);
         assert_eq!(
@@ -404,11 +519,7 @@ mod top_bar {
 
     #[test]
     fn opens_the_board_in_a_terminal_where_there_is_no_app() {
-        let bar = TopBar::new(
-            FakeRoostControl::default(),
-            FakeBoardApi::default(),
-            FakeClock::default(),
-        );
+        let bar = without_services(&FakeRoostControl::default());
         bar.can_open(Some(Window::Terminal));
         assert!(has(&bar.panel(), "[Open Plumage in a terminal]"));
         assert!(bar.accept(Choice::Open));
