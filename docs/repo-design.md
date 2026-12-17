@@ -74,7 +74,7 @@ depend on ports, never the reverse.
 ```
    driving adapters                               driven adapters
    apps/{tui,tray,roost} ──┐                ┌── client/adapters/api (gRPC → server)
-   client/bridge ← apps/gui┤                ├── client/adapters/{records,control}
+   client/bridge ← apps/gui┤                ├── client/adapters/{records,control,systemd}
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
                            │                ├── client/adapters/mcp (the agents' tools)
@@ -123,7 +123,7 @@ plumage/
 │   ├── server/                    # gRPC handlers + wiring
 │   ├── worker/                    # job runner + wiring
 │   ├── tui/                       # ratatui views + wiring
-│   ├── tray/                      # the entry in the desktop's top bar
+│   ├── tray/                      # the entry in the desktop's top bar; stops and starts Plumage
 │   ├── roost/                     # runs this machine's plumes
 │   └── gui/                       # Flutter; talks only to packages/core_bridge
 ├── crates/
@@ -605,9 +605,8 @@ So prose is fixed and small, and enforced by `just check`:
 - It is a separate program and package, so a machine without a desktop needs nothing of it.
   It waits for whatever is missing, be it the bar, the session bus, the roost or the
   server, and shows itself again when a bar restarts.
-- Quitting removes the icon only. Plumes are paused or running as a person last left them,
-  also after the next login, so quitting may not pause them. The roost and the server
-  belong to their service managers, and other machines may use the server.
+- Quitting stops all of Plumage on this machine; see the quitting slice. Plumes are paused
+  or running as a person last left them, also after the next login, so it may not pause them.
 - On Linux it speaks StatusNotifierItem and dbusmenu itself, through `zbus`: no GTK and no
   system library, and `ksni` has a licence that `deny.toml` does not allow. Menu entries
   that can be clicked have fixed ids, so a click on a menu that just changed still does
@@ -626,6 +625,33 @@ So prose is fixed and small, and enforced by `just check`:
   needs a glibc newer than 2.35.
 - `--server=URL` picks the server on both systems. The top bar entry passes its own, and
   starts the app outside its service, so that stopping the service leaves the app open.
+
+### Built in the quitting slice
+
+- Quit stops the roost with its sessions, then the server, then the icon, and asks nothing,
+  because no work is lost. It ends at the first that stays, so the server is not taken from
+  a roost that runs. The menu then says why and also offers to quit the icon only.
+- `Machine` in `client/app` holds the order and the rules, behind the `ServiceManager` port.
+  `client/adapters/systemd` implements it with `systemctl --user stop` and `start`, which keep
+  what starts at login and which systemd does not undo. launchd can follow (#65).
+- The programs do not know Homebrew. The package names its unit files in `PLUMAGE_SERVICES`,
+  through a small script around the icon and the app, and nothing else is ever touched.
+  Without that variable quitting removes the icon only, as from source.
+- A server is stopped or started only if its address is a loopback one. After each stop the
+  roost or server is asked once more: one that still answers was started by hand, or is
+  reached through a tunnel. It is named in the menu and left alone, and a start does not put
+  a second one beside it.
+- Quitting does not wait for a pause: the roost writes that down before it ends anything.
+- "Start Plumage" is one code path with two doors: `plumage-tray --start`, which the
+  launcher entry runs, and the button that the app shows when this machine's server is
+  stopped. It starts the server, the roost and the icon, whichever is installed. Nothing
+  waits for the server to listen, because the roost, the icon and the app all try again.
+  It may take the place of a stop under way; that quit then says it was cancelled.
+- `brew services stop` removes the unit from systemd. A start then links the copy that the
+  package keeps, in a folder that a restart empties, so nothing begins to start at login.
+- The entry is in the icon's package, because without the icon there is nothing to quit from.
+  It is called like the button, next to "Quit Plumage". If it fails it says so in a
+  notification, because a launcher shows no output.
 
 ### Built in the questions slice
 

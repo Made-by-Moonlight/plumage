@@ -31,8 +31,8 @@ On macOS, `brew install --cask made-by-moonlight/tap/plumage-app` is the app. Gi
 | OpenCode (untested) | `brew install opencode` | `opencode auth login` |
 | Antigravity | `brew install --cask antigravity-cli` | `agy login` |
 
-The [tap](https://github.com/Made-by-Moonlight/homebrew-tap#plumage) says how to log in without a
-browser, put the Linux app in your launcher, show the roost your `PATH`, upgrade and uninstall.
+On Linux, "Quit Plumage" in the top bar stops everything; "Start Plumage" in the launcher brings it back. The
+[tap](https://github.com/Made-by-Moonlight/homebrew-tap#plumage) covers launchers, logins without a browser, your `PATH`, upgrades and uninstalling.
 
 ## Run plumes
 
