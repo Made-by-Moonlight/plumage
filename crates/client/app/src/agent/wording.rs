@@ -3,7 +3,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, ItemDetail, ProgressEntry, age_label};
-use plumage_kernel::{PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict};
+use plumage_kernel::{
+    Decision, PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict,
+};
 
 use super::assignment::{Assignment, Beginning, Job};
 use super::session::{
@@ -316,6 +318,33 @@ impl Content {
         }
     }
 
+    fn decision(&mut self, decision: Option<&Decision>, item: &ItemDetail) {
+        let Some(decision) = decision else {
+            return;
+        };
+        let latest = decision.latest();
+        self.line("");
+        self.line(format_args!(
+            "Decided in design thread {}, as {}:",
+            decision.id.thread(),
+            decision.id
+        ));
+        let ago = age_label(item.now, latest.at);
+        self.line(format_args!("{} wrote it down, {ago} ago.", latest.by));
+        self.field("Decided", Some(&latest.ruling.decided));
+        self.field("Why", Some(&latest.ruling.why));
+        self.list("Considered and not taken", &latest.ruling.considered);
+        if !decision.edits.is_empty() {
+            let first = &decision.first.ruling.decided;
+            self.line(format_args!(
+                "It was worded again later, and the wording above holds. At first it said: {first}"
+            ));
+        }
+        if let Some(question) = &decision.answers {
+            self.line(format_args!("It answers {question}."));
+        }
+    }
+
     fn statement(&mut self, statement: &Statement) {
         self.field("Question", Some(&statement.question));
         self.field("Why it matters", Some(&statement.why_it_matters));
@@ -411,6 +440,10 @@ const ABOUT_ANSWERS: &str = "\n\nEarlier questions about this work were answered
      under `Decided by a person`. What was decided there settles the point: go by it, and do not \
      ask it again.";
 
+const ABOUT_DECISION: &str = "\n\nThis work carries out a decision people recorded in a design thread. Read it first, \
+     below, under `Decided in design thread`. Go by what was decided and why. The ways it lists as \
+     considered were weighed and not taken: do not take one of them without asking.";
+
 fn brief(assignment: &Assignment) -> String {
     let to_explain = assignment.item.card.to_explain.as_deref();
     let mut text = match (&assignment.job, to_explain) {
@@ -427,6 +460,9 @@ fn brief(assignment: &Assignment) -> String {
             review_steps(assignment, commit.as_str(), work.card.name.as_str())
         }
     };
+    if assignment.decision.is_some() {
+        text.push_str(ABOUT_DECISION);
+    }
     if !assignment.answered.is_empty() {
         text.push_str(ABOUT_ANSWERS);
     }
@@ -438,6 +474,7 @@ fn brief(assignment: &Assignment) -> String {
     if let Some(question) = to_explain {
         content.unclear(question, item);
     }
+    content.decision(assignment.decision.as_ref(), item);
     content.answers(&assignment.answered, item);
     content.field("Puts right", item.links.reworks.as_ref());
     content.field("Decision", item.links.decision.as_ref());

@@ -1,0 +1,217 @@
+use std::collections::BTreeSet;
+
+use crate::{
+    CheckCommand, DecisionId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId, RepoName, Tag,
+    ThreadId, Title, UnixMillis,
+};
+
+/// Something said in a design thread. A person writes under their login name; a plume, such as a
+/// design agent, under its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub text: Prose,
+}
+
+/// What was decided, why, and what else was considered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ruling {
+    pub decided: Line,
+    pub why: Prose,
+    /// The other ways that were weighed and not taken.
+    pub considered: Vec<Line>,
+}
+
+/// One wording of a decision, as somebody wrote it down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub ruling: Ruling,
+}
+
+/// A decision of a design thread. An edit is added after the first wording and never takes it
+/// away, so anyone can see what it said before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decision {
+    pub id: DecisionId,
+    /// The question of a plume that this decision answered, if it came from one.
+    pub answers: Option<QuestionId>,
+    pub first: Recorded,
+    /// Oldest first. The last one is what holds now.
+    pub edits: Vec<Recorded>,
+}
+
+impl Decision {
+    /// The wording that holds now.
+    pub fn latest(&self) -> &Recorded {
+        self.edits.last().unwrap_or(&self.first)
+    }
+
+    pub fn ruling(&self) -> &Ruling {
+        &self.latest().ruling
+    }
+
+    /// Every wording, oldest first. The first one is how it was recorded.
+    pub fn wordings(&self) -> impl Iterator<Item = &Recorded> {
+        std::iter::once(&self.first).chain(&self.edits)
+    }
+
+    #[must_use]
+    pub fn edited(&self, by: &PlumeName, at: UnixMillis, ruling: Ruling) -> Decision {
+        let mut decision = self.clone();
+        decision.edits.push(Recorded {
+            by: by.clone(),
+            at,
+            ruling,
+        });
+        decision
+    }
+}
+
+/// A work item drafted in a thread, with everything it needs on the board but the verification,
+/// which Plumage adds itself once the work passes its checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftItem {
+    /// What the item is called on the board.
+    pub name: ItemName,
+    pub title: Title,
+    /// The decision it carries out.
+    pub decision: DecisionId,
+    /// Left empty, the item gets the thread's tags.
+    pub tags: BTreeSet<Tag>,
+    pub outcome: Outcome,
+    pub why: Option<Prose>,
+    /// Left out, the item is in the thread's repo.
+    pub repo: Option<RepoName>,
+    /// Left empty, the repo's default checks apply, as for any item.
+    pub checks: Vec<CheckCommand>,
+    pub paths: Vec<Line>,
+    pub out_of_scope: Vec<Line>,
+    /// Items, or other drafts of the thread, to finish first.
+    pub needs: BTreeSet<ItemName>,
+}
+
+/// A draft that is on the board now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentItem {
+    pub draft: DraftItem,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+}
+
+/// Who closed a thread, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Closing {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+}
+
+/// Where a person works out what to build, until it is work on the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub id: ThreadId,
+    pub title: Title,
+    pub tags: BTreeSet<Tag>,
+    pub repo: Option<RepoName>,
+    pub started_by: PlumeName,
+    pub started_at: UnixMillis,
+    /// Oldest first.
+    pub messages: Vec<Message>,
+    /// In the order they were recorded.
+    pub decisions: Vec<Decision>,
+    /// Waiting to be sent to the board, in the order they were first drafted.
+    pub drafts: Vec<DraftItem>,
+    /// On the board, in the order they were sent.
+    pub sent: Vec<SentItem>,
+    pub closed: Option<Closing>,
+}
+
+impl Thread {
+    pub fn decision(&self, id: &DecisionId) -> Option<&Decision> {
+        self.decisions.iter().find(|decision| &decision.id == id)
+    }
+
+    /// The id the next decision gets.
+    pub fn next_decision(&self) -> DecisionId {
+        let count = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
+        DecisionId::of(&self.id, count.saturating_add(1))
+    }
+
+    /// When anything last happened in it.
+    pub fn last_active(&self) -> UnixMillis {
+        let said = self.messages.iter().map(|message| message.at);
+        let decided = self
+            .decisions
+            .iter()
+            .flat_map(|decision| decision.wordings().map(|wording| wording.at));
+        let sent = self.sent.iter().map(|sent| sent.at);
+        let closed = self.closed.iter().map(|closing| closing.at);
+        said.chain(decided)
+            .chain(sent)
+            .chain(closed)
+            .fold(self.started_at, std::cmp::max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{Decision, Message, Recorded, Ruling, Thread};
+    use crate::{DecisionId, Line, PlumeName, Prose, ThreadId, Title, UnixMillis};
+
+    fn ruling(decided: &str) -> Ruling {
+        Ruling {
+            decided: Line::parse(decided).unwrap(),
+            why: Prose::parse("A leaked token lasts a day at most.").unwrap(),
+            considered: vec![Line::parse("Hourly").unwrap()],
+        }
+    }
+
+    #[test]
+    fn an_edit_holds_and_keeps_what_came_before() {
+        let thread = Thread {
+            id: ThreadId::parse("tokens").unwrap(),
+            title: Title::parse("Tokens").unwrap(),
+            tags: BTreeSet::new(),
+            repo: None,
+            started_by: PlumeName::parse("ethan").unwrap(),
+            started_at: UnixMillis::new(1),
+            messages: vec![Message {
+                by: PlumeName::parse("ethan").unwrap(),
+                at: UnixMillis::new(2),
+                text: Prose::parse("Rotate?").unwrap(),
+            }],
+            decisions: Vec::new(),
+            drafts: Vec::new(),
+            sent: Vec::new(),
+            closed: None,
+        };
+        let id = thread.next_decision();
+        assert_eq!(id, DecisionId::of(&thread.id, 1));
+        let barn = PlumeName::parse("barn").unwrap();
+        let decision = Decision {
+            id: id.clone(),
+            answers: None,
+            first: Recorded {
+                by: barn.clone(),
+                at: UnixMillis::new(3),
+                ruling: ruling("Daily"),
+            },
+            edits: Vec::new(),
+        };
+        let edited = decision.edited(&barn, UnixMillis::new(9), ruling("Daily, at midnight"));
+        assert_eq!(edited.ruling(), &ruling("Daily, at midnight"));
+        assert_eq!(edited.wordings().count(), 2);
+        assert_eq!(edited.first, decision.first);
+        let decided = Thread {
+            decisions: vec![edited],
+            ..thread
+        };
+        assert_eq!(decided.last_active(), UnixMillis::new(9));
+        assert!(decided.decision(&id).is_some());
+        assert_eq!(decided.next_decision().number(), 2);
+    }
+}

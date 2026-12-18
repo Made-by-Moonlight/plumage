@@ -5,6 +5,7 @@ mod name;
 mod question;
 mod release_reason;
 mod text;
+mod thread;
 mod time;
 mod title;
 mod verdict;
@@ -12,13 +13,14 @@ mod verdict;
 pub use commit_id::{CommitId, CommitIdError};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
-pub use name::{ItemName, NameError, PlumeName, QuestionId, Tag};
+pub use name::{DecisionId, ItemName, NameError, PlumeName, QuestionId, Tag, ThreadId};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
     Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
+pub use thread::{Closing, Decision, DraftItem, Message, Recorded, Ruling, SentItem, Thread};
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use verdict::Verdict;

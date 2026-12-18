@@ -9,3 +9,9 @@ pub mod board {
         tonic::include_proto!("plumage.board.v1");
     }
 }
+
+pub mod design {
+    pub mod v1 {
+        tonic::include_proto!("plumage.design.v1");
+    }
+}

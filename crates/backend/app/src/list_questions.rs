@@ -48,24 +48,10 @@ impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
             .iter()
             .map(|stored| (&stored.item.name, &stored.item))
             .collect();
-        let about = |question: Question| -> Option<AskedQuestion> {
-            let asked_about = items.get(&question.item)?;
-            let outcome = match &asked_about.task {
-                Task::Work => asked_about.brief.outcome.clone(),
-                Task::Verify(work) => items.get(work).and_then(|work| work.brief.outcome.clone()),
-            };
-            let explainer = match (question.stage(), asked_about.state_at(now)) {
-                (Stage::AwaitsPlume { .. }, ItemState::Claimed(claim)) => Some(claim.plume),
-                _ => None,
-            };
-            Some(AskedQuestion {
-                explainer,
-                question,
-                title: asked_about.title.clone(),
-                outcome,
-            })
-        };
-        let mut asked: Vec<AskedQuestion> = questions.into_iter().filter_map(about).collect();
+        let mut asked: Vec<AskedQuestion> = questions
+            .into_iter()
+            .filter_map(|question| asked_about(question, &items, now))
+            .collect();
         asked.sort_by_key(|asked| match asked.question.stage() {
             Stage::AwaitsPerson => 0,
             Stage::AwaitsPlume { .. } => 1,
@@ -73,6 +59,28 @@ impl<S: ItemStore, C: Clock> ListQuestions<'_, S, C> {
         });
         Ok(Questions { now, asked })
     }
+}
+
+pub(crate) fn asked_about(
+    question: Question,
+    items: &BTreeMap<&ItemName, &Item>,
+    now: UnixMillis,
+) -> Option<AskedQuestion> {
+    let asked_about = items.get(&question.item)?;
+    let outcome = match &asked_about.task {
+        Task::Work => asked_about.brief.outcome.clone(),
+        Task::Verify(work) => items.get(work).and_then(|work| work.brief.outcome.clone()),
+    };
+    let explainer = match (question.stage(), asked_about.state_at(now)) {
+        (Stage::AwaitsPlume { .. }, ItemState::Claimed(claim)) => Some(claim.plume),
+        _ => None,
+    };
+    Some(AskedQuestion {
+        explainer,
+        question,
+        title: asked_about.title.clone(),
+        outcome,
+    })
 }
 
 fn unavailable(error: ItemStoreError) -> ListQuestionsError {

@@ -2,7 +2,7 @@
 mod sqlite {
     use plumage_backend_app::ItemStore;
     use plumage_backend_sqlite::SqliteItemStore;
-    use plumage_backend_testing::item_store_contract;
+    use plumage_backend_testing::{item_store_contract, thread_store_contract};
     use sqlx::SqlitePool;
 
     const OLD_CLAIM: &str = "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, \
@@ -16,6 +16,15 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
 
         assert_eq!(item_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_thread_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(thread_store_contract::run(&store).await, Ok(()));
     }
 
     #[tokio::test]

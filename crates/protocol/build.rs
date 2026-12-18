@@ -4,6 +4,7 @@ fn main() -> std::io::Result<()> {
         &[
             "../../proto/plumage/errors/v1/errors.proto",
             "../../proto/plumage/board/v1/board.proto",
+            "../../proto/plumage/design/v1/design.proto",
         ],
         &["../../proto"],
     )

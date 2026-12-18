@@ -7,14 +7,25 @@ mod answer_question;
 mod ask_question;
 mod assign_item;
 mod claim_item;
+mod close_thread;
+mod decide_question;
+mod discard_draft;
+mod draft_work;
+mod edit_decision;
 mod get_item;
 mod list_board;
 mod list_questions;
+mod list_threads;
 mod on_question;
 mod ports;
+mod record_decision;
 mod report_checks;
 mod request_context;
+mod rewrite;
 mod save_progress;
+mod say_in_thread;
+mod send_drafts;
+mod start_thread;
 mod submit_item;
 mod withdraw_question;
 
@@ -25,16 +36,26 @@ pub use answer_question::{AnswerQuestion, AnswerQuestionError};
 pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
 pub use claim_item::{ClaimItem, ClaimItemError};
+pub use close_thread::{CloseThread, CloseThreadError};
+pub use decide_question::{DecideQuestion, DecideQuestionError, Decided};
+pub use discard_draft::{DiscardDraft, DiscardDraftError};
+pub use draft_work::{DraftWork, DraftWorkError};
+pub use edit_decision::{EditDecision, EditDecisionError};
 pub use get_item::{GetItem, GetItemError, ItemView};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
+pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use ports::{
-    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
-    UpdateError,
+    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    TakeError, ThreadChange, ThreadStore, UpdateError,
 };
+pub use record_decision::{RecordDecision, RecordDecisionError};
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
+pub use say_in_thread::{SayInThread, SayInThreadError};
+pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
+pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 

@@ -1,0 +1,18 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"DraftWorkError::NotFound\",\nsuper::draft_work(&DraftWorkError::NotFound)),\n(\"DraftWorkError::Closed\",\nsuper::draft_work(&DraftWorkError::Closed { by: tawny() })),\n(\"DraftWorkError::UnknownDecision\",\nsuper::draft_work(&DraftWorkError::UnknownDecision(DecisionId::parse(\"tokens-d2\").unwrap()))),\n(\"DraftWorkError::AlreadySent\",\nsuper::draft_work(&DraftWorkError::AlreadySent(item()))),\n(\"DraftWorkError::NameTaken\",\nsuper::draft_work(&DraftWorkError::NameTaken(item()))),\n(\"DraftWorkError::UnknownNeed\",\nsuper::draft_work(&DraftWorkError::UnknownNeed(item()))),\n(\"DraftWorkError::Contended\", super::draft_work(&DraftWorkError::Contended)),\n(\"DraftWorkError::Unavailable\",\nsuper::draft_work(&DraftWorkError::Unavailable(fault()))),\n(\"DiscardDraftError::NotFound\",\nsuper::discard_draft(&DiscardDraftError::NotFound)),\n(\"DiscardDraftError::Closed\",\nsuper::discard_draft(&DiscardDraftError::Closed { by: tawny() })),\n(\"DiscardDraftError::AlreadySent\",\nsuper::discard_draft(&DiscardDraftError::AlreadySent(item()))),\n(\"DiscardDraftError::NoSuchDraft\",\nsuper::discard_draft(&DiscardDraftError::NoSuchDraft(item()))),\n(\"DiscardDraftError::Contended\",\nsuper::discard_draft(&DiscardDraftError::Contended)),\n(\"DiscardDraftError::Unavailable\",\nsuper::discard_draft(&DiscardDraftError::Unavailable(fault()))),])"
+---
+DraftWorkError::NotFound               NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+DraftWorkError::Closed                 FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+DraftWorkError::UnknownDecision        FailedPrecondition   ERROR_REASON_DECISION_NOT_FOUND        [("decision", "tokens-d2")]
+DraftWorkError::AlreadySent            FailedPrecondition   ERROR_REASON_DRAFT_SENT                [("item", "rotate")]
+DraftWorkError::NameTaken              AlreadyExists        ERROR_REASON_ITEM_ALREADY_EXISTS       [("item", "rotate")]
+DraftWorkError::UnknownNeed            FailedPrecondition   ERROR_REASON_UNKNOWN_LINKED_ITEM       [("item", "rotate")]
+DraftWorkError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+DraftWorkError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+DiscardDraftError::NotFound            NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+DiscardDraftError::Closed              FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+DiscardDraftError::AlreadySent         FailedPrecondition   ERROR_REASON_DRAFT_SENT                [("item", "rotate")]
+DiscardDraftError::NoSuchDraft         NotFound             ERROR_REASON_DRAFT_NOT_FOUND           [("item", "rotate")]
+DiscardDraftError::Contended           Aborted              ERROR_REASON_CONTENDED                 []
+DiscardDraftError::Unavailable         Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

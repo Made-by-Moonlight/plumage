@@ -1,0 +1,407 @@
+use std::collections::VecDeque;
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use plumage_client_app::{
+    AskedQuestion, Clock as _, DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts,
+    ThreadView, Threads,
+};
+use plumage_kernel::{
+    AnswerText, Closing, Decision, DecisionId, DraftItem, ItemName, Message, PlumeName, Prose,
+    QuestionId, Recorded, Ruling, SentItem, Stage, Step, Thread, ThreadId, UnixMillis,
+};
+
+use crate::FakeClock;
+
+#[derive(Debug, Default)]
+struct State {
+    clock: FakeClock,
+    threads: Vec<ThreadView>,
+    planned: VecDeque<DesignApiError>,
+    calls: Vec<&'static str>,
+}
+
+impl State {
+    fn called(&mut self, call: &'static str) -> Result<UnixMillis, DesignApiError> {
+        self.calls.push(call);
+        match self.planned.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(self.clock.now()),
+        }
+    }
+
+    fn view(&mut self, id: &ThreadId) -> Result<&mut ThreadView, DesignApiError> {
+        self.threads
+            .iter_mut()
+            .find(|view| &view.thread.id == id)
+            .ok_or(DesignApiError::ThreadNotFound)
+    }
+
+    fn open(&mut self, id: &ThreadId) -> Result<&mut Thread, DesignApiError> {
+        let thread = &mut self.view(id)?.thread;
+        match &thread.closed {
+            Some(closing) => Err(DesignApiError::ThreadClosed {
+                by: closing.by.clone(),
+            }),
+            None => Ok(thread),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FakeDesignApi(Arc<Mutex<State>>);
+
+impl FakeDesignApi {
+    pub fn new(clock: &FakeClock) -> Self {
+        let state = State {
+            clock: clock.clone(),
+            ..State::default()
+        };
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    pub fn fail_next(&self, error: DesignApiError) {
+        self.state().planned.push_back(error);
+    }
+
+    pub fn calls(&self) -> Vec<&'static str> {
+        self.state().calls.clone()
+    }
+
+    pub fn asked_in(&self, id: &ThreadId, asked: AskedQuestion) {
+        let mut state = self.state();
+        if let Ok(view) = state.view(id) {
+            view.questions.push(asked);
+        }
+    }
+
+    pub fn thread(&self, id: &ThreadId) -> Option<Thread> {
+        let state = self.state();
+        state
+            .threads
+            .iter()
+            .find(|view| &view.thread.id == id)
+            .map(|view| view.thread.clone())
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn recorded(by: &PlumeName, at: UnixMillis, ruling: &Ruling) -> Recorded {
+    Recorded {
+        by: by.clone(),
+        at,
+        ruling: ruling.clone(),
+    }
+}
+
+fn decided(
+    thread: &mut Thread,
+    by: &PlumeName,
+    at: UnixMillis,
+    ruling: &Ruling,
+    answers: Option<QuestionId>,
+) -> Decision {
+    let decision = Decision {
+        id: thread.next_decision(),
+        answers,
+        first: recorded(by, at, ruling),
+        edits: Vec::new(),
+    };
+    thread.decisions.push(decision.clone());
+    decision
+}
+
+impl FakeDesignApi {
+    fn threads_now(&self) -> Result<Threads, DesignApiError> {
+        let mut state = self.state();
+        let now = state.called("threads")?;
+        let mut threads = state.threads.clone();
+        threads.sort_by_key(|view| {
+            (
+                view.thread.closed.is_some(),
+                std::cmp::Reverse(view.thread.last_active()),
+            )
+        });
+        Ok(Threads { now, threads })
+    }
+
+    fn start_thread_now(&self, new: &NewThread) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("start_thread")?;
+        let taken = |id: &ThreadId| state.threads.iter().any(|view| &view.thread.id == id);
+        let id = (1..=u32::MAX)
+            .map(|number| ThreadId::from_title(new.title.as_str(), number))
+            .find(|id| !taken(id))
+            .unwrap_or_else(|| ThreadId::from_title(new.title.as_str(), 1));
+        let thread = Thread {
+            id,
+            title: new.title.clone(),
+            tags: new.tags.iter().cloned().collect(),
+            repo: new.repo.clone(),
+            started_by: new.by.clone(),
+            started_at: at,
+            messages: new
+                .first
+                .iter()
+                .map(|text| Message {
+                    by: new.by.clone(),
+                    at,
+                    text: text.clone(),
+                })
+                .collect(),
+            decisions: Vec::new(),
+            drafts: Vec::new(),
+            sent: Vec::new(),
+            closed: None,
+        };
+        state.threads.push(ThreadView {
+            thread: thread.clone(),
+            questions: Vec::new(),
+        });
+        Ok(thread)
+    }
+
+    fn say_now(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        text: &Prose,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("say")?;
+        let thread = state.open(id)?;
+        thread.messages.push(Message {
+            by: by.clone(),
+            at,
+            text: text.clone(),
+        });
+        Ok(thread.clone())
+    }
+
+    fn close_now(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        reopen: bool,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("close")?;
+        let thread = &mut state.view(id)?.thread;
+        thread.closed = match (reopen, thread.closed.take()) {
+            (true, _) => None,
+            (false, Some(closing)) => Some(closing),
+            (false, None) => Some(Closing { by: by.clone(), at }),
+        };
+        Ok(thread.clone())
+    }
+
+    fn record_decision_now(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> Result<Decision, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("record_decision")?;
+        Ok(decided(state.open(id)?, by, at, ruling, None))
+    }
+
+    fn edit_decision_now(
+        &self,
+        id: &DecisionId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> Result<Decision, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("edit_decision")?;
+        let thread = &mut state
+            .view(id.thread())
+            .map_err(|_missing| DesignApiError::DecisionNotFound)?
+            .thread;
+        let decision = thread
+            .decisions
+            .iter_mut()
+            .find(|decision| &decision.id == id)
+            .ok_or(DesignApiError::DecisionNotFound)?;
+        decision.edits.push(recorded(by, at, ruling));
+        Ok(decision.clone())
+    }
+
+    fn draft_now(&self, id: &ThreadId, draft: &DraftItem) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        state.called("draft")?;
+        let thread = state.open(id)?;
+        if thread.decision(&draft.decision).is_none() {
+            return Err(DesignApiError::UnknownDecision(draft.decision.clone()));
+        }
+        if thread.sent.iter().any(|sent| sent.draft.name == draft.name) {
+            return Err(DesignApiError::DraftSent(draft.name.clone()));
+        }
+        thread.drafts.retain(|kept| kept.name != draft.name);
+        thread.drafts.push(draft.clone());
+        Ok(thread.clone())
+    }
+
+    fn discard_now(&self, id: &ThreadId, name: &ItemName) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        state.called("discard")?;
+        let thread = state.open(id)?;
+        if thread.sent.iter().any(|sent| &sent.draft.name == name) {
+            return Err(DesignApiError::DraftSent(name.clone()));
+        }
+        let before = thread.drafts.len();
+        thread.drafts.retain(|kept| &kept.name != name);
+        if thread.drafts.len() == before {
+            return Err(DesignApiError::DraftNotFound(name.clone()));
+        }
+        Ok(thread.clone())
+    }
+
+    fn send_now(&self, id: &ThreadId, by: &PlumeName) -> Result<SentDrafts, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("send")?;
+        let thread = state.open(id)?;
+        if thread.drafts.is_empty() && thread.sent.is_empty() {
+            return Err(DesignApiError::NothingToSend);
+        }
+        let drafts = std::mem::take(&mut thread.drafts);
+        let items = drafts.iter().map(|draft| draft.name.clone()).collect();
+        thread.sent.extend(drafts.into_iter().map(|draft| SentItem {
+            draft,
+            by: by.clone(),
+            at,
+        }));
+        Ok(SentDrafts {
+            thread: thread.clone(),
+            items,
+        })
+    }
+
+    fn decide_question_now(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+        ruling: &Ruling,
+    ) -> Result<DecidedQuestion, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("decide_question")?;
+        let view = state
+            .threads
+            .iter_mut()
+            .find(|view| view.questions.iter().any(|asked| &asked.question.id == id))
+            .ok_or(DesignApiError::NotFromAThread)?;
+        if let Some(closing) = &view.thread.closed {
+            return Err(DesignApiError::ThreadClosed {
+                by: closing.by.clone(),
+            });
+        }
+        let asked = view
+            .questions
+            .iter_mut()
+            .find(|asked| &asked.question.id == id)
+            .ok_or(DesignApiError::QuestionNotFound)?;
+        match asked.question.stage() {
+            Stage::Settled(_) => {
+                return Err(DesignApiError::AlreadyAnswered { by: by.clone() });
+            }
+            Stage::AwaitsPerson | Stage::AwaitsPlume { .. } => {}
+        }
+        asked.question = asked
+            .question
+            .followed_by(by, at, Step::Answered(answer.clone()));
+        let question = asked.question.clone();
+        let decision = decided(&mut view.thread, by, at, ruling, Some(id.clone()));
+        Ok(DecidedQuestion {
+            question,
+            thread: view.thread.id.clone(),
+            decision,
+        })
+    }
+}
+
+impl DesignApi for FakeDesignApi {
+    fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send {
+        std::future::ready(self.threads_now())
+    }
+
+    fn start_thread(
+        &self,
+        new: &NewThread,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.start_thread_now(new))
+    }
+
+    fn say(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        text: &Prose,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.say_now(id, by, text))
+    }
+
+    fn close(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        reopen: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.close_now(id, by, reopen))
+    }
+
+    fn record_decision(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send {
+        std::future::ready(self.record_decision_now(id, by, ruling))
+    }
+
+    fn edit_decision(
+        &self,
+        id: &DecisionId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send {
+        std::future::ready(self.edit_decision_now(id, by, ruling))
+    }
+
+    fn draft(
+        &self,
+        id: &ThreadId,
+        draft: &DraftItem,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.draft_now(id, draft))
+    }
+
+    fn discard(
+        &self,
+        id: &ThreadId,
+        name: &ItemName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.discard_now(id, name))
+    }
+
+    fn send(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SentDrafts, DesignApiError>> + Send {
+        std::future::ready(self.send_now(id, by))
+    }
+
+    fn decide_question(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<DecidedQuestion, DesignApiError>> + Send {
+        std::future::ready(self.decide_question_now(id, by, answer, ruling))
+    }
+}

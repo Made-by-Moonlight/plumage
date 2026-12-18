@@ -1,8 +1,8 @@
-use plumage_client_app::BoardApiError;
+use plumage_client_app::{BoardApiError, DesignApiError};
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
-use tonic_types::{ErrorInfo, StatusExt};
+use tonic_types::{ErrorDetails, ErrorInfo, StatusExt};
 
 use crate::wire::{self, WireError};
 
@@ -18,26 +18,126 @@ fn named<T>(
     parse(field, info.metadata.get(field).map_or("", String::as_str))
 }
 
+enum Answer {
+    Unreachable(Status),
+    Bad(WireError),
+}
+
+fn transport(status: Status) -> Answer {
+    match status.code() {
+        Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled | Code::Unknown => {
+            Answer::Unreachable(status)
+        }
+        Code::Ok
+        | Code::InvalidArgument
+        | Code::NotFound
+        | Code::AlreadyExists
+        | Code::PermissionDenied
+        | Code::ResourceExhausted
+        | Code::FailedPrecondition
+        | Code::Aborted
+        | Code::OutOfRange
+        | Code::Unimplemented
+        | Code::Internal
+        | Code::DataLoss
+        | Code::Unauthenticated => Answer::Bad(WireError::NoReason),
+    }
+}
+
+fn violated_fields(details: &ErrorDetails) -> Vec<String> {
+    details
+        .bad_request()
+        .map(|request| {
+            request
+                .field_violations
+                .iter()
+                .map(|violation| violation.field.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn design_bad(error: WireError) -> DesignApiError {
+    DesignApiError::BadResponse(Fault::new(error))
+}
+
+pub fn into_design_error(status: Status) -> DesignApiError {
+    let details = status.get_error_details();
+    let Some(info) = details.error_info() else {
+        return match transport(status) {
+            Answer::Unreachable(status) => DesignApiError::Unreachable(Fault::new(status)),
+            Answer::Bad(error) => design_bad(error),
+        };
+    };
+    let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
+        return design_bad(WireError::UnknownReason(info.reason.clone()));
+    };
+    let read = |made: Result<DesignApiError, WireError>| made.unwrap_or_else(design_bad);
+    match reason {
+        ErrorReason::Unspecified => design_bad(WireError::NoReason),
+        ErrorReason::InvalidField => DesignApiError::InvalidFields(violated_fields(&details)),
+        ErrorReason::ThreadNotFound => DesignApiError::ThreadNotFound,
+        ErrorReason::ThreadClosed => {
+            read(named(info, "by", wire::plume).map(|by| DesignApiError::ThreadClosed { by }))
+        }
+        ErrorReason::DecisionNotFound => match info.metadata.get("decision") {
+            None => DesignApiError::DecisionNotFound,
+            Some(decision) => {
+                read(wire::decision_id("decision", decision).map(DesignApiError::UnknownDecision))
+            }
+        },
+        ErrorReason::DraftNotFound => {
+            read(named(info, "item", wire::name).map(DesignApiError::DraftNotFound))
+        }
+        ErrorReason::DraftSent => {
+            read(named(info, "item", wire::name).map(DesignApiError::DraftSent))
+        }
+        ErrorReason::NothingToSend => DesignApiError::NothingToSend,
+        ErrorReason::NotFromAThread => DesignApiError::NotFromAThread,
+        ErrorReason::ItemAlreadyExists => {
+            read(named(info, "item", wire::name).map(DesignApiError::NameTaken))
+        }
+        ErrorReason::UnknownLinkedItem => {
+            read(named(info, "item", wire::name).map(DesignApiError::UnknownNeed))
+        }
+        ErrorReason::QuestionNotFound => DesignApiError::QuestionNotFound,
+        ErrorReason::AlreadyAnswered => {
+            read(named(info, "by", wire::plume).map(|by| DesignApiError::AlreadyAnswered { by }))
+        }
+        ErrorReason::QuestionWithdrawn => {
+            read(named(info, "by", wire::plume).map(|by| DesignApiError::QuestionWithdrawn { by }))
+        }
+        ErrorReason::Contended => DesignApiError::Contended,
+        ErrorReason::BoardUnavailable => DesignApiError::BoardUnavailable,
+        ErrorReason::ItemNotFound
+        | ErrorReason::UnknownVerifiedItem
+        | ErrorReason::VerifiesAVerification
+        | ErrorReason::MissingOutcome
+        | ErrorReason::ClaimedByOther
+        | ErrorReason::ItemDone
+        | ErrorReason::OwnWork
+        | ErrorReason::NeedsPerson
+        | ErrorReason::ContextAlreadyWanted
+        | ErrorReason::QuestionOpen
+        | ErrorReason::MissingVerdict
+        | ErrorReason::VerdictOnWork
+        | ErrorReason::MissingCommit
+        | ErrorReason::WorkNotBuilt
+        | ErrorReason::OtherCommit
+        | ErrorReason::ChecksOnVerification
+        | ErrorReason::NotSubmitted
+        | ErrorReason::ChecksDiffer
+        | ErrorReason::NotClaimed
+        | ErrorReason::LeaseExpired => design_bad(WireError::OtherReason(info.reason.clone())),
+    }
+}
+
 pub fn into_api_error(status: Status) -> BoardApiError {
     let details = status.get_error_details();
     let Some(info) = details.error_info() else {
-        return match status.code() {
-            Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled | Code::Unknown => {
-                BoardApiError::Unreachable(Fault::new(status))
-            }
-            Code::Ok
-            | Code::InvalidArgument
-            | Code::NotFound
-            | Code::AlreadyExists
-            | Code::PermissionDenied
-            | Code::ResourceExhausted
-            | Code::FailedPrecondition
-            | Code::Aborted
-            | Code::OutOfRange
-            | Code::Unimplemented
-            | Code::Internal
-            | Code::DataLoss
-            | Code::Unauthenticated => bad(WireError::NoReason),
+        return match transport(status) {
+            Answer::Unreachable(status) => BoardApiError::Unreachable(Fault::new(status)),
+            Answer::Bad(error) => bad(error),
         };
     };
     let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
@@ -45,18 +145,7 @@ pub fn into_api_error(status: Status) -> BoardApiError {
     };
     match reason {
         ErrorReason::Unspecified => bad(WireError::NoReason),
-        ErrorReason::InvalidField => BoardApiError::InvalidFields(
-            details
-                .bad_request()
-                .map(|request| {
-                    request
-                        .field_violations
-                        .iter()
-                        .map(|violation| violation.field.clone())
-                        .collect()
-                })
-                .unwrap_or_default(),
-        ),
+        ErrorReason::InvalidField => BoardApiError::InvalidFields(violated_fields(&details)),
         ErrorReason::ItemNotFound => BoardApiError::NotFound,
         ErrorReason::ItemAlreadyExists => BoardApiError::AlreadyExists,
         ErrorReason::UnknownVerifiedItem => BoardApiError::UnknownVerifiedItem,
@@ -114,6 +203,13 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
         ErrorReason::Contended => BoardApiError::Contended,
         ErrorReason::BoardUnavailable => BoardApiError::BoardUnavailable,
+        ErrorReason::ThreadNotFound
+        | ErrorReason::ThreadClosed
+        | ErrorReason::DecisionNotFound
+        | ErrorReason::DraftNotFound
+        | ErrorReason::DraftSent
+        | ErrorReason::NothingToSend
+        | ErrorReason::NotFromAThread => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -121,12 +217,12 @@ pub fn into_api_error(status: Status) -> BoardApiError {
 mod tests {
     use std::collections::HashMap;
 
-    use plumage_client_app::BoardApiError;
+    use plumage_client_app::{BoardApiError, DesignApiError};
     use plumage_protocol::errors::v1::ErrorReason;
     use tonic::{Code, Status};
     use tonic_types::{ErrorDetails, StatusExt};
 
-    use super::into_api_error;
+    use super::{into_api_error, into_design_error};
 
     fn with_reason(reason: &str, metadata: &[(&str, &str)]) -> Status {
         let metadata: HashMap<String, String> = metadata
@@ -233,6 +329,65 @@ mod tests {
             into_api_error(with_reason(ErrorReason::Unspecified.as_str_name(), &[])),
             BoardApiError::BadResponse(_)
         ));
+    }
+
+    #[test]
+    fn reasons_of_the_other_service_are_bad_responses() {
+        assert!(matches!(
+            into_api_error(with_reason(ErrorReason::ThreadNotFound.as_str_name(), &[])),
+            BoardApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(ErrorReason::ItemDone.as_str_name(), &[])),
+            DesignApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_design_error(with_reason("ERROR_REASON_FROM_THE_FUTURE", &[])),
+            DesignApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_design_error(Status::unavailable("connection refused")),
+            DesignApiError::Unreachable(_)
+        ));
+    }
+
+    #[test]
+    fn reads_what_a_design_error_names_from_metadata() {
+        let closed = ErrorReason::ThreadClosed.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(closed, &[("by", "ana")])),
+            DesignApiError::ThreadClosed { by } if by.as_str() == "ana"
+        ));
+        let decision = ErrorReason::DecisionNotFound.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(decision, &[])),
+            DesignApiError::DecisionNotFound
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(decision, &[("decision", "tokens-d2")])),
+            DesignApiError::UnknownDecision(id) if id.to_string() == "tokens-d2"
+        ));
+        let sent = ErrorReason::DraftSent.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(sent, &[("item", "rotate")])),
+            DesignApiError::DraftSent(item) if item.as_str() == "rotate"
+        ));
+        let taken = ErrorReason::ItemAlreadyExists.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(taken, &[("item", "rotate")])),
+            DesignApiError::NameTaken(item) if item.as_str() == "rotate"
+        ));
+        for (reason, metadata) in [
+            (closed, [("by", "")]),
+            (decision, [("decision", "no")]),
+            (sent, [("item", "")]),
+            (taken, [("item", "")]),
+        ] {
+            assert!(matches!(
+                into_design_error(with_reason(reason, &metadata)),
+                DesignApiError::BadResponse(_)
+            ));
+        }
     }
 
     #[test]

@@ -1,16 +1,21 @@
 mod board;
 mod clock;
+mod design;
 mod status;
 mod store;
 mod wire;
 
-use plumage_backend_app::{Clock, ItemStore};
+use std::sync::Arc;
+
+use plumage_backend_app::{Clock, ItemStore, ThreadStore};
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
+use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
 use tonic::transport::server::TcpIncoming;
 
 pub use board::BoardHandler;
 pub use clock::SystemClock;
+pub use design::DesignHandler;
 pub use store::{AnyStore, OpenStoreError};
 
 pub async fn serve<S, C>(
@@ -21,9 +26,15 @@ pub async fn serve<S, C>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + 'static,
+    S: ItemStore + ThreadStore + 'static,
     C: Clock + 'static,
 {
+    let (store, clock) = (Arc::new(store), Arc::new(clock));
+    let design = DesignHandler::new(
+        Arc::clone(&store),
+        Arc::clone(&clock),
+        default_checks.clone(),
+    );
     tonic::transport::Server::builder()
         .add_service(BoardServiceServer::new(BoardHandler::new(
             store,
@@ -31,6 +42,7 @@ where
             limits,
             default_checks,
         )))
+        .add_service(DesignServiceServer::new(design))
         .serve_with_incoming(incoming)
         .await
 }

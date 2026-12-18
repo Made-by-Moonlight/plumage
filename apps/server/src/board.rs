@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, GetItem, ItemStore, ListBoard, ListQuestions, NewItem, ReportChecks,
-    RequestContext, SaveProgress, Submission, SubmitItem, WithdrawQuestion,
+    RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -18,14 +20,19 @@ use crate::wire::Reader;
 use crate::{status, wire};
 
 pub struct BoardHandler<S, C> {
-    store: S,
-    clock: C,
+    store: Arc<S>,
+    clock: Arc<C>,
     limits: ClaimLimits,
     default_checks: DefaultChecks,
 }
 
 impl<S, C> BoardHandler<S, C> {
-    pub fn new(store: S, clock: C, limits: ClaimLimits, default_checks: DefaultChecks) -> Self {
+    pub fn new(
+        store: Arc<S>,
+        clock: Arc<C>,
+        limits: ClaimLimits,
+        default_checks: DefaultChecks,
+    ) -> Self {
         Self {
             store,
             clock,
@@ -258,14 +265,14 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C> BoardHandler<S, C>
 where
-    S: ItemStore + 'static,
+    S: ItemStore + ThreadStore + 'static,
     C: Clock + 'static,
 {
     async fn act(&self, name: &str, plume: &str, action: ClaimAction) -> Result<Item, Status> {
         let (name, plume) = holder(name, plume)?;
         ActOnClaim {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
             lease: self.limits.lease,
             pause_limit: self.limits.pause,
         }
@@ -278,7 +285,7 @@ where
 #[tonic::async_trait]
 impl<S, C> BoardService for BoardHandler<S, C>
 where
-    S: ItemStore + 'static,
+    S: ItemStore + ThreadStore + 'static,
     C: Clock + 'static,
 {
     async fn list_items(
@@ -286,8 +293,8 @@ where
         _request: Request<pb::ListItemsRequest>,
     ) -> Result<Response<pb::ListItemsResponse>, Status> {
         let board = ListBoard {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run()
         .await
@@ -305,8 +312,8 @@ where
         let name = wire::name("name", &request.get_ref().name)
             .map_err(|violation| status::invalid(&[violation]))?;
         let view = GetItem {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&name)
         .await
@@ -320,8 +327,8 @@ where
     ) -> Result<Response<pb::AddItemResponse>, Status> {
         let new = new_item(request.get_ref())?;
         let item = AddItem {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
             default_checks: &self.default_checks,
         }
         .run(new)
@@ -339,8 +346,8 @@ where
         let request = request.into_inner();
         let (name, plume) = holder(&request.name, &request.plume)?;
         let item = ClaimItem {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
             lease: self.limits.lease,
         }
         .run(&name, &plume)
@@ -357,8 +364,8 @@ where
     ) -> Result<Response<pb::AssignItemResponse>, Status> {
         let assignee = assignee(request.get_ref())?;
         let item = AssignItem {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
             lease: self.limits.lease,
         }
         .run(&assignee)
@@ -414,8 +421,8 @@ where
     ) -> Result<Response<pb::SaveProgressResponse>, Status> {
         let Progress { item, plume, note } = progress(request.get_ref())?;
         SaveProgress {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, &plume, &note)
         .await
@@ -433,8 +440,8 @@ where
             submission,
         } = handed_in(request.get_ref())?;
         let rework = SubmitItem {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, &plume, &submission)
         .await
@@ -455,8 +462,8 @@ where
             runs,
         } = tested(request.get_ref())?;
         let report = ReportChecks {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, &plume, commit.as_ref(), &runs)
         .await
@@ -479,8 +486,8 @@ where
             explains,
         } = asked(request.get_ref())?;
         let question = AskQuestion {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&item, &plume, &asking, explains.as_ref())
         .await
@@ -496,8 +503,8 @@ where
     ) -> Result<Response<pb::AnswerQuestionResponse>, Status> {
         let Answered { id, by, text } = answered(request.get_ref())?;
         let question = AnswerQuestion {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&id, &by, &text)
         .await
@@ -513,8 +520,8 @@ where
     ) -> Result<Response<pb::RequestContextResponse>, Status> {
         let Unclear { id, by, missing } = unclear(request.get_ref())?;
         let question = RequestContext {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&id, &by, missing.as_ref())
         .await
@@ -530,8 +537,8 @@ where
     ) -> Result<Response<pb::WithdrawQuestionResponse>, Status> {
         let Withdrawn { id, plume, reason } = withdrawn(request.get_ref())?;
         let question = WithdrawQuestion {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run(&id, &plume, &reason)
         .await
@@ -546,8 +553,8 @@ where
         _request: Request<pb::ListQuestionsRequest>,
     ) -> Result<Response<pb::ListQuestionsResponse>, Status> {
         let questions = ListQuestions {
-            store: &self.store,
-            clock: &self.clock,
+            store: &*self.store,
+            clock: &*self.clock,
         }
         .run()
         .await
@@ -561,10 +568,12 @@ where
     ) -> Result<Response<pb::AllowItemResponse>, Status> {
         let name = wire::name("name", &request.get_ref().name)
             .map_err(|violation| status::invalid(&[violation]))?;
-        let item = AllowItem { store: &self.store }
-            .run(&name)
-            .await
-            .map_err(|error| status::allow(&error))?;
+        let item = AllowItem {
+            store: &*self.store,
+        }
+        .run(&name)
+        .await
+        .map_err(|error| status::allow(&error))?;
         Ok(Response::new(pb::AllowItemResponse {
             item: Some(wire::item(&item)),
         }))

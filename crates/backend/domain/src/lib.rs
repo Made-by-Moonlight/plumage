@@ -4,6 +4,7 @@ mod finishing;
 mod history;
 mod item;
 mod question;
+pub mod thread;
 
 pub use backlog::{Assignee, Backlog, MOST_REWORKS, Offer, Rank};
 pub use brief::{Brief, DefaultChecks, Links};
@@ -17,3 +18,4 @@ pub use item::{
 };
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
+pub use thread::{Closed, DiscardError, DraftError, SendError, UnknownDecision};

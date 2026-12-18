@@ -1,13 +1,13 @@
 use std::fmt::Display;
 
-use plumage_backend_app::{ItemView, Questions};
+use plumage_backend_app::{AskedQuestion, ItemView, Questions};
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, Item, ItemState, Links, Opening, ProgressEntry, Question,
     Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, Choice, Choices, CommitId, ItemName, Line, Outcome, PlumeName,
-    Prose, QuestionText, ReleaseReason, RepoName, Tag, UnixMillis, Verdict,
+    CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
+    PlumeName, Prose, QuestionText, ReleaseReason, RepoName, Ruling, Tag, UnixMillis, Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -100,15 +100,9 @@ pub fn question(question: &Question) -> pb::Question {
 }
 
 pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
-    let asked = questions.asked.iter().map(|asked| pb::AskedQuestion {
-        question: Some(question(&asked.question)),
-        title: asked.title.as_str().to_owned(),
-        outcome: text(asked.outcome.as_ref()),
-        explainer: text(asked.explainer.as_ref()),
-    });
     pb::ListQuestionsResponse {
         now_ms: questions.now.get(),
-        questions: asked.collect(),
+        questions: questions.asked.iter().map(asked).collect(),
     }
 }
 
@@ -116,7 +110,7 @@ pub fn text<T: Display>(value: Option<&T>) -> String {
     value.map(ToString::to_string).unwrap_or_default()
 }
 
-fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
+pub fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
     values.into_iter().map(ToString::to_string).collect()
 }
 
@@ -139,6 +133,39 @@ fn links(links: &Links) -> pb::Links {
         needs: texts(&links.needs),
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
+        decided_in: text(links.decided_in.as_ref()),
+    }
+}
+
+pub fn ruling(ruling: &Ruling) -> pb::Ruling {
+    pb::Ruling {
+        decided: ruling.decided.to_string(),
+        why: ruling.why.to_string(),
+        considered: texts(&ruling.considered),
+    }
+}
+
+pub fn decision(decision: &Decision) -> pb::Decision {
+    pb::Decision {
+        id: decision.id.to_string(),
+        answers: text(decision.answers.as_ref()),
+        wordings: decision
+            .wordings()
+            .map(|wording| pb::DecisionWording {
+                by: wording.by.to_string(),
+                at_ms: wording.at.get(),
+                ruling: Some(ruling(&wording.ruling)),
+            })
+            .collect(),
+    }
+}
+
+pub fn asked(asked: &AskedQuestion) -> pb::AskedQuestion {
+    pb::AskedQuestion {
+        question: Some(question(&asked.question)),
+        title: asked.title.as_str().to_owned(),
+        outcome: text(asked.outcome.as_ref()),
+        explainer: text(asked.explainer.as_ref()),
     }
 }
 
@@ -186,6 +213,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         progress: detail.progress.iter().map(progress).collect(),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
+        decision: view.decision.as_ref().map(decision),
     }
 }
 
@@ -303,6 +331,19 @@ impl Reader {
         self.one("checks", CheckRuns::new(runs))
     }
 
+    pub fn ruling(&mut self, ruling: Option<&pb::Ruling>) -> Option<Ruling> {
+        let missing = pb::Ruling::default();
+        let raw = ruling.unwrap_or(&missing);
+        let decided = self.one("ruling.decided", Line::parse(&raw.decided));
+        let why = self.one("ruling.why", Prose::parse(&raw.why));
+        let considered = self.many("ruling.considered", &raw.considered, Line::parse);
+        Some(Ruling {
+            decided: decided?,
+            why: why?,
+            considered,
+        })
+    }
+
     pub fn statement(&mut self, statement: Option<&pb::Statement>) -> Option<Statement> {
         let missing = pb::Statement::default();
         let raw = statement.unwrap_or(&missing);
@@ -339,6 +380,7 @@ impl Reader {
             needs: self.many("needs", &links.needs, ItemName::parse),
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
+            decided_in: None,
         }
     }
 }

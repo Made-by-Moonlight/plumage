@@ -12,6 +12,8 @@ pub enum NameError {
     MustStartWithLetter,
     #[error("a name can only hold lowercase letters, digits and `-`, not {0:?}")]
     InvalidChar(char),
+    #[error("a decision is named after its thread and number, such as `tokens-d1`")]
+    NotADecision,
 }
 
 const MAX_NAME_LEN: usize = 64;
@@ -77,6 +79,37 @@ name_type!(
     /// An area of work, such as `auth`. Plumes and items carry tags.
     Tag
 );
+name_type!(
+    /// The name of a design thread, made from its title, such as `plume-identity-at-scale`.
+    ThreadId
+);
+
+const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
+
+impl ThreadId {
+    /// The name for a thread with this title: its words in lowercase joined by `-`, then `-2`,
+    /// `-3` and so on when `number` is more than 1. `thread` stands in for a title without words.
+    pub fn from_title(title: &str, number: u32) -> Self {
+        let mut slug = String::new();
+        for c in title.to_lowercase().chars() {
+            match c {
+                'a'..='z' | '0'..='9' if slug.is_empty() && !c.is_ascii_lowercase() => {}
+                'a'..='z' | '0'..='9' => slug.push(c),
+                _ if slug.ends_with('-') || slug.is_empty() => {}
+                _ => slug.push('-'),
+            }
+        }
+        let slug: String = slug.chars().take(LONGEST_SLUG).collect();
+        let slug = match slug.trim_end_matches('-') {
+            "" => "thread",
+            words => words,
+        };
+        match number {
+            0 | 1 => Self(slug.to_owned()),
+            more => Self(format!("{slug}-{more}")),
+        }
+    }
+}
 
 impl ItemName {
     /// What the verification of a piece of work is called: `verify-x`, then `verify-x-2`. A name
@@ -138,6 +171,58 @@ impl fmt::Display for QuestionId {
     }
 }
 
+const DECIDED: &str = "-d";
+
+/// Names one decision of a design thread, such as `plume-identity-at-scale-d2`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DecisionId {
+    thread: ThreadId,
+    number: u32,
+}
+
+impl DecisionId {
+    /// The thread's decision with this number, counted from 1.
+    pub fn of(thread: &ThreadId, number: u32) -> Self {
+        Self {
+            thread: thread.clone(),
+            number,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, NameError> {
+        validate(raw, MAX_QUESTION_ID_LEN)?;
+        let (thread, number) = raw.rsplit_once(DECIDED).ok_or(NameError::NotADecision)?;
+        let number = number.parse().map_err(|_nan| NameError::NotADecision)?;
+        Ok(Self {
+            thread: ThreadId::parse(thread)?,
+            number,
+        })
+    }
+
+    /// The thread it was recorded in.
+    pub fn thread(&self) -> &ThreadId {
+        &self.thread
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+}
+
+impl FromStr for DecisionId {
+    type Err = NameError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for DecisionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{DECIDED}{}", self.thread, self.number)
+    }
+}
+
 impl PlumeName {
     /// What a person is called on the board, made from the name they log in to their machine with.
     /// `person` if nothing of it can be used.
@@ -158,7 +243,33 @@ impl PlumeName {
 
 #[cfg(test)]
 mod tests {
-    use super::{ItemName, NameError, PlumeName, QuestionId, Tag};
+    use super::{DecisionId, ItemName, NameError, PlumeName, QuestionId, Tag, ThreadId};
+
+    #[test]
+    fn a_thread_is_named_after_its_title() {
+        for (title, number, id) in [
+            ("Plume identity at scale", 1, "plume-identity-at-scale"),
+            ("  Where brains live?!", 2, "where-brains-live-2"),
+            ("42 ways: to rotate", 1, "ways-to-rotate"),
+            ("梟", 3, "thread-3"),
+        ] {
+            assert_eq!(ThreadId::from_title(title, number).as_str(), id);
+        }
+        let long = ThreadId::from_title(&"word ".repeat(40), u32::MAX);
+        assert_eq!(ThreadId::parse(long.as_str()), Ok(long));
+    }
+
+    #[test]
+    fn a_decision_id_names_its_thread_and_number() {
+        let thread = ThreadId::parse("build-d3").unwrap();
+        let id = DecisionId::of(&thread, 12);
+        assert_eq!(id.to_string(), "build-d3-d12");
+        let read = DecisionId::parse("build-d3-d12").unwrap();
+        assert_eq!((read.thread(), read.number()), (&thread, 12));
+        assert_eq!(DecisionId::parse("build"), Err(NameError::NotADecision));
+        assert_eq!(DecisionId::parse("build-dx"), Err(NameError::NotADecision));
+        assert_eq!(DecisionId::parse(""), Err(NameError::Empty));
+    }
 
     #[test]
     fn a_question_id_names_its_item_and_number() {

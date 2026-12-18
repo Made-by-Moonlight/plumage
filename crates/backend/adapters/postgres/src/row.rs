@@ -6,8 +6,8 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, ChoicesError, CommitId, CommitIdError, ItemName, Line, NameError, Outcome,
-    PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ItemName, Line, NameError,
+    Outcome, PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
 };
 
 use crate::question::OpenQuestions;
@@ -30,6 +30,7 @@ pub struct ItemRow {
     needs: String,
     reworks: Option<String>,
     decision: Option<String>,
+    decided_in: Option<String>,
     added_at: i64,
     state: String,
     plume: Option<String>,
@@ -101,6 +102,12 @@ pub enum CorruptRow {
         #[source]
         source: ChoicesError,
     },
+    #[error("stored row {row:?} has an impossible number")]
+    Number {
+        row: String,
+        #[source]
+        source: TryFromIntError,
+    },
     #[error("stored item {row:?} has a negative revision")]
     Revision {
         row: String,
@@ -126,6 +133,7 @@ pub struct Columns<'a> {
     pub needs: String,
     pub reworks: Option<&'a str>,
     pub decision: Option<&'a str>,
+    pub decided_in: Option<String>,
     pub added_at: i64,
     pub state: &'static str,
     pub plume: Option<&'a str>,
@@ -173,6 +181,7 @@ impl<'a> Columns<'a> {
             needs: joined(links.needs.iter().map(ItemName::as_str), " "),
             reworks: links.reworks.as_ref().map(ItemName::as_str),
             decision: links.decision.as_ref().map(Line::as_str),
+            decided_in: links.decided_in.as_ref().map(ToString::to_string),
             added_at: item.added_at.get(),
             state: "open",
             plume: None,
@@ -339,6 +348,8 @@ impl ItemRow {
                 .map_err(bad_name(row, "reworks"))?,
             decision: optional(self.decision.as_deref(), Line::parse)
                 .map_err(bad_text(row, "decision"))?,
+            decided_in: optional(self.decided_in.as_deref(), DecisionId::parse)
+                .map_err(bad_name(row, "decided_in"))?,
         })
     }
 
