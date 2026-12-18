@@ -145,7 +145,7 @@ last_found "harnesses: codex$"
 step "Add the other"
 try_harness claude tawny
 last_found "harnesses: claude, codex$"
-says "^coot .*codex is not logged in"
+until_it_works says "^coot .*codex is not logged in"
 
 if [[ $(uname) != Darwin ]]; then
   step "Run the top bar entry, which finds the roost and the server"
