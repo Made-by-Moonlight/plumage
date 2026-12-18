@@ -69,3 +69,43 @@ class _DiamondPainter extends CustomPainter {
   bool shouldRepaint(_DiamondPainter old) =>
       old.color != color || old.isDashed != isDashed;
 }
+
+class DecisionMark extends StatelessWidget {
+  const DecisionMark({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      container: true,
+      label: label,
+      child: CustomPaint(
+        size: const Size.square(14),
+        painter: _FilledDiamondPainter(color: colors.decision),
+      ),
+    );
+  }
+}
+
+class _FilledDiamondPainter extends CustomPainter {
+  const _FilledDiamondPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 12);
+    final diamond = Path()
+      ..moveTo(6, 1)
+      ..lineTo(11, 6)
+      ..lineTo(6, 11)
+      ..lineTo(1, 6)
+      ..close();
+    canvas.drawPath(diamond, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_FilledDiamondPainter old) => old.color != color;
+}

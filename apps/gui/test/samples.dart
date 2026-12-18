@@ -1,5 +1,6 @@
 import 'package:core_bridge/core_bridge.dart';
 import 'package:plumage_gui/app_shell.dart';
+import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/questions_screen.dart';
@@ -148,6 +149,9 @@ PlumageApp app({
   List<QuestionDto> unclear = const [],
   List<QuestionDto> settled = const [],
   BoardFailure? questionsFailure,
+  DesignDto? design,
+  BoardFailure? designFailure,
+  DesignDesk? desk,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
   String? startFailure,
@@ -160,6 +164,9 @@ PlumageApp app({
     boardFailure: boardFailure,
     questions: QuestionsDto(open: open, unclear: unclear, settled: settled),
     questionsFailure: questionsFailure,
+    design: design,
+    designFailure: designFailure,
+    desk: desk ?? FakeDesk(),
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -174,4 +181,156 @@ final longQuestion = question(
   'greeting-q2',
   'Which of these words should it say? ' * 6,
   choices: choices,
+);
+
+class FakeDesk implements DesignDesk {
+  FakeDesk({this.failure});
+
+  DesignFailure? failure;
+  final List<String> calls = [];
+  final List<RulingInput> rulings = [];
+  final List<DraftInput> drafts = [];
+
+  Future<DesignFailure?> did(String call) async {
+    calls.add(call);
+    return failure;
+  }
+
+  @override
+  Future<Started> startThread(
+    String title,
+    String tags,
+    String repo,
+    String first,
+  ) async {
+    final refused = await did('start $title|$tags|$repo|$first');
+    return (thread: refused == null ? 'new-thread' : null, failure: refused);
+  }
+
+  @override
+  Future<DesignFailure?> say(String thread, String text) =>
+      did('say $thread $text');
+
+  @override
+  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
+      did(reopen ? 'reopen $thread' : 'close $thread');
+
+  @override
+  Future<DesignFailure?> decide(String thread, RulingInput ruling) {
+    rulings.add(ruling);
+    return did('decide $thread ${ruling.decided}');
+  }
+
+  @override
+  Future<DesignFailure?> edit(String decision, RulingInput ruling) {
+    rulings.add(ruling);
+    return did('edit $decision ${ruling.decided}');
+  }
+
+  @override
+  Future<DesignFailure?> draft(String thread, DraftInput draft) {
+    drafts.add(draft);
+    return did('draft $thread ${draft.name}');
+  }
+
+  @override
+  Future<DesignFailure?> discard(String thread, String name) =>
+      did('discard $thread $name');
+
+  @override
+  Future<SentItems> send(String thread) async {
+    final refused = await did('send $thread');
+    return (
+      items: refused == null ? ['token-rotation'] : <String>[],
+      failure: refused,
+    );
+  }
+
+  @override
+  Future<DesignFailure?> answer(
+    String question,
+    String text,
+    RulingInput? ruling,
+  ) => did('answer $question $text ${ruling?.decided ?? '-'}');
+}
+
+const ruled = WordingDto(
+  by: 'ana',
+  age: '2 min ago',
+  decided: 'Rotate plume tokens daily',
+  why: 'it limits a leaked token to a day.',
+  considered: ['Hourly rotation', 'Lifetime tokens'],
+);
+
+const decision = DecisionDto(
+  id: 'plume-identity-d1',
+  firstBy: 'ana',
+  firstAge: '5 min ago',
+  now: ruled,
+  earlier: [
+    WordingDto(
+      by: 'ana',
+      age: '5 min ago',
+      decided: 'Rotate plume tokens weekly',
+      why: 'it is simple.',
+      considered: [],
+    ),
+  ],
+);
+
+const tokenDraft = DraftDto(
+  name: 'token-rotation',
+  title: 'Rotate plume tokens daily',
+  decision: 'plume-identity-d1',
+  outcome: 'No token lives longer than a day.',
+  tags: ['auth'],
+  checks: [],
+  paths: [],
+  outOfScope: [],
+  needs: [],
+);
+
+ThreadDto thread({
+  String id = 'plume-identity',
+  String title = 'Plume identity at scale',
+  List<DraftDto> drafts = const [tokenDraft],
+  List<QuestionDto> asked = const [],
+  String? closedBy,
+}) => ThreadDto(
+  id: id,
+  title: title,
+  tags: const ['auth', 'sessions'],
+  repo: 'plumage',
+  startedBy: 'ana',
+  active: '2 min ago',
+  closedBy: closedBy,
+  summary: '1 decision',
+  entries: [
+    const EntryDto(
+      kind: EntryKind.message,
+      message: MessageDto(
+        by: 'ana',
+        age: '6 min ago',
+        text: 'Plumes keep one token for their whole life. Is that a risk?',
+      ),
+    ),
+    const EntryDto(kind: EntryKind.decision, decision: decision),
+    for (final question in asked)
+      EntryDto(kind: EntryKind.question, question: question),
+  ],
+  decisions: const [decision],
+  openQuestions: [
+    for (final question in asked)
+      if (question.stage == QuestionStage.awaitsPerson) question,
+  ],
+  drafts: drafts,
+  sent: const [],
+);
+
+DesignDto designWith(List<ThreadDto> threads) => DesignDto(
+  threads: threads,
+  waitingQuestions: threads.fold(
+    0,
+    (sum, one) => sum + one.openQuestions.length,
+  ),
 );

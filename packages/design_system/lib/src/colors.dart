@@ -15,6 +15,7 @@ class PlumageColors {
     required this.work,
     required this.verification,
     required this.attention,
+    required this.decision,
     required this.working,
     required this.done,
     required this.waiting,
@@ -36,6 +37,7 @@ class PlumageColors {
     work: Color(0xFF5CC8E0),
     verification: Color(0xFF6FD6A6),
     attention: Color(0xFFF5C451),
+    decision: Color(0xFFA08CFF),
     working: Color(0xFF6FD6A6),
     done: Color(0xFF6FD6A6),
     waiting: Color(0xFFE08F6E),
@@ -56,6 +58,7 @@ class PlumageColors {
   final Color work;
   final Color verification;
   final Color attention;
+  final Color decision;
   final Color working;
   final Color done;
   final Color waiting;

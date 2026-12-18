@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-enum RailGlyph { board, questions }
+enum RailGlyph { board, questions, design }
 
 class RailIcon extends StatelessWidget {
   const RailIcon({super.key, required this.glyph, required this.color});
@@ -35,6 +35,7 @@ class _RailPainter extends CustomPainter {
     canvas.drawPath(switch (glyph) {
       RailGlyph.board => _board(),
       RailGlyph.questions => _bubble(),
+      RailGlyph.design => _design(),
     }, stroke);
   }
 
@@ -46,6 +47,15 @@ class _RailPainter extends CustomPainter {
     ..moveTo(5, 18)
     ..lineTo(14, 18)
     ..addOval(Rect.fromCircle(center: const Offset(18, 18), radius: 1.5));
+
+  Path _design() => Path()
+    ..moveTo(12, 3.5)
+    ..lineTo(18.5, 10)
+    ..lineTo(12, 16.5)
+    ..lineTo(5.5, 10)
+    ..close()
+    ..moveTo(6, 20)
+    ..lineTo(18, 20);
 
   Path _bubble() {
     const corner = Radius.circular(2.5);

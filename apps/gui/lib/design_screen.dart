@@ -1,0 +1,1589 @@
+import 'dart:async';
+
+import 'package:core_bridge/core_bridge.dart';
+import 'package:design_system/design_system.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'failures.dart';
+
+typedef Started = ({String? thread, DesignFailure? failure});
+typedef SentItems = ({List<String> items, DesignFailure? failure});
+
+abstract interface class DesignDesk {
+  Future<Started> startThread(
+    String title,
+    String tags,
+    String repo,
+    String first,
+  );
+  Future<DesignFailure?> say(String thread, String text);
+  Future<DesignFailure?> close(String thread, {required bool reopen});
+  Future<DesignFailure?> decide(String thread, RulingInput ruling);
+  Future<DesignFailure?> edit(String decision, RulingInput ruling);
+  Future<DesignFailure?> draft(String thread, DraftInput draft);
+  Future<DesignFailure?> discard(String thread, String name);
+  Future<SentItems> send(String thread);
+  Future<DesignFailure?> answer(
+    String question,
+    String text,
+    RulingInput? ruling,
+  );
+}
+
+class DesignTexts {
+  final Map<String, TextEditingController> _texts = {};
+
+  TextEditingController of(String key) =>
+      _texts.putIfAbsent(key, TextEditingController.new);
+
+  String textOf(String key) => _texts[key]?.text ?? '';
+
+  void clear(String prefix) {
+    for (final entry in _texts.entries) {
+      if (entry.key.startsWith(prefix)) {
+        entry.value.clear();
+      }
+    }
+  }
+
+  void dispose() {
+    for (final text in _texts.values) {
+      text.dispose();
+    }
+  }
+}
+
+List<String> linesOf(String text) => [
+  for (final line in text.split('\n'))
+    if (line.trim().isNotEmpty) line.trim(),
+];
+
+String designFailureMessage(DesignFailure failure) {
+  final field = failure.field ?? 'a field';
+  final by = failure.by ?? 'someone';
+  final named = failure.named ?? 'it';
+  return switch (failure.problem) {
+    DesignProblem.blank => 'Not sent: $field is empty.',
+    DesignProblem.tooLong => 'Not sent: $field is too long.',
+    DesignProblem.unreadable =>
+      'Not sent: $field holds characters that cannot be kept.',
+    DesignProblem.badName =>
+      'Not sent: $field must be lowercase words joined by hyphens.',
+    DesignProblem.threadGone => 'The server does not know this thread.',
+    DesignProblem.closed =>
+      '$by closed this thread. Reopen it to write in it again.',
+    DesignProblem.decisionGone => 'The server does not know this decision.',
+    DesignProblem.unknownDecision => 'This thread has no decision $named.',
+    DesignProblem.draftSent =>
+      '$named is on the board already and cannot change.',
+    DesignProblem.noSuchDraft => 'This thread has no draft named $named.',
+    DesignProblem.nothingToSend => 'Nothing is drafted to send yet.',
+    DesignProblem.nameTaken =>
+      'An item named $named is on the board. Rename the draft.',
+    DesignProblem.unknownNeed =>
+      'Nothing named $named is on the board or drafted here to finish first.',
+    DesignProblem.questionGone => 'The server does not know this question.',
+    DesignProblem.alreadyAnswered => '$by answered this question first.',
+    DesignProblem.withdrawn =>
+      '$by withdrew this question; it needs no answer.',
+    DesignProblem.notFromAThread =>
+      'The item of this question did not come from a design thread.',
+    DesignProblem.contended =>
+      'Others kept changing this thread; send it again.',
+    DesignProblem.runtimeUnavailable =>
+      'Plumage could not start its network runtime.',
+    DesignProblem.serverUnreachable =>
+      'The server cannot be reached; send it again once it can.',
+    DesignProblem.boardUnavailable =>
+      'The server cannot reach its board database; send it again later.',
+    DesignProblem.serverMisbehaved =>
+      'The server answered in a way this app does not understand.',
+  };
+}
+
+const agentReason =
+    'No design agent is built yet. You record decisions and draft work yourself.';
+
+class DesignScreen extends StatefulWidget {
+  const DesignScreen({
+    super.key,
+    required this.design,
+    required this.failure,
+    required this.offer,
+    required this.texts,
+    required this.selected,
+    required this.onSelect,
+    required this.desk,
+  });
+
+  final DesignDto? design;
+  final BoardFailure? failure;
+  final StartOffer offer;
+  final DesignTexts texts;
+  final String? selected;
+  final ValueChanged<String> onSelect;
+  final DesignDesk desk;
+
+  @override
+  State<DesignScreen> createState() => _DesignScreenState();
+}
+
+class _DesignScreenState extends State<DesignScreen> {
+  DesignFailure? refused;
+  String? news;
+  bool isBusy = false;
+  bool showsPlan = false;
+
+  ThreadDto? get shown {
+    final threads = widget.design?.threads ?? const <ThreadDto>[];
+    for (final thread in threads) {
+      if (thread.id == widget.selected) {
+        return thread;
+      }
+    }
+    return threads.firstOrNull;
+  }
+
+  Future<void> run(
+    Future<DesignFailure?> Function() call, {
+    String? done,
+  }) async {
+    setState(() {
+      isBusy = true;
+      refused = null;
+      news = null;
+    });
+    final failure = await call();
+    if (mounted) {
+      setState(() {
+        isBusy = false;
+        refused = failure;
+        news = failure == null ? done : null;
+      });
+    }
+  }
+
+  Future<void> startThread() async {
+    final texts = widget.texts;
+    final start = await showDialog<bool>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: 'New thread',
+        action: 'Start the thread',
+        fields: [
+          FieldSpec('Title', texts.of('new/title'), autofocus: true),
+          FieldSpec('Tags, separated by spaces', texts.of('new/tags')),
+          FieldSpec('Repo the work is for', texts.of('new/repo')),
+          FieldSpec('What you say first', texts.of('new/say'), lines: 4),
+        ],
+      ),
+    );
+    if (start != true) {
+      return;
+    }
+    await run(() async {
+      final started = await widget.desk.startThread(
+        texts.textOf('new/title'),
+        texts.textOf('new/tags'),
+        texts.textOf('new/repo'),
+        texts.textOf('new/say'),
+      );
+      final thread = started.thread;
+      if (thread != null) {
+        texts.clear('new/');
+        widget.onSelect(thread);
+      }
+      return started.failure;
+    });
+  }
+
+  Future<RulingInput?> askRuling(
+    String key,
+    String title,
+    String action,
+  ) async {
+    final texts = widget.texts;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: title,
+        action: action,
+        fields: [
+          FieldSpec(
+            'What was decided, in one line',
+            texts.of('$key/decided'),
+            autofocus: true,
+          ),
+          FieldSpec('Why', texts.of('$key/why'), lines: 3),
+          FieldSpec(
+            'What else was considered, one per line',
+            texts.of('$key/considered'),
+            lines: 3,
+          ),
+        ],
+      ),
+    );
+    if (go != true) {
+      return null;
+    }
+    return RulingInput(
+      decided: texts.textOf('$key/decided'),
+      why: texts.textOf('$key/why'),
+      considered: linesOf(texts.textOf('$key/considered')),
+    );
+  }
+
+  Future<void> recordDecision(ThreadDto thread) async {
+    final key = 'decide/${thread.id}';
+    final said = widget.texts.of('say/${thread.id}').text.trim();
+    final decided = widget.texts.of('$key/decided');
+    if (decided.text.isEmpty && !said.contains('\n')) {
+      decided.text = said;
+    }
+    final ruling = await askRuling(key, 'Record a decision', 'Record it');
+    if (ruling == null) {
+      return;
+    }
+    await run(() async {
+      final failure = await widget.desk.decide(thread.id, ruling);
+      if (failure == null) {
+        widget.texts.clear('$key/');
+        if (widget.texts.textOf('say/${thread.id}').trim() ==
+            ruling.decided.trim()) {
+          widget.texts.clear('say/${thread.id}');
+        }
+      }
+      return failure;
+    }, done: 'Decision recorded.');
+  }
+
+  Future<void> editDecision(DecisionDto decision) async {
+    final key = 'edit/${decision.id}';
+    final texts = widget.texts;
+    if (texts.textOf('$key/decided').isEmpty) {
+      texts.of('$key/decided').text = decision.now.decided;
+      texts.of('$key/why').text = decision.now.why;
+      texts.of('$key/considered').text = decision.now.considered.join('\n');
+    }
+    final ruling = await askRuling(
+      key,
+      'Word ${decision.id} anew',
+      'Keep the new wording',
+    );
+    if (ruling == null) {
+      return;
+    }
+    await run(() async {
+      final failure = await widget.desk.edit(decision.id, ruling);
+      if (failure == null) {
+        texts.clear('$key/');
+      }
+      return failure;
+    }, done: 'The new wording holds; the earlier one stays visible.');
+  }
+
+  Future<void> draftWork(ThreadDto thread, {DraftDto? from}) async {
+    final key = 'draft/${thread.id}';
+    final texts = widget.texts;
+    final decision = texts.of('$key/decision');
+    if (from != null) {
+      texts.of('$key/name').text = from.name;
+      texts.of('$key/title').text = from.title;
+      decision.text = from.decision;
+      texts.of('$key/outcome').text = from.outcome;
+      texts.of('$key/why').text = from.why ?? '';
+      texts.of('$key/repo').text = from.repo ?? '';
+      texts.of('$key/tags').text = from.tags.join(' ');
+      texts.of('$key/checks').text = from.checks.join('\n');
+      texts.of('$key/paths').text = from.paths.join('\n');
+      texts.of('$key/out').text = from.outOfScope.join('\n');
+      texts.of('$key/needs').text = from.needs.join(' ');
+    }
+    if (decision.text.isEmpty && thread.decisions.isNotEmpty) {
+      decision.text = thread.decisions.last.id;
+    }
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: 'Draft work for the board',
+        action: 'Keep the draft',
+        fields: [
+          FieldSpec(
+            'Name on the board, such as token-rotation',
+            texts.of('$key/name'),
+            autofocus: true,
+          ),
+          FieldSpec('Title', texts.of('$key/title')),
+          FieldSpec(
+            'Decision it carries out: ${thread.decisions.map((one) => one.id).join(', ')}',
+            decision,
+          ),
+          FieldSpec(
+            'Outcome: what is true once it is done',
+            texts.of('$key/outcome'),
+            lines: 2,
+          ),
+          FieldSpec('Why it matters', texts.of('$key/why'), lines: 2),
+          FieldSpec(
+            'Repo; left empty, ${thread.repo ?? 'none'}',
+            texts.of('$key/repo'),
+          ),
+          FieldSpec('Tags; left empty, the thread\'s', texts.of('$key/tags')),
+          FieldSpec(
+            'Checks, one per line; left empty, the repo\'s',
+            texts.of('$key/checks'),
+            lines: 2,
+          ),
+          FieldSpec(
+            'Paths worth reading, one per line',
+            texts.of('$key/paths'),
+            lines: 2,
+          ),
+          FieldSpec(
+            'Out of scope, one per line',
+            texts.of('$key/out'),
+            lines: 2,
+          ),
+          FieldSpec(
+            'Needs: items or drafts to finish first',
+            texts.of('$key/needs'),
+          ),
+        ],
+      ),
+    );
+    if (go != true) {
+      return;
+    }
+    final draft = DraftInput(
+      name: texts.textOf('$key/name'),
+      title: texts.textOf('$key/title'),
+      decision: texts.textOf('$key/decision'),
+      outcome: texts.textOf('$key/outcome'),
+      why: texts.textOf('$key/why'),
+      repo: texts.textOf('$key/repo'),
+      tags: texts.textOf('$key/tags'),
+      checks: linesOf(texts.textOf('$key/checks')),
+      paths: linesOf(texts.textOf('$key/paths')),
+      outOfScope: linesOf(texts.textOf('$key/out')),
+      needs: texts.textOf('$key/needs'),
+    );
+    await run(() async {
+      final failure = await widget.desk.draft(thread.id, draft);
+      if (failure == null) {
+        texts.clear('$key/');
+      }
+      return failure;
+    }, done: 'Drafted ${draft.name}.');
+  }
+
+  Future<void> say(ThreadDto thread) async {
+    final key = 'say/${thread.id}';
+    final text = widget.texts.textOf(key);
+    if (isBusy || text.trim().isEmpty) {
+      return;
+    }
+    await run(() async {
+      final failure = await widget.desk.say(thread.id, text);
+      if (failure == null) {
+        widget.texts.clear(key);
+      }
+      return failure;
+    });
+  }
+
+  Future<void> send(ThreadDto thread) async {
+    await run(() async {
+      final sent = await widget.desk.send(thread.id);
+      final failure = sent.failure;
+      if (failure == null && mounted) {
+        setState(() => showsPlan = true);
+      }
+      return failure;
+    }, done: 'Sent to the board. Plumes can claim them now.');
+  }
+
+  Future<void> answer(QuestionDto question, {required bool decides}) async {
+    final key = 'answer/${question.id}';
+    final texts = widget.texts;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: 'Answer ${question.id}',
+        action: decides ? 'Answer and record the decision' : 'Send the answer',
+        intro: question.statement.question,
+        fields: [
+          FieldSpec(
+            'Your answer',
+            texts.of('$key/text'),
+            lines: 3,
+            autofocus: true,
+          ),
+          if (decides) ...[
+            FieldSpec('Decided, in one line', texts.of('$key/decided')),
+            FieldSpec('Why', texts.of('$key/why'), lines: 2),
+            FieldSpec(
+              'What else was considered, one per line',
+              texts.of('$key/considered'),
+              lines: 2,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (go != true) {
+      return;
+    }
+    final ruling = decides
+        ? RulingInput(
+            decided: texts.textOf('$key/decided'),
+            why: texts.textOf('$key/why'),
+            considered: linesOf(texts.textOf('$key/considered')),
+          )
+        : null;
+    await run(() async {
+      final failure = await widget.desk.answer(
+        question.id,
+        texts.textOf('$key/text'),
+        ruling,
+      );
+      if (failure == null) {
+        texts.clear('$key/');
+      }
+      return failure;
+    }, done: 'Answered. Plumes can go on with ${question.item}.');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final thread = shown;
+    final design = widget.design;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (BoardNotice.isNeeded(widget.failure, widget.offer))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+            child: BoardNotice(failure: widget.failure, offer: widget.offer),
+          ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, space) {
+              final isWide = space.maxWidth >= 1000;
+              final list = SizedBox(
+                width: space.maxWidth < 900 ? 220 : 280,
+                child: ThreadList(
+                  design: design,
+                  shown: thread?.id,
+                  onSelect: widget.onSelect,
+                  onStart: isBusy ? null : () => unawaited(startThread()),
+                ),
+              );
+              if (thread == null) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    list,
+                    VerticalDivider(width: 1, color: colors.line),
+                    Expanded(
+                      child: Center(
+                        child: Text(
+                          design == null
+                              ? (widget.failure == null
+                                    ? 'Loading the threads…'
+                                    : '')
+                              : 'Start a thread to work out what to build.',
+                          style: TextStyle(color: colors.textMuted),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }
+              final plan = PlanPanel(
+                thread: thread,
+                isBusy: isBusy,
+                onDraft: () => unawaited(draftWork(thread)),
+                onRedraft: (draft) => unawaited(draftWork(thread, from: draft)),
+                onDiscard: (draft) => unawaited(
+                  run(() => widget.desk.discard(thread.id, draft.name)),
+                ),
+                onSend: () => unawaited(send(thread)),
+              );
+              final talk = Conversation(
+                key: ValueKey(thread.id),
+                thread: thread,
+                text: widget.texts.of('say/${thread.id}'),
+                isBusy: isBusy,
+                refused: refused,
+                news: news,
+                onSay: () => unawaited(say(thread)),
+                onDecide: () => unawaited(recordDecision(thread)),
+                onEdit: (decision) => unawaited(editDecision(decision)),
+                onAnswer: (question, decides) =>
+                    unawaited(answer(question, decides: decides)),
+                onClose: (reopen) => unawaited(
+                  run(() => widget.desk.close(thread.id, reopen: reopen)),
+                ),
+              );
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  list,
+                  VerticalDivider(width: 1, color: colors.line),
+                  if (isWide) ...[
+                    Expanded(child: talk),
+                    SizedBox(width: 320, child: plan),
+                  ] else
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+                            child: SegmentedButton<bool>(
+                              segments: [
+                                const ButtonSegment(
+                                  value: false,
+                                  label: Text('Conversation'),
+                                ),
+                                ButtonSegment(
+                                  value: true,
+                                  label: Text(
+                                    'Plan (${thread.drafts.length} drafts)',
+                                  ),
+                                ),
+                              ],
+                              selected: {showsPlan},
+                              showSelectedIcon: false,
+                              onSelectionChanged: (chosen) =>
+                                  setState(() => showsPlan = chosen.first),
+                            ),
+                          ),
+                          Expanded(child: showsPlan ? plan : talk),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class FieldSpec {
+  const FieldSpec(
+    this.label,
+    this.text, {
+    this.lines = 1,
+    this.autofocus = false,
+  });
+
+  final String label;
+  final TextEditingController text;
+  final int lines;
+  final bool autofocus;
+}
+
+class FormDialog extends StatelessWidget {
+  const FormDialog({
+    super.key,
+    required this.title,
+    required this.action,
+    required this.fields,
+    this.intro,
+  });
+
+  final String title;
+  final String action;
+  final List<FieldSpec> fields;
+  final String? intro;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    void done() => Navigator.of(context).pop(true);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): done,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): done,
+      },
+      child: AlertDialog(
+        backgroundColor: colors.panel,
+        title: Text(title, style: TextStyle(color: colors.text, fontSize: 18)),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (intro case final intro?) ...[
+                  Text(intro, style: TextStyle(color: colors.text2)),
+                  const SizedBox(height: 12),
+                ],
+                for (final field in fields)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: TextField(
+                      controller: field.text,
+                      autofocus: field.autofocus,
+                      minLines: field.lines,
+                      maxLines: field.lines == 1 ? 1 : field.lines + 4,
+                      style: TextStyle(color: colors.text, fontSize: 14),
+                      decoration: InputDecoration(
+                        labelText: field.label,
+                        labelStyle: TextStyle(color: colors.textMuted),
+                        filled: true,
+                        fillColor: colors.raised,
+                        border: const OutlineInputBorder(),
+                      ),
+                    ),
+                  ),
+                Text(
+                  'Ctrl+Enter keeps it. What you typed stays here if you cancel.',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(onPressed: done, child: Text(action)),
+        ],
+      ),
+    );
+  }
+}
+
+class ThreadList extends StatelessWidget {
+  const ThreadList({
+    super.key,
+    required this.design,
+    required this.shown,
+    required this.onSelect,
+    required this.onStart,
+  });
+
+  final DesignDto? design;
+  final String? shown;
+  final ValueChanged<String> onSelect;
+  final VoidCallback? onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final threads = design?.threads ?? const <ThreadDto>[];
+    final asked = [
+      for (final thread in threads)
+        for (final question in thread.openQuestions) (thread, question),
+    ];
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 0, 4, 12),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Design',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              OutlinedButton(
+                onPressed: onStart,
+                child: const Text('New thread'),
+              ),
+            ],
+          ),
+        ),
+        for (final thread in threads)
+          ThreadRow(
+            thread: thread,
+            isShown: thread.id == shown,
+            onTap: () => onSelect(thread.id),
+          ),
+        if (asked.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 20, 12, 6),
+            child: Semantics(
+              header: true,
+              child: Text(
+                'From the swarm',
+                style: TextStyle(
+                  color: colors.textMuted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+          for (final (thread, question) in asked)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Material(
+                color: colors.attention.withValues(alpha: 0.1),
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(
+                    color: colors.attention.withValues(alpha: 0.4),
+                  ),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () => onSelect(thread.id),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const QuestionMark(label: 'Open question'),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                question.statement.question,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: colors.text,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${question.plume}, ${question.age}',
+                                style: TextStyle(
+                                  color: colors.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+}
+
+class ThreadRow extends StatelessWidget {
+  const ThreadRow({
+    super.key,
+    required this.thread,
+    required this.isShown,
+    required this.onTap,
+  });
+
+  final ThreadDto thread;
+  final bool isShown;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = thread.closedBy == null;
+    return Semantics(
+      button: true,
+      selected: isShown,
+      child: Material(
+        color: isShown ? colors.raised : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          focusColor: colors.accent.withValues(alpha: 0.25),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: isOpen ? colors.work : colors.textMuted,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        thread.title,
+                        style: TextStyle(
+                          color: isOpen ? colors.text : colors.textMuted,
+                          fontSize: 14,
+                          fontWeight: isShown
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        thread.summary,
+                        style: TextStyle(color: colors.textMuted, fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class Conversation extends StatelessWidget {
+  const Conversation({
+    super.key,
+    required this.thread,
+    required this.text,
+    required this.isBusy,
+    required this.refused,
+    required this.news,
+    required this.onSay,
+    required this.onDecide,
+    required this.onEdit,
+    required this.onAnswer,
+    required this.onClose,
+  });
+
+  final ThreadDto thread;
+  final TextEditingController text;
+  final bool isBusy;
+  final DesignFailure? refused;
+  final String? news;
+  final VoidCallback onSay;
+  final VoidCallback onDecide;
+  final ValueChanged<DecisionDto> onEdit;
+  final void Function(QuestionDto question, bool decides) onAnswer;
+  final ValueChanged<bool> onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = thread.closedBy == null;
+    final problem = refused;
+    final told = news;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(28, 20, 20, 14),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.line)),
+          ),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  thread.title,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              for (final tag in thread.tags) TagChip(tag: tag),
+              if (thread.repo case final repo?)
+                Text(
+                  repo,
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              Text(
+                isOpen
+                    ? 'started by ${thread.startedBy}'
+                    : 'closed by ${thread.closedBy}',
+                style: TextStyle(color: colors.textMuted, fontSize: 12),
+              ),
+              TextButton(
+                onPressed: isBusy ? null : () => onClose(!isOpen),
+                child: Text(isOpen ? 'Close thread' : 'Reopen thread'),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            reverse: true,
+            padding: const EdgeInsets.fromLTRB(28, 20, 28, 20),
+            children: [
+              for (final entry in thread.entries.reversed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: switch (entry.kind) {
+                    EntryKind.message => MessageBubble(message: entry.message!),
+                    EntryKind.decision => DecisionCard(
+                      decision: entry.decision!,
+                      onEdit: isBusy ? null : () => onEdit(entry.decision!),
+                    ),
+                    EntryKind.question => QuestionCard(
+                      question: entry.question!,
+                      onAnswer: isBusy || !isOpen
+                          ? null
+                          : (decides) => onAnswer(entry.question!, decides),
+                    ),
+                  },
+                ),
+              if (thread.entries.isEmpty)
+                Text(
+                  'Nothing said yet. Say what you want to work out.',
+                  style: TextStyle(color: colors.textMuted),
+                ),
+            ],
+          ),
+        ),
+        if (problem != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 0, 28, 10),
+            child: FailureBanner(message: designFailureMessage(problem)),
+          ),
+        if (told != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 0, 28, 10),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                told,
+                style: TextStyle(color: colors.done, fontSize: 13),
+              ),
+            ),
+          ),
+        if (isOpen)
+          Composer(text: text, isBusy: isBusy, onSay: onSay, onDecide: onDecide)
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
+            child: Text(
+              'This thread is closed. Its decisions can still be worded anew.',
+              style: TextStyle(color: colors.textMuted),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class Composer extends StatelessWidget {
+  const Composer({
+    super.key,
+    required this.text,
+    required this.isBusy,
+    required this.onSay,
+    required this.onDecide,
+  });
+
+  final TextEditingController text;
+  final bool isBusy;
+  final VoidCallback onSay;
+  final VoidCallback onDecide;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter, control: true): onSay,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSay,
+      },
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(28, 0, 28, 20),
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+        decoration: BoxDecoration(
+          color: colors.panel,
+          border: Border.all(color: colors.line),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: ListenableBuilder(
+          listenable: text,
+          builder: (context, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: text,
+                readOnly: isBusy,
+                minLines: 2,
+                maxLines: 6,
+                style: TextStyle(color: colors.text, fontSize: 15),
+                decoration: InputDecoration(
+                  hintText: 'Think out loud, ask about a trade-off, or state a decision',
+                  hintStyle: TextStyle(color: colors.textMuted),
+                  border: InputBorder.none,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Tooltip(
+                    message: agentReason,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Switch(value: false, onChanged: null),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Design agent: not built yet',
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton(
+                        onPressed: isBusy ? null : onDecide,
+                        child: const Text('Record a decision'),
+                      ),
+                      const SizedBox(width: 10),
+                      FilledButton(
+                        onPressed: isBusy || text.text.trim().isEmpty
+                            ? null
+                            : onSay,
+                        child: Text(isBusy ? 'Sending…' : 'Send'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({super.key, required this.message});
+
+  final MessageDto message;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              '${message.by}, ${message.age}',
+              style: TextStyle(color: colors.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: colors.raised,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(18),
+                  topRight: Radius.circular(18),
+                  bottomLeft: Radius.circular(18),
+                  bottomRight: Radius.circular(6),
+                ),
+              ),
+              child: SelectableText(
+                message.text,
+                style: TextStyle(color: colors.text, fontSize: 15, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String rulingWords(WordingDto wording) => [
+  'Because ${wording.why}',
+  if (wording.considered.isNotEmpty)
+    'Also considered: ${wording.considered.join('; ')}.',
+].join(' ');
+
+class DecisionCard extends StatelessWidget {
+  const DecisionCard({super.key, required this.decision, required this.onEdit});
+
+  final DecisionDto decision;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final wording = decision.now;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+      decoration: BoxDecoration(
+        color: colors.decision.withValues(alpha: 0.09),
+        border: Border.all(color: colors.decision.withValues(alpha: 0.45)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 3),
+            child: DecisionMark(label: 'Decision'),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SelectableText(
+                  'Decision recorded: ${wording.decided}',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  rulingWords(wording),
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 14,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  [
+                    '${decision.id}, ${decision.firstBy} ${decision.firstAge}',
+                    if (decision.earlier.isNotEmpty)
+                      'worded anew by ${wording.by} ${wording.age}',
+                    if (decision.answers case final question?)
+                      'answers $question',
+                  ].join(', '),
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+                for (final earlier in decision.earlier) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Earlier wording, ${earlier.by} ${earlier.age}: ${earlier.decided}. ${rulingWords(earlier)}',
+                    style: TextStyle(
+                      color: colors.textMuted,
+                      fontSize: 12,
+                      decoration: TextDecoration.lineThrough,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          OutlinedButton(onPressed: onEdit, child: const Text('Edit')),
+        ],
+      ),
+    );
+  }
+}
+
+class QuestionCard extends StatelessWidget {
+  const QuestionCard({
+    super.key,
+    required this.question,
+    required this.onAnswer,
+  });
+
+  final QuestionDto question;
+  final ValueChanged<bool>? onAnswer;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = question.stage == QuestionStage.awaitsPerson;
+    final answer = onAnswer;
+    final answered = question.turns.lastOrNull?.kind == TurnKind.answered
+        ? question.turns.last
+        : null;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+      decoration: BoxDecoration(
+        color: isOpen ? colors.attention.withValues(alpha: 0.09) : colors.panel,
+        border: Border.all(
+          color: isOpen
+              ? colors.attention.withValues(alpha: 0.45)
+              : colors.line,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: QuestionMark(
+              label: isOpen ? 'Open question' : 'Settled question',
+              look: isOpen ? QuestionLook.awaitsPerson : QuestionLook.settled,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isOpen
+                      ? '${question.plume} needs a decision'
+                      : '${question.plume} asked about ${question.item}',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  question.statement.question,
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 14,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${question.item} waits on it. ${question.statement.whyItMatters}',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+                if (answered != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    '${answered.by} answered ${answered.age}: ${answered.words ?? ''}',
+                    style: TextStyle(color: colors.done, fontSize: 13),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (isOpen && answer != null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                OutlinedButton(
+                  onPressed: () => answer(true),
+                  child: const Text('Answer here'),
+                ),
+                TextButton(
+                  onPressed: () => answer(false),
+                  child: const Text('Answer, no decision'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class PlanPanel extends StatelessWidget {
+  const PlanPanel({
+    super.key,
+    required this.thread,
+    required this.isBusy,
+    required this.onDraft,
+    required this.onRedraft,
+    required this.onDiscard,
+    required this.onSend,
+  });
+
+  final ThreadDto thread;
+  final bool isBusy;
+  final VoidCallback onDraft;
+  final ValueChanged<DraftDto> onRedraft;
+  final ValueChanged<DraftDto> onDiscard;
+  final VoidCallback onSend;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = thread.closedBy == null;
+    final drafts = thread.drafts;
+    Widget heading(String text) => Padding(
+      padding: const EdgeInsets.only(top: 20, bottom: 8),
+      child: Semantics(
+        header: true,
+        child: Text(
+          text,
+          style: TextStyle(
+            color: colors.textMuted,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+    Widget step(Widget mark, String text, String below, {Color? color}) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(padding: const EdgeInsets.only(top: 2), child: mark),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      text,
+                      style: TextStyle(
+                        color: color ?? colors.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    Text(
+                      below,
+                      style: TextStyle(color: colors.textMuted, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+    return Container(
+      color: colors.panel,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Plan',
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'What this thread has decided, and the work it creates',
+                  style: TextStyle(color: colors.textMuted, fontSize: 13),
+                ),
+                const SizedBox(height: 16),
+                for (final decision in thread.decisions)
+                  step(
+                    const DecisionMark(label: 'Decision'),
+                    decision.now.decided,
+                    '${decision.id}, ${decision.now.age}',
+                  ),
+                for (final question in thread.openQuestions)
+                  step(
+                    const QuestionMark(label: 'Open question'),
+                    question.statement.question,
+                    'Open question',
+                    color: colors.attention,
+                  ),
+                if (thread.decisions.isEmpty && thread.openQuestions.isEmpty)
+                  Text(
+                    'Nothing decided yet. Work is drafted from a decision.',
+                    style: TextStyle(color: colors.textMuted, fontSize: 13),
+                  ),
+                heading('New work for the board'),
+                for (final draft in drafts)
+                  DraftRow(
+                    draft: draft,
+                    onEdit: isBusy || !isOpen ? null : () => onRedraft(draft),
+                    onDiscard: isBusy || !isOpen
+                        ? null
+                        : () => onDiscard(draft),
+                  ),
+                if (isOpen)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: isBusy || thread.decisions.isEmpty
+                          ? null
+                          : onDraft,
+                      child: Text(
+                        thread.decisions.isEmpty
+                            ? 'Record a decision to draft work'
+                            : 'Draft work',
+                      ),
+                    ),
+                  ),
+                if (thread.sent.isNotEmpty) ...[
+                  heading('On the board'),
+                  for (final sent in thread.sent)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        children: [
+                          const KindMark(
+                            shape: MarkShape.filledSquare,
+                            label: 'Work item',
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              sent.draft.name,
+                              style: TextStyle(
+                                color: colors.text2,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            sent.age,
+                            style: TextStyle(
+                              color: colors.textMuted,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FilledButton(
+                  onPressed: isBusy || drafts.isEmpty || !isOpen
+                      ? null
+                      : onSend,
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
+                  child: Text(switch (drafts.length) {
+                    0 => 'Nothing to send yet',
+                    1 => 'Send 1 item to the board',
+                    final many => 'Send $many items to the board',
+                  }),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Plumes can claim them once you send. All go, or none.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DraftRow extends StatelessWidget {
+  const DraftRow({
+    super.key,
+    required this.draft,
+    required this.onEdit,
+    required this.onDiscard,
+  });
+
+  final DraftDto draft;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 3),
+            child: KindMark(shape: MarkShape.filledSquare, label: 'Work item'),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  draft.name,
+                  style: TextStyle(color: colors.text, fontSize: 14),
+                ),
+                Text(
+                  [
+                    draft.outcome,
+                    'carries out ${draft.decision}',
+                    if (draft.needs.isNotEmpty)
+                      'needs ${draft.needs.join(', ')}',
+                  ].join(' · '),
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Change ${draft.name}',
+            onPressed: onEdit,
+            icon: const Icon(Icons.edit_outlined, size: 18),
+          ),
+          IconButton(
+            tooltip: 'Discard ${draft.name}',
+            onPressed: onDiscard,
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+}
