@@ -39,11 +39,18 @@ fn id_of(choice: Choice) -> &'static str {
         Choice::Resume => "resume",
         Choice::Open => "open",
         Choice::Quit => "quit",
+        Choice::Leave => "leave",
     }
 }
 
 fn choice_of(id: &str) -> Option<Choice> {
-    let all = [Choice::Pause, Choice::Resume, Choice::Open, Choice::Quit];
+    let all = [
+        Choice::Pause,
+        Choice::Resume,
+        Choice::Open,
+        Choice::Quit,
+        Choice::Leave,
+    ];
     all.into_iter().find(|choice| id_of(*choice) == id)
 }
 
@@ -197,7 +204,13 @@ mod tests {
 
     #[test]
     fn every_choice_is_found_by_its_id() {
-        for choice in [Choice::Pause, Choice::Resume, Choice::Open, Choice::Quit] {
+        for choice in [
+            Choice::Pause,
+            Choice::Resume,
+            Choice::Open,
+            Choice::Quit,
+            Choice::Leave,
+        ] {
             assert_eq!(choice_of(id_of(choice)), Some(choice));
         }
         assert_eq!(choice_of("other"), None);
