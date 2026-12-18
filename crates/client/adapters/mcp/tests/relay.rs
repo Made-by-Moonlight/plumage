@@ -234,7 +234,8 @@ mod relay {
                 "submit",
                 "ask",
                 "withdraw_question",
-                "release"
+                "release",
+                "reply"
             ]
         );
         assert!(matches!(guest.standing(), Standing::NothingAsked));

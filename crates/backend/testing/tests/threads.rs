@@ -5,21 +5,23 @@ mod threads {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, AnswerQuestion, AskQuestion, AssignItem, CloseThread, CloseThreadError,
-        DecideQuestion, DecideQuestionError, Decided, DiscardDraft, DiscardDraftError, DraftWork,
-        DraftWorkError, EditDecision, EditDecisionError, GetItem, ListThreads, ListThreadsError,
-        NewItem, NewThread, RecordDecision, RecordDecisionError, RequestContext, SayInThread,
-        SayInThreadError, SendDrafts, SendDraftsError, SentDrafts, StartThread, StartThreadError,
-        WithdrawQuestion,
+        AcceptProposal, AcceptProposalError, AddItem, AnswerQuestion, AskQuestion, AssignItem,
+        CloseThread, CloseThreadError, DecideQuestion, DecideQuestionError, Decided, DiscardDraft,
+        DiscardDraftError, DiscardProposal, DiscardProposalError, DraftWork, DraftWorkError,
+        EditDecision, EditDecisionError, GetItem, KeepReply, KeepReplyError, ListThreads,
+        ListThreadsError, NewItem, NewThread, RecordDecision, RecordDecisionError, ReplyInThread,
+        ReplyInThreadError, RequestContext, SayInThread, SayInThreadError, SendDrafts,
+        SendDraftsError, SentDrafts, StartThread, StartThreadError, SwitchDesignAgent,
+        SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
     };
     use plumage_backend_domain::{
-        Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Statement, Task,
+        Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Proposed, Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, thread_store_contract};
     use plumage_kernel::{
         AnswerText, CheckCommand, Choices, Decision, DecisionId, DraftItem, ItemName, Line,
-        Outcome, PlumeName, Prose, Question, QuestionId, RepoName, Ruling, Tag, Thread, ThreadId,
-        Title, UnixMillis,
+        Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, RepoName, Ruling, Tag, Thread,
+        ThreadId, Title, UnixMillis,
     };
 
     const LEASE: Lease = Lease {
@@ -73,6 +75,7 @@ mod threads {
                 repo: Some(RepoName::parse("plumage").unwrap()),
                 by: plume("ethan"),
                 first: Some(Prose::parse("Plumes keep one token for life.").unwrap()),
+                design_agent: title.starts_with("Designed"),
             }))
         }
 
@@ -206,6 +209,63 @@ mod threads {
 
         fn later(&self) {
             self.clock.advance(Duration::from_secs(1));
+        }
+
+        fn take(&self, who: &str) -> Result<Option<Thread>, TakeReplyError> {
+            let take = TakeReply {
+                store: &self.store,
+                clock: &self.clock,
+                lease: &LEASE,
+            };
+            block_on(take.run(&plume(who), &RepoName::parse("plumage").unwrap()))
+        }
+
+        fn keep(&self, id: &ThreadId, who: &str, let_go: bool) -> Result<Thread, KeepReplyError> {
+            let keep = KeepReply {
+                store: &self.store,
+                clock: &self.clock,
+                lease: &LEASE,
+            };
+            block_on(keep.run(id, &plume(who), let_go))
+        }
+
+        fn reply(
+            &self,
+            id: &ThreadId,
+            who: &str,
+            proposed: Option<&Proposed>,
+        ) -> Result<Thread, ReplyInThreadError> {
+            let reply = ReplyInThread {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let text = Prose::parse("Rotate daily. Here is the work.").unwrap();
+            block_on(reply.run(id, &plume(who), &text, proposed))
+        }
+
+        fn switch(&self, id: &ThreadId, on: bool) -> Result<Thread, SwitchDesignAgentError> {
+            block_on(SwitchDesignAgent { store: &self.store }.run(id, on))
+        }
+
+        fn accept(
+            &self,
+            id: &ProposalId,
+            who: &str,
+            edited: Option<&Ruling>,
+        ) -> Result<Thread, AcceptProposalError> {
+            let accept = AcceptProposal {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(accept.run(id, &plume(who), edited))
+        }
+
+        fn put_aside(&self, id: &ProposalId, who: &str) -> Result<Thread, DiscardProposalError> {
+            let discard = DiscardProposal {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(discard.run(id, &plume(who)))
         }
     }
 
@@ -692,5 +752,321 @@ mod threads {
             .map(|view| view.thread.id)
             .collect();
         assert_eq!(order, [first.id, second.id, third.id]);
+    }
+
+    fn proposing(drafts: Vec<DraftItem>, decided: Option<&str>) -> Proposed {
+        Proposed {
+            ruling: decided.map(ruling),
+            drafts,
+        }
+    }
+
+    #[test]
+    fn a_designer_takes_one_reply_at_a_time_and_is_seen_doing_it() {
+        let world = World::new();
+        let quiet = world.start("Quiet").unwrap();
+        assert_eq!(world.take("barn").unwrap(), None);
+        let listed = world.threads().unwrap();
+        assert_eq!(listed.designers.len(), 1);
+        assert_eq!(listed.designers[0].plume, plume("barn"));
+        let on = world.switch(&quiet.id, true).unwrap();
+        assert!(on.awaited.is_some());
+        assert_eq!(world.switch(&quiet.id, true).unwrap(), on);
+        world.later();
+        let designed = world.start("Designed tokens").unwrap();
+        let held = world.take("barn").unwrap().unwrap();
+        assert_eq!(held.id, quiet.id);
+        assert_eq!(world.take("barn").unwrap().unwrap().id, quiet.id);
+        assert_eq!(world.take("tawny").unwrap().unwrap().id, designed.id);
+        assert_eq!(world.take("snowy").unwrap(), None);
+        assert!(matches!(
+            world.keep(&quiet.id, "tawny", false),
+            Err(KeepReplyError::HeldByOther { by }) if by == plume("barn")
+        ));
+        world.keep(&quiet.id, "barn", false).unwrap();
+        world.keep(&quiet.id, "barn", true).unwrap();
+        assert!(matches!(
+            world.keep(&quiet.id, "barn", false),
+            Err(KeepReplyError::NotHeld)
+        ));
+        assert_eq!(world.take("snowy").unwrap().unwrap().id, quiet.id);
+        world.switch(&quiet.id, false).unwrap();
+        assert!(matches!(
+            world.keep(&quiet.id, "snowy", false),
+            Err(KeepReplyError::NotAwaited)
+        ));
+        assert!(matches!(
+            world.reply(&quiet.id, "snowy", None),
+            Err(ReplyInThreadError::NotAwaited)
+        ));
+        let missing = ThreadId::parse("missing").unwrap();
+        assert!(matches!(
+            world.keep(&missing, "snowy", false),
+            Err(KeepReplyError::NotFound)
+        ));
+        assert!(matches!(
+            world.switch(&missing, true),
+            Err(SwitchDesignAgentError::NotFound)
+        ));
+        world.close(&designed.id, true).unwrap();
+        assert!(matches!(
+            world.keep(&designed.id, "tawny", false),
+            Err(KeepReplyError::Closed { .. })
+        ));
+        assert!(matches!(
+            world.reply(&designed.id, "tawny", None),
+            Err(ReplyInThreadError::Closed { .. })
+        ));
+        assert!(matches!(
+            world.switch(&designed.id, false),
+            Err(SwitchDesignAgentError::Closed { .. })
+        ));
+        world.close(&designed.id, false).unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.switch(&quiet.id, true),
+            Err(SwitchDesignAgentError::Contended)
+        ));
+        world.clock.advance(Duration::from_secs(120));
+        world.store.lose_next_updates(3);
+        assert!(matches!(world.take("owl"), Err(TakeReplyError::Contended)));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.keep(&designed.id, "tawny", false),
+            Err(KeepReplyError::Contended)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.reply(&designed.id, "tawny", None),
+            Err(ReplyInThreadError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.take("barn"),
+            Err(TakeReplyError::Unavailable(_))
+        ));
+        assert!(matches!(
+            world.keep(&designed.id, "tawny", false),
+            Err(KeepReplyError::Unavailable(_))
+        ));
+        assert!(matches!(
+            world.reply(&designed.id, "tawny", None),
+            Err(ReplyInThreadError::Unavailable(_))
+        ));
+        assert!(matches!(
+            world.switch(&quiet.id, true),
+            Err(SwitchDesignAgentError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn a_person_accepts_what_a_designer_proposed() {
+        let world = World::new();
+        world.add("login");
+        let thread = world.start("Designed tokens").unwrap();
+        world.take("barn").unwrap().unwrap();
+        let decision = DecisionId::of(&thread.id, 1);
+        let proposed = proposing(vec![drafted("rotate", &decision, &[])], Some("Daily"));
+        let replied = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let id = replied.proposals[0].id.clone();
+        let edited = ruling("Daily, at midnight");
+        let accepted = world.accept(&id, "ethan", Some(&edited)).unwrap();
+        assert_eq!(world.accept(&id, "ethan", Some(&edited)).unwrap(), accepted);
+        assert_eq!(accepted.decisions[0].first.by, plume("ethan"));
+        assert_eq!(accepted.decisions[0].ruling(), &edited);
+        assert_eq!(accepted.drafts[0].decision, accepted.decisions[0].id);
+        assert!(matches!(
+            world.accept(&id, "snowy", None),
+            Err(AcceptProposalError::AlreadyHandled { accepted: true, .. })
+        ));
+        assert!(matches!(
+            world.put_aside(&id, "ethan"),
+            Err(DiscardProposalError::AlreadyHandled { accepted: true, .. })
+        ));
+        let edit = EditDecision {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        assert!(matches!(
+            block_on(edit.run(&accepted.decisions[0].id, &plume("barn"), &ruling("x"))),
+            Err(EditDecisionError::OnlyProposes { .. })
+        ));
+        let send = SendDrafts {
+            store: &world.store,
+            clock: &world.clock,
+            default_checks: &world.defaults,
+        };
+        assert!(matches!(
+            block_on(send.run(&thread.id, &plume("barn"))),
+            Err(SendDraftsError::OnlyProposes { .. })
+        ));
+        world.send(&thread.id).unwrap();
+        let holder = ["tawny", "snowy", "owl"]
+            .into_iter()
+            .find(|who| world.assign(who) == Some(name("rotate")))
+            .unwrap();
+        let question = world.ask("rotate", holder);
+        assert!(matches!(
+            world.decide_question(&question.id, "barn", "Keep it."),
+            Err(DecideQuestionError::OnlyProposes { .. })
+        ));
+    }
+
+    #[test]
+    fn a_designer_proposes_and_a_person_decides() {
+        let world = World::new();
+        world.add("login");
+        let thread = world.start("Designed tokens").unwrap();
+        assert!(matches!(
+            world.reply(&thread.id, "barn", None),
+            Err(ReplyInThreadError::NotHeld)
+        ));
+        world.take("barn").unwrap().unwrap();
+        assert!(matches!(
+            world.reply(&thread.id, "tawny", None),
+            Err(ReplyInThreadError::HeldByOther { by }) if by == plume("barn")
+        ));
+        let decision = DecisionId::of(&thread.id, 1);
+        let rotate = drafted("rotate", &decision, &[]);
+        for (proposed, refused) in [
+            (
+                proposing(vec![drafted("login", &decision, &[])], Some("Daily")),
+                "NameTaken",
+            ),
+            (
+                proposing(vec![rotate.clone(), rotate.clone()], Some("Daily")),
+                "DraftedTwice",
+            ),
+            (
+                proposing(vec![drafted("x", &decision, &["nowhere"])], Some("Daily")),
+                "UnknownNeed",
+            ),
+            (proposing(vec![rotate.clone()], None), "UnknownDecision"),
+        ] {
+            let refusal = world.reply(&thread.id, "barn", Some(&proposed));
+            let named = match refusal {
+                Err(ReplyInThreadError::NameTaken(_)) => "NameTaken",
+                Err(ReplyInThreadError::DraftedTwice(_)) => "DraftedTwice",
+                Err(ReplyInThreadError::UnknownNeed(_)) => "UnknownNeed",
+                Err(ReplyInThreadError::UnknownDecision(_)) => "UnknownDecision",
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(named, refused);
+        }
+        let proposed = proposing(vec![rotate.clone()], Some("Daily"));
+        let replied = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        assert_eq!(
+            world.reply(&thread.id, "barn", Some(&proposed)).unwrap(),
+            replied
+        );
+        assert!(replied.decisions.is_empty() && replied.drafts.is_empty());
+        let id = replied.proposals[0].id.clone();
+
+        assert!(matches!(
+            world.accept(&id, "barn", None),
+            Err(AcceptProposalError::OnlyProposes { by }) if by == plume("barn")
+        ));
+        assert!(matches!(
+            world.put_aside(&id, "barn"),
+            Err(DiscardProposalError::OnlyProposes { .. })
+        ));
+        let record = RecordDecision {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        assert!(matches!(
+            block_on(record.run(&thread.id, &plume("barn"), &ruling("Mine"))),
+            Err(RecordDecisionError::OnlyProposes { .. })
+        ));
+        let missing = ProposalId::of(&thread.id, 9);
+        assert!(matches!(
+            world.accept(&missing, "ethan", None),
+            Err(AcceptProposalError::NotFound)
+        ));
+        assert!(matches!(
+            world.put_aside(&missing, "ethan"),
+            Err(DiscardProposalError::NotFound)
+        ));
+        world.close(&thread.id, true).unwrap();
+        assert!(matches!(
+            world.accept(&id, "ethan", None),
+            Err(AcceptProposalError::Closed { .. })
+        ));
+        assert!(matches!(
+            world.put_aside(&id, "ethan"),
+            Err(DiscardProposalError::Closed { .. })
+        ));
+        world.close(&thread.id, false).unwrap();
+    }
+
+    #[test]
+    fn a_proposal_may_go_stale_or_be_put_aside() {
+        let world = World::new();
+        world.add("login");
+        let thread = world.start("Designed tokens").unwrap();
+        let decision = world.decide(&thread.id, "Daily").unwrap().id;
+        world.take("barn").unwrap().unwrap();
+        let proposed = proposing(
+            vec![
+                drafted("rotate", &decision, &["login"]),
+                drafted("audit", &decision, &["rotate"]),
+            ],
+            None,
+        );
+        let replied = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let first = replied.proposals[0].id.clone();
+        world.say(&thread.id, "And the audit?").unwrap();
+        world.take("barn").unwrap().unwrap();
+        let again = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let second = again.proposals[1].id.clone();
+        let put_aside = world.put_aside(&second, "ethan").unwrap();
+        assert_eq!(world.put_aside(&second, "ethan").unwrap(), put_aside);
+        assert!(matches!(
+            world.accept(&second, "ethan", None),
+            Err(AcceptProposalError::AlreadyHandled {
+                accepted: false,
+                ..
+            })
+        ));
+        world.add("audit");
+        assert!(matches!(
+            world.accept(&first, "ethan", None),
+            Err(AcceptProposalError::NameTaken(taken)) if taken == name("audit")
+        ));
+        let lonely = World::new();
+        let thread = lonely.start("Designed lonely").unwrap();
+        let decision = lonely.decide(&thread.id, "Daily").unwrap().id;
+        lonely
+            .draft(&thread.id, &drafted("frame", &decision, &[]))
+            .unwrap();
+        lonely.take("barn").unwrap().unwrap();
+        let proposed = proposing(vec![drafted("rotate", &decision, &["frame"])], None);
+        let replied = lonely.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let id = replied.proposals[0].id.clone();
+        lonely.store.lose_next_updates(3);
+        assert!(matches!(
+            lonely.accept(&id, "ethan", None),
+            Err(AcceptProposalError::Contended)
+        ));
+        lonely.store.lose_next_updates(3);
+        assert!(matches!(
+            lonely.put_aside(&id, "ethan"),
+            Err(DiscardProposalError::Contended)
+        ));
+        lonely.store.set_unavailable(true);
+        assert!(matches!(
+            lonely.put_aside(&id, "ethan"),
+            Err(DiscardProposalError::Unavailable(_))
+        ));
+        assert!(matches!(
+            lonely.accept(&id, "ethan", None),
+            Err(AcceptProposalError::Unavailable(_))
+        ));
+        lonely.store.set_unavailable(false);
+        lonely.discard(&thread.id, "frame").unwrap();
+        assert!(matches!(
+            lonely.accept(&id, "ethan", None),
+            Err(AcceptProposalError::UnknownNeed(need)) if need == name("frame")
+        ));
     }
 }

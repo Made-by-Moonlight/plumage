@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use plumage_client_app::{RoostControl, RoostControlError};
+use plumage_client_app::{Role, RoostControl, RoostControlError};
 use plumage_kernel::{Fault, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::{UnixListener, UnixStream};
@@ -44,16 +44,13 @@ fn misread(error: WireError) -> RoostControlError {
 
 async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, RoostControlError> {
     match request {
-        Request::Spawn {
-            plume,
-            harness,
-            model,
-            repo,
-            remote,
-            tags,
-        } => {
-            let setup = wire::setup(&plume, harness, model, (&repo, remote), &tags);
-            roost.spawn(&setup.map_err(misread)?).await?;
+        Request::Spawn(spawning) => {
+            let setup = wire::setup(spawning, Role::Builder).map_err(misread)?;
+            roost.spawn(&setup).await?;
+        }
+        Request::SpawnDesigner(spawning) => {
+            let setup = wire::setup(spawning, Role::Designer).map_err(misread)?;
+            roost.spawn(&setup).await?;
         }
         Request::Plumes => {
             let status = roost.status().await?;

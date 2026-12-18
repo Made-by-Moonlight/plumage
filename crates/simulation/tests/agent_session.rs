@@ -144,7 +144,8 @@ mod agent_session {
             other @ (Whoami::NoWork
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
-            | Whoami::Done) => {
+            | Whoami::Done
+            | Whoami::Design(_)) => {
                 panic!("expected an item, got {other:?}: {:?}", session.standing())
             }
         }

@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    Clock, CloseThread, DecideQuestion, DiscardDraft, DraftWork, EditDecision, ItemStore,
-    ListThreads, NewThread, RecordDecision, SayInThread, SendDrafts, StartThread, ThreadStore,
-    ThreadView,
+    AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
+    EditDecision, ItemStore, KeepReply, ListThreads, NewThread, RecordDecision, ReplyInThread,
+    SayInThread, SendDrafts, StartThread, SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
 };
-use plumage_backend_domain::DefaultChecks;
+use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
-    AnswerText, CheckCommand, DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, Prose,
-    QuestionId, RepoName, Tag, Thread, ThreadId, Title,
+    AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, ItemName, Line, Outcome,
+    PlumeName, Proposal, ProposalId, Prose, QuestionId, RepoName, Tag, Thread, ThreadId, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -21,14 +21,16 @@ pub struct DesignHandler<S, C> {
     store: Arc<S>,
     clock: Arc<C>,
     default_checks: DefaultChecks,
+    lease: Lease,
 }
 
 impl<S, C> DesignHandler<S, C> {
-    pub fn new(store: Arc<S>, clock: Arc<C>, default_checks: DefaultChecks) -> Self {
+    pub fn new(store: Arc<S>, clock: Arc<C>, default_checks: DefaultChecks, lease: Lease) -> Self {
         Self {
             store,
             clock,
             default_checks,
+            lease,
         }
     }
 }
@@ -64,6 +66,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
                 by: message.by.to_string(),
                 at_ms: message.at.get(),
                 text: message.text.to_string(),
+                designer: message.designer,
             })
             .collect(),
         decisions: thread.decisions.iter().map(wire::decision).collect(),
@@ -81,6 +84,39 @@ pub fn thread(thread: &Thread) -> pb::Thread {
             by: closing.by.to_string(),
             at_ms: closing.at.get(),
         }),
+        design_agent: thread.design_agent,
+        awaited: thread.awaited.as_ref().map(|awaited| {
+            let hold = awaited.hold.as_ref();
+            pb::Awaited {
+                asked_at_ms: awaited.asked_at.get(),
+                held_by: hold.map(|hold| hold.by.to_string()).unwrap_or_default(),
+                held_since_ms: hold.map(|hold| hold.since.get()).unwrap_or_default(),
+                held_until_ms: hold.map(|hold| hold.until.get()).unwrap_or_default(),
+            }
+        }),
+        proposals: thread.proposals.iter().map(proposal).collect(),
+    }
+}
+
+fn proposal(proposal: &Proposal) -> pb::Proposal {
+    let handled = proposal.handled.as_ref();
+    pb::Proposal {
+        id: proposal.id.to_string(),
+        by: proposal.by.to_string(),
+        at_ms: proposal.at.get(),
+        ruling: proposal.ruling.as_ref().map(wire::ruling),
+        drafts: proposal.drafts.iter().map(draft_item).collect(),
+        handled_by: handled.map(|it| it.by.to_string()).unwrap_or_default(),
+        handled_at_ms: handled.map(|it| it.at.get()).unwrap_or_default(),
+        accepted: handled.is_some_and(|it| it.accepted),
+    }
+}
+
+fn designer(seen: &DesignerSeen) -> pb::Designer {
+    pb::Designer {
+        plume: seen.plume.to_string(),
+        repo: seen.repo.to_string(),
+        seen_ms: seen.at.get(),
     }
 }
 
@@ -109,6 +145,7 @@ fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
             repo,
             by,
             first,
+            design_agent: request.design_agent,
         }),
         _ => Err(invalid(&reader)),
     }
@@ -122,11 +159,22 @@ fn thread_and_by(reader: &mut Reader, id: &str, by: &str) -> (Option<ThreadId>, 
 }
 
 fn draft(reader: &mut Reader, raw: Option<&pb::DraftItem>) -> Option<DraftItem> {
+    proposed_draft(reader, raw, None)
+}
+
+fn proposed_draft(
+    reader: &mut Reader,
+    raw: Option<&pb::DraftItem>,
+    carries_out: Option<&DecisionId>,
+) -> Option<DraftItem> {
     let missing = pb::DraftItem::default();
     let raw = raw.unwrap_or(&missing);
     let name = reader.one("draft.name", ItemName::parse(&raw.name));
     let title = reader.one("draft.title", Title::parse(&raw.title));
-    let decision = reader.one("draft.decision", DecisionId::parse(&raw.decision));
+    let decision = match carries_out {
+        Some(decision) if raw.decision.is_empty() => Some(decision.clone()),
+        Some(_) | None => reader.one("draft.decision", DecisionId::parse(&raw.decision)),
+    };
     let tags = reader.many("draft.tags", &raw.tags, Tag::parse);
     let outcome = reader.one("draft.outcome", Outcome::parse(&raw.outcome));
     let why = reader.optional("draft.why", &raw.why, Prose::parse);
@@ -170,6 +218,7 @@ where
         Ok(Response::new(pb::ListThreadsResponse {
             now_ms: threads.now.get(),
             threads: threads.threads.iter().map(view).collect(),
+            designers: threads.designers.iter().map(designer).collect(),
         }))
     }
 
@@ -385,6 +434,169 @@ where
             question: Some(wire::question(&decided.question)),
             thread: decided.thread.to_string(),
             decision: Some(wire::decision(&decided.decision)),
+        }))
+    }
+
+    async fn switch_design_agent(
+        &self,
+        request: Request<pb::SwitchDesignAgentRequest>,
+    ) -> Result<Response<pb::SwitchDesignAgentResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let Some(id) = reader.one("id", ThreadId::parse(&request.id)) else {
+            return Err(invalid(&reader));
+        };
+        let switched = SwitchDesignAgent {
+            store: &*self.store,
+        }
+        .run(&id, request.on)
+        .await
+        .map_err(|error| status::switch_design_agent(&error))?;
+        Ok(Response::new(pb::SwitchDesignAgentResponse {
+            thread: Some(thread(&switched)),
+        }))
+    }
+
+    async fn take_reply(
+        &self,
+        request: Request<pb::TakeReplyRequest>,
+    ) -> Result<Response<pb::TakeReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let repo = reader.one("repo", RepoName::parse(&request.repo));
+        let (Some(plume), Some(repo)) = (plume, repo) else {
+            return Err(invalid(&reader));
+        };
+        let taken = TakeReply {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&plume, &repo)
+        .await
+        .map_err(|error| status::take_reply(&error))?;
+        Ok(Response::new(pb::TakeReplyResponse {
+            thread: taken.as_ref().map(thread),
+        }))
+    }
+
+    async fn keep_reply(
+        &self,
+        request: Request<pb::KeepReplyRequest>,
+    ) -> Result<Response<pb::KeepReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let (Some(id), Some(plume)) = (id, plume) else {
+            return Err(invalid(&reader));
+        };
+        let kept = KeepReply {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&id, &plume, request.let_go)
+        .await
+        .map_err(|error| status::keep_reply(&error))?;
+        Ok(Response::new(pb::KeepReplyResponse {
+            thread: Some(thread(&kept)),
+        }))
+    }
+
+    async fn reply(
+        &self,
+        request: Request<pb::ReplyRequest>,
+    ) -> Result<Response<pb::ReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let text = reader.one("text", Prose::parse(&request.text));
+        let ruling = request
+            .ruling
+            .as_ref()
+            .and_then(|ruling| reader.ruling(Some(ruling)));
+        let proposed_decision = id.as_ref().map(|id| DecisionId::of(id, 0));
+        let carries_out = proposed_decision.as_ref().filter(|_| ruling.is_some());
+        let drafts: Vec<Option<DraftItem>> = request
+            .drafts
+            .iter()
+            .map(|raw| proposed_draft(&mut reader, Some(raw), carries_out))
+            .collect();
+        let (Some(id), Some(plume), Some(text)) = (id, plume, text) else {
+            return Err(invalid(&reader));
+        };
+        let Some(drafts) = drafts.into_iter().collect::<Option<Vec<_>>>() else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let proposed = Proposed { ruling, drafts };
+        let replied = ReplyInThread {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &plume, &text, Some(&proposed))
+        .await
+        .map_err(|error| status::reply(&error))?;
+        Ok(Response::new(pb::ReplyResponse {
+            thread: Some(thread(&replied)),
+        }))
+    }
+
+    async fn accept_proposal(
+        &self,
+        request: Request<pb::AcceptProposalRequest>,
+    ) -> Result<Response<pb::AcceptProposalResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ProposalId::parse(&request.id));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let edited = request
+            .ruling
+            .as_ref()
+            .and_then(|ruling| reader.ruling(Some(ruling)));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let accepted = AcceptProposal {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, edited.as_ref())
+        .await
+        .map_err(|error| status::accept_proposal(&error))?;
+        Ok(Response::new(pb::AcceptProposalResponse {
+            thread: Some(thread(&accepted)),
+        }))
+    }
+
+    async fn discard_proposal(
+        &self,
+        request: Request<pb::DiscardProposalRequest>,
+    ) -> Result<Response<pb::DiscardProposalResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ProposalId::parse(&request.id));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let discarded = DiscardProposal {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by)
+        .await
+        .map_err(|error| status::discard_proposal(&error))?;
+        Ok(Response::new(pb::DiscardProposalResponse {
+            thread: Some(thread(&discarded)),
         }))
     }
 }

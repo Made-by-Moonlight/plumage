@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plumage_client_app::{
-    AdmitError, AgentAnswer, AgentDoor, AgentSession, BoardApi, EnvVar, McpServer, Workspaces,
+    AdmitError, AgentAnswer, AgentDoor, AgentSession, BoardApi, EnvVar, McpServer, Replies,
+    Workspaces,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncWrite, BufReader};
@@ -81,7 +82,7 @@ impl Door {
 
 impl<B, W> AgentDoor<B, W> for Door
 where
-    B: BoardApi + 'static,
+    B: BoardApi + Replies + 'static,
     W: Workspaces + 'static,
 {
     type Admitted = Admitted<B, W>;

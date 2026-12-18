@@ -17,9 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review,
-    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, UnsavedWork, WorkOrder,
-    Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadingOrder, RepoSource, ResumeError,
+    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -708,6 +708,22 @@ impl GitWorkspaces {
         Ok(desk.tree)
     }
 
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+        let mirror = self.mirror(&order.repo.name).await?;
+        let commit = mirror
+            .refresh(&order.repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        drop(mirror);
+        let checkout = CheckoutOrder {
+            plume: order.plume.clone(),
+            repo: order.repo.clone(),
+            commit,
+            keep_ignored: false,
+        };
+        self.open_checkout(&checkout).await
+    }
+
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
         let desk = self.checks_desk(&place.plume, &place.repo).await?;
         self.remove_tree(&desk).await?;
@@ -798,6 +814,12 @@ impl Workspaces for GitWorkspaces {
 
     async fn open_checkout(&self, order: &CheckoutOrder) -> Result<PathBuf, CheckoutError> {
         self.open_checkout(order)
+            .await
+            .map_err(trouble::checking_out)
+    }
+
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+        self.open_reading(order)
             .await
             .map_err(trouble::checking_out)
     }

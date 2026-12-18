@@ -5,7 +5,7 @@ mod files {
 
     use plumage_client_app::{
         Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-        RemoteAddress, RepoSource, SaveRecordError, SessionId, Submission, full_reason,
+        RemoteAddress, RepoSource, Role, SaveRecordError, SessionId, Submission, full_reason,
     };
     use plumage_client_records::{PAUSED, RecordFiles};
     use plumage_client_testing::records_contract;
@@ -22,6 +22,7 @@ mod files {
                 remote: RemoteAddress::new("https://me:s3cret@example.com/x"),
             },
             tags: Vec::new(),
+            role: Role::Builder,
         })
     }
 
@@ -53,7 +54,7 @@ mod files {
             (good[..good.len() / 2].to_owned(), "EOF"),
             (String::new(), "EOF"),
             (
-                good.replace("\"version\": 4", "\"version\": 5"),
+                good.replace("\"version\": 5", "\"version\": 6"),
                 "another version",
             ),
             (
@@ -198,7 +199,7 @@ mod files {
         records.set_paused(Some(UnixMillis::new(7))).unwrap();
         let path = home.path().join(PAUSED);
         let good = fs::read_to_string(&path).unwrap();
-        for bad in [String::new(), good.replace('4', "9"), "{}".to_owned()] {
+        for bad in [String::new(), good.replace('5', "9"), "{}".to_owned()] {
             fs::write(&path, &bad).unwrap();
             let Err(error @ LoadRecordError::Damaged { .. }) = records.paused_since() else {
                 panic!("{bad:?} was believed");

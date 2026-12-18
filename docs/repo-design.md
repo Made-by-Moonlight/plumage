@@ -369,8 +369,7 @@ So prose is fixed and small, and enforced by `just check`:
   plume's repo and tags to `AssignItem`.
 - Keeping every release reason as data. Only giving up is; the roost and
   `AgentSession` write the others in the item's progress log.
-- The design agent, the atlas, brains and themes from the design canvas. A thread
-  message names who wrote it, so a plume can write in one later (#7).
+- The atlas, brains and themes from the design canvas (#8).
 - `just new` templates and `just up`. Each lands when there is something real
   to scaffold or start.
 - A live board: clients poll every two seconds; server streaming comes later.
@@ -702,5 +701,35 @@ So prose is fixed and small, and enforced by `just check`:
 - `DesignService` is a new service beside `BoardService`, and the rest is new fields, so
   older clients and roosts keep working. A newer client against an older server is told
   the server answered in a way it does not understand.
-- The design agent is shown off in the app, with the reason. Nothing answers in a thread
-  but people, under their login name or `--as`.
+- People write in a thread under their login name or `--as`. The design agent came next.
+
+### Built in the design agent slice
+
+- A plume is a builder or a designer, chosen when it is added: `plumage spawn NAME
+  --designer`. A designer takes no items. It answers in threads whose design agent is on,
+  in its repo or in none. Its record keeps the role, and its spawn is a request older
+  roosts do not know, so they refuse a designer rather than run it as a builder.
+- A thread with the switch on waits for a reply whenever a person writes. The server
+  holds the reply for one designer at a time on the claim lease: `TakeReply` gives a plume
+  the thread it holds, else the one that waited longest. `KeepReply` renews or lets go.
+  A hold that lapses is free for any designer. A person who writes meanwhile is answered
+  by the next reply.
+- The roost takes the reply before a harness starts, so a designer with nothing to answer
+  costs nothing. Each reply gets one session in a fresh checkout of the latest default
+  branch, apart from the workspace and deleted afterwards, so nothing it writes or commits
+  is kept. The session is prompted like any other and gets the thread from `whoami`. Its
+  one tool is `reply`. Pausing ends the session and lets go of the reply; a paused roost
+  takes none. After three sessions without a reply the roost writes one for the plume
+  saying it stopped trying, which ends the wait until a person writes again.
+- A reply is a message marked as the designer's, with at most one proposal: a decision
+  and drafts that carry it out, or drafts for a decision the thread has. The domain
+  refuses any plume that wrote as a thread's designer when it decides, edits, sends or
+  accepts there (`OnlyProposes`), so a designer can put nothing on the board itself.
+- Accepting a proposal records its decision under the person's name, as they edited it,
+  and makes its drafts ordinary drafts that name it. Discarding keeps it in the thread as
+  put aside. Both are safe to repeat for the same person.
+- `TakeReply` notes when each designer asked, per repo. The app says plainly that nobody
+  will reply if no designer for the thread's repo asked in the last 90 seconds: none was
+  added, or all are paused or stopped.
+- Every change to the protocol is a new RPC, field or error reason. An older roost never
+  asks for replies; older clients see designer messages as messages and no proposals.

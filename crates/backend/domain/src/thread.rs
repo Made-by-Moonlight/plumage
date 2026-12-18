@@ -1,11 +1,70 @@
 use std::collections::BTreeSet;
 
 use plumage_kernel::{
-    Closing, Decision, DecisionId, DraftItem, ItemName, Message, PlumeName, Prose, QuestionId,
-    Recorded, Ruling, SentItem, Thread, ThreadId, UnixMillis,
+    Awaited, Closing, Decision, DecisionId, DraftItem, Handled, ItemName, Message, PlumeName,
+    Proposal, ProposalId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
+    Thread, ThreadId, UnixMillis,
 };
 
-use crate::{Brief, DefaultChecks, Item, ItemState, Links, Task};
+use crate::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{by} answers in this thread as its designer, so it may only propose")]
+pub struct OnlyProposes {
+    pub by: PlumeName,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DecideError {
+    #[error(transparent)]
+    Closed(#[from] Closed),
+    #[error(transparent)]
+    OnlyProposes(#[from] OnlyProposes),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    #[error(transparent)]
+    UnknownDecision(#[from] UnknownDecision),
+    #[error(transparent)]
+    OnlyProposes(#[from] OnlyProposes),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReplyError {
+    #[error(transparent)]
+    Closed(#[from] Closed),
+    #[error("nobody waits for a reply in this thread")]
+    NotAwaited,
+    #[error("the reply is not held by anyone; take it first")]
+    NotHeld,
+    #[error("{by} writes this reply")]
+    HeldByOther { by: PlumeName },
+    #[error(transparent)]
+    UnknownDecision(#[from] UnknownDecision),
+    #[error("an item named {0} is on the board already")]
+    NameTaken(ItemName),
+    #[error("{0} is proposed twice")]
+    DraftedTwice(ItemName),
+    #[error("{0} is neither on the board nor drafted in this thread")]
+    UnknownNeed(ItemName),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ProposalError {
+    #[error(transparent)]
+    Closed(#[from] Closed),
+    #[error(transparent)]
+    OnlyProposes(#[from] OnlyProposes),
+    #[error("this thread has no proposal {0}")]
+    NoSuchProposal(ProposalId),
+    #[error("{by} already took or put aside this proposal")]
+    AlreadyHandled { by: PlumeName, accepted: bool },
+    #[error("an item named {0} is on the board already")]
+    NameTaken(ItemName),
+    #[error("{0} is neither on the board nor drafted in this thread")]
+    UnknownNeed(ItemName),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{by} closed this thread; reopen it first")]
@@ -45,6 +104,8 @@ pub enum DiscardError {
 pub enum SendError {
     #[error(transparent)]
     Closed(#[from] Closed),
+    #[error(transparent)]
+    OnlyProposes(#[from] OnlyProposes),
     #[error("this thread has no drafts to send")]
     NothingToSend,
     #[error("an item named {0} is on the board already")]
@@ -62,6 +123,13 @@ fn open(thread: &Thread) -> Result<(), Closed> {
     }
 }
 
+fn not_designer(thread: &Thread, by: &PlumeName) -> Result<(), OnlyProposes> {
+    if thread.designers().contains(by) {
+        return Err(OnlyProposes { by: by.clone() });
+    }
+    Ok(())
+}
+
 pub fn say(thread: &Thread, by: &PlumeName, at: UnixMillis, text: Prose) -> Result<Thread, Closed> {
     open(thread)?;
     let mut said = thread.clone();
@@ -69,8 +137,295 @@ pub fn say(thread: &Thread, by: &PlumeName, at: UnixMillis, text: Prose) -> Resu
         by: by.clone(),
         at,
         text,
+        designer: false,
     });
+    if said.design_agent && !thread.designers().contains(by) {
+        said.awaited = Some(Awaited {
+            asked_at: at,
+            hold: thread
+                .awaited
+                .as_ref()
+                .and_then(|awaited| awaited.hold.clone()),
+        });
+    }
     Ok(said)
+}
+
+pub fn switch(thread: &Thread, on: bool) -> Result<Thread, Closed> {
+    open(thread)?;
+    let unanswered = thread
+        .messages
+        .last()
+        .filter(|last| !last.designer)
+        .map(|last| Awaited {
+            asked_at: last.at,
+            hold: None,
+        });
+    Ok(Thread {
+        design_agent: on,
+        awaited: if on {
+            thread.awaited.clone().or(unanswered)
+        } else {
+            None
+        },
+        ..thread.clone()
+    })
+}
+
+fn wants_reply(thread: &Thread) -> Option<&Awaited> {
+    if thread.closed.is_some() || !thread.design_agent {
+        return None;
+    }
+    thread.awaited.as_ref()
+}
+
+fn holder(thread: &Thread) -> Option<&PlumeName> {
+    let hold = wants_reply(thread)?.hold.as_ref()?;
+    Some(&hold.by)
+}
+
+pub fn take_reply(
+    threads: &[Thread],
+    plume: &PlumeName,
+    repo: &RepoName,
+    now: UnixMillis,
+    lease: &Lease,
+) -> Option<Thread> {
+    let held = threads.iter().find(|thread| holder(thread) == Some(plume));
+    let free = || {
+        threads
+            .iter()
+            .filter(|thread| thread.repo.as_ref().is_none_or(|own| own == repo))
+            .filter_map(|thread| Some((wants_reply(thread)?, thread)))
+            .filter(|(awaited, _)| awaited.hold.as_ref().is_none_or(|hold| hold.until <= now))
+            .min_by_key(|(awaited, thread)| (awaited.asked_at, &thread.id))
+            .map(|(_, thread)| thread)
+    };
+    let thread = held.or_else(free)?;
+    let mut taken = thread.clone();
+    let since = match holder(thread) {
+        Some(by) if by == plume => thread.awaited.as_ref()?.hold.as_ref()?.since,
+        Some(_) | None => now,
+    };
+    let awaited = taken.awaited.as_mut()?;
+    awaited.hold = Some(ReplyHold {
+        by: plume.clone(),
+        since,
+        until: now.plus(lease.ttl),
+    });
+    Some(taken)
+}
+
+fn own_hold<'t>(thread: &'t Thread, plume: &PlumeName) -> Result<&'t ReplyHold, ReplyError> {
+    open(thread)?;
+    let awaited = wants_reply(thread).ok_or(ReplyError::NotAwaited)?;
+    match &awaited.hold {
+        Some(hold) if &hold.by == plume => Ok(hold),
+        Some(hold) => Err(ReplyError::HeldByOther {
+            by: hold.by.clone(),
+        }),
+        None => Err(ReplyError::NotHeld),
+    }
+}
+
+pub fn keep_reply(
+    thread: &Thread,
+    plume: &PlumeName,
+    now: UnixMillis,
+    lease: &Lease,
+    let_go: bool,
+) -> Result<Thread, ReplyError> {
+    let hold = own_hold(thread, plume)?;
+    let kept = (!let_go).then(|| ReplyHold {
+        until: now.plus(lease.ttl),
+        ..hold.clone()
+    });
+    let mut changed = thread.clone();
+    if let Some(awaited) = changed.awaited.as_mut() {
+        awaited.hold = kept;
+    }
+    Ok(changed)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposed {
+    pub ruling: Option<Ruling>,
+    pub drafts: Vec<DraftItem>,
+}
+
+pub fn reply(
+    thread: &Thread,
+    plume: &PlumeName,
+    at: UnixMillis,
+    text: Prose,
+    proposed: Option<Proposed>,
+    on_board: &BTreeSet<ItemName>,
+) -> Result<Thread, ReplyError> {
+    let hold = own_hold(thread, plume)?.clone();
+    let mut replied = thread.clone();
+    replied.messages.push(Message {
+        by: plume.clone(),
+        at,
+        text,
+        designer: true,
+    });
+    if let Some(proposal) = proposed.filter(|it| it.ruling.is_some() || !it.drafts.is_empty()) {
+        let drafts = proposed_drafts(thread, &proposal, on_board)?;
+        replied.proposals.push(Proposal {
+            id: thread.next_proposal(),
+            by: plume.clone(),
+            at,
+            ruling: proposal.ruling,
+            drafts,
+            handled: None,
+        });
+    }
+    replied.awaited = thread
+        .awaited
+        .as_ref()
+        .filter(|awaited| awaited.asked_at > hold.since)
+        .map(|awaited| Awaited {
+            asked_at: awaited.asked_at,
+            hold: None,
+        });
+    Ok(replied)
+}
+
+fn proposed_drafts(
+    thread: &Thread,
+    proposal: &Proposed,
+    on_board: &BTreeSet<ItemName>,
+) -> Result<Vec<DraftItem>, ReplyError> {
+    let mut names = BTreeSet::new();
+    let mut drafts = Vec::new();
+    for draft in &proposal.drafts {
+        if on_board.contains(&draft.name) || is_sent(thread, &draft.name) {
+            return Err(ReplyError::NameTaken(draft.name.clone()));
+        }
+        if !names.insert(&draft.name) {
+            return Err(ReplyError::DraftedTwice(draft.name.clone()));
+        }
+        let decision = match proposal.ruling {
+            Some(_) => thread.next_decision(),
+            None if thread.decision(&draft.decision).is_some() => draft.decision.clone(),
+            None => return Err(UnknownDecision(draft.decision.clone()).into()),
+        };
+        drafts.push(DraftItem {
+            decision,
+            ..draft.clone()
+        });
+    }
+    for draft in &drafts {
+        let known = |need: &&ItemName| {
+            names.contains(need)
+                || on_board.contains(*need)
+                || thread.drafts.iter().any(|other| &other.name == *need)
+        };
+        if let Some(unknown) = draft.needs.iter().find(|need| !known(need)) {
+            return Err(ReplyError::UnknownNeed(unknown.clone()));
+        }
+    }
+    Ok(drafts)
+}
+
+fn unhandled<'t>(
+    thread: &'t Thread,
+    id: &ProposalId,
+    by: &PlumeName,
+) -> Result<&'t Proposal, ProposalError> {
+    open(thread)?;
+    not_designer(thread, by)?;
+    let proposal = thread
+        .proposal(id)
+        .ok_or_else(|| ProposalError::NoSuchProposal(id.clone()))?;
+    match &proposal.handled {
+        Some(handled) => Err(ProposalError::AlreadyHandled {
+            by: handled.by.clone(),
+            accepted: handled.accepted,
+        }),
+        None => Ok(proposal),
+    }
+}
+
+fn handle(thread: &mut Thread, id: &ProposalId, handled: Handled) {
+    if let Some(proposal) = thread.proposals.iter_mut().find(|it| &it.id == id) {
+        proposal.handled = Some(handled);
+    }
+}
+
+pub fn accept(
+    thread: &Thread,
+    id: &ProposalId,
+    by: &PlumeName,
+    at: UnixMillis,
+    edited: Option<Ruling>,
+    on_board: &BTreeSet<ItemName>,
+) -> Result<(Thread, Option<Decision>), ProposalError> {
+    let proposal = unhandled(thread, id, by)?.clone();
+    let mut accepted = thread.clone();
+    let mut decision = None;
+    if let Some(proposed) = &proposal.ruling {
+        let ruling = edited.unwrap_or_else(|| proposed.clone());
+        let (decided, recorded) = match decide(thread, by, at, ruling, None) {
+            Ok(done) => done,
+            Err(DecideError::Closed(closed)) => return Err(closed.into()),
+            Err(DecideError::OnlyProposes(only)) => return Err(only.into()),
+        };
+        accepted = decided;
+        decision = Some(recorded);
+    }
+    let proposed: BTreeSet<&ItemName> = proposal.drafts.iter().map(|draft| &draft.name).collect();
+    for draft in &proposal.drafts {
+        if on_board.contains(&draft.name) || is_sent(thread, &draft.name) {
+            return Err(ProposalError::NameTaken(draft.name.clone()));
+        }
+        let known = |need: &&ItemName| {
+            proposed.contains(need)
+                || on_board.contains(*need)
+                || thread.drafts.iter().any(|other| &other.name == *need)
+        };
+        if let Some(unknown) = draft.needs.iter().find(|need| !known(need)) {
+            return Err(ProposalError::UnknownNeed(unknown.clone()));
+        }
+        let draft = DraftItem {
+            decision: decision
+                .as_ref()
+                .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
+            ..draft.clone()
+        };
+        match accepted
+            .drafts
+            .iter_mut()
+            .find(|old| old.name == draft.name)
+        {
+            Some(old) => *old = draft,
+            None => accepted.drafts.push(draft),
+        }
+    }
+    let handled = Handled {
+        by: by.clone(),
+        at,
+        accepted: true,
+    };
+    handle(&mut accepted, id, handled);
+    Ok((accepted, decision))
+}
+
+pub fn discard_proposal(
+    thread: &Thread,
+    id: &ProposalId,
+    by: &PlumeName,
+    at: UnixMillis,
+) -> Result<Thread, ProposalError> {
+    unhandled(thread, id, by)?;
+    let mut discarded = thread.clone();
+    let handled = Handled {
+        by: by.clone(),
+        at,
+        accepted: false,
+    };
+    handle(&mut discarded, id, handled);
+    Ok(discarded)
 }
 
 pub fn close(thread: &Thread, by: &PlumeName, at: UnixMillis) -> Thread {
@@ -97,8 +452,9 @@ pub fn decide(
     at: UnixMillis,
     ruling: Ruling,
     answers: Option<QuestionId>,
-) -> Result<(Thread, Decision), Closed> {
+) -> Result<(Thread, Decision), DecideError> {
     open(thread)?;
+    not_designer(thread, by)?;
     let decision = Decision {
         id: thread.next_decision(),
         answers,
@@ -120,7 +476,8 @@ pub fn edit(
     by: &PlumeName,
     at: UnixMillis,
     ruling: Ruling,
-) -> Result<(Thread, Decision), UnknownDecision> {
+) -> Result<(Thread, Decision), EditError> {
+    not_designer(thread, by)?;
     let mut edited = thread.clone();
     let decision = edited
         .decisions
@@ -191,6 +548,7 @@ pub fn send(
     defaults: &DefaultChecks,
 ) -> Result<(Thread, Vec<Item>), SendError> {
     open(thread)?;
+    not_designer(thread, by)?;
     if thread.drafts.is_empty() {
         return Err(SendError::NothingToSend);
     }
@@ -291,15 +649,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Ruling, Tag,
-        Thread, ThreadId, Title, UnixMillis,
+        CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Proposal, Prose, RepoName,
+        Ruling, Tag, Thread, ThreadId, Title, UnixMillis,
     };
 
     use super::{
-        Closed, DiscardError, DraftError, SendError, UnknownDecision, close, decide, discard,
-        draft, edit, items_from, reopen, say, send,
+        Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes, ProposalError,
+        Proposed, ReplyError, SendError, UnknownDecision, accept, close, decide, discard,
+        discard_proposal, draft, edit, items_from, keep_reply, reopen, reply, say, send, switch,
+        take_reply,
     };
-    use crate::{DefaultChecks, Item, Links, Task};
+    use crate::{DefaultChecks, Item, Lease, Links, Task};
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -334,6 +694,9 @@ mod tests {
             drafts: Vec::new(),
             sent: Vec::new(),
             closed: None,
+            design_agent: false,
+            awaited: None,
+            proposals: Vec::new(),
         }
     }
 
@@ -366,7 +729,7 @@ mod tests {
         );
         assert_eq!(
             decide(&closed, &ethan(), at(6), ruling("Daily"), None).map(|(_, d)| d),
-            Err(refusal)
+            Err(DecideError::Closed(refusal))
         );
         assert_eq!(
             discard(&closed, &name("x")),
@@ -414,7 +777,9 @@ mod tests {
         assert_eq!(edited.decision(&decision.id), Some(&latest));
         assert_eq!(
             edit(&both, &both.next_decision(), &ethan(), at(4), ruling("x")).map(|(_, d)| d),
-            Err(UnknownDecision(both.next_decision()))
+            Err(EditError::UnknownDecision(UnknownDecision(
+                both.next_decision()
+            )))
         );
     }
 
@@ -511,5 +876,319 @@ mod tests {
             .map(ItemName::as_str)
             .collect();
         assert_eq!(from, ["frame", "frame-rework-1", "rotate", "verify-frame"]);
+    }
+
+    fn barn() -> PlumeName {
+        PlumeName::parse("barn").unwrap()
+    }
+
+    fn lease() -> Lease {
+        Lease {
+            ttl: std::time::Duration::from_secs(60),
+        }
+    }
+
+    fn repo() -> RepoName {
+        RepoName::parse("plumage").unwrap()
+    }
+
+    fn asked() -> Thread {
+        let on = switch(&thread(), true).unwrap();
+        say(
+            &on,
+            &ethan(),
+            at(10),
+            Prose::parse("How should tokens rotate?").unwrap(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_reply_is_awaited_only_while_the_designer_is_on() {
+        let off = say(&thread(), &ethan(), at(2), Prose::parse("Hi").unwrap()).unwrap();
+        assert_eq!(off.awaited, None);
+        assert_eq!(
+            take_reply(
+                std::slice::from_ref(&off),
+                &barn(),
+                &repo(),
+                at(3),
+                &lease()
+            ),
+            None
+        );
+        let on = switch(&off, true).unwrap();
+        assert_eq!(on.awaited.as_ref().map(|it| it.asked_at), Some(at(2)));
+        assert_eq!(switch(&on, false).unwrap().awaited, None);
+        let elsewhere = Thread {
+            repo: Some(RepoName::parse("other").unwrap()),
+            ..on.clone()
+        };
+        assert_eq!(
+            take_reply(&[elsewhere], &barn(), &repo(), at(3), &lease()),
+            None
+        );
+        assert_eq!(
+            switch(&close(&on, &ethan(), at(4)), true),
+            Err(Closed { by: ethan() })
+        );
+    }
+
+    #[test]
+    fn one_designer_holds_a_reply_until_it_lapses() {
+        let waiting = asked();
+        let held = take_reply(&[waiting], &barn(), &repo(), at(11), &lease()).unwrap();
+        let holding = held.awaited.as_ref().unwrap().hold.clone().unwrap();
+        assert_eq!((holding.by.clone(), holding.since), (barn(), at(11)));
+        let closed = close(&held, &ethan(), at(12));
+        let text = Prose::parse("Too late.").unwrap();
+        assert_eq!(
+            reply(&closed, &barn(), at(13), text, None, &BTreeSet::new()),
+            Err(ReplyError::Closed(Closed { by: ethan() }))
+        );
+        let tawny = PlumeName::parse("tawny").unwrap();
+        assert_eq!(
+            take_reply(
+                std::slice::from_ref(&held),
+                &tawny,
+                &repo(),
+                at(12),
+                &lease()
+            ),
+            None
+        );
+        assert_eq!(
+            keep_reply(&held, &tawny, at(12), &lease(), false),
+            Err(ReplyError::HeldByOther { by: barn() })
+        );
+        let again = take_reply(
+            std::slice::from_ref(&held),
+            &barn(),
+            &repo(),
+            at(20),
+            &lease(),
+        )
+        .unwrap();
+        assert_eq!(again.awaited.unwrap().hold.unwrap().since, at(11));
+        let lapsed = holding.until.plus(std::time::Duration::from_secs(1));
+        assert!(
+            take_reply(
+                std::slice::from_ref(&held),
+                &tawny,
+                &repo(),
+                lapsed,
+                &lease()
+            )
+            .is_some()
+        );
+        let free = keep_reply(&held, &barn(), at(13), &lease(), true).unwrap();
+        assert_eq!(
+            keep_reply(&free, &barn(), at(14), &lease(), false),
+            Err(ReplyError::NotHeld)
+        );
+        assert_eq!(
+            keep_reply(&thread(), &barn(), at(14), &lease(), false),
+            Err(ReplyError::NotAwaited)
+        );
+    }
+
+    fn proposed_in_reply() -> (Thread, Proposal, BTreeSet<ItemName>) {
+        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let (held, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
+        let board = BTreeSet::from([name("login")]);
+        let proposed = Proposed {
+            ruling: Some(ruling("Daily, at midnight")),
+            drafts: vec![drafted("rotate", &held, &["login"])],
+        };
+        let text = Prose::parse("Rotate daily; here is the work.").unwrap();
+        let replied = reply(&held, &barn(), at(13), text, Some(proposed), &board).unwrap();
+        let proposal = replied.proposals[0].clone();
+        (replied, proposal, board)
+    }
+
+    #[test]
+    fn a_person_accepts_a_proposal_or_puts_it_aside() {
+        let (replied, proposal, board) = proposed_in_reply();
+        let edited = ruling("Daily, at noon");
+        let (taken, decision) = accept(
+            &replied,
+            &proposal.id,
+            &ethan(),
+            at(15),
+            Some(edited.clone()),
+            &board,
+        )
+        .unwrap();
+        let decision = decision.unwrap();
+        assert_eq!(
+            (decision.first.by.clone(), decision.ruling()),
+            (ethan(), &edited)
+        );
+        assert_eq!(taken.drafts[0].decision, decision.id);
+        assert_eq!(
+            accept(&taken, &proposal.id, &ethan(), at(16), None, &board).map(|(t, _)| t),
+            Err(ProposalError::AlreadyHandled {
+                by: ethan(),
+                accepted: true
+            })
+        );
+        let missing = taken.next_proposal();
+        assert_eq!(
+            discard_proposal(&taken, &missing, &ethan(), at(16)),
+            Err(ProposalError::NoSuchProposal(missing))
+        );
+        let taken_board = BTreeSet::from([name("login"), name("rotate")]);
+        assert_eq!(
+            accept(&replied, &proposal.id, &ethan(), at(15), None, &taken_board).map(|(t, _)| t),
+            Err(ProposalError::NameTaken(name("rotate")))
+        );
+        assert_eq!(
+            accept(
+                &replied,
+                &proposal.id,
+                &ethan(),
+                at(15),
+                None,
+                &BTreeSet::new()
+            )
+            .map(|(t, _)| t),
+            Err(ProposalError::UnknownNeed(name("login")))
+        );
+        let put_aside = discard_proposal(&replied, &proposal.id, &ethan(), at(16)).unwrap();
+        assert_eq!(put_aside.drafts, [] as [plumage_kernel::DraftItem; 0]);
+        assert_eq!(
+            discard_proposal(
+                &close(&put_aside, &ethan(), at(17)),
+                &proposal.id,
+                &ethan(),
+                at(18)
+            ),
+            Err(ProposalError::Closed(Closed { by: ethan() }))
+        );
+        assert_eq!(put_aside.last_active(), at(16));
+    }
+
+    #[test]
+    fn a_designer_only_proposes() {
+        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let (with_decision, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
+        let held = with_decision;
+        let board = BTreeSet::from([name("login")]);
+        let text = || Prose::parse("Rotate daily; here is the work.").unwrap();
+        let proposing = |drafts: Vec<DraftItem>, with_ruling: bool| {
+            Some(Proposed {
+                ruling: with_ruling.then(|| ruling("Daily, at midnight")),
+                drafts,
+            })
+        };
+        let rotate = drafted("rotate", &held, &["login"]);
+        for (drafts, with_ruling, refusal) in [
+            (
+                vec![drafted("login", &held, &[])],
+                true,
+                ReplyError::NameTaken(name("login")),
+            ),
+            (
+                vec![rotate.clone(), rotate.clone()],
+                true,
+                ReplyError::DraftedTwice(name("rotate")),
+            ),
+            (
+                vec![drafted("frame", &held, &["nowhere"])],
+                true,
+                ReplyError::UnknownNeed(name("nowhere")),
+            ),
+            (
+                vec![DraftItem {
+                    decision: held.next_decision(),
+                    ..rotate.clone()
+                }],
+                false,
+                ReplyError::UnknownDecision(UnknownDecision(held.next_decision())),
+            ),
+        ] {
+            assert_eq!(
+                reply(
+                    &held,
+                    &barn(),
+                    at(13),
+                    text(),
+                    proposing(drafts, with_ruling),
+                    &board
+                ),
+                Err(refusal)
+            );
+        }
+        let replied = reply(
+            &held,
+            &barn(),
+            at(13),
+            text(),
+            proposing(vec![rotate.clone()], true),
+            &board,
+        )
+        .unwrap();
+        assert_eq!(replied.awaited, None);
+        assert_eq!(replied.decisions.len(), 1);
+        assert_eq!(replied.drafts, [] as [plumage_kernel::DraftItem; 0]);
+        let proposal = replied.proposals[0].clone();
+        assert_eq!(proposal.drafts[0].decision, held.next_decision());
+        assert_eq!(
+            reply(&replied, &barn(), at(14), text(), None, &board),
+            Err(ReplyError::NotAwaited)
+        );
+        let only = OnlyProposes { by: barn() };
+        assert_eq!(
+            decide(&replied, &barn(), at(14), ruling("x"), None).map(|(_, d)| d),
+            Err(DecideError::OnlyProposes(only.clone()))
+        );
+        assert_eq!(
+            edit(
+                &replied,
+                &held.decisions[0].id,
+                &barn(),
+                at(14),
+                ruling("x")
+            )
+            .map(|(_, d)| d),
+            Err(EditError::OnlyProposes(only.clone()))
+        );
+        assert_eq!(
+            accept(&replied, &proposal.id, &barn(), at(14), None, &board).map(|(t, _)| t),
+            Err(ProposalError::OnlyProposes(only.clone()))
+        );
+        let drafted = draft(&replied, drafted("frame", &replied, &[]), &board).unwrap();
+        assert_eq!(
+            send(&drafted, &barn(), at(14), &board, &DefaultChecks::default()).map(|(t, _)| t),
+            Err(SendError::OnlyProposes(only))
+        );
+    }
+
+    #[test]
+    fn a_person_who_writes_meanwhile_is_answered_next() {
+        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let more = say(
+            &held,
+            &ethan(),
+            at(12),
+            Prose::parse("Also: tests?").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            more.awaited.as_ref().unwrap().hold.as_ref().unwrap().by,
+            barn()
+        );
+        let replied = reply(
+            &more,
+            &barn(),
+            at(13),
+            Prose::parse("Daily.").unwrap(),
+            None,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let next = replied.awaited.unwrap();
+        assert_eq!((next.asked_at, next.hold), (at(12), None));
+        assert_eq!(replied.proposals, []);
     }
 }

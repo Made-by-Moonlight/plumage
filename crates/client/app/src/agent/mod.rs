@@ -1,8 +1,10 @@
 mod assignment;
+mod reply;
 mod session;
 mod wording;
 
 pub use assignment::{Assignment, Beginning, Finished, Job, Parent};
+pub use reply::{DesignJob, WriteReplyError};
 pub use session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, OpenSessionError,
     SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,

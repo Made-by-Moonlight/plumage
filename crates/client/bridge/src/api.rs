@@ -5,18 +5,18 @@ use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
     AnswerQuestionError, AskedQuestion, BoardActions, BoardView, Card, CardState, CloseThreadError,
-    Column, ColumnKind, DecideQuestionError, DesignActions, DesignView, DiscardDraftError,
-    DraftWorkError, EditDecisionError, ListQuestionsError, LoadBoardError, LoadThreadsError,
-    LocalServices, Machine, NewThread, QuestionsView, RecordDecisionError, RequestContextError,
-    SayInThreadError, SendDraftsError, ServiceState, StartThreadError, ThreadView, age_label,
-    full_reason,
+    Column, ColumnKind, DecideQuestionError, DesignActions, DesignView, Designing,
+    DiscardDraftError, DraftWorkError, EditDecisionError, ListQuestionsError, LoadBoardError,
+    LoadThreadsError, LocalServices, Machine, NewThread, ProposalActionError, QuestionsView,
+    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
+    StartThreadError, SwitchDesignAgentError, ThreadView, age_label, full_reason,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemKind, ItemName, Line, Outcome,
-    PlumeName, Prose, QuestionId, Recorded, Remark, RepoName, Ruling, Stage, Statement, Step, Tag,
-    TextError, ThreadId, Title, Turn, UnixMillis,
+    PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark, RepoName, Ruling, Stage,
+    Statement, Step, Tag, TextError, ThreadId, Title, Turn, UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -484,6 +484,9 @@ pub enum DesignProblem {
     AlreadyAnswered,
     Withdrawn,
     NotFromAThread,
+    OnlyProposes,
+    ProposalGone,
+    ProposalHandled,
     Contended,
     RuntimeUnavailable,
     ServerUnreachable,
@@ -502,6 +505,27 @@ pub struct MessageDto {
     pub by: String,
     pub age: String,
     pub text: String,
+    pub designer: bool,
+}
+
+pub struct ProposalDto {
+    pub id: String,
+    pub by: String,
+    pub age: String,
+    pub decided: Option<String>,
+    pub why: Option<String>,
+    pub considered: Vec<String>,
+    pub drafts: Vec<DraftDto>,
+    pub handled_by: Option<String>,
+    pub accepted: bool,
+}
+
+pub enum DesigningKind {
+    Off,
+    Ready,
+    Writing,
+    Waiting,
+    NobodyAround,
 }
 
 pub struct WordingDto {
@@ -545,6 +569,7 @@ pub enum EntryKind {
     Message,
     Decision,
     Question,
+    Proposal,
 }
 
 pub struct EntryDto {
@@ -552,6 +577,7 @@ pub struct EntryDto {
     pub message: Option<MessageDto>,
     pub decision: Option<DecisionDto>,
     pub question: Option<QuestionDto>,
+    pub proposal: Option<ProposalDto>,
 }
 
 pub struct ThreadDto {
@@ -568,6 +594,10 @@ pub struct ThreadDto {
     pub open_questions: Vec<QuestionDto>,
     pub drafts: Vec<DraftDto>,
     pub sent: Vec<SentDto>,
+    pub design_agent: bool,
+    pub designing: DesigningKind,
+    pub designing_by: Option<String>,
+    pub open_proposals: Vec<ProposalDto>,
 }
 
 pub struct DesignDto {
@@ -613,6 +643,7 @@ impl BoardClient {
         tags: &str,
         repo: &str,
         first: &str,
+        design_agent: bool,
     ) -> Result<String, DesignFailure> {
         let new = NewThread {
             title: Title::parse(title)
@@ -621,6 +652,7 @@ impl BoardClient {
             repo: given(repo, "repo", RepoName::parse)?,
             by: person(),
             first: given(first, "text", Prose::parse)?,
+            design_agent,
         };
         let started = design_runtime()?.block_on(DesignActions { api: &self.api }.start(&new));
         started
@@ -646,6 +678,39 @@ impl BoardClient {
         closed
             .map(|_thread| ())
             .map_err(|error| close_thread_refused(&error))
+    }
+
+    pub fn switch_design_agent(&self, thread: &str, on: bool) -> Result<(), DesignFailure> {
+        let id = thread_id(thread)?;
+        let switched = design_runtime()?
+            .block_on(DesignActions { api: &self.api }.switch_design_agent(&id, on));
+        switched
+            .map(|_thread| ())
+            .map_err(|error| switch_refused(&error))
+    }
+
+    pub fn accept_proposal(
+        &self,
+        proposal: &str,
+        edited: Option<RulingInput>,
+    ) -> Result<(), DesignFailure> {
+        let id = name_in(proposal, "proposal", ProposalId::parse)?;
+        let edited = edited.as_ref().map(ruling_in).transpose()?;
+        let accepted = design_runtime()?.block_on(
+            DesignActions { api: &self.api }.accept_proposal(&id, &person(), edited.as_ref()),
+        );
+        accepted
+            .map(|_thread| ())
+            .map_err(|error| proposal_refused(&error))
+    }
+
+    pub fn discard_proposal(&self, proposal: &str) -> Result<(), DesignFailure> {
+        let id = name_in(proposal, "proposal", ProposalId::parse)?;
+        let discarded = design_runtime()?
+            .block_on(DesignActions { api: &self.api }.discard_proposal(&id, &person()));
+        discarded
+            .map(|_thread| ())
+            .map_err(|error| proposal_refused(&error))
     }
 
     pub fn record_decision(
@@ -880,10 +945,41 @@ fn close_thread_refused(error: &CloseThreadError) -> DesignFailure {
     }
 }
 
+fn switch_refused(error: &SwitchDesignAgentError) -> DesignFailure {
+    match error {
+        SwitchDesignAgentError::NotFound => refused(DesignProblem::ThreadGone),
+        SwitchDesignAgentError::Closed { by } => by_whom(DesignProblem::Closed, by),
+        SwitchDesignAgentError::Contended => refused(DesignProblem::Contended),
+        SwitchDesignAgentError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
+        SwitchDesignAgentError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
+        SwitchDesignAgentError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
+        SwitchDesignAgentError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
+    }
+}
+
+fn proposal_refused(error: &ProposalActionError) -> DesignFailure {
+    match error {
+        ProposalActionError::NotFound => refused(DesignProblem::ProposalGone),
+        ProposalActionError::Closed { by } => by_whom(DesignProblem::Closed, by),
+        ProposalActionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
+        ProposalActionError::AlreadyHandled { by, .. } => {
+            by_whom(DesignProblem::ProposalHandled, by)
+        }
+        ProposalActionError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
+        ProposalActionError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
+        ProposalActionError::Contended => refused(DesignProblem::Contended),
+        ProposalActionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
+        ProposalActionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
+        ProposalActionError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
+        ProposalActionError::ServerMisbehaved(_) => refused(DesignProblem::ServerMisbehaved),
+    }
+}
+
 fn record_decision_refused(error: &RecordDecisionError) -> DesignFailure {
     match error {
         RecordDecisionError::NotFound => refused(DesignProblem::ThreadGone),
         RecordDecisionError::Closed { by } => by_whom(DesignProblem::Closed, by),
+        RecordDecisionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         RecordDecisionError::Contended => refused(DesignProblem::Contended),
         RecordDecisionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         RecordDecisionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -895,6 +991,7 @@ fn record_decision_refused(error: &RecordDecisionError) -> DesignFailure {
 fn edit_decision_refused(error: &EditDecisionError) -> DesignFailure {
     match error {
         EditDecisionError::NotFound => refused(DesignProblem::DecisionGone),
+        EditDecisionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         EditDecisionError::Contended => refused(DesignProblem::Contended),
         EditDecisionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         EditDecisionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -940,6 +1037,7 @@ fn send_drafts_refused(error: &SendDraftsError) -> DesignFailure {
         SendDraftsError::NotFound => refused(DesignProblem::ThreadGone),
         SendDraftsError::Closed { by } => by_whom(DesignProblem::Closed, by),
         SendDraftsError::NothingToSend => refused(DesignProblem::NothingToSend),
+        SendDraftsError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         SendDraftsError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         SendDraftsError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
         SendDraftsError::Contended => refused(DesignProblem::Contended),
@@ -957,6 +1055,7 @@ fn decide_question_refused(error: &DecideQuestionError) -> DesignFailure {
         DecideQuestionError::AlreadyAnswered { by } => by_whom(DesignProblem::AlreadyAnswered, by),
         DecideQuestionError::Withdrawn { by } => by_whom(DesignProblem::Withdrawn, by),
         DecideQuestionError::Closed { by } => by_whom(DesignProblem::Closed, by),
+        DecideQuestionError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         DecideQuestionError::Contended => refused(DesignProblem::Contended),
         DecideQuestionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         DecideQuestionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -1024,8 +1123,39 @@ fn counted(count: usize, one: &str, many: &str) -> Option<String> {
     }
 }
 
-fn thread_dto(view: &ThreadView, now: UnixMillis) -> ThreadDto {
+fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
+    let ruling = proposal.ruling.as_ref();
+    ProposalDto {
+        id: proposal.id.to_string(),
+        by: proposal.by.to_string(),
+        age: ago(now, proposal.at),
+        decided: ruling.map(|ruling| ruling.decided.to_string()),
+        why: ruling.map(|ruling| ruling.why.to_string()),
+        considered: ruling
+            .map(|ruling| all(&ruling.considered))
+            .unwrap_or_default(),
+        drafts: proposal.drafts.iter().map(draft_dto).collect(),
+        handled_by: proposal
+            .handled
+            .as_ref()
+            .map(|handled| handled.by.to_string()),
+        accepted: proposal
+            .handled
+            .as_ref()
+            .is_some_and(|handled| handled.accepted),
+    }
+}
+
+fn thread_dto(view: &ThreadView, design: &DesignView) -> ThreadDto {
+    let now = design.now;
     let thread = &view.thread;
+    let (designing, designing_by) = match design.designing(view) {
+        Designing::Off => (DesigningKind::Off, None),
+        Designing::Ready => (DesigningKind::Ready, None),
+        Designing::Writing { by } => (DesigningKind::Writing, Some(by.to_string())),
+        Designing::Waiting => (DesigningKind::Waiting, None),
+        Designing::NobodyAround => (DesigningKind::NobodyAround, None),
+    };
     let waiting = view.open_questions().count();
     let summary = [
         thread
@@ -1042,6 +1172,7 @@ fn thread_dto(view: &ThreadView, now: UnixMillis) -> ThreadDto {
         message: None,
         decision: None,
         question: None,
+        proposal: None,
     };
     let mut timed: Vec<(UnixMillis, EntryDto)> = Vec::new();
     for message in &thread.messages {
@@ -1049,6 +1180,7 @@ fn thread_dto(view: &ThreadView, now: UnixMillis) -> ThreadDto {
             by: message.by.to_string(),
             age: ago(now, message.at),
             text: message.text.to_string(),
+            designer: message.designer,
         };
         timed.push((
             message.at,
@@ -1075,6 +1207,16 @@ fn thread_dto(view: &ThreadView, now: UnixMillis) -> ThreadDto {
             EntryDto {
                 question: Some(shown),
                 ..entry(EntryKind::Question)
+            },
+        ));
+    }
+    for proposal in &thread.proposals {
+        let shown = proposal_dto(proposal, now);
+        timed.push((
+            proposal.at,
+            EntryDto {
+                proposal: Some(shown),
+                ..entry(EntryKind::Proposal)
             },
         ));
     }
@@ -1112,6 +1254,15 @@ fn thread_dto(view: &ThreadView, now: UnixMillis) -> ThreadDto {
                 age: ago(now, sent.at),
             })
             .collect(),
+        design_agent: thread.design_agent,
+        designing,
+        designing_by,
+        open_proposals: thread
+            .proposals
+            .iter()
+            .filter(|proposal| proposal.handled.is_none())
+            .map(|proposal| proposal_dto(proposal, now))
+            .collect(),
     }
 }
 
@@ -1120,7 +1271,7 @@ fn design_dto(view: &DesignView) -> DesignDto {
         threads: view
             .threads
             .iter()
-            .map(|thread| thread_dto(thread, view.now))
+            .map(|thread| thread_dto(thread, view))
             .collect(),
         waiting_questions: u32::try_from(view.waiting_questions()).unwrap_or(u32::MAX),
     }

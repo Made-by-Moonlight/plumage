@@ -3,14 +3,15 @@ mod design_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
         CloseThreadError, DecideQuestionError, DesignActions, DesignApiError, DiscardDraftError,
-        DraftWorkError, EditDecisionError, LoadThreadsError, NewThread, RecordDecisionError,
-        SayInThreadError, SendDraftsError, StartThreadError,
+        DraftWorkError, EditDecisionError, LoadThreadsError, NewThread, ProposalActionError,
+        RecordDecisionError, SayInThreadError, SendDraftsError, StartThreadError,
+        SwitchDesignAgentError,
     };
     use plumage_client_domain::AskedQuestion;
     use plumage_client_testing::{FakeClock, FakeDesignApi, InjectedFault};
     use plumage_kernel::{
         AnswerText, Choices, DecisionId, DraftItem, Fault, ItemName, Opening, Outcome, PlumeName,
-        Prose, Question, QuestionId, Ruling, Statement, ThreadId, Title, UnixMillis,
+        ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadId, Title, UnixMillis,
     };
 
     fn ana() -> PlumeName {
@@ -60,6 +61,7 @@ mod design_actions {
             repo: None,
             by: ana(),
             first: Some(prose()),
+            design_agent: false,
         }
     }
 
@@ -156,6 +158,177 @@ mod design_actions {
         ));
         block_on(actions.close(&thread.id, &ana(), true)).unwrap();
         assert!(block_on(actions.say(&thread.id, &ana(), &prose())).is_ok());
+    }
+
+    fn owl() -> PlumeName {
+        PlumeName::parse("owl").unwrap()
+    }
+
+    fn proposal_id() -> ProposalId {
+        ProposalId::parse("token-lives-p1").unwrap()
+    }
+
+    #[test]
+    fn a_person_takes_what_a_designer_proposed_or_puts_it_aside() {
+        let api = FakeDesignApi::new(&FakeClock::at(UnixMillis::new(5)));
+        let actions = DesignActions { api: &api };
+        let thread = block_on(actions.start(&NewThread {
+            design_agent: true,
+            ..new_thread()
+        }))
+        .unwrap();
+        assert!(thread.awaited.is_some());
+        let off = block_on(actions.switch_design_agent(&thread.id, false)).unwrap();
+        assert!(!off.design_agent && off.awaited.is_none());
+        block_on(actions.switch_design_agent(&thread.id, true)).unwrap();
+        let first = api
+            .proposed(&thread.id, &owl(), Some(ruling()), vec![drafted()])
+            .unwrap();
+        assert_eq!(first, proposal_id());
+        let edited = Ruling {
+            decided: "Tokens live an hour.".parse().unwrap(),
+            ..ruling()
+        };
+        let accepted = block_on(actions.accept_proposal(&first, &ana(), Some(&edited))).unwrap();
+        assert_eq!(accepted.decisions.len(), 1);
+        assert_eq!(accepted.decisions[0].latest().by, ana());
+        assert_eq!(accepted.decisions[0].latest().ruling, edited);
+        assert_eq!(accepted.drafts.len(), 1);
+        assert_eq!(accepted.drafts[0].decision, decision_id());
+        assert!(matches!(
+            block_on(actions.discard_proposal(&first, &PlumeName::parse("barn").unwrap())),
+            Err(ProposalActionError::AlreadyHandled { accepted: true, .. })
+        ));
+        let second = api
+            .proposed(&thread.id, &owl(), Some(ruling()), Vec::new())
+            .unwrap();
+        let aside = block_on(actions.discard_proposal(&second, &ana())).unwrap();
+        assert_eq!(aside.decisions.len(), 1);
+        assert!(matches!(
+            block_on(actions.accept_proposal(&second, &owl(), None)),
+            Err(ProposalActionError::OnlyProposes { .. })
+        ));
+    }
+
+    #[test]
+    fn a_designer_may_only_propose() {
+        let api = FakeDesignApi::default();
+        let actions = DesignActions { api: &api };
+        let only = || DesignApiError::OnlyProposes { by: owl() };
+        api.fail_next(only());
+        assert!(matches!(
+            block_on(actions.decide(&thread_id(), &owl(), &ruling())),
+            Err(RecordDecisionError::OnlyProposes { .. })
+        ));
+        api.fail_next(only());
+        assert!(matches!(
+            block_on(actions.edit(&decision_id(), &owl(), &ruling())),
+            Err(EditDecisionError::OnlyProposes { .. })
+        ));
+        api.fail_next(only());
+        assert!(matches!(
+            block_on(actions.send(&thread_id(), &owl())),
+            Err(SendDraftsError::OnlyProposes { .. })
+        ));
+        api.fail_next(only());
+        assert!(matches!(
+            block_on(actions.decide_question(&question_id(), &owl(), &answer(), &ruling())),
+            Err(DecideQuestionError::OnlyProposes { .. })
+        ));
+    }
+
+    #[test]
+    fn switch_design_agent_failures_are_named_for_the_person() {
+        let api = FakeDesignApi::default();
+        let actions = DesignActions { api: &api };
+        let switch = || block_on(actions.switch_design_agent(&thread_id(), true));
+        api.fail_next(DesignApiError::ThreadNotFound);
+        assert!(matches!(switch(), Err(SwitchDesignAgentError::NotFound)));
+        api.fail_next(DesignApiError::ThreadClosed { by: ana() });
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::Closed { .. })
+        ));
+        api.fail_next(DesignApiError::Contended);
+        assert!(matches!(switch(), Err(SwitchDesignAgentError::Contended)));
+        api.fail_next(DesignApiError::InvalidFields(vec!["id".to_owned()]));
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::InvalidFields(_))
+        ));
+        api.fail_next(DesignApiError::Unreachable(fault()));
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::ServerUnreachable(_))
+        ));
+        api.fail_next(DesignApiError::BoardUnavailable);
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::BoardUnavailable)
+        ));
+        api.fail_next(DesignApiError::BadResponse(fault()));
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::ServerMisbehaved(Some(_)))
+        ));
+        api.fail_next(DesignApiError::ProposalNotFound);
+        assert!(matches!(
+            switch(),
+            Err(SwitchDesignAgentError::ServerMisbehaved(None))
+        ));
+    }
+
+    #[test]
+    fn proposal_failures_are_named_for_the_person() {
+        let api = FakeDesignApi::default();
+        let actions = DesignActions { api: &api };
+        let accept = || block_on(actions.accept_proposal(&proposal_id(), &ana(), None));
+        api.fail_next(DesignApiError::ProposalNotFound);
+        assert!(matches!(accept(), Err(ProposalActionError::NotFound)));
+        api.fail_next(DesignApiError::ThreadClosed { by: ana() });
+        assert!(matches!(accept(), Err(ProposalActionError::Closed { .. })));
+        api.fail_next(DesignApiError::ProposalHandled {
+            by: ana(),
+            accepted: false,
+        });
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::AlreadyHandled {
+                accepted: false,
+                ..
+            })
+        ));
+        api.fail_next(DesignApiError::NameTaken(item()));
+        assert!(matches!(accept(), Err(ProposalActionError::NameTaken(_))));
+        api.fail_next(DesignApiError::UnknownNeed(item()));
+        assert!(matches!(accept(), Err(ProposalActionError::UnknownNeed(_))));
+        api.fail_next(DesignApiError::Contended);
+        assert!(matches!(accept(), Err(ProposalActionError::Contended)));
+        api.fail_next(DesignApiError::InvalidFields(vec!["by".to_owned()]));
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::InvalidFields(_))
+        ));
+        api.fail_next(DesignApiError::Unreachable(fault()));
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::ServerUnreachable(_))
+        ));
+        api.fail_next(DesignApiError::BoardUnavailable);
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::BoardUnavailable)
+        ));
+        api.fail_next(DesignApiError::BadResponse(fault()));
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::ServerMisbehaved(Some(_)))
+        ));
+        api.fail_next(DesignApiError::DraftedTwice(item()));
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::ServerMisbehaved(None))
+        ));
     }
 
     #[test]

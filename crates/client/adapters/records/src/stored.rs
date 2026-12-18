@@ -3,12 +3,12 @@ use std::str::FromStr;
 
 use plumage_client_app::{
     Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, Removal,
-    RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally, UnsavedWork,
+    RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 const OLDEST: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -33,6 +33,8 @@ pub struct Stored {
     repo: String,
     remote: String,
     tags: Vec<String>,
+    #[serde(default)]
+    designer: bool,
     session: Option<StoredSession>,
     duty: StoredDuty,
     #[serde(default)]
@@ -215,6 +217,7 @@ impl Stored {
             repo: setup.repo.name.to_string(),
             remote: setup.repo.remote.as_str().to_owned(),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
+            designer: setup.role == Role::Designer,
             session: session.as_ref().map(|session| StoredSession {
                 marker: session.marker.as_str().to_owned(),
                 processes: session
@@ -267,6 +270,11 @@ impl Stored {
                     .iter()
                     .map(|tag| parse("tag", tag))
                     .collect::<Result<_, _>>()?,
+                role: if self.designer {
+                    Role::Designer
+                } else {
+                    Role::Builder
+                },
             },
             session: self.session.map(|session| SessionTrace {
                 marker: SessionMarker::new(session.marker),

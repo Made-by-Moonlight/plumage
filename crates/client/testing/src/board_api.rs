@@ -3,16 +3,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _, Draft,
-    Judgement, ProgressNote, Questions, Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
+    DesignApiError, Draft, Judgement, ProgressNote, Questions, Replies, Reply, Snapshot,
+    Submission,
 };
 use plumage_client_domain::{
     AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
     WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, Decision, Fault, ItemKind, ItemName, Opening, PlumeName,
-    Prose, Question, QuestionId, ReleaseReason, Remark, Settled, Stage, Step, UnixMillis, Verdict,
+    AnswerText, CheckCommand, CommitId, Decision, Fault, ItemKind, ItemName, Message, Opening,
+    PlumeName, Proposal, Prose, Question, QuestionId, ReleaseReason, Remark, ReplyHold, RepoName,
+    Settled, Stage, Step, Thread, ThreadId, UnixMillis, Verdict,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -85,6 +87,8 @@ struct State {
     calls: Vec<&'static str>,
     offline: bool,
     takes: Duration,
+    threads: Vec<Thread>,
+    reply_failures: VecDeque<DesignApiError>,
 }
 
 impl State {
@@ -251,6 +255,21 @@ impl FakeBoardApi {
 
     pub fn calls(&self) -> Vec<&'static str> {
         self.state().calls.clone()
+    }
+
+    pub fn thread_waits(&self, thread: Thread) {
+        let mut state = self.state();
+        state.threads.retain(|known| known.id != thread.id);
+        state.threads.push(thread);
+    }
+
+    pub fn design_thread(&self, id: &ThreadId) -> Option<Thread> {
+        let state = self.state();
+        state.threads.iter().find(|known| &known.id == id).cloned()
+    }
+
+    pub fn fail_next_reply(&self, error: DesignApiError) {
+        self.state().reply_failures.push_back(error);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -668,6 +687,168 @@ impl FakeBoardApi {
             now: state.clock.now(),
             asked: asked.collect(),
         })
+    }
+}
+
+impl State {
+    fn replied(&mut self, call: &'static str) -> Result<UnixMillis, DesignApiError> {
+        self.calls.push(call);
+        if self.offline {
+            return Err(DesignApiError::Unreachable(Fault::new(InjectedFault)));
+        }
+        match self.reply_failures.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(self.clock.now()),
+        }
+    }
+
+    fn reply_lease(&self) -> Duration {
+        self.lease.unwrap_or(Duration::from_mins(1))
+    }
+
+    fn held(&mut self, id: &ThreadId, plume: &PlumeName) -> Result<&mut Thread, DesignApiError> {
+        let now = self.clock.now();
+        let thread = self
+            .threads
+            .iter_mut()
+            .find(|known| &known.id == id)
+            .ok_or(DesignApiError::ThreadNotFound)?;
+        let Some(awaited) = &thread.awaited else {
+            return Err(DesignApiError::ReplyNotAwaited { by: None });
+        };
+        match &awaited.hold {
+            Some(hold) if &hold.by == plume => Ok(thread),
+            Some(hold) if hold.until > now => Err(DesignApiError::ReplyNotAwaited {
+                by: Some(hold.by.clone()),
+            }),
+            Some(_) | None => Err(DesignApiError::ReplyNotAwaited { by: None }),
+        }
+    }
+}
+
+impl FakeBoardApi {
+    fn take_reply_now(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoName,
+    ) -> Result<Option<Thread>, DesignApiError> {
+        let mut state = self.state();
+        let now = state.replied("take_reply")?;
+        let lease = state.reply_lease();
+        let free = |thread: &Thread| {
+            thread.closed.is_none()
+                && thread.repo.as_ref().is_none_or(|own| own == repo)
+                && thread.awaited.as_ref().is_some_and(|awaited| {
+                    awaited
+                        .hold
+                        .as_ref()
+                        .is_none_or(|hold| &hold.by == plume || hold.until <= now)
+                })
+        };
+        let Some(thread) = state.threads.iter_mut().find(|thread| free(thread)) else {
+            return Ok(None);
+        };
+        if let Some(awaited) = &mut thread.awaited {
+            awaited.hold = Some(ReplyHold {
+                by: plume.clone(),
+                since: now,
+                until: now.plus(lease),
+            });
+        }
+        Ok(Some(thread.clone()))
+    }
+
+    fn keep_reply_now(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let now = state.replied(if let_go {
+            "let_go_of_reply"
+        } else {
+            "keep_reply"
+        })?;
+        let lease = state.reply_lease();
+        let thread = state.held(id, plume)?;
+        if let Some(awaited) = &mut thread.awaited {
+            awaited.hold = (!let_go).then(|| ReplyHold {
+                by: plume.clone(),
+                since: awaited.hold.as_ref().map_or(now, |hold| hold.since),
+                until: now.plus(lease),
+            });
+        }
+        Ok(thread.clone())
+    }
+
+    fn reply_now(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        reply: &Reply,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.replied("reply")?;
+        let thread = state.held(id, plume)?;
+        thread.messages.push(Message {
+            by: plume.clone(),
+            at,
+            text: reply.text.clone(),
+            designer: true,
+        });
+        if reply.ruling.is_some() || !reply.drafts.is_empty() {
+            let carried = reply.ruling.as_ref().map(|_| thread.next_decision());
+            let proposal = Proposal {
+                id: thread.next_proposal(),
+                by: plume.clone(),
+                at,
+                ruling: reply.ruling.clone(),
+                drafts: reply
+                    .drafts
+                    .iter()
+                    .map(|draft| plumage_kernel::DraftItem {
+                        decision: carried.clone().unwrap_or(draft.decision.clone()),
+                        ..draft.clone()
+                    })
+                    .collect(),
+                handled: None,
+            };
+            thread.proposals.push(proposal);
+        }
+        thread.awaited = None;
+        Ok(thread.clone())
+    }
+}
+
+impl Replies for FakeBoardApi {
+    async fn take_reply(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoName,
+    ) -> Result<Option<Thread>, DesignApiError> {
+        self.answering().await;
+        self.take_reply_now(plume, repo)
+    }
+
+    async fn keep_reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> Result<Thread, DesignApiError> {
+        self.answering().await;
+        self.keep_reply_now(id, plume, let_go)
+    }
+
+    async fn reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        reply: &Reply,
+    ) -> Result<Thread, DesignApiError> {
+        self.answering().await;
+        self.reply_now(id, plume, reply)
     }
 }
 

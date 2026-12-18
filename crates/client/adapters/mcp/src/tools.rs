@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
-use plumage_client_app::{AgentCall, Handoff, Inquiry};
+use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
 use plumage_kernel::{
-    Choice, Choices, ChoicesError, Line, Prose, QuestionText, Remark, Statement, TextError, Verdict,
+    CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line, NameError,
+    Outcome, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag, TextError, ThreadId,
+    Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -15,13 +17,16 @@ const SUBMIT: &str = "submit";
 const ASK: &str = "ask";
 const WITHDRAW_QUESTION: &str = "withdraw_question";
 const RELEASE: &str = "release";
+const REPLY: &str = "reply";
+const DECISION: &str = "decision";
+const DRAFTS: &str = "drafts";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question` and `release`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -33,6 +38,18 @@ pub(crate) enum CallProblem {
     },
     #[error("`choices` is wrong: {0}")]
     Choices(#[source] ChoicesError),
+    #[error("`{field}` is wrong: {problem}")]
+    Name {
+        field: &'static str,
+        problem: NameError,
+    },
+    #[error("`title` is wrong: {0}")]
+    Title(#[source] TitleError),
+    #[error(
+        "draft `{0}` carries out no decision: propose a `decision`, or name one the thread has in \
+         `carries_out`"
+    )]
+    NoDecision(String),
 }
 
 #[derive(Deserialize)]
@@ -84,6 +101,116 @@ struct WithdrawArguments {
 #[serde(deny_unknown_fields)]
 struct ReleaseArguments {
     why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplyArguments {
+    text: String,
+    decision: Option<DecisionArgument>,
+    drafts: Option<Vec<DraftArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DecisionArgument {
+    decided: String,
+    why: String,
+    considered: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DraftArgument {
+    name: String,
+    title: String,
+    outcome: String,
+    why: Option<String>,
+    carries_out: Option<String>,
+    repo: Option<String>,
+    tags: Option<Vec<String>>,
+    checks: Option<Vec<String>>,
+    paths: Option<Vec<String>>,
+    out_of_scope: Option<Vec<String>>,
+    needs: Option<Vec<String>>,
+}
+
+fn name<T>(field: &'static str, parsed: Result<T, NameError>) -> Result<T, CallProblem> {
+    parsed.map_err(|problem| CallProblem::Name { field, problem })
+}
+
+fn lines<T>(
+    field: &'static str,
+    raw: Option<Vec<String>>,
+    parse: impl Fn(&str) -> Result<T, TextError>,
+) -> Result<Vec<T>, CallProblem> {
+    raw.unwrap_or_default()
+        .iter()
+        .map(|line| text(field, parse(line)))
+        .collect()
+}
+
+fn names<T: Ord>(
+    field: &'static str,
+    raw: Option<Vec<String>>,
+    parse: impl Fn(&str) -> Result<T, NameError>,
+) -> Result<std::collections::BTreeSet<T>, CallProblem> {
+    raw.unwrap_or_default()
+        .iter()
+        .map(|each| name(field, parse(each)))
+        .collect()
+}
+
+fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, CallProblem> {
+    let decision = match (draft.carries_out, proposes) {
+        (_, true) => {
+            let placeholder = name("carries_out", ThreadId::parse("proposed"))?;
+            DecisionId::of(&placeholder, 0)
+        }
+        (Some(named), false) => name("carries_out", DecisionId::parse(&named))?,
+        (None, false) => return Err(CallProblem::NoDecision(draft.name)),
+    };
+    Ok(DraftItem {
+        name: name("name", ItemName::parse(&draft.name))?,
+        title: Title::parse(&draft.title).map_err(CallProblem::Title)?,
+        decision,
+        tags: names("tags", draft.tags, Tag::parse)?,
+        outcome: text("outcome", Outcome::parse(&draft.outcome))?,
+        why: optional("why", draft.why)?,
+        repo: draft
+            .repo
+            .filter(|repo| !repo.trim().is_empty())
+            .map(|repo| text("repo", RepoName::parse(&repo)))
+            .transpose()?,
+        checks: lines("checks", draft.checks, CheckCommand::parse)?,
+        paths: lines("paths", draft.paths, Line::parse)?,
+        out_of_scope: lines("out_of_scope", draft.out_of_scope, Line::parse)?,
+        needs: names("needs", draft.needs, ItemName::parse)?,
+    })
+}
+
+fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
+    let ruling = arguments
+        .decision
+        .map(|decision| {
+            Ok::<_, CallProblem>(Ruling {
+                decided: text("decided", Line::parse(&decision.decided))?,
+                why: prose("why", &decision.why)?,
+                considered: lines("considered", decision.considered, Line::parse)?,
+            })
+        })
+        .transpose()?;
+    let proposes = ruling.is_some();
+    Ok(Reply {
+        text: prose("text", &arguments.text)?,
+        ruling,
+        drafts: arguments
+            .drafts
+            .unwrap_or_default()
+            .into_iter()
+            .map(|draft| proposed_draft(draft, proposes))
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
@@ -151,6 +278,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 why: prose("why", &why)?,
             })
         }
+        REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
         unknown => Err(CallProblem::UnknownTool(unknown.to_owned())),
     }
 }
@@ -258,7 +386,36 @@ pub(crate) fn definitions() -> Vec<Tool> {
             )],
             &[],
         ),
+        reply_tool(),
     ]
+}
+
+fn reply_tool() -> Tool {
+    tool(
+        REPLY,
+        "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
+         may propose one decision and the work items that carry it out; a person accepts, \
+         edits or discards them. This ends your work: end your turn afterwards.",
+        &[(
+            "text",
+            "Your answer: the ways it could go, what each leads to, and which you would take \
+             and why, naming the files you read.",
+        )],
+        &[
+            (
+                DECISION,
+                "A decision to propose: `decided` in one line, `why`, and `considered`, the \
+                 ways weighed and not taken.",
+            ),
+            (
+                DRAFTS,
+                "Work items to propose. Each has a `name` (lowercase-with-dashes), a `title`, \
+                 an `outcome` that can be checked, and may have `why`, `checks` (commands), \
+                 `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Without \
+                 a `decision`, each names the decision it carries out in `carries_out`.",
+            ),
+        ],
+    )
 }
 
 fn tool(
@@ -283,6 +440,42 @@ fn tool(
                             "leads_to": {"type": "string", "description": "What happens then."},
                         },
                         "required": ["choice", "leads_to"],
+                        "additionalProperties": false,
+                    });
+                    json!({"type": "array", "items": items, "description": meaning})
+                }
+                DECISION => {
+                    let lines = json!({"type": "array", "items": {"type": "string"}});
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "decided": {"type": "string"},
+                            "why": {"type": "string"},
+                            "considered": lines,
+                        },
+                        "required": ["decided", "why"],
+                        "additionalProperties": false,
+                        "description": meaning,
+                    })
+                }
+                DRAFTS => {
+                    let lines = json!({"type": "array", "items": {"type": "string"}});
+                    let items = json!({
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "title": {"type": "string"},
+                            "outcome": {"type": "string"},
+                            "why": {"type": "string"},
+                            "carries_out": {"type": "string"},
+                            "repo": {"type": "string"},
+                            "tags": lines,
+                            "checks": lines,
+                            "paths": lines,
+                            "out_of_scope": lines,
+                            "needs": lines,
+                        },
+                        "required": ["name", "title", "outcome"],
                         "additionalProperties": false,
                     });
                     json!({"type": "array", "items": items, "description": meaning})
@@ -328,6 +521,60 @@ mod tests {
                     Err(CallProblem::Arguments(_))
                 ));
             }
+        }
+    }
+
+    #[test]
+    fn a_designer_proposes_a_decision_with_its_drafts() {
+        let arguments = json!({
+            "text": "Two ways; I would take the first.",
+            "decision": {"decided": "Tokens live a day.", "why": "Leaks.", "considered": ["A week"]},
+            "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "No token lives longer.",
+                        "checks": ["just test"], "needs": ["clock"]}],
+        });
+        let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(reply.ruling.unwrap().considered.len(), 1);
+        assert_eq!(reply.drafts[0].needs.len(), 1);
+        let without = json!({
+            "text": "Here.",
+            "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "Done."}],
+        });
+        assert!(matches!(
+            parse("reply", object(without)),
+            Err(CallProblem::NoDecision(_))
+        ));
+        let carried = json!({
+            "text": "Here.",
+            "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "Done.",
+                        "carries_out": "tokens-d2"}],
+        });
+        let AgentCall::Reply(reply) = parse("reply", object(carried)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(reply.drafts[0].decision.to_string(), "tokens-d2");
+        for (bad, problem) in [
+            (
+                json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),
+                "Name",
+            ),
+            (
+                json!({"text": "x", "drafts": [{"name": "a", "title": " ", "outcome": "o", "carries_out": "a-d1"}]}),
+                "Title",
+            ),
+        ] {
+            let failed = parse("reply", object(bad)).unwrap_err();
+            let named = match failed {
+                CallProblem::Name { .. } => "Name",
+                CallProblem::Title(_) => "Title",
+                CallProblem::UnknownTool(_)
+                | CallProblem::Arguments(_)
+                | CallProblem::Text { .. }
+                | CallProblem::Choices(_)
+                | CallProblem::NoDecision(_) => "other",
+            };
+            assert_eq!(named, problem);
         }
     }
 

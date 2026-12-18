@@ -1,4 +1,4 @@
-use plumage_backend_domain::{Closed, Settled, Step, thread};
+use plumage_backend_domain::{Closed, DecideError, OnlyProposes, Settled, Step, thread};
 use plumage_kernel::{
     AnswerText, Decision, Fault, PlumeName, Question, QuestionId, Ruling, ThreadId,
 };
@@ -22,6 +22,8 @@ pub enum DecideQuestionError {
     Withdrawn { by: PlumeName },
     #[error("{by} closed the thread this question belongs to; reopen it first")]
     Closed { by: PlumeName },
+    #[error("{by} answers in that thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("plumes or people kept changing the item or its thread; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -86,7 +88,12 @@ impl<S: ItemStore + ThreadStore, C: Clock> DecideQuestion<'_, S, C> {
             let now = self.clock.now();
             let (thread, decision) =
                 thread::decide(&current.thread, by, now, ruling.clone(), Some(id.clone()))
-                    .map_err(|Closed { by }| DecideQuestionError::Closed { by })?;
+                    .map_err(|refusal| match refusal {
+                        DecideError::Closed(Closed { by }) => DecideQuestionError::Closed { by },
+                        DecideError::OnlyProposes(OnlyProposes { by }) => {
+                            DecideQuestionError::OnlyProposes { by }
+                        }
+                    })?;
             let (answered, items) = if repeated {
                 (*question, Vec::new())
             } else {

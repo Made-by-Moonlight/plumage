@@ -7,8 +7,9 @@ use plumage_client_app::{
     ThreadView, Threads,
 };
 use plumage_kernel::{
-    AnswerText, Closing, Decision, DecisionId, DraftItem, ItemName, Message, PlumeName, Prose,
-    QuestionId, Recorded, Ruling, SentItem, Stage, Step, Thread, ThreadId, UnixMillis,
+    AnswerText, Awaited, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled, ItemName,
+    Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Ruling, SentItem, Stage,
+    Step, Thread, ThreadId, UnixMillis,
 };
 
 use crate::FakeClock;
@@ -17,6 +18,7 @@ use crate::FakeClock;
 struct State {
     clock: FakeClock,
     threads: Vec<ThreadView>,
+    designers: Vec<DesignerSeen>,
     planned: VecDeque<DesignApiError>,
     calls: Vec<&'static str>,
 }
@@ -84,9 +86,51 @@ impl FakeDesignApi {
             .map(|view| view.thread.clone())
     }
 
+    pub fn designer_seen(&self, seen: DesignerSeen) {
+        let mut state = self.state();
+        state.designers.retain(|known| known.plume != seen.plume);
+        state.designers.push(seen);
+        state.designers.sort_by(|a, b| a.plume.cmp(&b.plume));
+    }
+
+    pub fn proposed(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        ruling: Option<Ruling>,
+        drafts: Vec<DraftItem>,
+    ) -> Result<ProposalId, DesignApiError> {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let thread = state.open(id)?;
+        let proposal = thread.next_proposal();
+        let carried = ruling.as_ref().map(|_| thread.next_decision());
+        thread.proposals.push(Proposal {
+            id: proposal.clone(),
+            by: by.clone(),
+            at,
+            ruling,
+            drafts: drafts
+                .into_iter()
+                .map(|draft| DraftItem {
+                    decision: carried.clone().unwrap_or(draft.decision.clone()),
+                    ..draft
+                })
+                .collect(),
+            handled: None,
+        });
+        Ok(proposal)
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+#[derive(Clone, Copy)]
+enum Handling<'a> {
+    Accept(Option<&'a Ruling>),
+    PutAside,
 }
 
 fn recorded(by: &PlumeName, at: UnixMillis, ruling: &Ruling) -> Recorded {
@@ -125,7 +169,12 @@ impl FakeDesignApi {
                 std::cmp::Reverse(view.thread.last_active()),
             )
         });
-        Ok(Threads { now, threads })
+        let designers = state.designers.clone();
+        Ok(Threads {
+            now,
+            threads,
+            designers,
+        })
     }
 
     fn start_thread_now(&self, new: &NewThread) -> Result<Thread, DesignApiError> {
@@ -150,12 +199,19 @@ impl FakeDesignApi {
                     by: new.by.clone(),
                     at,
                     text: text.clone(),
+                    designer: false,
                 })
                 .collect(),
             decisions: Vec::new(),
             drafts: Vec::new(),
             sent: Vec::new(),
             closed: None,
+            design_agent: new.design_agent,
+            awaited: (new.design_agent && new.first.is_some()).then_some(Awaited {
+                asked_at: at,
+                hold: None,
+            }),
+            proposals: Vec::new(),
         };
         state.threads.push(ThreadView {
             thread: thread.clone(),
@@ -177,7 +233,14 @@ impl FakeDesignApi {
             by: by.clone(),
             at,
             text: text.clone(),
+            designer: false,
         });
+        if thread.design_agent {
+            thread.awaited = Some(Awaited {
+                asked_at: at,
+                hold: None,
+            });
+        }
         Ok(thread.clone())
     }
 
@@ -280,6 +343,70 @@ impl FakeDesignApi {
         })
     }
 
+    fn switch_now(&self, id: &ThreadId, on: bool) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("switch_design_agent")?;
+        let thread = state.open(id)?;
+        thread.design_agent = on;
+        thread.awaited = match thread.messages.last() {
+            Some(last) if on && !last.designer => Some(Awaited {
+                asked_at: at,
+                hold: None,
+            }),
+            Some(_) | None => None,
+        };
+        Ok(thread.clone())
+    }
+
+    fn handle_now(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+        handling: Handling<'_>,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called(match handling {
+            Handling::Accept(_) => "accept_proposal",
+            Handling::PutAside => "discard_proposal",
+        })?;
+        let thread = state.open(id.thread())?;
+        if thread.designers().contains(by) {
+            return Err(DesignApiError::OnlyProposes { by: by.clone() });
+        }
+        let proposal = thread
+            .proposal(id)
+            .cloned()
+            .ok_or(DesignApiError::ProposalNotFound)?;
+        if let Some(handled) = &proposal.handled {
+            return Err(DesignApiError::ProposalHandled {
+                by: handled.by.clone(),
+                accepted: handled.accepted,
+            });
+        }
+        if let Handling::Accept(edited) = handling {
+            let carried = proposal
+                .ruling
+                .as_ref()
+                .map(|ruling| decided(thread, by, at, edited.unwrap_or(ruling), None).id);
+            for draft in &proposal.drafts {
+                let decision = carried.clone().unwrap_or(draft.decision.clone());
+                thread.drafts.retain(|kept| kept.name != draft.name);
+                thread.drafts.push(DraftItem {
+                    decision,
+                    ..draft.clone()
+                });
+            }
+        }
+        if let Some(kept) = thread.proposals.iter_mut().find(|kept| &kept.id == id) {
+            kept.handled = Some(Handled {
+                by: by.clone(),
+                at,
+                accepted: matches!(handling, Handling::Accept(_)),
+            });
+        }
+        Ok(thread.clone())
+    }
+
     fn decide_question_now(
         &self,
         id: &QuestionId,
@@ -324,6 +451,31 @@ impl FakeDesignApi {
 }
 
 impl DesignApi for FakeDesignApi {
+    fn switch_design_agent(
+        &self,
+        id: &ThreadId,
+        on: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.switch_now(id, on))
+    }
+
+    fn accept_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+        edited: Option<&Ruling>,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.handle_now(id, by, Handling::Accept(edited)))
+    }
+
+    fn discard_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.handle_now(id, by, Handling::PutAside))
+    }
+
     fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send {
         std::future::ready(self.threads_now())
     }

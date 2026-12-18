@@ -318,6 +318,13 @@ pub struct CheckoutOrder {
     pub keep_ignored: bool,
 }
 
+/// The latest default branch of a repo, for a designer plume to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadingOrder {
+    pub plume: PlumeName,
+    pub repo: RepoSource,
+}
+
 /// A checkout to run checks in could not be made or removed.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
@@ -408,6 +415,14 @@ pub trait Workspaces: Send + Sync {
     fn open_checkout(
         &self,
         order: &CheckoutOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
+    /// Makes the same folder as [`open_checkout`](Self::open_checkout) hold the latest default
+    /// branch, fresh, for a designer's agent to read. Nothing written there is kept: the next
+    /// checkout or [`close_checkout`](Self::close_checkout) throws it away, commits included.
+    fn open_reading(
+        &self,
+        order: &ReadingOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
     /// Deletes the folder for checks, with whatever they built in it. It is fine if there is none.

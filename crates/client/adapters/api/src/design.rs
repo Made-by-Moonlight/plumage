@@ -1,10 +1,11 @@
 use plumage_client_app::{
-    DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts, ThreadView, Threads,
+    DecidedQuestion, DesignApi, DesignApiError, NewThread, Replies, Reply, SentDrafts, ThreadView,
+    Threads,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, Closing, Decision, DecisionId, DraftItem, Fault, ItemName, Line,
-    Message, Outcome, PlumeName, Prose, QuestionId, RepoName, Ruling, SentItem, Tag, Thread,
-    ThreadId, Title, UnixMillis,
+    AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
+    Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose,
+    QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
 
@@ -60,6 +61,78 @@ fn draft_request(draft: &DraftItem) -> pb::DraftItem {
     }
 }
 
+fn awaited(sent: &pb::Awaited) -> Result<Awaited, WireError> {
+    let hold = if sent.held_by.is_empty() {
+        None
+    } else {
+        Some(ReplyHold {
+            by: plume("awaited.held_by", &sent.held_by)?,
+            since: UnixMillis::new(sent.held_since_ms),
+            until: UnixMillis::new(sent.held_until_ms),
+        })
+    };
+    Ok(Awaited {
+        asked_at: UnixMillis::new(sent.asked_at_ms),
+        hold,
+    })
+}
+
+fn proposal(sent: &pb::Proposal) -> Result<Proposal, WireError> {
+    let handled = if sent.handled_by.is_empty() {
+        None
+    } else {
+        Some(Handled {
+            by: plume("proposal.handled_by", &sent.handled_by)?,
+            at: UnixMillis::new(sent.handled_at_ms),
+            accepted: sent.accepted,
+        })
+    };
+    Ok(Proposal {
+        id: ProposalId::parse(&sent.id).map_err(|source| WireError::BadName {
+            field: "proposal.id",
+            source,
+        })?,
+        by: plume("proposal.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        ruling: sent
+            .ruling
+            .as_ref()
+            .map(|ruling| wire::ruling(Some(ruling)))
+            .transpose()?,
+        drafts: sent.drafts.iter().map(draft).collect::<Result<_, _>>()?,
+        handled,
+    })
+}
+
+fn designer(sent: &pb::Designer) -> Result<DesignerSeen, WireError> {
+    Ok(DesignerSeen {
+        plume: plume("designer.plume", &sent.plume)?,
+        repo: text("designer.repo", RepoName::parse)(&sent.repo)?,
+        at: UnixMillis::new(sent.seen_ms),
+    })
+}
+
+fn reply_request(id: &ThreadId, plume: &PlumeName, reply: &Reply) -> pb::ReplyRequest {
+    let proposes_decision = reply.ruling.is_some();
+    pb::ReplyRequest {
+        id: id.to_string(),
+        plume: plume.to_string(),
+        text: reply.text.to_string(),
+        ruling: reply.ruling.as_ref().map(wire::ruling_request),
+        drafts: reply
+            .drafts
+            .iter()
+            .map(|drafted| {
+                let mut request = draft_request(drafted);
+                if proposes_decision {
+                    request.decision = String::new();
+                }
+                request
+            })
+            .collect(),
+    }
+}
+
 pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
     let sent = sent.ok_or(WireError::MissingThread)?;
     let messages = sent.messages.iter().map(|message| {
@@ -67,6 +140,7 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
             by: plume("by", &message.by)?,
             at: UnixMillis::new(message.at_ms),
             text: text("text", Prose::parse)(&message.text)?,
+            designer: message.designer,
         })
     });
     let sent_items = sent.sent.iter().map(|item| {
@@ -101,6 +175,13 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
                 })
             })
             .transpose()?,
+        design_agent: sent.design_agent,
+        awaited: sent.awaited.as_ref().map(awaited).transpose()?,
+        proposals: sent
+            .proposals
+            .iter()
+            .map(proposal)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -126,10 +207,122 @@ fn threads(response: &pb::ListThreadsResponse) -> Result<Threads, WireError> {
     Ok(Threads {
         now: UnixMillis::new(response.now_ms),
         threads: views.collect::<Result<_, WireError>>()?,
+        designers: response
+            .designers
+            .iter()
+            .map(designer)
+            .collect::<Result<_, _>>()?,
     })
 }
 
+impl Replies for GrpcBoardApi {
+    async fn take_reply(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoName,
+    ) -> Result<Option<Thread>, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .take_reply(pb::TakeReplyRequest {
+                plume: plume.to_string(),
+                repo: repo.to_string(),
+            })
+            .await
+            .map_err(into_design_error)?;
+        let taken = response.into_inner().thread;
+        taken
+            .as_ref()
+            .map(|taken| thread(Some(taken)))
+            .transpose()
+            .map_err(unreadable)
+    }
+
+    async fn keep_reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .keep_reply(pb::KeepReplyRequest {
+                id: id.to_string(),
+                plume: plume.to_string(),
+                let_go,
+            })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        reply: &Reply,
+    ) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .reply(reply_request(id, plume, reply))
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+}
+
 impl DesignApi for GrpcBoardApi {
+    async fn switch_design_agent(&self, id: &ThreadId, on: bool) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .switch_design_agent(pb::SwitchDesignAgentRequest {
+                id: id.to_string(),
+                on,
+            })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn accept_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+        edited: Option<&Ruling>,
+    ) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .accept_proposal(pb::AcceptProposalRequest {
+                id: id.to_string(),
+                by: by.to_string(),
+                ruling: edited.map(wire::ruling_request),
+            })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn discard_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .discard_proposal(pb::DiscardProposalRequest {
+                id: id.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
     async fn threads(&self) -> Result<Threads, DesignApiError> {
         let response = self
             .design
@@ -150,6 +343,7 @@ impl DesignApi for GrpcBoardApi {
                 repo: sent(new.repo.as_ref()),
                 by: new.by.to_string(),
                 text: sent(new.first.as_ref()),
+                design_agent: new.design_agent,
             })
             .await
             .map_err(into_design_error)?;

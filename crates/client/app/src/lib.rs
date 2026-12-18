@@ -14,9 +14,10 @@ mod top_bar;
 mod workspace;
 
 pub use agent::{
-    AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, FilesKept,
-    Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent, SaveHandoffError,
-    Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem,
+    AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
+    FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
+    SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
+    WorkspaceProblem, WriteReplyError,
 };
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -27,8 +28,8 @@ pub use board::{
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{
     CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError, DraftWorkError,
-    EditDecisionError, LoadThreadsError, RecordDecisionError, SayInThreadError, SendDraftsError,
-    StartThreadError,
+    EditDecisionError, LoadThreadsError, ProposalActionError, RecordDecisionError,
+    SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
 };
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
@@ -42,24 +43,24 @@ pub use machine::{
 };
 pub use plumage_client_domain::{
     AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,
-    DesignView, ItemDetail, Links, Pausing, ProgressEntry, QuestionsView, ThreadView, WorkResult,
-    age_label,
+    DESIGNER_AROUND, DesignView, Designing, ItemDetail, Links, Pausing, ProgressEntry,
+    QuestionsView, ThreadView, WorkResult, age_label,
 };
 pub use port::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
-    DesignApi, DesignApiError, Draft, Judgement, NewThread, ProgressNote, Questions, SentDrafts,
-    Snapshot, Submission, Threads,
+    DesignApi, DesignApiError, Draft, Judgement, NewThread, ProgressNote, Questions, Replies,
+    Reply, SentDrafts, Snapshot, Submission, Threads,
 };
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, Clock, Conversation, Doing, Duty, Keeper, LoadRecordError,
-    Offered, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed, Roost,
-    RoostControl, RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
+    Offered, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed, Role,
+    Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus, SaveRecordError, Tally,
 };
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, RemoteAddress, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
-    StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadingOrder, RemoteAddress, RepoSource,
+    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
+    SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };

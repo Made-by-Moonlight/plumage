@@ -13,14 +13,17 @@ mod verdict;
 pub use commit_id::{CommitId, CommitIdError};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
-pub use name::{DecisionId, ItemName, NameError, PlumeName, QuestionId, Tag, ThreadId};
+pub use name::{DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
     Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
-pub use thread::{Closing, Decision, DraftItem, Message, Recorded, Ruling, SentItem, Thread};
+pub use thread::{
+    Awaited, Closing, Decision, DesignerSeen, DraftItem, Handled, Message, Proposal, Recorded,
+    ReplyHold, Ruling, SentItem, Thread,
+};
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use verdict::Verdict;

@@ -9,7 +9,7 @@ use plumage_backend_app::{
     TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
+use plumage_kernel::{DesignerSeen, Fault, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -44,6 +44,7 @@ impl Entry {
 pub struct InMemoryItemStore {
     items: Mutex<BTreeMap<ItemName, Entry>>,
     threads: Mutex<BTreeMap<ThreadId, StoredThread>>,
+    designers: Mutex<BTreeMap<PlumeName, DesignerSeen>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -286,6 +287,30 @@ impl ThreadStore for InMemoryItemStore {
         items: &[Change],
     ) -> impl Future<Output = Result<(), UpdateError>> {
         ready(self.write_thread_now(thread, items))
+    }
+
+    fn seen_designer(
+        &self,
+        seen: &DesignerSeen,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let noted = self.threads_now().map(|_| {
+            self.designers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(seen.plume.clone(), seen.clone());
+        });
+        ready(noted)
+    }
+
+    fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> {
+        let seen = self.threads_now().map(|_| {
+            let designers = self
+                .designers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            designers.values().cloned().collect()
+        });
+        ready(seen)
     }
 }
 

@@ -201,11 +201,29 @@ class FakeDesk implements DesignDesk {
     String title,
     String tags,
     String repo,
-    String first,
-  ) async {
-    final refused = await did('start $title|$tags|$repo|$first');
+    String first, {
+    required bool designAgent,
+  }) async {
+    final agent = designAgent ? '|agent' : '';
+    final refused = await did('start $title|$tags|$repo|$first$agent');
     return (thread: refused == null ? 'new-thread' : null, failure: refused);
   }
+
+  @override
+  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
+      did('agent $thread ${on ? 'on' : 'off'}');
+
+  @override
+  Future<DesignFailure?> accept(String proposal, RulingInput? edited) {
+    if (edited != null) {
+      rulings.add(edited);
+    }
+    return did('accept $proposal ${edited?.decided ?? 'as proposed'}');
+  }
+
+  @override
+  Future<DesignFailure?> putAside(String proposal) =>
+      did('put aside $proposal');
 
   @override
   Future<DesignFailure?> say(String thread, String text) =>
@@ -296,6 +314,8 @@ ThreadDto thread({
   List<DraftDto> drafts = const [tokenDraft],
   List<QuestionDto> asked = const [],
   String? closedBy,
+  DesigningKind designing = DesigningKind.off,
+  List<ProposalDto> proposed = const [],
 }) => ThreadDto(
   id: id,
   title: title,
@@ -312,11 +332,14 @@ ThreadDto thread({
         by: 'ana',
         age: '6 min ago',
         text: 'Plumes keep one token for their whole life. Is that a risk?',
+        designer: false,
       ),
     ),
     const EntryDto(kind: EntryKind.decision, decision: decision),
     for (final question in asked)
       EntryDto(kind: EntryKind.question, question: question),
+    for (final proposal in proposed)
+      EntryDto(kind: EntryKind.proposal, proposal: proposal),
   ],
   decisions: const [decision],
   openQuestions: [
@@ -325,6 +348,23 @@ ThreadDto thread({
   ],
   drafts: drafts,
   sent: const [],
+  designAgent: designing != DesigningKind.off,
+  designing: designing,
+  openProposals: [
+    for (final proposal in proposed)
+      if (proposal.handledBy == null) proposal,
+  ],
+);
+
+const proposal = ProposalDto(
+  id: 'plume-identity-p1',
+  by: 'owl',
+  age: '1 min ago',
+  decided: 'Rotate tokens every hour',
+  why: 'A leaked token is useless within the hour.',
+  considered: ['Daily rotation'],
+  drafts: [tokenDraft],
+  accepted: false,
 );
 
 DesignDto designWith(List<ThreadDto> threads) => DesignDto(

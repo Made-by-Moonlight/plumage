@@ -15,8 +15,12 @@ abstract interface class DesignDesk {
     String title,
     String tags,
     String repo,
-    String first,
-  );
+    String first, {
+    required bool designAgent,
+  });
+  Future<DesignFailure?> switchAgent(String thread, {required bool on});
+  Future<DesignFailure?> accept(String proposal, RulingInput? edited);
+  Future<DesignFailure?> putAside(String proposal);
   Future<DesignFailure?> say(String thread, String text);
   Future<DesignFailure?> close(String thread, {required bool reopen});
   Future<DesignFailure?> decide(String thread, RulingInput ruling);
@@ -89,6 +93,10 @@ String designFailureMessage(DesignFailure failure) {
       '$by withdrew this question; it needs no answer.',
     DesignProblem.notFromAThread =>
       'The item of this question did not come from a design thread.',
+    DesignProblem.onlyProposes =>
+      '$by answers here as the designer, so it can only propose.',
+    DesignProblem.proposalGone => 'The server does not know this proposal.',
+    DesignProblem.proposalHandled => '$by already handled this proposal.',
     DesignProblem.contended =>
       'Others kept changing this thread; send it again.',
     DesignProblem.runtimeUnavailable =>
@@ -103,7 +111,21 @@ String designFailureMessage(DesignFailure failure) {
 }
 
 const agentReason =
-    'No design agent is built yet. You record decisions and draft work yourself.';
+    'A designer plume reads the repo and answers what you write here. It only '
+    'proposes: you accept, edit or discard what it suggests.';
+
+const nobodyAround =
+    'No designer plume for this repo is running, so nobody will reply. Add one '
+    'with `plumage spawn NAME --designer`, or resume a paused roost.';
+
+String designingWords(ThreadDto thread) => switch (thread.designing) {
+  DesigningKind.off => 'Design agent: off',
+  DesigningKind.ready => 'Design agent: on',
+  DesigningKind.writing =>
+    'Design agent: ${thread.designingBy ?? 'a designer'} is writing a reply…',
+  DesigningKind.waiting => 'Design agent: a designer will reply soon',
+  DesigningKind.nobodyAround => 'Design agent: on, but nobody will reply',
+};
 
 class DesignScreen extends StatefulWidget {
   const DesignScreen({
@@ -134,6 +156,13 @@ class _DesignScreenState extends State<DesignScreen> {
   String? news;
   bool isBusy = false;
   bool showsPlan = false;
+  final startsWithAgent = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    startsWithAgent.dispose();
+    super.dispose();
+  }
 
   ThreadDto? get shown {
     final threads = widget.design?.threads ?? const <ThreadDto>[];
@@ -177,6 +206,7 @@ class _DesignScreenState extends State<DesignScreen> {
           FieldSpec('Repo the work is for', texts.of('new/repo')),
           FieldSpec('What you say first', texts.of('new/say'), lines: 4),
         ],
+        toggle: (label: 'Design agent answers', value: startsWithAgent),
       ),
     );
     if (start != true) {
@@ -188,6 +218,7 @@ class _DesignScreenState extends State<DesignScreen> {
         texts.textOf('new/tags'),
         texts.textOf('new/repo'),
         texts.textOf('new/say'),
+        designAgent: startsWithAgent.value,
       );
       final thread = started.thread;
       if (thread != null) {
@@ -403,6 +434,31 @@ class _DesignScreenState extends State<DesignScreen> {
     }, done: 'Sent to the board. Plumes can claim them now.');
   }
 
+  Future<void> accept(ProposalDto proposal, {required bool edits}) async {
+    RulingInput? edited;
+    if (edits) {
+      final key = 'accept/${proposal.id}';
+      final texts = widget.texts;
+      if (texts.textOf('$key/decided').isEmpty) {
+        texts.of('$key/decided').text = proposal.decided ?? '';
+        texts.of('$key/why').text = proposal.why ?? '';
+        texts.of('$key/considered').text = proposal.considered.join('\n');
+      }
+      edited = await askRuling(
+        key,
+        'Edit what ${proposal.by} proposed',
+        'Accept as edited',
+      );
+      if (edited == null) {
+        return;
+      }
+    }
+    await run(
+      () => widget.desk.accept(proposal.id, edited),
+      done: 'Accepted. The decision is yours and its drafts are in the plan.',
+    );
+  }
+
   Future<void> answer(QuestionDto question, {required bool decides}) async {
     final key = 'answer/${question.id}';
     final texts = widget.texts;
@@ -510,6 +566,10 @@ class _DesignScreenState extends State<DesignScreen> {
                   run(() => widget.desk.discard(thread.id, draft.name)),
                 ),
                 onSend: () => unawaited(send(thread)),
+                onAccept: (proposal, edits) =>
+                    unawaited(accept(proposal, edits: edits)),
+                onPutAside: (proposal) =>
+                    unawaited(run(() => widget.desk.putAside(proposal.id))),
               );
               final talk = Conversation(
                 key: ValueKey(thread.id),
@@ -526,6 +586,13 @@ class _DesignScreenState extends State<DesignScreen> {
                 onClose: (reopen) => unawaited(
                   run(() => widget.desk.close(thread.id, reopen: reopen)),
                 ),
+                onSwitch: (on) => unawaited(
+                  run(() => widget.desk.switchAgent(thread.id, on: on)),
+                ),
+                onAccept: (proposal, edits) =>
+                    unawaited(accept(proposal, edits: edits)),
+                onPutAside: (proposal) =>
+                    unawaited(run(() => widget.desk.putAside(proposal.id))),
               );
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -551,7 +618,9 @@ class _DesignScreenState extends State<DesignScreen> {
                                 ButtonSegment(
                                   value: true,
                                   label: Text(
-                                    'Plan (${thread.drafts.length} drafts)',
+                                    thread.openProposals.isEmpty
+                                        ? 'Plan (${thread.drafts.length} drafts)'
+                                        : 'Plan (${thread.openProposals.length} proposed)',
                                   ),
                                 ),
                               ],
@@ -596,12 +665,14 @@ class FormDialog extends StatelessWidget {
     required this.action,
     required this.fields,
     this.intro,
+    this.toggle,
   });
 
   final String title;
   final String action;
   final List<FieldSpec> fields;
   final String? intro;
+  final ({String label, ValueNotifier<bool> value})? toggle;
 
   @override
   Widget build(BuildContext context) {
@@ -642,6 +713,19 @@ class FormDialog extends StatelessWidget {
                         fillColor: colors.raised,
                         border: const OutlineInputBorder(),
                       ),
+                    ),
+                  ),
+                if (toggle case final toggle?)
+                  ValueListenableBuilder(
+                    valueListenable: toggle.value,
+                    builder: (context, on, _) => SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        toggle.label,
+                        style: TextStyle(color: colors.text, fontSize: 14),
+                      ),
+                      value: on,
+                      onChanged: (now) => toggle.value.value = now,
                     ),
                   ),
                 Text(
@@ -880,6 +964,9 @@ class Conversation extends StatelessWidget {
     required this.onEdit,
     required this.onAnswer,
     required this.onClose,
+    required this.onSwitch,
+    required this.onAccept,
+    required this.onPutAside,
   });
 
   final ThreadDto thread;
@@ -892,6 +979,9 @@ class Conversation extends StatelessWidget {
   final ValueChanged<DecisionDto> onEdit;
   final void Function(QuestionDto question, bool decides) onAnswer;
   final ValueChanged<bool> onClose;
+  final ValueChanged<bool> onSwitch;
+  final void Function(ProposalDto proposal, bool edits) onAccept;
+  final ValueChanged<ProposalDto> onPutAside;
 
   @override
   Widget build(BuildContext context) {
@@ -947,6 +1037,17 @@ class Conversation extends StatelessWidget {
             reverse: true,
             padding: const EdgeInsets.fromLTRB(28, 20, 28, 20),
             children: [
+              if (isOpen && thread.designing == DesigningKind.nobodyAround)
+                Padding(
+                  padding: const EdgeInsets.only(top: 16),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      nobodyAround,
+                      style: TextStyle(color: colors.attention, fontSize: 13),
+                    ),
+                  ),
+                ),
               for (final entry in thread.entries.reversed)
                 Padding(
                   padding: const EdgeInsets.only(top: 16),
@@ -961,6 +1062,15 @@ class Conversation extends StatelessWidget {
                       onAnswer: isBusy || !isOpen
                           ? null
                           : (decides) => onAnswer(entry.question!, decides),
+                    ),
+                    EntryKind.proposal => ProposalCard(
+                      proposal: entry.proposal!,
+                      onAccept: isBusy || !isOpen
+                          ? null
+                          : (edits) => onAccept(entry.proposal!, edits),
+                      onPutAside: isBusy || !isOpen
+                          ? null
+                          : () => onPutAside(entry.proposal!),
                     ),
                   },
                 ),
@@ -989,7 +1099,14 @@ class Conversation extends StatelessWidget {
             ),
           ),
         if (isOpen)
-          Composer(text: text, isBusy: isBusy, onSay: onSay, onDecide: onDecide)
+          Composer(
+            text: text,
+            thread: thread,
+            isBusy: isBusy,
+            onSay: onSay,
+            onDecide: onDecide,
+            onSwitch: onSwitch,
+          )
         else
           Padding(
             padding: const EdgeInsets.fromLTRB(28, 0, 28, 20),
@@ -1007,15 +1124,19 @@ class Composer extends StatelessWidget {
   const Composer({
     super.key,
     required this.text,
+    required this.thread,
     required this.isBusy,
     required this.onSay,
     required this.onDecide,
+    required this.onSwitch,
   });
 
   final TextEditingController text;
+  final ThreadDto thread;
   final bool isBusy;
   final VoidCallback onSay;
   final VoidCallback onDecide;
+  final ValueChanged<bool> onSwitch;
 
   @override
   Widget build(BuildContext context) {
@@ -1062,11 +1183,14 @@ class Composer extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Switch(value: false, onChanged: null),
+                        Switch(
+                          value: thread.designAgent,
+                          onChanged: isBusy ? null : onSwitch,
+                        ),
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            'Design agent: not built yet',
+                            designingWords(thread),
                             style: TextStyle(
                               color: colors.textMuted,
                               fontSize: 13,
@@ -1110,27 +1234,33 @@ class MessageBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final isDesigner = message.designer;
     return Align(
-      alignment: Alignment.centerRight,
+      alignment: isDesigner ? Alignment.centerLeft : Alignment.centerRight,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: isDesigner
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.end,
           children: [
             Text(
-              '${message.by}, ${message.age}',
+              isDesigner
+                  ? '${message.by}, designer plume, ${message.age}'
+                  : '${message.by}, ${message.age}',
               style: TextStyle(color: colors.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 4),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: colors.raised,
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(18),
-                  topRight: Radius.circular(18),
-                  bottomLeft: Radius.circular(18),
-                  bottomRight: Radius.circular(6),
+                color: isDesigner ? colors.panel : colors.raised,
+                border: isDesigner ? Border.all(color: colors.line) : null,
+                borderRadius: BorderRadius.only(
+                  topLeft: const Radius.circular(18),
+                  topRight: const Radius.circular(18),
+                  bottomLeft: Radius.circular(isDesigner ? 6 : 18),
+                  bottomRight: Radius.circular(isDesigner ? 18 : 6),
                 ),
               ),
               child: SelectableText(
@@ -1223,6 +1353,118 @@ class DecisionCard extends StatelessWidget {
             ),
           ),
           OutlinedButton(onPressed: onEdit, child: const Text('Edit')),
+        ],
+      ),
+    );
+  }
+}
+
+class ProposalCard extends StatelessWidget {
+  const ProposalCard({
+    super.key,
+    required this.proposal,
+    required this.onAccept,
+    required this.onPutAside,
+  });
+
+  final ProposalDto proposal;
+  final ValueChanged<bool>? onAccept;
+  final VoidCallback? onPutAside;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final isOpen = proposal.handledBy == null;
+    final accept = onAccept;
+    final fate = switch (proposal.handledBy) {
+      null => 'waits for you',
+      final by when proposal.accepted => 'accepted by $by',
+      final by => 'put aside by $by',
+    };
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+      decoration: BoxDecoration(
+        color: isOpen ? colors.decision.withValues(alpha: 0.05) : colors.panel,
+        border: Border.all(
+          color: isOpen ? colors.decision.withValues(alpha: 0.45) : colors.line,
+        ),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(top: 3),
+                child: ProposalMark(label: 'Proposed'),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Proposed by ${proposal.by}, ${proposal.age} · $fate',
+                      style: TextStyle(color: colors.textMuted, fontSize: 12),
+                    ),
+                    if (proposal.decided case final decided?) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        'Decide: $decided',
+                        style: TextStyle(
+                          color: colors.text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      SelectableText(
+                        [
+                          'Because ${proposal.why ?? ''}',
+                          if (proposal.considered.isNotEmpty)
+                            'Also considered: ${proposal.considered.join('; ')}.',
+                        ].join(' '),
+                        style: TextStyle(
+                          color: colors.text2,
+                          fontSize: 14,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                    for (final draft in proposal.drafts) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Work: ${draft.name}, ${draft.outcome}',
+                        style: TextStyle(color: colors.text2, fontSize: 13),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (isOpen && accept != null) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              alignment: WrapAlignment.end,
+              children: [
+                TextButton(onPressed: onPutAside, child: const Text('Discard')),
+                if (proposal.decided != null)
+                  OutlinedButton(
+                    onPressed: () => accept(true),
+                    child: const Text('Edit'),
+                  ),
+                FilledButton(
+                  onPressed: () => accept(false),
+                  child: const Text('Accept'),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1336,6 +1578,8 @@ class PlanPanel extends StatelessWidget {
     required this.onRedraft,
     required this.onDiscard,
     required this.onSend,
+    required this.onAccept,
+    required this.onPutAside,
   });
 
   final ThreadDto thread;
@@ -1344,6 +1588,8 @@ class PlanPanel extends StatelessWidget {
   final ValueChanged<DraftDto> onRedraft;
   final ValueChanged<DraftDto> onDiscard;
   final VoidCallback onSend;
+  final void Function(ProposalDto proposal, bool edits) onAccept;
+  final ValueChanged<ProposalDto> onPutAside;
 
   @override
   Widget build(BuildContext context) {
@@ -1438,6 +1684,22 @@ class PlanPanel extends StatelessWidget {
                     'Nothing decided yet. Work is drafted from a decision.',
                     style: TextStyle(color: colors.textMuted, fontSize: 13),
                   ),
+                if (thread.openProposals.isNotEmpty) ...[
+                  heading('Proposed by the designer'),
+                  for (final proposal in thread.openProposals)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: ProposalCard(
+                        proposal: proposal,
+                        onAccept: isBusy || !isOpen
+                            ? null
+                            : (edits) => onAccept(proposal, edits),
+                        onPutAside: isBusy || !isOpen
+                            ? null
+                            : () => onPutAside(proposal),
+                      ),
+                    ),
+                ],
                 heading('New work for the board'),
                 for (final draft in drafts)
                   DraftRow(

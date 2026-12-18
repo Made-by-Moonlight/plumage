@@ -18,4 +18,7 @@ pub use item::{
 };
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
-pub use thread::{Closed, DiscardError, DraftError, SendError, UnknownDecision};
+pub use thread::{
+    Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes, ProposalError,
+    Proposed, ReplyError, SendError, UnknownDecision,
+};

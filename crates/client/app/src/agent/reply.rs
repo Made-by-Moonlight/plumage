@@ -1,0 +1,131 @@
+use std::path::PathBuf;
+
+use plumage_kernel::{DecisionId, PlumeName, Thread, ThreadId};
+
+use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
+use crate::{BoardApi, DesignApiError, Replies, Reply, Workspaces, full_reason};
+
+/// Everything a designer's agent is told about the one reply it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignJob {
+    pub plume: PlumeName,
+    /// A fresh checkout of the latest default branch to read. Nothing written there is kept.
+    pub folder: PathBuf,
+    pub thread: Thread,
+}
+
+/// A designer's reply was not written in its thread.
+#[derive(Debug, thiserror::Error)]
+pub enum WriteReplyError {
+    #[error("only a designer replies in a design thread")]
+    NotADesigner,
+    #[error("this session's reply is written")]
+    SessionOver,
+    #[error("the reply is no longer the plume's to write")]
+    Lost,
+    /// Something in it has to change before it can be written.
+    #[error("the reply was refused")]
+    Refused(#[source] DesignApiError),
+    /// Sending the same again may work.
+    #[error("the reply was not written")]
+    NotWritten(#[source] DesignApiError),
+}
+
+impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
+    /// Gives a designer's agent its thread, as it is now. The plume must still hold its reply.
+    pub async fn designer_whoami(&mut self, thread: &ThreadId) -> Result<Whoami, WhoamiError> {
+        if let Stage::Over(_) = self.stage {
+            return Ok(Whoami::Done);
+        }
+        let taken = self
+            .board
+            .take_reply(&self.seat.plume, &self.seat.repo.name)
+            .await;
+        match taken {
+            Ok(Some(held)) if &held.id == thread => {
+                self.stage = Stage::Waiting(Standing::Designing {
+                    thread: thread.clone(),
+                    unheard: None,
+                });
+                Ok(Whoami::Design(Box::new(DesignJob {
+                    plume: self.seat.plume.clone(),
+                    folder: self.folder().to_owned(),
+                    thread: held,
+                })))
+            }
+            Ok(Some(_) | None) => {
+                self.stage = Stage::Over(Standing::NoWork);
+                Ok(Whoami::NoWork)
+            }
+            Err(error) => {
+                let why = full_reason(&error);
+                self.stage = Stage::Waiting(match &self.stage {
+                    Stage::Waiting(Standing::Designing { .. }) => Standing::Designing {
+                        thread: thread.clone(),
+                        unheard: Some(why),
+                    },
+                    Stage::Waiting(_) | Stage::Working { .. } | Stage::Over(_) => {
+                        Standing::Unanswered { why }
+                    }
+                });
+                Err(WhoamiError::Replying(error))
+            }
+        }
+    }
+
+    /// Writes the designer's answer, with what it proposes for a person to accept. This is the
+    /// session's one job, so it is over once this worked.
+    pub async fn reply(&mut self, reply: Reply) -> Result<(), WriteReplyError> {
+        let Some(thread) = self.replying.clone() else {
+            return Err(WriteReplyError::NotADesigner);
+        };
+        if let Stage::Over(_) = self.stage {
+            return Err(WriteReplyError::SessionOver);
+        }
+        let mut reply = reply;
+        if reply.ruling.is_some() {
+            for draft in &mut reply.drafts {
+                draft.decision = DecisionId::of(&thread, 0);
+            }
+        }
+        let written = self.board.reply(&thread, &self.seat.plume, &reply).await;
+        let Err(error) = written else {
+            self.stage = Stage::Over(Standing::Replied { thread });
+            return Ok(());
+        };
+        match error {
+            DesignApiError::ReplyNotAwaited { .. }
+            | DesignApiError::ThreadNotFound
+            | DesignApiError::ThreadClosed { .. } => {
+                self.stage = Stage::Over(Standing::NoWork);
+                Err(WriteReplyError::Lost)
+            }
+            DesignApiError::UnknownDecision(_)
+            | DesignApiError::DecisionNotFound
+            | DesignApiError::NameTaken(_)
+            | DesignApiError::UnknownNeed(_)
+            | DesignApiError::DraftedTwice(_)
+            | DesignApiError::InvalidFields(_) => Err(WriteReplyError::Refused(error)),
+            DesignApiError::Contended
+            | DesignApiError::BoardUnavailable
+            | DesignApiError::Unreachable(_)
+            | DesignApiError::BadResponse(_)
+            | DesignApiError::DraftNotFound(_)
+            | DesignApiError::DraftSent(_)
+            | DesignApiError::NothingToSend
+            | DesignApiError::NotFromAThread
+            | DesignApiError::QuestionNotFound
+            | DesignApiError::AlreadyAnswered { .. }
+            | DesignApiError::QuestionWithdrawn { .. }
+            | DesignApiError::ProposalNotFound
+            | DesignApiError::ProposalHandled { .. }
+            | DesignApiError::OnlyProposes { .. } => {
+                self.stage = Stage::Waiting(Standing::Designing {
+                    thread,
+                    unheard: Some(full_reason(&error)),
+                });
+                Err(WriteReplyError::NotWritten(error))
+            }
+        }
+    }
+}

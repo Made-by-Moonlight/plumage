@@ -18,7 +18,9 @@ mod list_questions;
 mod list_threads;
 mod on_question;
 mod ports;
+mod proposals;
 mod record_decision;
+mod replies;
 mod report_checks;
 mod request_context;
 mod rewrite;
@@ -49,7 +51,12 @@ pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
     TakeError, ThreadChange, ThreadStore, UpdateError,
 };
+pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};
 pub use record_decision::{RecordDecision, RecordDecisionError};
+pub use replies::{
+    KeepReply, KeepReplyError, ReplyInThread, ReplyInThreadError, SwitchDesignAgent,
+    SwitchDesignAgentError, TakeReply, TakeReplyError,
+};
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};

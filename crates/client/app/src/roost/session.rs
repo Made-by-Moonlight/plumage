@@ -22,6 +22,9 @@ pub const ASK: &str = "You ended your turn, but your item is still open. Do one 
      `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
      `save_handoff`. If only a person can decide how to go on, call `ask`. If you cannot do it, \
      call `release` and say why. Then end your turn.";
+/// For a designer's agent that ended its turn without replying. It is asked once.
+pub const ASK_REPLY: &str = "You ended your turn, but you have not replied in the thread. Call `reply` now with your \
+     answer, then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
 
@@ -89,8 +92,12 @@ impl Seen {
 
 fn is_over(standing: &Standing) -> bool {
     match standing {
-        Standing::NothingAsked | Standing::Unanswered { .. } | Standing::Working { .. } => false,
-        Standing::NoWork
+        Standing::NothingAsked
+        | Standing::Unanswered { .. }
+        | Standing::Working { .. }
+        | Standing::Designing { .. } => false,
+        Standing::Replied { .. }
+        | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
@@ -109,15 +116,28 @@ fn can_go_on(end: TurnEnd) -> bool {
 }
 
 /// The agent has an item, the server answers, and nothing was said about the item's end.
-fn is_unanswered(standing: &Standing) -> bool {
-    matches!(
-        standing,
+fn reminder(standing: &Standing) -> Option<&'static str> {
+    match standing {
         Standing::Working {
             unheard: None,
             handed_off: false,
             ..
-        }
-    )
+        } => Some(ASK),
+        Standing::Designing { unheard: None, .. } => Some(ASK_REPLY),
+        Standing::NothingAsked
+        | Standing::Unanswered { .. }
+        | Standing::Working { .. }
+        | Standing::Designing { .. }
+        | Standing::NoWork
+        | Standing::Submitted { .. }
+        | Standing::Judged { .. }
+        | Standing::GaveUp { .. }
+        | Standing::Asked { .. }
+        | Standing::WorkspaceFailed { .. }
+        | Standing::RemoteUnreachable { .. }
+        | Standing::ClaimLost { .. }
+        | Standing::Replied { .. } => None,
+    }
 }
 
 impl<P: RoostPorts> Keeper<P> {
@@ -141,10 +161,13 @@ impl<P: RoostPorts> Keeper<P> {
                     {
                         seen.take_in(event);
                     }
-                    if !asked && can_go_on(end) && is_unanswered(&admitted.standing()) {
+                    if !asked
+                        && can_go_on(end)
+                        && let Some(reminder) = reminder(&admitted.standing())
+                    {
                         asked = true;
                         seen.open_tools.clear();
-                        turn = Box::pin(running.prompt(ASK));
+                        turn = Box::pin(running.prompt(reminder));
                         continue;
                     }
                     let last_words = seen.last_words.split_whitespace().collect::<Vec<_>>();
@@ -184,6 +207,11 @@ impl<P: RoostPorts> Keeper<P> {
                 renewed = Some(now);
                 if let Duty::Working { item, .. } = self.ledger.record().duty
                     && matches!(self.keep_hold(&item).await, Ok(Hold::Done | Hold::Lost))
+                {
+                    return Ending::ClaimLost;
+                }
+                if let Some(thread) = &self.replying
+                    && !self.keep_reply(thread).await
                 {
                     return Ending::ClaimLost;
                 }

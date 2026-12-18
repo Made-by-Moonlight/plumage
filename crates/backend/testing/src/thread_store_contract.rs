@@ -5,9 +5,9 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{Brief, Item, Links, Task};
 use plumage_kernel::{
-    CheckCommand, Closing, Decision, DecisionId, DraftItem, ItemName, Line, Message, Outcome,
-    PlumeName, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
-    Title, UnixMillis,
+    Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded,
+    ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -67,6 +67,9 @@ fn started(id: &str) -> Result<Thread, Breach> {
         drafts: Vec::new(),
         sent: Vec::new(),
         closed: None,
+        design_agent: false,
+        awaited: None,
+        proposals: Vec::new(),
     })
 }
 
@@ -106,16 +109,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
         by: plume("ethan")?,
         at: UnixMillis::new(16),
     };
-    let lean = DraftItem {
-        tags: BTreeSet::new(),
-        why: None,
-        repo: None,
-        checks: Vec::new(),
-        paths: Vec::new(),
-        out_of_scope: Vec::new(),
-        needs: BTreeSet::new(),
-        ..draft("renewal-frame", &first)?
-    };
+    let lean = lean_draft(&first)?;
     Ok(Thread {
         tags: [valid(Tag::parse("auth"))?].into(),
         repo: Some(valid(RepoName::parse("made-by-moonlight/plumage"))?),
@@ -124,11 +118,13 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 by: plume("ethan")?,
                 at: UnixMillis::new(11),
                 text: valid(Prose::parse("Plumes keep one token for life.\n\nA risk?"))?,
+                designer: false,
             },
             Message {
                 by: plume("tawny")?,
                 at: UnixMillis::new(11),
                 text: valid(Prose::parse("Yes \u{1f989} \"quoted\" \\ back"))?,
+                designer: true,
             },
         ],
         decisions: vec![decided, answered],
@@ -138,7 +134,51 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
             by: plume("barn")?,
             at: UnixMillis::new(20),
         }),
+        design_agent: true,
+        awaited: Some(Awaited {
+            asked_at: UnixMillis::new(17),
+            hold: Some(ReplyHold {
+                by: plume("tawny")?,
+                since: UnixMillis::new(18),
+                until: UnixMillis::new(78),
+            }),
+        }),
+        proposals: vec![
+            Proposal {
+                id: ProposalId::of(&thread.id, 1),
+                by: plume("tawny")?,
+                at: UnixMillis::new(11),
+                ruling: Some(ruling("Rotate weekly")?),
+                drafts: vec![draft("token-renewal", &DecisionId::of(&thread.id, 3))?],
+                handled: Some(Handled {
+                    by: plume("ethan")?,
+                    at: UnixMillis::new(13),
+                    accepted: false,
+                }),
+            },
+            Proposal {
+                id: ProposalId::of(&thread.id, 2),
+                by: plume("tawny")?,
+                at: UnixMillis::new(19),
+                ruling: None,
+                drafts: vec![lean_draft(&first)?, draft("token-audit", &first)?],
+                handled: None,
+            },
+        ],
         ..thread.clone()
+    })
+}
+
+fn lean_draft(decision: &DecisionId) -> Result<DraftItem, Breach> {
+    Ok(DraftItem {
+        tags: BTreeSet::new(),
+        why: None,
+        repo: None,
+        checks: Vec::new(),
+        paths: Vec::new(),
+        out_of_scope: Vec::new(),
+        needs: BTreeSet::new(),
+        ..draft("renewal-frame", decision)?
     })
 }
 
@@ -238,6 +278,14 @@ async fn keeps_threads<S: ThreadStore>(store: &S) -> Result<Thread, Breach> {
         lean.title = valid(Title::parse("Renew tokens over the connection"))?;
     }
     redrafted.closed = None;
+    redrafted.awaited = None;
+    if let Some(proposal) = redrafted.proposals.last_mut() {
+        proposal.handled = Some(Handled {
+            by: plume("ethan")?,
+            at: UnixMillis::new(21),
+            accepted: true,
+        });
+    }
     must(
         write(store, &redrafted, Some(Revision::FIRST.next()), &[]).await,
         check,
@@ -325,8 +373,29 @@ async fn lists_threads<S: ThreadStore>(store: &S) -> Result<(), Breach> {
     ensure(ids == ["another", "plume-identity"], check, &ids)
 }
 
+async fn notes_designers<S: ThreadStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps the last sighting of each designer, ordered by name";
+    let seen = |name: &str, at: i64| -> Result<DesignerSeen, Breach> {
+        Ok(DesignerSeen {
+            plume: plume(name)?,
+            repo: valid(RepoName::parse("made-by-moonlight/plumage"))?,
+            at: UnixMillis::new(at),
+        })
+    };
+    for sighting in [seen("tawny", 5)?, seen("barn", 6)?, seen("tawny", 9)?] {
+        must(store.seen_designer(&sighting).await, check)?;
+    }
+    let designers = must(store.designers().await, check)?;
+    ensure(
+        designers == [seen("barn", 6)?, seen("tawny", 9)?],
+        check,
+        &designers,
+    )
+}
+
 pub async fn run<S: ThreadStore + ItemStore>(store: &S) -> Result<(), Breach> {
     let thread = keeps_threads(store).await?;
     writes_items_with_threads(store, &thread).await?;
+    notes_designers(store).await?;
     lists_threads(store).await
 }

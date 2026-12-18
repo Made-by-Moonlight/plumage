@@ -3,8 +3,8 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    PlumeSetup, RemoteAddress, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
-    UnsavedWork, age_label, full_reason,
+    PlumeSetup, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
+    RoostStatus, UnsavedWork, age_label, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 
@@ -65,6 +65,11 @@ fn setup(args: SpawnArgs) -> PlumeSetup {
             remote: reachable_from_anywhere(args.remote),
         },
         tags: args.tags,
+        role: if args.designer {
+            Role::Designer
+        } else {
+            Role::Builder
+        },
     }
 }
 

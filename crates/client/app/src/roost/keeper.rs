@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plumage_kernel::{CommitId, ItemName, Prose, UnixMillis};
+use plumage_kernel::{CommitId, ItemName, Prose, ThreadId, UnixMillis};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
@@ -15,8 +15,8 @@ use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
     GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered,
-    PlumeRecord, RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally,
-    full_reason,
+    PlumeRecord, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError,
+    Tally, full_reason,
 };
 
 pub(super) enum Rest {
@@ -27,7 +27,7 @@ pub(super) enum Rest {
     Gone,
 }
 
-type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostPorts>::Workspaces>;
+pub(super) type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostPorts>::Workspaces>;
 
 enum Found<P: RoostPorts> {
     Nothing,
@@ -61,7 +61,7 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) ports: Arc<P>,
     pub(super) ledger: Arc<Ledger<P>>,
     pub(super) known: Arc<Mutex<Known<P>>>,
-    ask: Backoff,
+    pub(super) ask: Backoff,
     pub(super) retry: Backoff,
     remote_failed: bool,
     /// The server may have given the plume an item that nobody wrote down yet. A roost that was
@@ -69,6 +69,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) may_hold: bool,
     /// When the server will let go of the paused claim, by its own clock.
     pub(super) pause_ends: Option<UnixMillis>,
+    /// The thread whose reply a designer's running session writes.
+    pub(super) replying: Option<ThreadId>,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -94,6 +96,7 @@ impl<P: RoostPorts> Keeper<P> {
             remote_failed: false,
             may_hold,
             pause_ends: None,
+            replying: None,
         }
     }
 
@@ -146,7 +149,7 @@ impl<P: RoostPorts> Keeper<P> {
         Rest::For(wait)
     }
 
-    fn give_up_on_plume(&self, why: impl Into<String>) -> Result<Rest, Trouble> {
+    pub(super) fn give_up_on_plume(&self, why: impl Into<String>) -> Result<Rest, Trouble> {
         let why = why.into();
         self.ledger.change(|record| record.faulty = Some(why))?;
         Ok(Rest::No)
@@ -165,6 +168,9 @@ impl<P: RoostPorts> Keeper<P> {
                 until: self.ports.clock().now().plus(wait),
             });
             return Ok(Rest::For(wait));
+        }
+        if self.ledger.record().setup.role == Role::Designer {
+            return self.design().await;
         }
         let ledger = Arc::clone(&self.ledger);
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
@@ -483,7 +489,7 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// `None` if the roost was asked to pause or stop meanwhile.
-    async fn launch(
+    pub(super) async fn launch(
         &self,
         launch: &SessionLaunch,
     ) -> Option<Result<<P::Harnesses as Harnesses>::Session, StartSessionError>> {
@@ -519,6 +525,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::No)
             }
             Standing::NoWork | Standing::ClaimLost { .. } => self.lost(limits.unfinished),
+            Standing::Designing { .. } | Standing::Replied { .. } => Ok(Rest::No),
             Standing::RemoteUnreachable { why, .. } => Err(Trouble::Remote(why)),
             Standing::Unanswered { why } => Err(Trouble::Server(why)),
             Standing::WorkspaceFailed { problem, .. } => {
@@ -628,7 +635,7 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(Rest::For(self.ask.step()))
     }
 
-    fn never_asked(&self, ending: Ending, limit: u32) -> Result<Rest, Trouble> {
+    pub(super) fn never_asked(&self, ending: Ending, limit: u32) -> Result<Rest, Trouble> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
             Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
@@ -725,6 +732,8 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         }),
         Standing::NothingAsked
         | Standing::Working { .. }
+        | Standing::Designing { .. }
+        | Standing::Replied { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }

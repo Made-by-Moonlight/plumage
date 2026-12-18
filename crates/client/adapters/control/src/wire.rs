@@ -3,7 +3,7 @@ use std::io;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource,
+    Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
     RoostControlError, UnsavedWork, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
@@ -28,14 +28,8 @@ pub enum WireError {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "ask", rename_all = "snake_case")]
 pub enum Request {
-    Spawn {
-        plume: String,
-        harness: String,
-        model: Option<String>,
-        repo: String,
-        remote: String,
-        tags: Vec<String>,
-    },
+    Spawn(Spawning),
+    SpawnDesigner(Spawning),
     Plumes,
     Pause,
     Resume,
@@ -47,6 +41,16 @@ pub enum Request {
         #[serde(default)]
         delete_unsaved_work: bool,
     },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Spawning {
+    plume: String,
+    harness: String,
+    model: Option<String>,
+    repo: String,
+    remote: String,
+    tags: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,6 +93,7 @@ enum State {
     Idle,
     Starting(String),
     Working(String),
+    Replying(String),
     AwaitingCheck(String),
     Checking {
         item: String,
@@ -146,13 +151,17 @@ where
 
 impl Request {
     pub fn spawn(setup: &PlumeSetup) -> Self {
-        Self::Spawn {
+        let spawning = Spawning {
             plume: setup.plume.to_string(),
             harness: setup.harness.clone(),
             model: setup.model.clone(),
             repo: setup.repo.name.to_string(),
             remote: setup.repo.remote.as_str().to_owned(),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
+        };
+        match setup.role {
+            Role::Builder => Self::Spawn(spawning),
+            Role::Designer => Self::SpawnDesigner(spawning),
         }
     }
 
@@ -181,25 +190,21 @@ impl Reply {
     }
 }
 
-pub fn setup(
-    plume: &str,
-    harness: String,
-    model: Option<String>,
-    (repo, remote): (&str, String),
-    tags: &[String],
-) -> Result<PlumeSetup, WireError> {
+pub fn setup(spawning: Spawning, role: Role) -> Result<PlumeSetup, WireError> {
     Ok(PlumeSetup {
-        plume: parse("plume", plume)?,
-        harness,
-        model,
+        plume: parse("plume", &spawning.plume)?,
+        harness: spawning.harness,
+        model: spawning.model,
         repo: RepoSource {
-            name: parse("repo", repo)?,
-            remote: RemoteAddress::new(remote),
+            name: parse("repo", &spawning.repo)?,
+            remote: RemoteAddress::new(spawning.remote),
         },
-        tags: tags
+        tags: spawning
+            .tags
             .iter()
             .map(|tag| parse("tag", tag))
             .collect::<Result<_, _>>()?,
+        role,
     })
 }
 
@@ -215,6 +220,7 @@ impl Plume {
                 Doing::Idle => State::Idle,
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
+                Doing::Replying { thread } => State::Replying(thread.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
                 Doing::Checking {
                     item,
@@ -257,6 +263,9 @@ impl Plume {
                 },
                 State::Working(item) => Doing::Working {
                     item: parse("item", &item)?,
+                },
+                State::Replying(thread) => Doing::Replying {
+                    thread: parse("thread", &thread)?,
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,

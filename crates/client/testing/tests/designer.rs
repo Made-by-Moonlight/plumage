@@ -1,0 +1,378 @@
+#[cfg(test)]
+mod designer {
+    use std::collections::BTreeSet;
+    use std::future::{Future, poll_fn};
+    use std::pin::{Pin, pin};
+    use std::task::Poll;
+    use std::time::Duration;
+
+    use futures_executor::block_on;
+    use plumage_client_app::{
+        AgentAnswer, AgentCall, AgentSession, BoardApi, Clock, DesignApiError, Doing, Draft,
+        Keeper, PlumeSetup, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami,
+        WhoamiError, WriteReplyError,
+    };
+    use plumage_client_domain::{Brief, CardState, Links};
+    use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
+    use plumage_client_testing::{
+        FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
+        InjectedFault,
+    };
+    use plumage_kernel::{
+        Awaited, DecisionId, DraftItem, Fault, ItemName, Message, PlumeName, RepoName, Ruling,
+        Thread, ThreadId, Title, UnixMillis,
+    };
+
+    const HOUR: Duration = Duration::from_hours(1);
+    const WHOAMI: FakeStep = FakeStep::Call(AgentCall::Whoami);
+
+    fn owl() -> PlumeName {
+        PlumeName::parse("owl").unwrap()
+    }
+
+    fn repo() -> RepoName {
+        RepoName::parse("plumage").unwrap()
+    }
+
+    fn thread_id() -> ThreadId {
+        ThreadId::parse("tokens").unwrap()
+    }
+
+    fn setup(role: Role) -> PlumeSetup {
+        PlumeSetup {
+            plume: owl(),
+            harness: "fake".to_owned(),
+            model: None,
+            repo: RepoSource {
+                name: repo(),
+                remote: RemoteAddress::new("fake"),
+            },
+            tags: Vec::new(),
+            role,
+        }
+    }
+
+    fn waiting(at: UnixMillis) -> Thread {
+        Thread {
+            id: thread_id(),
+            title: Title::parse("Tokens").unwrap(),
+            tags: BTreeSet::new(),
+            repo: Some(repo()),
+            started_by: PlumeName::parse("ana").unwrap(),
+            started_at: at,
+            messages: vec![Message {
+                by: PlumeName::parse("ana").unwrap(),
+                at,
+                text: "How long should a token live?".parse().unwrap(),
+                designer: false,
+            }],
+            decisions: Vec::new(),
+            drafts: Vec::new(),
+            sent: Vec::new(),
+            closed: None,
+            design_agent: true,
+            awaited: Some(Awaited {
+                asked_at: at,
+                hold: None,
+            }),
+            proposals: Vec::new(),
+        }
+    }
+
+    fn reply() -> Reply {
+        Reply {
+            text: "A day: the clock port makes it cheap.".parse().unwrap(),
+            ruling: Some(Ruling {
+                decided: "Tokens live a day.".parse().unwrap(),
+                why: "A leak lasts no longer.".parse().unwrap(),
+                considered: vec!["A week".parse().unwrap()],
+            }),
+            drafts: vec![DraftItem {
+                name: ItemName::parse("rotate").unwrap(),
+                title: Title::parse("Rotate tokens daily").unwrap(),
+                decision: DecisionId::parse("tokens-d9").unwrap(),
+                tags: BTreeSet::new(),
+                outcome: "No token lives longer than a day.".parse().unwrap(),
+                why: None,
+                repo: None,
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                needs: BTreeSet::new(),
+            }],
+        }
+    }
+
+    fn agent(steps: impl IntoIterator<Item = FakeStep>) -> FakeAgent {
+        FakeAgent {
+            steps: steps.into_iter().collect(),
+            ending: FakeEnding::Ends(plumage_client_app::TurnEnd::Finished),
+        }
+    }
+
+    async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+        let (mut a, mut b) = (pin!(a), pin!(b));
+        let (mut left, mut right) = (None, None);
+        poll_fn(|context| {
+            if left.is_none()
+                && let Poll::Ready(output) = a.as_mut().poll(context)
+            {
+                left = Some(output);
+            }
+            if right.is_none()
+                && let Poll::Ready(output) = b.as_mut().poll(context)
+            {
+                right = Some(output);
+            }
+            if left.is_some() && right.is_some() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+        (left.unwrap(), right.unwrap())
+    }
+
+    async fn keep(keepers: Vec<Keeper<FakeRoostPorts>>) {
+        let mut running: Vec<Pin<Box<dyn Future<Output = ()>>>> = keepers
+            .into_iter()
+            .map(|keeper| Box::pin(keeper.run()) as Pin<Box<dyn Future<Output = ()>>>)
+            .collect();
+        poll_fn(|context| {
+            running.retain_mut(|keeper| keeper.as_mut().poll(context).is_pending());
+            if running.is_empty() {
+                Poll::Ready(())
+            } else {
+                Poll::Pending
+            }
+        })
+        .await;
+    }
+
+    struct World(FakeRoostPorts);
+
+    impl World {
+        fn new() -> Self {
+            let ports = FakeRoostPorts::default();
+            ports
+                .workspaces
+                .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
+                .unwrap();
+            let (roost, _) = block_on(Roost::open(ports.clone())).unwrap();
+            roost.add(&setup(Role::Designer)).unwrap();
+            let now = ports.clock.now();
+            ports.board.thread_waits(waiting(now));
+            let draft = Draft {
+                name: ItemName::parse("work").unwrap(),
+                title: Title::parse("Some work").unwrap(),
+                verifies: None,
+                tags: Vec::new(),
+                brief: Brief {
+                    outcome: Some("It works.".parse().unwrap()),
+                    repo: Some(repo()),
+                    ..Brief::default()
+                },
+                links: Links::default(),
+            };
+            block_on(ports.board.add(&draft)).unwrap();
+            Self(ports)
+        }
+
+        fn run_for(&self, duration: Duration, paused: bool) -> Doing {
+            let clock = self.0.clock.clone();
+            let doing = clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                if paused {
+                    roost.pause().await.unwrap();
+                }
+                let person = async {
+                    clock.sleep(duration).await;
+                    let doing = roost.status().plumes.remove(0).doing;
+                    roost.stop();
+                    doing
+                };
+                both(keep(keepers), person).await.1
+            });
+            assert_eq!(self.0.harnesses.running(), 0);
+            doing.unwrap()
+        }
+
+        fn thread(&self) -> Thread {
+            self.0.board.design_thread(&thread_id()).unwrap()
+        }
+
+        fn calls(&self, call: &str) -> usize {
+            let board = self.0.board.calls();
+            let files = self.0.workspaces.calls();
+            board
+                .iter()
+                .chain(&files)
+                .filter(|one| **one == call)
+                .count()
+        }
+    }
+
+    #[test]
+    fn a_designer_replies_once_from_a_fresh_checkout_and_takes_no_item() {
+        let world = World::new();
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
+
+        let doing = world.run_for(HOUR, false);
+
+        assert_eq!(doing, Doing::Idle);
+        assert_eq!(world.0.harnesses.launches().len(), 1);
+        let thread = world.thread();
+        assert!(thread.awaited.is_none());
+        let said = thread.messages.last().unwrap();
+        assert!(said.designer && said.by == owl());
+        let proposal = &thread.proposals[0];
+        assert!(proposal.ruling.is_some() && proposal.handled.is_none());
+        assert_eq!(proposal.drafts[0].decision.to_string(), "tokens-d1");
+        assert!(thread.decisions.is_empty() && thread.drafts.is_empty());
+        assert_eq!(world.calls("open_reading"), 1);
+        assert_eq!(world.calls("close_checkout"), 1);
+        assert_eq!(world.calls("assign_item"), 0);
+        let work = block_on(world.0.board.detail(&ItemName::parse("work").unwrap())).unwrap();
+        assert_eq!(work.card.state, CardState::Open);
+    }
+
+    #[test]
+    fn a_designer_that_never_replies_says_so_in_the_thread_and_lets_others_try() {
+        let world = World::new();
+        world.0.harnesses.every_agent(agent([WHOAMI]));
+
+        world.run_for(HOUR, false);
+
+        assert_eq!(world.0.harnesses.launches().len(), 3);
+        let thread = world.thread();
+        let said = thread.messages.last().unwrap();
+        assert!(said.designer, "{said:?}");
+        assert!(
+            said.text.as_str().contains("tried 3 times"),
+            "{}",
+            said.text
+        );
+        assert!(thread.awaited.is_none());
+        assert_eq!(thread.proposals, [] as [plumage_kernel::Proposal; 0]);
+        assert_eq!(world.calls("open_reading"), 3);
+        assert_eq!(world.calls("close_checkout"), 3);
+    }
+
+    #[test]
+    fn a_paused_designer_starts_no_reply() {
+        let world = World::new();
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
+
+        let doing = world.run_for(HOUR, true);
+
+        assert!(
+            matches!(doing, Doing::Paused { item: None, .. }),
+            "{doing:?}"
+        );
+        assert_eq!(world.0.harnesses.launches().len(), 0);
+        assert!(world.thread().awaited.is_some());
+    }
+
+    fn seat() -> Seat {
+        Seat {
+            plume: owl(),
+            tags: Vec::new(),
+            repo: RepoSource {
+                name: repo(),
+                remote: RemoteAddress::new("fake"),
+            },
+        }
+    }
+
+    fn replying(board: &FakeBoardApi) -> AgentSession<FakeBoardApi, FakeWorkspaces> {
+        AgentSession::replying(
+            board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            thread_id(),
+        )
+    }
+
+    #[test]
+    fn a_designer_session_writes_one_reply_and_nothing_else() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        board.thread_waits(waiting(UnixMillis::new(0)));
+        let mut session = replying(&board);
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::Lost)
+        ));
+
+        board.thread_waits(waiting(UnixMillis::new(0)));
+        let mut session = replying(&board);
+        board.fail_next_reply(DesignApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.designer_whoami(&thread_id())),
+            Err(WhoamiError::Replying(_))
+        ));
+        let Ok(Whoami::Design(job)) = block_on(session.designer_whoami(&thread_id())) else {
+            panic!("no thread");
+        };
+        assert_eq!(job.thread.id, thread_id());
+        let submit = AgentCall::Submit {
+            summary: "Done.".parse().unwrap(),
+            verdict: None,
+        };
+        let AgentAnswer { failed: true, .. } = block_on(session.answer(submit)) else {
+            panic!("a designer cannot submit");
+        };
+        board.fail_next_reply(DesignApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::NotWritten(_))
+        ));
+        assert!(matches!(
+            session.standing(),
+            Standing::Designing {
+                unheard: Some(_),
+                ..
+            }
+        ));
+        board.fail_next_reply(DesignApiError::DraftedTwice(
+            ItemName::parse("rotate").unwrap(),
+        ));
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::Refused(_))
+        ));
+        block_on(session.reply(reply())).unwrap();
+        assert!(matches!(session.standing(), Standing::Replied { .. }));
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::SessionOver)
+        ));
+    }
+
+    #[test]
+    fn only_a_designer_replies() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        let ports = FakeRoostPorts::default();
+        ports
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
+            .unwrap();
+        let mut session = block_on(AgentSession::open(board, ports.workspaces, seat()));
+        let session = session.as_mut().unwrap();
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::NotADesigner)
+        ));
+        let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Reply(reply())))
+        else {
+            panic!("a builder cannot reply");
+        };
+    }
+}

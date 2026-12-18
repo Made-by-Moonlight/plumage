@@ -1,5 +1,6 @@
 mod checking;
 mod control;
+mod designing;
 mod keeper;
 mod ledger;
 mod pace;
@@ -18,6 +19,6 @@ pub use pace::Pace;
 pub use ports::{AdmitError, Admittance, AgentDoor, Clock, RoostPorts};
 pub use record::{
     Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup, Removal,
-    SaveRecordError, Tally,
+    Role, SaveRecordError, Tally,
 };
 pub use roster::Roost;

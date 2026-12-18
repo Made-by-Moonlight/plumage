@@ -14,6 +14,8 @@ pub enum NameError {
     InvalidChar(char),
     #[error("a decision is named after its thread and number, such as `tokens-d1`")]
     NotADecision,
+    #[error("a proposal is named after its thread and number, such as `tokens-p1`")]
+    NotAProposal,
 }
 
 const MAX_NAME_LEN: usize = 64;
@@ -223,6 +225,58 @@ impl fmt::Display for DecisionId {
     }
 }
 
+const PROPOSED: &str = "-p";
+
+/// Names one proposal that a design agent made in a thread, such as `plume-identity-p2`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ProposalId {
+    thread: ThreadId,
+    number: u32,
+}
+
+impl ProposalId {
+    /// The thread's proposal with this number, counted from 1.
+    pub fn of(thread: &ThreadId, number: u32) -> Self {
+        Self {
+            thread: thread.clone(),
+            number,
+        }
+    }
+
+    pub fn parse(raw: &str) -> Result<Self, NameError> {
+        validate(raw, MAX_QUESTION_ID_LEN)?;
+        let (thread, number) = raw.rsplit_once(PROPOSED).ok_or(NameError::NotAProposal)?;
+        let number = number.parse().map_err(|_nan| NameError::NotAProposal)?;
+        Ok(Self {
+            thread: ThreadId::parse(thread)?,
+            number,
+        })
+    }
+
+    /// The thread it was made in.
+    pub fn thread(&self) -> &ThreadId {
+        &self.thread
+    }
+
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+}
+
+impl FromStr for ProposalId {
+    type Err = NameError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for ProposalId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}{PROPOSED}{}", self.thread, self.number)
+    }
+}
+
 impl PlumeName {
     /// What a person is called on the board, made from the name they log in to their machine with.
     /// `person` if nothing of it can be used.
@@ -243,7 +297,9 @@ impl PlumeName {
 
 #[cfg(test)]
 mod tests {
-    use super::{DecisionId, ItemName, NameError, PlumeName, QuestionId, Tag, ThreadId};
+    use super::{
+        DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId,
+    };
 
     #[test]
     fn a_thread_is_named_after_its_title() {
@@ -269,6 +325,10 @@ mod tests {
         assert_eq!(DecisionId::parse("build"), Err(NameError::NotADecision));
         assert_eq!(DecisionId::parse("build-dx"), Err(NameError::NotADecision));
         assert_eq!(DecisionId::parse(""), Err(NameError::Empty));
+        let proposal = ProposalId::of(&thread, 4);
+        assert_eq!(proposal.to_string(), "build-d3-p4");
+        assert_eq!(ProposalId::parse("build-d3-p4"), Ok(proposal));
+        assert_eq!(ProposalId::parse("build-d3"), Err(NameError::NotAProposal));
     }
 
     #[test]

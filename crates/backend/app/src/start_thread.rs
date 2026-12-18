@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use plumage_kernel::{Fault, Message, PlumeName, Prose, RepoName, Tag, Thread, ThreadId, Title};
+use plumage_kernel::{
+    Awaited, Fault, Message, PlumeName, Prose, RepoName, Tag, Thread, ThreadId, Title,
+};
 
 use crate::{Clock, ItemStoreError, ThreadChange, ThreadStore, UpdateError};
 
@@ -13,6 +15,8 @@ pub struct NewThread {
     pub by: PlumeName,
     /// What they say first, if anything.
     pub first: Option<Prose>,
+    /// Whether a designer plume answers in it.
+    pub design_agent: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -42,6 +46,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 by: new.by.clone(),
                 at: now,
                 text: text.clone(),
+                designer: false,
             })
             .collect();
         let said = |thread: &Thread| {
@@ -59,6 +64,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                     && thread.started_by == new.by
                     && thread.tags == new.tags
                     && thread.repo == new.repo
+                    && thread.design_agent == new.design_agent
                     && thread.decisions.is_empty()
                     && said(&thread);
                 if repeated {
@@ -78,6 +84,15 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 drafts: Vec::new(),
                 sent: Vec::new(),
                 closed: None,
+                design_agent: new.design_agent,
+                awaited: messages
+                    .first()
+                    .filter(|_| new.design_agent)
+                    .map(|first| Awaited {
+                        asked_at: first.at,
+                        hold: None,
+                    }),
+                proposals: Vec::new(),
             };
             let change = ThreadChange {
                 thread,
