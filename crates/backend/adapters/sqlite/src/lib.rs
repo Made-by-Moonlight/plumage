@@ -1,17 +1,19 @@
 mod history;
 mod question;
 mod row;
+mod thread;
 
 use std::str::FromStr;
 use std::time::Duration;
 
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
-    UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
 use plumage_kernel::{
-    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis,
+    BranchName, CheckOutput, CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, ThreadId,
+    UnixMillis,
 };
 use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
@@ -20,6 +22,9 @@ use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 use history::{CheckRunRow, ProgressRow, ResultRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow};
+use thread::{
+    DraftColumns, MessageRow, ThreadColumns, ThreadRow, ThreadRows, WordingRow, considered,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
@@ -46,7 +51,7 @@ macro_rules! select {
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
-             needs_person, failed_tries, verdict FROM items ",
+             needs_person, failed_tries, verdict, decided_in FROM items ",
             $rest
         )
     };
@@ -149,6 +154,7 @@ fn bind<'q>(
         .bind(c.needs_person)
         .bind(c.failed_tries)
         .bind(c.verdict)
+        .bind(c.decided_in)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments> {
@@ -158,7 +164,8 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments
                  paths = ?9, out_of_scope = ?10, checks = ?11, judge = ?12, parent = ?13, needs = ?14, \
                  reworks = ?15, decision = ?16, added_at = ?17, state = ?18, plume = ?19, claimed_at = ?20, \
                  renewed_at = ?21, expires_at = ?22, done_at = ?23, given_up_by = ?25, paused_at = ?26, \
-                 built_by = ?27, needs_person = ?28, failed_tries = ?29, verdict = ?30, revision = revision + 1 \
+                 built_by = ?27, needs_person = ?28, failed_tries = ?29, verdict = ?30, decided_in = ?31, \
+                 revision = revision + 1 \
                  WHERE name = ?1 AND revision = ?24",
         ),
         item,
@@ -172,9 +179,9 @@ fn add(item: &Item) -> Query<'_, Sqlite, SqliteArguments> {
             "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
-                 built_by, needs_person, failed_tries, verdict) \
+                 built_by, needs_person, failed_tries, verdict, decided_in) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
+                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
         ),
         item,
         Revision::FIRST,
@@ -483,26 +490,239 @@ impl ItemStore for SqliteItemStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(unwritable)?;
-        for change in changes {
-            write_item(&mut transaction, change).await?;
-            let name = &change.item.name;
-            if let Some(entry) = &change.progress {
-                let revision = change.expected.map_or(Revision::FIRST, Revision::next);
-                write_progress(&mut transaction, name, entry, revision)
-                    .await
-                    .map_err(unwritable)?;
-            }
-            if let Some(question) = &change.question {
-                write_question(&mut transaction, question)
-                    .await
-                    .map_err(unwritable)?;
-            }
-            if let Some(result) = &change.result {
-                write_result(&mut transaction, name, result)
-                    .await
-                    .map_err(unwritable)?;
-            }
+        apply_in(&mut transaction, changes).await?;
+        transaction.commit().await.map_err(unwritable)
+    }
+}
+
+async fn apply_in(
+    connection: &mut SqliteConnection,
+    changes: &[Change],
+) -> Result<(), UpdateError> {
+    for change in changes {
+        write_item(connection, change).await?;
+        let name = &change.item.name;
+        if let Some(entry) = &change.progress {
+            let revision = change.expected.map_or(Revision::FIRST, Revision::next);
+            write_progress(connection, name, entry, revision)
+                .await
+                .map_err(unwritable)?;
         }
+        if let Some(question) = &change.question {
+            write_question(connection, question)
+                .await
+                .map_err(unwritable)?;
+        }
+        if let Some(result) = &change.result {
+            write_result(connection, name, result)
+                .await
+                .map_err(unwritable)?;
+        }
+    }
+    Ok(())
+}
+
+async fn write_thread_row(
+    connection: &mut SqliteConnection,
+    change: &ThreadChange,
+) -> Result<(), UpdateError> {
+    let c = ThreadColumns::of(&change.thread);
+    let written = match change.expected {
+        None => sqlx::query(
+            "INSERT INTO threads (id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        ),
+        Some(_) => sqlx::query(
+            "UPDATE threads SET title = ?2, tags = ?3, repo = ?4, started_by = ?5, started_at = ?6, \
+             closed_by = ?7, closed_at = ?8, revision = revision + 1 WHERE id = ?1 AND revision = ?9",
+        ),
+    }
+    .bind(c.id)
+    .bind(c.title)
+    .bind(c.tags)
+    .bind(c.repo)
+    .bind(c.started_by)
+    .bind(c.started_at)
+    .bind(c.closed_by)
+    .bind(c.closed_at)
+    .bind(row::revision_column(change.expected.unwrap_or(Revision::FIRST)))
+    .execute(connection)
+    .await;
+    match written {
+        Ok(done) => applied(done.rows_affected()),
+        Err(error) if change.expected.is_none() && is_taken(&error) => Err(UpdateError::Stale),
+        Err(error) => Err(unwritable(error)),
+    }
+}
+
+async fn write_thread_parts(
+    connection: &mut SqliteConnection,
+    thread: &plumage_kernel::Thread,
+) -> Result<(), sqlx::Error> {
+    let id = thread.id.as_str();
+    for (number, message) in (0_i64..).zip(&thread.messages) {
+        sqlx::query(
+            "INSERT INTO thread_messages (thread, number, by_name, at, body) VALUES (?1, ?2, ?3, ?4, ?5) \
+             ON CONFLICT (thread, number) DO NOTHING",
+        )
+        .bind(id)
+        .bind(number)
+        .bind(message.by.as_str())
+        .bind(message.at.get())
+        .bind(message.text.as_str())
+        .execute(&mut *connection)
+        .await?;
+    }
+    for decision in &thread.decisions {
+        let number = i64::from(decision.id.number());
+        sqlx::query(
+            "INSERT INTO decisions (thread, number, answers) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (thread, number) DO NOTHING",
+        )
+        .bind(id)
+        .bind(number)
+        .bind(decision.answers.as_ref().map(QuestionId::as_str))
+        .execute(&mut *connection)
+        .await?;
+        for (wording_number, wording) in (0_i64..).zip(decision.wordings()) {
+            sqlx::query(
+                "INSERT INTO decision_wordings (thread, decision, number, by_name, at, decided, why, considered) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (thread, decision, number) DO NOTHING",
+            )
+            .bind(id)
+            .bind(number)
+            .bind(wording_number)
+            .bind(wording.by.as_str())
+            .bind(wording.at.get())
+            .bind(wording.ruling.decided.as_str())
+            .bind(wording.ruling.why.as_str())
+            .bind(considered(&wording.ruling))
+            .execute(&mut *connection)
+            .await?;
+        }
+    }
+    sqlx::query("DELETE FROM thread_drafts WHERE thread = ?1")
+        .bind(id)
+        .execute(&mut *connection)
+        .await?;
+    let drafts = thread
+        .drafts
+        .iter()
+        .map(|draft| DraftColumns::of(draft, None));
+    let sent = thread
+        .sent
+        .iter()
+        .map(|sent| DraftColumns::of(&sent.draft, Some(sent)));
+    for (position, c) in (0_i64..).zip(drafts.chain(sent)) {
+        sqlx::query(
+            "INSERT INTO thread_drafts (thread, name, position, title, decision, tags, outcome, why, repo, \
+             checks, paths, out_of_scope, needs, sent_by, sent_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+        )
+        .bind(id)
+        .bind(c.name)
+        .bind(position)
+        .bind(c.title)
+        .bind(c.decision)
+        .bind(c.tags)
+        .bind(c.outcome)
+        .bind(c.why)
+        .bind(c.repo)
+        .bind(c.checks)
+        .bind(c.paths)
+        .bind(c.out_of_scope)
+        .bind(c.needs)
+        .bind(c.sent_by)
+        .bind(c.sent_at)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn read_thread(
+    connection: &mut SqliteConnection,
+    id: &str,
+) -> Result<Option<StoredThread>, ItemStoreError> {
+    let thread: Option<ThreadRow> = sqlx::query_as(
+        "SELECT id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision \
+         FROM threads WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(&mut *connection)
+    .await
+    .map_err(unreadable)?;
+    let Some(thread) = thread else {
+        return Ok(None);
+    };
+    let messages: Vec<MessageRow> = sqlx::query_as(
+        "SELECT by_name, at, body FROM thread_messages WHERE thread = ?1 ORDER BY number",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(unreadable)?;
+    let wordings: Vec<WordingRow> = sqlx::query_as(
+        "SELECT decisions.number AS decision, answers, by_name, at, decided, why, considered \
+         FROM decisions JOIN decision_wordings \
+         ON decision_wordings.thread = decisions.thread AND decision_wordings.decision = decisions.number \
+         WHERE decisions.thread = ?1 ORDER BY decisions.number, decision_wordings.number",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(unreadable)?;
+    let drafts = sqlx::query_as(
+        "SELECT name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, needs, \
+         sent_by, sent_at FROM thread_drafts WHERE thread = ?1 ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(unreadable)?;
+    let rows = ThreadRows {
+        thread,
+        messages,
+        wordings,
+        drafts,
+    };
+    rows.into_stored().map(Some).map_err(corrupt)
+}
+
+impl ThreadStore for SqliteItemStore {
+    async fn thread(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
+        let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
+        read_thread(&mut snapshot, id.as_str()).await
+    }
+
+    async fn threads(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
+        let mut snapshot = self.pool.begin().await.map_err(unreadable)?;
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM threads ORDER BY id")
+            .fetch_all(&mut *snapshot)
+            .await
+            .map_err(unreadable)?;
+        let mut threads = Vec::new();
+        for id in ids {
+            threads.extend(read_thread(&mut snapshot, &id).await?);
+        }
+        Ok(threads)
+    }
+
+    async fn write_thread(
+        &self,
+        change: &ThreadChange,
+        items: &[Change],
+    ) -> Result<(), UpdateError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unwritable)?;
+        write_thread_row(&mut transaction, change).await?;
+        write_thread_parts(&mut transaction, &change.thread)
+            .await
+            .map_err(unwritable)?;
+        apply_in(&mut transaction, items).await?;
         transaction.commit().await.map_err(unwritable)
     }
 }

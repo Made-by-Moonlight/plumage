@@ -5,6 +5,7 @@ use plumage_client_app::{
 };
 use plumage_kernel::UnixMillis;
 
+use crate::design::decision_text;
 use crate::questions::question_rows;
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
@@ -101,6 +102,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         progress,
         result,
         questions,
+        decision,
     } = item;
     [
         format!(
@@ -138,8 +140,19 @@ pub fn item_text(item: &ItemDetail) -> String {
                 row("verifies", card.verifies.as_ref()),
                 row("reworks", links.reworks.as_ref()),
                 row("decision", links.decision.as_ref()),
+                row("decided in", links.decided_in.as_ref()),
             ],
         ),
+        decision
+            .as_ref()
+            .map(|decision| {
+                format!(
+                    "\nDecided in design thread {}\n{}",
+                    decision.id.thread(),
+                    decision_text(decision, *now)
+                )
+            })
+            .unwrap_or_default(),
         section(
             "Questions",
             questions.iter().flat_map(|question| {
@@ -169,7 +182,9 @@ mod tests {
     use plumage_client_app::{
         Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, WorkResult,
     };
-    use plumage_kernel::{CommitId, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+    use plumage_kernel::{
+        CommitId, Decision, ItemKind, ItemName, PlumeName, Recorded, Ruling, Tag, Title, UnixMillis,
+    };
 
     use super::item_text;
     use crate::questions::tests::answered;
@@ -193,6 +208,7 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            decision: None,
         }
     }
 
@@ -236,7 +252,22 @@ mod tests {
             needs: vec!["clock-port".parse().unwrap()],
             reworks: Some("old-rotation".parse().unwrap()),
             decision: Some("docs/repo-design.md".parse().unwrap()),
+            decided_in: Some("token-lives-d1".parse().unwrap()),
         };
+        item.decision = Some(Decision {
+            id: "token-lives-d1".parse().unwrap(),
+            answers: Some("token-rotation-q1".parse().unwrap()),
+            first: Recorded {
+                by: PlumeName::parse("ana").unwrap(),
+                at: UnixMillis::new(30_000),
+                ruling: Ruling {
+                    decided: "Tokens live a day.".parse().unwrap(),
+                    why: "A leak lasts no longer.".parse().unwrap(),
+                    considered: vec!["A week".parse().unwrap()],
+                },
+            },
+            edits: Vec::new(),
+        });
         item.progress = vec![ProgressEntry {
             plume: tawny,
             at: UnixMillis::new(60_000),

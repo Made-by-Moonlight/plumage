@@ -14,8 +14,9 @@ mod agent_session {
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{FakeBoardApi, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
-        BranchName, Choice, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose, Remark,
-        RepoName, Statement, Title, UnixMillis, Verdict,
+        BranchName, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName, Outcome,
+        PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement, Title, UnixMillis,
+        Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -1219,6 +1220,77 @@ mod agent_session {
             "{told}"
         );
         assert!(told.contains("The files hold work saved earlier"), "{told}");
+    }
+
+    fn decision(edited: bool) -> Decision {
+        let ruling = |decided: &str| Ruling {
+            decided: decided.parse().unwrap(),
+            why: "A day is as long as a leak may last.".parse().unwrap(),
+            considered: vec!["A week".parse().unwrap(), "Never".parse().unwrap()],
+        };
+        let first = Decision {
+            id: DecisionId::parse("token-lives-d1").unwrap(),
+            answers: None,
+            first: Recorded {
+                by: PlumeName::parse("ana").unwrap(),
+                at: UnixMillis::new(0),
+                ruling: ruling("Tokens live a week."),
+            },
+            edits: Vec::new(),
+        };
+        if edited {
+            first.edited(
+                &PlumeName::parse("ana").unwrap(),
+                UnixMillis::new(0),
+                ruling("Tokens live a day."),
+            )
+        } else {
+            first
+        }
+    }
+
+    #[test]
+    fn work_from_a_design_thread_is_told_its_decision_above_its_notes() {
+        let world = World::with_item("greeting");
+        world.board.carry_out(&name("greeting"), &decision(true));
+        let mut session = world.working("tawny");
+        block_on(world.board.save_progress(
+            &name("greeting"),
+            &PlumeName::parse("tawny").unwrap(),
+            &ProgressNote {
+                done: "Started.".parse().unwrap(),
+                learned: None,
+                left: None,
+                branch: None,
+                commit: None,
+            },
+        ))
+        .unwrap();
+        let told = say(&mut session, AgentCall::Whoami).text;
+        let decided = told
+            .find("| Decided in design thread token-lives, as token-lives-d1:")
+            .unwrap_or_else(|| panic!("{told}"));
+        assert!(told.find("under `Decided in design thread`").unwrap() < decided);
+        assert!(decided < told.find("| Notes so far").unwrap(), "{told}");
+        assert!(told.contains("| Decided: Tokens live a day.\n| Why: A day is as long"));
+        assert!(told.contains("| Considered and not taken:\n| - A week\n| - Never"));
+        assert!(told.contains("the wording above holds. At first it said: Tokens live a week."));
+    }
+
+    #[test]
+    fn whoever_verifies_work_from_a_design_thread_is_told_its_decision() {
+        let world = World::with_item("work");
+        world.board.carry_out(&name("work"), &decision(false));
+        let commit = world.land("greeting", "Hello");
+        world.finish("work", "It greets.", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+        let told = say(&mut world.working("snowy"), AgentCall::Whoami).text;
+        assert!(told.contains("| Decided: Tokens live a week."), "{told}");
+        assert!(!told.contains("worded again"));
+
+        let plain = World::with_item("greeting");
+        let told = say(&mut plain.working("tawny"), AgentCall::Whoami).text;
+        assert!(!told.contains("design thread"), "{told}");
     }
 
     #[test]

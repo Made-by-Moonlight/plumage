@@ -1,0 +1,390 @@
+use std::sync::Arc;
+
+use plumage_backend_app::{
+    Clock, CloseThread, DecideQuestion, DiscardDraft, DraftWork, EditDecision, ItemStore,
+    ListThreads, NewThread, RecordDecision, SayInThread, SendDrafts, StartThread, ThreadStore,
+    ThreadView,
+};
+use plumage_backend_domain::DefaultChecks;
+use plumage_kernel::{
+    AnswerText, CheckCommand, DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, Prose,
+    QuestionId, RepoName, Tag, Thread, ThreadId, Title,
+};
+use plumage_protocol::design::v1 as pb;
+use plumage_protocol::design::v1::design_service_server::DesignService;
+use tonic::{Request, Response, Status};
+
+use crate::status;
+use crate::wire::{self, Reader, text, texts};
+
+pub struct DesignHandler<S, C> {
+    store: Arc<S>,
+    clock: Arc<C>,
+    default_checks: DefaultChecks,
+}
+
+impl<S, C> DesignHandler<S, C> {
+    pub fn new(store: Arc<S>, clock: Arc<C>, default_checks: DefaultChecks) -> Self {
+        Self {
+            store,
+            clock,
+            default_checks,
+        }
+    }
+}
+
+fn draft_item(draft: &DraftItem) -> pb::DraftItem {
+    pb::DraftItem {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        decision: draft.decision.to_string(),
+        tags: texts(&draft.tags),
+        outcome: draft.outcome.to_string(),
+        why: text(draft.why.as_ref()),
+        repo: text(draft.repo.as_ref()),
+        checks: texts(&draft.checks),
+        paths: texts(&draft.paths),
+        out_of_scope: texts(&draft.out_of_scope),
+        needs: texts(&draft.needs),
+    }
+}
+
+pub fn thread(thread: &Thread) -> pb::Thread {
+    pb::Thread {
+        id: thread.id.to_string(),
+        title: thread.title.as_str().to_owned(),
+        tags: texts(&thread.tags),
+        repo: text(thread.repo.as_ref()),
+        started_by: thread.started_by.to_string(),
+        started_at_ms: thread.started_at.get(),
+        messages: thread
+            .messages
+            .iter()
+            .map(|message| pb::Message {
+                by: message.by.to_string(),
+                at_ms: message.at.get(),
+                text: message.text.to_string(),
+            })
+            .collect(),
+        decisions: thread.decisions.iter().map(wire::decision).collect(),
+        drafts: thread.drafts.iter().map(draft_item).collect(),
+        sent: thread
+            .sent
+            .iter()
+            .map(|sent| pb::SentItem {
+                draft: Some(draft_item(&sent.draft)),
+                by: sent.by.to_string(),
+                at_ms: sent.at.get(),
+            })
+            .collect(),
+        closed: thread.closed.as_ref().map(|closing| pb::Closing {
+            by: closing.by.to_string(),
+            at_ms: closing.at.get(),
+        }),
+    }
+}
+
+fn view(view: &ThreadView) -> pb::ThreadView {
+    pb::ThreadView {
+        thread: Some(thread(&view.thread)),
+        questions: view.questions.iter().map(wire::asked).collect(),
+    }
+}
+
+fn invalid(reader: &Reader) -> Status {
+    status::invalid(&reader.violations)
+}
+
+fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
+    let mut reader = Reader::default();
+    let title = reader.one("title", Title::parse(&request.title));
+    let tags = reader.many("tags", &request.tags, Tag::parse);
+    let repo = reader.optional("repo", &request.repo, RepoName::parse);
+    let by = reader.one("by", PlumeName::parse(&request.by));
+    let first = reader.optional("text", &request.text, Prose::parse);
+    match (title, by) {
+        (Some(title), Some(by)) if reader.violations.is_empty() => Ok(NewThread {
+            title,
+            tags,
+            repo,
+            by,
+            first,
+        }),
+        _ => Err(invalid(&reader)),
+    }
+}
+
+fn thread_and_by(reader: &mut Reader, id: &str, by: &str) -> (Option<ThreadId>, Option<PlumeName>) {
+    (
+        reader.one("id", ThreadId::parse(id)),
+        reader.one("by", PlumeName::parse(by)),
+    )
+}
+
+fn draft(reader: &mut Reader, raw: Option<&pb::DraftItem>) -> Option<DraftItem> {
+    let missing = pb::DraftItem::default();
+    let raw = raw.unwrap_or(&missing);
+    let name = reader.one("draft.name", ItemName::parse(&raw.name));
+    let title = reader.one("draft.title", Title::parse(&raw.title));
+    let decision = reader.one("draft.decision", DecisionId::parse(&raw.decision));
+    let tags = reader.many("draft.tags", &raw.tags, Tag::parse);
+    let outcome = reader.one("draft.outcome", Outcome::parse(&raw.outcome));
+    let why = reader.optional("draft.why", &raw.why, Prose::parse);
+    let repo = reader.optional("draft.repo", &raw.repo, RepoName::parse);
+    let checks = reader.many("draft.checks", &raw.checks, CheckCommand::parse);
+    let paths = reader.many("draft.paths", &raw.paths, Line::parse);
+    let out_of_scope = reader.many("draft.out_of_scope", &raw.out_of_scope, Line::parse);
+    let needs = reader.many("draft.needs", &raw.needs, ItemName::parse);
+    Some(DraftItem {
+        name: name?,
+        title: title?,
+        decision: decision?,
+        tags,
+        outcome: outcome?,
+        why,
+        repo,
+        checks,
+        paths,
+        out_of_scope,
+        needs,
+    })
+}
+
+#[tonic::async_trait]
+impl<S, C> DesignService for DesignHandler<S, C>
+where
+    S: ItemStore + ThreadStore + 'static,
+    C: Clock + 'static,
+{
+    async fn list_threads(
+        &self,
+        _request: Request<pb::ListThreadsRequest>,
+    ) -> Result<Response<pb::ListThreadsResponse>, Status> {
+        let threads = ListThreads {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run()
+        .await
+        .map_err(|error| status::list_threads(&error))?;
+        Ok(Response::new(pb::ListThreadsResponse {
+            now_ms: threads.now.get(),
+            threads: threads.threads.iter().map(view).collect(),
+        }))
+    }
+
+    async fn start_thread(
+        &self,
+        request: Request<pb::StartThreadRequest>,
+    ) -> Result<Response<pb::StartThreadResponse>, Status> {
+        let new = new_thread(request.get_ref())?;
+        let started = StartThread {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(new)
+        .await
+        .map_err(|error| status::start_thread(&error))?;
+        Ok(Response::new(pb::StartThreadResponse {
+            thread: Some(thread(&started)),
+        }))
+    }
+
+    async fn say_in_thread(
+        &self,
+        request: Request<pb::SayInThreadRequest>,
+    ) -> Result<Response<pb::SayInThreadResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let (id, by) = thread_and_by(&mut reader, &request.id, &request.by);
+        let said = reader.one("text", Prose::parse(&request.text));
+        let (Some(id), Some(by), Some(said)) = (id, by, said) else {
+            return Err(invalid(&reader));
+        };
+        let written = SayInThread {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, &said)
+        .await
+        .map_err(|error| status::say_in_thread(&error))?;
+        Ok(Response::new(pb::SayInThreadResponse {
+            thread: Some(thread(&written)),
+        }))
+    }
+
+    async fn close_thread(
+        &self,
+        request: Request<pb::CloseThreadRequest>,
+    ) -> Result<Response<pb::CloseThreadResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let (Some(id), Some(by)) = thread_and_by(&mut reader, &request.id, &request.by) else {
+            return Err(invalid(&reader));
+        };
+        let changed = CloseThread {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, !request.reopen)
+        .await
+        .map_err(|error| status::close_thread(&error))?;
+        Ok(Response::new(pb::CloseThreadResponse {
+            thread: Some(thread(&changed)),
+        }))
+    }
+
+    async fn record_decision(
+        &self,
+        request: Request<pb::RecordDecisionRequest>,
+    ) -> Result<Response<pb::RecordDecisionResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let (id, by) = thread_and_by(&mut reader, &request.id, &request.by);
+        let ruling = reader.ruling(request.ruling.as_ref());
+        let (Some(id), Some(by), Some(ruling)) = (id, by, ruling) else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let decision = RecordDecision {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, &ruling)
+        .await
+        .map_err(|error| status::record_decision(&error))?;
+        Ok(Response::new(pb::RecordDecisionResponse {
+            decision: Some(wire::decision(&decision)),
+        }))
+    }
+
+    async fn edit_decision(
+        &self,
+        request: Request<pb::EditDecisionRequest>,
+    ) -> Result<Response<pb::EditDecisionResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", DecisionId::parse(&request.id));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let ruling = reader.ruling(request.ruling.as_ref());
+        let (Some(id), Some(by), Some(ruling)) = (id, by, ruling) else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let decision = EditDecision {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&id, &by, &ruling)
+        .await
+        .map_err(|error| status::edit_decision(&error))?;
+        Ok(Response::new(pb::EditDecisionResponse {
+            decision: Some(wire::decision(&decision)),
+        }))
+    }
+
+    async fn draft_work(
+        &self,
+        request: Request<pb::DraftWorkRequest>,
+    ) -> Result<Response<pb::DraftWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let drafted = draft(&mut reader, request.draft.as_ref());
+        let (Some(id), Some(drafted)) = (id, drafted) else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let written = DraftWork {
+            store: &*self.store,
+        }
+        .run(&id, &drafted)
+        .await
+        .map_err(|error| status::draft_work(&error))?;
+        Ok(Response::new(pb::DraftWorkResponse {
+            thread: Some(thread(&written)),
+        }))
+    }
+
+    async fn discard_draft(
+        &self,
+        request: Request<pb::DiscardDraftRequest>,
+    ) -> Result<Response<pb::DiscardDraftResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let name = reader.one("name", ItemName::parse(&request.name));
+        let (Some(id), Some(name)) = (id, name) else {
+            return Err(invalid(&reader));
+        };
+        let written = DiscardDraft {
+            store: &*self.store,
+        }
+        .run(&id, &name)
+        .await
+        .map_err(|error| status::discard_draft(&error))?;
+        Ok(Response::new(pb::DiscardDraftResponse {
+            thread: Some(thread(&written)),
+        }))
+    }
+
+    async fn send_drafts(
+        &self,
+        request: Request<pb::SendDraftsRequest>,
+    ) -> Result<Response<pb::SendDraftsResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let (Some(id), Some(by)) = thread_and_by(&mut reader, &request.id, &request.by) else {
+            return Err(invalid(&reader));
+        };
+        let sent = SendDrafts {
+            store: &*self.store,
+            clock: &*self.clock,
+            default_checks: &self.default_checks,
+        }
+        .run(&id, &by)
+        .await
+        .map_err(|error| status::send_drafts(&error))?;
+        Ok(Response::new(pb::SendDraftsResponse {
+            thread: Some(thread(&sent.thread)),
+            items: texts(&sent.items),
+        }))
+    }
+
+    async fn decide_question(
+        &self,
+        request: Request<pb::DecideQuestionRequest>,
+    ) -> Result<Response<pb::DecideQuestionResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let question = reader.one("question", QuestionId::parse(&request.question));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let answer = reader.one("answer", AnswerText::parse(&request.answer));
+        let ruling = reader.ruling(request.ruling.as_ref());
+        let (Some(question), Some(by), Some(answer), Some(ruling)) = (question, by, answer, ruling)
+        else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let decided = DecideQuestion {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&question, &by, &answer, &ruling)
+        .await
+        .map_err(|error| status::decide_question(&error))?;
+        Ok(Response::new(pb::DecideQuestionResponse {
+            question: Some(wire::question(&decided.question)),
+            thread: decided.thread.to_string(),
+            decision: Some(wire::decision(&decided.decision)),
+        }))
+    }
+}

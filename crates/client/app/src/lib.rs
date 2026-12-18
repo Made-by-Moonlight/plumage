@@ -4,6 +4,7 @@
 mod agent;
 mod board;
 mod check;
+mod design;
 mod harness;
 mod machine;
 mod port;
@@ -24,6 +25,11 @@ pub use board::{
     SubmitItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
+pub use design::{
+    CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError, DraftWorkError,
+    EditDecisionError, LoadThreadsError, RecordDecisionError, SayInThreadError, SendDraftsError,
+    StartThreadError,
+};
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
     InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
@@ -36,11 +42,13 @@ pub use machine::{
 };
 pub use plumage_client_domain::{
     AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,
-    ItemDetail, Links, Pausing, ProgressEntry, QuestionsView, WorkResult, age_label,
+    DesignView, ItemDetail, Links, Pausing, ProgressEntry, QuestionsView, ThreadView, WorkResult,
+    age_label,
 };
 pub use port::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
-    ProgressNote, Questions, Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
+    DesignApi, DesignApiError, Draft, Judgement, NewThread, ProgressNote, Questions, SentDrafts,
+    Snapshot, Submission, Threads,
 };
 pub use reason::full_reason;
 pub use roost::{

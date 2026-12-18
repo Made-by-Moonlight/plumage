@@ -13,9 +13,9 @@ use plumage_backend_domain::{
     Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Statement, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, ItemName, Line,
-    Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag, TextError, Title,
-    UnixMillis, Verdict,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
+    ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
+    TextError, Title, UnixMillis, Verdict,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -25,7 +25,7 @@ pub struct Breach {
     pub detail: String,
 }
 
-fn ensure(holds: bool, check: &'static str, detail: impl Debug) -> Result<(), Breach> {
+pub(crate) fn ensure(holds: bool, check: &'static str, detail: impl Debug) -> Result<(), Breach> {
     if holds {
         Ok(())
     } else {
@@ -36,7 +36,7 @@ fn ensure(holds: bool, check: &'static str, detail: impl Debug) -> Result<(), Br
     }
 }
 
-fn must<T, E: Debug>(result: Result<T, E>, check: &'static str) -> Result<T, Breach> {
+pub(crate) fn must<T, E: Debug>(result: Result<T, E>, check: &'static str) -> Result<T, Breach> {
     result.map_err(|error| Breach {
         check,
         detail: format!("{error:?}"),
@@ -91,6 +91,10 @@ fn links() -> Result<Links, Breach> {
         needs: [name("alpha")?, name("beta")?].into(),
         reworks: Some(name("beta")?),
         decision: Some(text(Line::parse("Decision 12: short-lived tokens"))?),
+        decided_in: Some(must(
+            DecisionId::parse("tokens-d12"),
+            "fixture ids are valid",
+        )?),
     })
 }
 
@@ -452,7 +456,7 @@ async fn takes_one_item_per_plume<S: ItemStore>(store: &S) -> Result<(), Breach>
         .map(|_| ())
 }
 
-async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+pub(crate) async fn both<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
     let (mut a, mut b) = (pin!(a), pin!(b));
     let (mut left, mut right) = (None, None);
     poll_fn(|context| {

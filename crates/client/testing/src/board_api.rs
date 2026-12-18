@@ -11,8 +11,8 @@ use plumage_client_domain::{
     WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, Fault, ItemKind, ItemName, Opening, PlumeName, Prose,
-    Question, QuestionId, ReleaseReason, Remark, Settled, Stage, Step, UnixMillis, Verdict,
+    AnswerText, CheckCommand, CommitId, Decision, Fault, ItemKind, ItemName, Opening, PlumeName,
+    Prose, Question, QuestionId, ReleaseReason, Remark, Settled, Stage, Step, UnixMillis, Verdict,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -184,6 +184,15 @@ impl FakeBoardApi {
         }
     }
 
+    pub fn carry_out(&self, name: &ItemName, decision: &Decision) {
+        for item in &mut self.state().items {
+            if &item.card.name == name {
+                item.links.decided_in = Some(decision.id.clone());
+                item.decision = Some(decision.clone());
+            }
+        }
+    }
+
     pub fn submissions(&self) -> usize {
         self.state().submissions
     }
@@ -309,6 +318,7 @@ impl FakeBoardApi {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            decision: None,
         });
         Ok(card)
     }

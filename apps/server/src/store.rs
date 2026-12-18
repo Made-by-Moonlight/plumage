@@ -1,11 +1,11 @@
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
-    UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
-use plumage_kernel::{ItemName, PlumeName, QuestionId, UnixMillis};
+use plumage_kernel::{ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
 
 pub enum AnyStore {
     Sqlite(SqliteItemStore),
@@ -107,6 +107,33 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.apply(changes).await,
             AnyStore::Postgres(store) => store.apply(changes).await,
+        }
+    }
+}
+
+impl ThreadStore for AnyStore {
+    async fn thread(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.thread(id).await,
+            AnyStore::Postgres(store) => store.thread(id).await,
+        }
+    }
+
+    async fn threads(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.threads().await,
+            AnyStore::Postgres(store) => store.threads().await,
+        }
+    }
+
+    async fn write_thread(
+        &self,
+        change: &ThreadChange,
+        items: &[Change],
+    ) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.write_thread(change, items).await,
+            AnyStore::Postgres(store) => store.write_thread(change, items).await,
         }
     }
 }

@@ -1,4 +1,5 @@
 mod commands;
+mod design;
 mod detail;
 mod interactive;
 mod plumes;
@@ -13,8 +14,8 @@ use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
-    ReleaseReason, Remark, RepoName, Tag, Verdict,
+    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Outcome, PlumeName, Prose,
+    QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -171,10 +172,139 @@ enum PlumeCommand {
     },
 }
 
+#[derive(Debug, ClapArgs)]
+struct RulingArgs {
+    #[arg(help = "What was decided, in one line")]
+    decided: Line,
+    #[arg(long, help = "Why it was decided so")]
+    why: Prose,
+    #[arg(
+        long = "considered",
+        help = "Another way that was weighed and not taken; repeat for more"
+    )]
+    considered: Vec<Line>,
+}
+
+#[derive(Debug, ClapArgs)]
+struct DraftArgs {
+    #[arg(help = "As `plumage threads` prints it")]
+    thread: ThreadId,
+    #[arg(help = "What the item is called on the board")]
+    name: ItemName,
+    #[arg(long)]
+    title: String,
+    #[arg(
+        long,
+        help = "The thread's decision this carries out, such as token-lives-d1"
+    )]
+    decision: DecisionId,
+    #[arg(long, help = "One sentence saying what is true once this is done")]
+    outcome: Outcome,
+    #[arg(long, help = "Why it matters")]
+    why: Option<Prose>,
+    #[arg(long, help = "The repo it is about; the thread's if left out")]
+    repo: Option<RepoName>,
+    #[arg(long = "tag", help = "Left out, the item gets the thread's tags")]
+    tags: Vec<Tag>,
+    #[arg(long = "path", help = "A path worth reading first")]
+    paths: Vec<Line>,
+    #[arg(long = "out-of-scope", help = "Something to leave alone")]
+    out_of_scope: Vec<Line>,
+    #[arg(
+        long = "check",
+        help = "A command that passes once this is done; left out, the repo's defaults apply"
+    )]
+    checks: Vec<CheckCommand>,
+    #[arg(
+        long = "needs",
+        help = "An item on the board, or another draft of the thread, to finish first"
+    )]
+    needs: Vec<ItemName>,
+}
+
+const AS_PERSON: &str = "The name to write under; made from your login name if left out";
+
+#[derive(Debug, Subcommand)]
+enum DesignCommand {
+    #[command(about = "Print the design threads, the open ones first.")]
+    Threads,
+    #[command(about = "Print everything said, decided and drafted in one design thread.")]
+    Thread {
+        #[arg(help = "As `plumage threads` prints it")]
+        thread: ThreadId,
+    },
+    #[command(
+        about = "Start a design thread, to work out what to build before it goes on the board."
+    )]
+    NewThread {
+        title: String,
+        #[arg(
+            long = "tag",
+            help = "Work drafted in it gets these tags unless it names its own"
+        )]
+        tags: Vec<Tag>,
+        #[arg(long, help = "The repo the work drafted in it is for")]
+        repo: Option<RepoName>,
+        #[arg(long = "say", help = "What you say first")]
+        text: Option<Prose>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Write in a design thread.")]
+    Say {
+        thread: ThreadId,
+        text: Prose,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Record a decision in a design thread: what, why, and what else was weighed."
+    )]
+    Decide {
+        thread: ThreadId,
+        #[command(flatten)]
+        ruling: RulingArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Word a decision anew; the earlier wording is kept and shown with it.")]
+    Redecide {
+        #[arg(help = "As `plumage thread` prints it, such as token-lives-d1")]
+        decision: DecisionId,
+        #[command(flatten)]
+        ruling: RulingArgs,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Draft a work item in a design thread, or replace the draft with that name.")]
+    Draft(Box<DraftArgs>),
+    #[command(about = "Take a draft that is not sent out of a design thread.")]
+    Discard { thread: ThreadId, name: ItemName },
+    #[command(
+        about = "Put every draft of a design thread on the board at once, each linked to its \
+                 decision; if one cannot go, none does."
+    )]
+    Send {
+        thread: ThreadId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Close a design thread, or open it again.")]
+    CloseThread {
+        thread: ThreadId,
+        #[arg(long)]
+        reopen: bool,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
     #[command(flatten)]
     Board(BoardCommand),
+    #[command(flatten)]
+    Design(DesignCommand),
     #[command(flatten)]
     Plume(PlumeCommand),
 }
@@ -263,6 +393,21 @@ enum BoardCommand {
             help = "The name to answer under; made from your login name if left out"
         )]
         person: Option<PlumeName>,
+        #[arg(
+            long,
+            requires = "why",
+            help = "Also record this, in one line, as a decision of the design thread the item \
+                    came from"
+        )]
+        decide: Option<Line>,
+        #[arg(long, requires = "decide", help = "Why it was decided so")]
+        why: Option<Prose>,
+        #[arg(
+            long = "considered",
+            requires = "decide",
+            help = "Another way that was weighed and not taken; repeat for more"
+        )]
+        considered: Vec<Line>,
     },
     #[command(
         about = "Have a plume explain a question that does not say enough to decide, and ask again."
@@ -309,6 +454,10 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
     let board = match args.command {
         None => None,
         Some(Command::Board(command)) => Some(command),
+        Some(Command::Design(command)) => {
+            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
+            return Ok(runtime.block_on(design::run(&api, command)));
+        }
         Some(Command::Plume(command)) => {
             let home = args
                 .home

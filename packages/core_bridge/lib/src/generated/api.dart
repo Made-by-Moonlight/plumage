@@ -7,28 +7,63 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `bad_text`, `board_dto`, `card_dto`, `column_dto`, `local`, `machine`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `refused_answer`, `refused_request`, `runtime`, `settled`, `statement_dto`, `turn_dto`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `close_thread_refused`, `column_dto`, `counted`, `decide_question_refused`, `decision_dto`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `edit_decision_refused`, `field`, `given`, `lines`, `local`, `machine`, `name_in`, `naming`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `ruling_in`, `runtime`, `say_in_thread_refused`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
   Future<void> answer({required String questionId, required String text});
 
+  Future<void> closeThread({required String thread, required bool reopen});
+
   static Future<BoardClient> connect({required String server}) =>
       RustLib.instance.api.crateApiBoardClientConnect(server: server);
+
+  Future<void> decideQuestion({
+    required String questionId,
+    required String answer,
+    required RulingInput ruling,
+  });
+
+  Future<DesignDto> design();
+
+  Future<void> discardDraft({required String thread, required String name});
+
+  Future<void> draftWork({required String thread, required DraftInput draft});
+
+  Future<void> editDecision({
+    required String decision,
+    required RulingInput ruling,
+  });
 
   Future<BoardDto> load();
 
   Future<QuestionsDto> questions();
+
+  Future<String> recordDecision({
+    required String thread,
+    required RulingInput ruling,
+  });
 
   Future<void> requestContext({
     required String questionId,
     required String missing,
   });
 
+  Future<void> say({required String thread, required String text});
+
+  Future<List<String>> sendDrafts({required String thread});
+
   Future<ServerHere> serverHere();
 
   Future<void> startPlumage();
+
+  Future<String> startThread({
+    required String title,
+    required String tags,
+    required String repo,
+    required String first,
+  });
 }
 
 class AnswerFailure implements FrbException {
@@ -185,6 +220,279 @@ class ColumnDto {
 
 enum ColumnId { waiting, inProgress, open, doneRecently }
 
+class DecisionDto {
+  final String id;
+  final String? answers;
+  final String firstBy;
+  final String firstAge;
+  final WordingDto now;
+  final List<WordingDto> earlier;
+
+  const DecisionDto({
+    required this.id,
+    this.answers,
+    required this.firstBy,
+    required this.firstAge,
+    required this.now,
+    required this.earlier,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      answers.hashCode ^
+      firstBy.hashCode ^
+      firstAge.hashCode ^
+      now.hashCode ^
+      earlier.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DecisionDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          answers == other.answers &&
+          firstBy == other.firstBy &&
+          firstAge == other.firstAge &&
+          now == other.now &&
+          earlier == other.earlier;
+}
+
+class DesignDto {
+  final List<ThreadDto> threads;
+  final int waitingQuestions;
+
+  const DesignDto({required this.threads, required this.waitingQuestions});
+
+  @override
+  int get hashCode => threads.hashCode ^ waitingQuestions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesignDto &&
+          runtimeType == other.runtimeType &&
+          threads == other.threads &&
+          waitingQuestions == other.waitingQuestions;
+}
+
+class DesignFailure implements FrbException {
+  final DesignProblem problem;
+  final String? field;
+  final String? by;
+  final String? named;
+
+  const DesignFailure({required this.problem, this.field, this.by, this.named});
+
+  @override
+  int get hashCode =>
+      problem.hashCode ^ field.hashCode ^ by.hashCode ^ named.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DesignFailure &&
+          runtimeType == other.runtimeType &&
+          problem == other.problem &&
+          field == other.field &&
+          by == other.by &&
+          named == other.named;
+}
+
+enum DesignProblem {
+  blank,
+  tooLong,
+  unreadable,
+  badName,
+  threadGone,
+  closed,
+  decisionGone,
+  unknownDecision,
+  draftSent,
+  noSuchDraft,
+  nothingToSend,
+  nameTaken,
+  unknownNeed,
+  questionGone,
+  alreadyAnswered,
+  withdrawn,
+  notFromAThread,
+  contended,
+  runtimeUnavailable,
+  serverUnreachable,
+  boardUnavailable,
+  serverMisbehaved,
+}
+
+class DraftDto {
+  final String name;
+  final String title;
+  final String decision;
+  final String outcome;
+  final String? why;
+  final String? repo;
+  final List<String> tags;
+  final List<String> checks;
+  final List<String> paths;
+  final List<String> outOfScope;
+  final List<String> needs;
+
+  const DraftDto({
+    required this.name,
+    required this.title,
+    required this.decision,
+    required this.outcome,
+    this.why,
+    this.repo,
+    required this.tags,
+    required this.checks,
+    required this.paths,
+    required this.outOfScope,
+    required this.needs,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      title.hashCode ^
+      decision.hashCode ^
+      outcome.hashCode ^
+      why.hashCode ^
+      repo.hashCode ^
+      tags.hashCode ^
+      checks.hashCode ^
+      paths.hashCode ^
+      outOfScope.hashCode ^
+      needs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DraftDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          decision == other.decision &&
+          outcome == other.outcome &&
+          why == other.why &&
+          repo == other.repo &&
+          tags == other.tags &&
+          checks == other.checks &&
+          paths == other.paths &&
+          outOfScope == other.outOfScope &&
+          needs == other.needs;
+}
+
+class DraftInput {
+  final String name;
+  final String title;
+  final String decision;
+  final String outcome;
+  final String why;
+  final String repo;
+  final String tags;
+  final List<String> checks;
+  final List<String> paths;
+  final List<String> outOfScope;
+  final String needs;
+
+  const DraftInput({
+    required this.name,
+    required this.title,
+    required this.decision,
+    required this.outcome,
+    required this.why,
+    required this.repo,
+    required this.tags,
+    required this.checks,
+    required this.paths,
+    required this.outOfScope,
+    required this.needs,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      title.hashCode ^
+      decision.hashCode ^
+      outcome.hashCode ^
+      why.hashCode ^
+      repo.hashCode ^
+      tags.hashCode ^
+      checks.hashCode ^
+      paths.hashCode ^
+      outOfScope.hashCode ^
+      needs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DraftInput &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          decision == other.decision &&
+          outcome == other.outcome &&
+          why == other.why &&
+          repo == other.repo &&
+          tags == other.tags &&
+          checks == other.checks &&
+          paths == other.paths &&
+          outOfScope == other.outOfScope &&
+          needs == other.needs;
+}
+
+class EntryDto {
+  final EntryKind kind;
+  final MessageDto? message;
+  final DecisionDto? decision;
+  final QuestionDto? question;
+
+  const EntryDto({
+    required this.kind,
+    this.message,
+    this.decision,
+    this.question,
+  });
+
+  @override
+  int get hashCode =>
+      kind.hashCode ^ message.hashCode ^ decision.hashCode ^ question.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EntryDto &&
+          runtimeType == other.runtimeType &&
+          kind == other.kind &&
+          message == other.message &&
+          decision == other.decision &&
+          question == other.question;
+}
+
+enum EntryKind { message, decision, question }
+
+class MessageDto {
+  final String by;
+  final String age;
+  final String text;
+
+  const MessageDto({required this.by, required this.age, required this.text});
+
+  @override
+  int get hashCode => by.hashCode ^ age.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is MessageDto &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          age == other.age &&
+          text == other.text;
+}
+
 class QuestionDto {
   final String id;
   final String item;
@@ -266,6 +574,50 @@ class QuestionsDto {
           settled == other.settled;
 }
 
+class RulingInput {
+  final String decided;
+  final String why;
+  final List<String> considered;
+
+  const RulingInput({
+    required this.decided,
+    required this.why,
+    required this.considered,
+  });
+
+  @override
+  int get hashCode => decided.hashCode ^ why.hashCode ^ considered.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RulingInput &&
+          runtimeType == other.runtimeType &&
+          decided == other.decided &&
+          why == other.why &&
+          considered == other.considered;
+}
+
+class SentDto {
+  final DraftDto draft;
+  final String by;
+  final String age;
+
+  const SentDto({required this.draft, required this.by, required this.age});
+
+  @override
+  int get hashCode => draft.hashCode ^ by.hashCode ^ age.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SentDto &&
+          runtimeType == other.runtimeType &&
+          draft == other.draft &&
+          by == other.by &&
+          age == other.age;
+}
+
 enum ServerHere { unknown, stopped, running }
 
 class StartFailure implements FrbException {
@@ -315,6 +667,73 @@ class StatementDto {
           choices == other.choices;
 }
 
+class ThreadDto {
+  final String id;
+  final String title;
+  final List<String> tags;
+  final String? repo;
+  final String startedBy;
+  final String active;
+  final String? closedBy;
+  final String summary;
+  final List<EntryDto> entries;
+  final List<DecisionDto> decisions;
+  final List<QuestionDto> openQuestions;
+  final List<DraftDto> drafts;
+  final List<SentDto> sent;
+
+  const ThreadDto({
+    required this.id,
+    required this.title,
+    required this.tags,
+    this.repo,
+    required this.startedBy,
+    required this.active,
+    this.closedBy,
+    required this.summary,
+    required this.entries,
+    required this.decisions,
+    required this.openQuestions,
+    required this.drafts,
+    required this.sent,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      tags.hashCode ^
+      repo.hashCode ^
+      startedBy.hashCode ^
+      active.hashCode ^
+      closedBy.hashCode ^
+      summary.hashCode ^
+      entries.hashCode ^
+      decisions.hashCode ^
+      openQuestions.hashCode ^
+      drafts.hashCode ^
+      sent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ThreadDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          tags == other.tags &&
+          repo == other.repo &&
+          startedBy == other.startedBy &&
+          active == other.active &&
+          closedBy == other.closedBy &&
+          summary == other.summary &&
+          entries == other.entries &&
+          decisions == other.decisions &&
+          openQuestions == other.openQuestions &&
+          drafts == other.drafts &&
+          sent == other.sent;
+}
+
 class TurnDto {
   final TurnKind kind;
   final String by;
@@ -351,3 +770,38 @@ class TurnDto {
 }
 
 enum TurnKind { asked, explained, moreWanted, answered, withdrawn }
+
+class WordingDto {
+  final String by;
+  final String age;
+  final String decided;
+  final String why;
+  final List<String> considered;
+
+  const WordingDto({
+    required this.by,
+    required this.age,
+    required this.decided,
+    required this.why,
+    required this.considered,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^
+      age.hashCode ^
+      decided.hashCode ^
+      why.hashCode ^
+      considered.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WordingDto &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          age == other.age &&
+          decided == other.decided &&
+          why == other.why &&
+          considered == other.considered;
+}

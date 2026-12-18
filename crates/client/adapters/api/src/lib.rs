@@ -1,3 +1,4 @@
+mod design;
 mod status;
 mod wire;
 
@@ -14,10 +15,13 @@ use plumage_kernel::{
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
 use tonic::codegen::http::Uri;
 use tonic::transport::{Channel, Endpoint};
 
-pub use status::into_api_error as status_to_api_error;
+pub use status::{
+    into_api_error as status_to_api_error, into_design_error as status_to_design_error,
+};
 pub use wire::WireError;
 
 const TO_CONNECT: Duration = Duration::from_secs(5);
@@ -43,6 +47,7 @@ pub fn is_on_this_machine(server: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct GrpcBoardApi {
     client: BoardServiceClient<Channel>,
+    design: DesignServiceClient<Channel>,
 }
 
 impl GrpcBoardApi {
@@ -54,8 +59,10 @@ impl GrpcBoardApi {
             })?
             .connect_timeout(TO_CONNECT)
             .timeout(TO_ANSWER);
+        let channel = endpoint.connect_lazy();
         Ok(Self {
-            client: BoardServiceClient::new(endpoint.connect_lazy()),
+            client: BoardServiceClient::new(channel.clone()),
+            design: DesignServiceClient::new(channel),
         })
     }
 }

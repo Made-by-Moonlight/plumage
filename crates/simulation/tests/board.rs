@@ -5,8 +5,8 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
-        UpdateError,
+        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored,
+        StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
@@ -14,14 +14,14 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft,
-        Judgement, Submission,
+        Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction,
+        DesignActions, DesignApi, DesignApiError, Draft, Judgement, NewThread, Submission,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question,
-        QuestionId, ReleaseReason, Remark, RepoName, Stage, Statement, Step, Title, UnixMillis,
-        Verdict,
+        CheckCommand, Choice, Choices, CommitId, DecisionId, DraftItem, ItemName, Outcome,
+        PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage,
+        Statement, Step, ThreadId, Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -103,6 +103,22 @@ mod board {
         }
     }
 
+    impl ThreadStore for SharedStore {
+        async fn thread(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
+            self.store.thread(id).await
+        }
+        async fn threads(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
+            self.store.threads().await
+        }
+        async fn write_thread(
+            &self,
+            change: &ThreadChange,
+            items: &[Change],
+        ) -> Result<(), UpdateError> {
+            self.store.write_thread(change, items).await
+        }
+    }
+
     impl Clock for Shared<FixedClock> {
         fn now(&self) -> UnixMillis {
             self.0.now()
@@ -133,6 +149,20 @@ mod board {
 
     fn item(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
+    }
+
+    fn person() -> PlumeName {
+        PlumeName::parse("ana").unwrap()
+    }
+
+    fn ruling() -> Ruling {
+        Ruling {
+            decided: "Tokens live a day.".parse().unwrap(),
+            why: "A leak lasts no longer, \"so\" a day is enough."
+                .parse()
+                .unwrap(),
+            considered: vec!["A week".parse().unwrap(), "Never".parse().unwrap()],
+        }
     }
 
     fn prose(raw: &str) -> Prose {
@@ -259,6 +289,37 @@ mod board {
             let (id, by) = (id.parse().unwrap(), "barn".parse().unwrap());
             let answered = self.api.answer(&id, &by, &answer.parse().unwrap()).await;
             answered.map(|_| ())
+        }
+
+        async fn start_thread(&self, title: &str) -> ThreadId {
+            let new = NewThread {
+                title: Title::parse(title).unwrap(),
+                tags: vec!["auth".parse().unwrap()],
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                by: person(),
+                first: Some(prose("How long should a token live?")),
+            };
+            self.api.start_thread(&new).await.unwrap().id
+        }
+
+        async fn decide_and_draft(&self, id: &ThreadId, name: &str, needs: &[&str]) -> DecisionId {
+            let decision = self.api.record_decision(id, &person(), &ruling()).await;
+            let decision = decision.unwrap().id;
+            let drafted = DraftItem {
+                name: item(name),
+                title: Title::parse("Rotate plume tokens daily").unwrap(),
+                decision: decision.clone(),
+                tags: std::collections::BTreeSet::new(),
+                outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
+                why: None,
+                repo: None,
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                needs: needs.iter().map(|need| item(need)).collect(),
+            };
+            self.api.draft(id, &drafted).await.unwrap();
+            decision
         }
 
         async fn add_here(&self, name: &str) {
@@ -419,6 +480,7 @@ mod board {
                 needs: vec![auth(), ItemName::parse("clock-port").unwrap()],
                 reworks: Some(auth()),
                 decision: Some("docs/repo-design.md".parse().unwrap()),
+                decided_in: None,
             },
             ..draft("token-rotation", None)
         };
@@ -756,10 +818,78 @@ mod board {
         ChecksDiffer,
     }
 
-    async fn trigger(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
-        let later = |reason| trigger_while_finishing(world, reason);
-        world.add("work", None).await.unwrap_or(());
+    enum Tried {
+        Board(Result<(), BoardApiError>),
+        Design(Result<(), DesignApiError>),
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum InThread {
+        ThreadNotFound,
+        ThreadClosed,
+        DecisionNotFound,
+        DraftNotFound,
+        DraftSent,
+        NothingToSend,
+        NotFromAThread,
+    }
+
+    async fn trigger_in_a_thread(world: &World, reason: InThread) -> Result<(), DesignApiError> {
+        let ana = person();
+        let thread = world.start_thread("Token lives").await;
+        let id = &thread;
         match reason {
+            InThread::ThreadNotFound => {
+                let missing = ThreadId::parse("missing").unwrap();
+                world
+                    .api
+                    .say(&missing, &ana, &prose("Hello."))
+                    .await
+                    .map(|_| ())
+            }
+            InThread::ThreadClosed => {
+                world.api.close(id, &ana, false).await.unwrap();
+                world.api.say(id, &ana, &prose("Hello.")).await.map(|_| ())
+            }
+            InThread::DecisionNotFound => {
+                let missing = DecisionId::parse("token-lives-d9").unwrap();
+                world
+                    .api
+                    .edit_decision(&missing, &ana, &ruling())
+                    .await
+                    .map(|_| ())
+            }
+            InThread::DraftNotFound => world.api.discard(id, &item("rotate")).await.map(|_| ()),
+            InThread::DraftSent => {
+                world.decide_and_draft(id, "rotate", &[]).await;
+                world.api.send(id, &ana).await.unwrap();
+                world.api.discard(id, &item("rotate")).await.map(|_| ())
+            }
+            InThread::NothingToSend => world.api.send(id, &ana).await.map(|_| ()),
+            InThread::NotFromAThread => {
+                world.claim("work", "tawny").await.unwrap();
+                world.ask("work", "tawny").await.unwrap();
+                let question = QuestionId::parse("work-q1").unwrap();
+                let answer = "That.".parse().unwrap();
+                let ruled = ruling();
+                let decided = world.api.decide_question(&question, &ana, &answer, &ruled);
+                decided.await.map(|_| ())
+            }
+        }
+    }
+
+    async fn trigger(world: &World, reason: ErrorReason) -> Tried {
+        let later = |reason| trigger_while_finishing(world, reason);
+        let in_thread = async |reason| Tried::Design(trigger_in_a_thread(world, reason).await);
+        world.add("work", None).await.unwrap_or(());
+        Tried::Board(match reason {
+            ErrorReason::ThreadNotFound => return in_thread(InThread::ThreadNotFound).await,
+            ErrorReason::ThreadClosed => return in_thread(InThread::ThreadClosed).await,
+            ErrorReason::DecisionNotFound => return in_thread(InThread::DecisionNotFound).await,
+            ErrorReason::DraftNotFound => return in_thread(InThread::DraftNotFound).await,
+            ErrorReason::DraftSent => return in_thread(InThread::DraftSent).await,
+            ErrorReason::NothingToSend => return in_thread(InThread::NothingToSend).await,
+            ErrorReason::NotFromAThread => return in_thread(InThread::NotFromAThread).await,
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => {
                 let mut raw = BoardServiceClient::connect(world.url.clone())
@@ -835,7 +965,7 @@ mod board {
             ErrorReason::ChecksOnVerification => later(FinishingReason::ChecksOnVerification).await,
             ErrorReason::NotSubmitted => later(FinishingReason::NotSubmitted).await,
             ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
-        }
+        })
     }
 
     #[tokio::test]
@@ -846,7 +976,14 @@ mod board {
                 break;
             };
             let world = World::start();
-            let outcome = match trigger(&world, reason).await {
+            let tried = match trigger(&world, reason).await {
+                Tried::Board(tried) => tried,
+                Tried::Design(tried) => {
+                    outcomes.push(format!("{} -> {tried:?}", reason.as_str_name()));
+                    continue;
+                }
+            };
+            let outcome = match tried {
                 Err(BoardApiError::InvalidFields(fields)) => format!("InvalidFields({fields:?})"),
                 Err(BoardApiError::NotFound) => "NotFound".to_owned(),
                 Err(BoardApiError::AlreadyExists) => "AlreadyExists".to_owned(),
@@ -920,8 +1057,66 @@ mod board {
                 "ERROR_REASON_QUESTION_WITHDRAWN -> QuestionWithdrawn(tawny)",
                 "ERROR_REASON_CONTEXT_ALREADY_WANTED -> ContextAlreadyWanted(barn)",
                 "ERROR_REASON_QUESTION_OPEN -> QuestionOpen(work-q1)",
+                "ERROR_REASON_THREAD_NOT_FOUND -> Err(ThreadNotFound)",
+                "ERROR_REASON_THREAD_CLOSED -> Err(ThreadClosed { by: PlumeName(\"ana\") })",
+                "ERROR_REASON_DECISION_NOT_FOUND -> Err(DecisionNotFound)",
+                "ERROR_REASON_DRAFT_NOT_FOUND -> Err(DraftNotFound(ItemName(\"rotate\")))",
+                "ERROR_REASON_DRAFT_SENT -> Err(DraftSent(ItemName(\"rotate\")))",
+                "ERROR_REASON_NOTHING_TO_SEND -> Err(NothingToSend)",
+                "ERROR_REASON_NOT_FROM_A_THREAD -> Err(NotFromAThread)",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn drafts_of_a_thread_reach_the_board_once_with_their_decision() {
+        let world = World::start();
+        let id = world.start_thread("Token lives").await;
+        let decision = world.decide_and_draft(&id, "clock-port", &[]).await;
+        world
+            .decide_and_draft(&id, "token-rotation", &["clock-port"])
+            .await;
+        let design = DesignActions { api: &world.api };
+        let edited = Ruling {
+            decided: "Tokens live one day.".parse().unwrap(),
+            ..ruling()
+        };
+        design.edit(&decision, &person(), &edited).await.unwrap();
+        let sent = design.send(&id, &person()).await.unwrap();
+        assert_eq!(sent.items, [item("clock-port"), item("token-rotation")]);
+        assert_eq!(sent.thread.drafts, []);
+        let again = design.send(&id, &person()).await.unwrap();
+        assert_eq!((again.items.len(), again.thread.sent.len()), (0, 2));
+        assert_eq!(world.api.snapshot().await.unwrap().cards.len(), 2);
+
+        let board = BoardActions { api: &world.api };
+        let read = board.show(&item("clock-port")).await.unwrap();
+        assert_eq!(read.links.decided_in, Some(decision.clone()));
+        assert_eq!(read.brief.repo, Some(RepoName::parse("plumage").unwrap()));
+        assert_eq!(read.brief.checks.len(), 2);
+        assert_eq!(read.card.tags, ["auth".parse().unwrap()]);
+        let told = read.decision.unwrap();
+        assert_eq!(told.ruling().decided.as_str(), "Tokens live one day.");
+        assert_eq!(told.wordings().count(), 2);
+        assert_eq!(told.ruling().considered, ruling().considered);
+        let rotation = board.show(&item("token-rotation")).await.unwrap();
+        assert_eq!(rotation.links.needs, [item("clock-port")]);
+
+        world.claim("clock-port", "tawny").await.unwrap();
+        world.ask("clock-port", "tawny").await.unwrap();
+        let view = design.load().await.unwrap();
+        assert_eq!(view.waiting_questions(), 1);
+        let question = QuestionId::parse("clock-port-q1").unwrap();
+        let answer = "The system clock.".parse().unwrap();
+        let (ana, ruled) = (person(), ruling());
+        let decided = design.decide_question(&question, &ana, &answer, &ruled);
+        let decided = decided.await.unwrap();
+        assert_eq!(decided.thread, id);
+        assert_eq!(decided.decision.answers, Some(question));
+        let view = design.load().await.unwrap();
+        assert_eq!(view.waiting_questions(), 0);
+        assert_eq!(view.threads[0].thread.decisions.len(), 2);
+        world.claim("clock-port", "snowy").await.unwrap();
     }
 
     #[tokio::test]

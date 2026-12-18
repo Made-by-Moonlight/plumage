@@ -1,6 +1,6 @@
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, ItemName, Line, Outcome, PlumeName, Prose,
-    Question, RepoName, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemName, Line, Outcome,
+    PlumeName, Prose, Question, RepoName, UnixMillis,
 };
 
 use crate::Card;
@@ -23,6 +23,7 @@ pub struct Links {
     pub needs: Vec<ItemName>,
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
+    pub decided_in: Option<DecisionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,4 +66,5 @@ pub struct ItemDetail {
     pub progress: Vec<ProgressEntry>,
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
+    pub decision: Option<Decision>,
 }

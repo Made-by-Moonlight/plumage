@@ -1,0 +1,46 @@
+---
+source: apps/tui/src/design.rs
+expression: "thread_text(&view, UnixMillis::new(120_000))"
+---
+token-lives: Token lives
+open
+  started        by ana 2 min ago
+  repo           made-by-moonlight/plumage
+  tags           auth
+
+Said
+  ana 2 min ago
+    How long should a token live?
+    A day seems enough.
+
+Decisions
+  token-lives-d1, ana decided 1 min ago
+  decided        Tokens live a day.
+  why            A leak lasts no longer.
+  considered     A week
+                 Never
+  worded once    Tokens live a week.
+    edited by ana 1 min ago
+
+Questions from the swarm
+  token-rotation-q1 about token-rotation, ethan-tawny asked 1 min ago
+  question       Should tokens rotate at midnight,
+                 or a day after they were made?
+  matters        It decides when people are signed out.
+  facts          src/token.rs keeps no time zone.
+  choices        At midnight, which leads to: everyone is signed out at once
+                 A day later, which leads to: each person is signed out alone
+
+Drafts
+  token-rotation
+  title          Rotate plume tokens daily
+  decision       token-lives-d1
+  outcome        No token lives longer than a day.
+  why            Tokens leak.
+  tags           auth
+  checks         just test
+  out of scope   The login page
+  needs          clock-port
+
+On the board
+  clock-port                   sent by ana 30 s ago

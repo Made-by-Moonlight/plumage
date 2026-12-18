@@ -5,11 +5,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, TakeError,
-    UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -43,6 +43,7 @@ impl Entry {
 #[derive(Debug, Default)]
 pub struct InMemoryItemStore {
     items: Mutex<BTreeMap<ItemName, Entry>>,
+    threads: Mutex<BTreeMap<ThreadId, StoredThread>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -62,6 +63,10 @@ impl InMemoryItemStore {
 
     fn items(&self) -> MutexGuard<'_, BTreeMap<ItemName, Entry>> {
         self.items.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn thread_map(&self) -> MutexGuard<'_, BTreeMap<ThreadId, StoredThread>> {
+        self.threads.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn fault(&self) -> Option<Fault> {
@@ -151,36 +156,50 @@ impl InMemoryItemStore {
             return Err(UpdateError::Stale);
         }
         let mut items = self.items();
-        let mut written = items.clone();
-        for change in changes {
-            let before = written.remove(&change.item.name);
-            if before.as_ref().map(|entry| entry.revision) != change.expected {
-                return Err(UpdateError::Stale);
-            }
-            let (progress, result, mut questions) = before.map_or_else(Default::default, |entry| {
-                (entry.progress, entry.result, entry.questions)
-            });
-            if let Some(question) = &change.question {
-                questions.retain(|known| known.id != question.id);
-                questions.push(question.clone());
-            }
-            let revision = change.expected.map_or(Revision::FIRST, Revision::next);
-            written.insert(
-                change.item.name.clone(),
-                Entry {
-                    revision,
-                    item: change.item.clone(),
-                    progress: progress
-                        .into_iter()
-                        .chain(change.progress.clone())
-                        .collect(),
-                    result: change.result.clone().or(result),
-                    questions,
-                },
-            );
-        }
-        *items = written;
+        *items = applied(&items, changes)?;
         Ok(())
+    }
+
+    fn write_thread_now(
+        &self,
+        change: &ThreadChange,
+        changes: &[Change],
+    ) -> Result<(), UpdateError> {
+        if let Some(fault) = self.fault() {
+            return Err(UpdateError::Unavailable(fault));
+        }
+        if self.take_stale() {
+            return Err(UpdateError::Stale);
+        }
+        let mut threads = self.thread_map();
+        let before = threads.get(&change.thread.id).map(|stored| stored.revision);
+        if before != change.expected {
+            return Err(UpdateError::Stale);
+        }
+        let mut items = self.items();
+        *items = applied(&items, changes)?;
+        threads.insert(
+            change.thread.id.clone(),
+            StoredThread {
+                thread: change.thread.clone(),
+                revision: change.expected.map_or(Revision::FIRST, Revision::next),
+            },
+        );
+        Ok(())
+    }
+
+    fn thread_now(&self, id: &ThreadId) -> Result<Option<StoredThread>, ItemStoreError> {
+        if let Some(fault) = self.fault() {
+            return Err(ItemStoreError::Unavailable(fault));
+        }
+        Ok(self.thread_map().get(id).cloned())
+    }
+
+    fn threads_now(&self) -> Result<Vec<StoredThread>, ItemStoreError> {
+        if let Some(fault) = self.fault() {
+            return Err(ItemStoreError::Unavailable(fault));
+        }
+        Ok(self.thread_map().values().cloned().collect())
     }
 
     fn take_now(
@@ -211,6 +230,62 @@ impl InMemoryItemStore {
             }
             Some(_) | None => Err(TakeError::Stale),
         }
+    }
+}
+
+fn applied(
+    items: &BTreeMap<ItemName, Entry>,
+    changes: &[Change],
+) -> Result<BTreeMap<ItemName, Entry>, UpdateError> {
+    let mut written = items.clone();
+    for change in changes {
+        let before = written.remove(&change.item.name);
+        if before.as_ref().map(|entry| entry.revision) != change.expected {
+            return Err(UpdateError::Stale);
+        }
+        let (progress, result, mut questions) = before.map_or_else(Default::default, |entry| {
+            (entry.progress, entry.result, entry.questions)
+        });
+        if let Some(question) = &change.question {
+            questions.retain(|known| known.id != question.id);
+            questions.push(question.clone());
+        }
+        let revision = change.expected.map_or(Revision::FIRST, Revision::next);
+        written.insert(
+            change.item.name.clone(),
+            Entry {
+                revision,
+                item: change.item.clone(),
+                progress: progress
+                    .into_iter()
+                    .chain(change.progress.clone())
+                    .collect(),
+                result: change.result.clone().or(result),
+                questions,
+            },
+        );
+    }
+    Ok(written)
+}
+
+impl ThreadStore for InMemoryItemStore {
+    fn thread(
+        &self,
+        id: &ThreadId,
+    ) -> impl Future<Output = Result<Option<StoredThread>, ItemStoreError>> {
+        ready(self.thread_now(id))
+    }
+
+    fn threads(&self) -> impl Future<Output = Result<Vec<StoredThread>, ItemStoreError>> {
+        ready(self.threads_now())
+    }
+
+    fn write_thread(
+        &self,
+        thread: &ThreadChange,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        ready(self.write_thread_now(thread, items))
     }
 }
 

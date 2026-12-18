@@ -1,0 +1,332 @@
+use std::collections::BTreeSet;
+
+use plumage_backend_app::{
+    Change, ItemStore, Revision, StoredThread, ThreadChange, ThreadStore, UpdateError,
+};
+use plumage_backend_domain::{Brief, Item, Links, Task};
+use plumage_kernel::{
+    CheckCommand, Closing, Decision, DecisionId, DraftItem, ItemName, Line, Message, Outcome,
+    PlumeName, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
+    Title, UnixMillis,
+};
+
+pub use crate::item_store_contract::Breach;
+use crate::item_store_contract::{both, ensure, must};
+
+fn valid<T, E: std::fmt::Debug>(result: Result<T, E>) -> Result<T, Breach> {
+    must(result, "fixture values are valid")
+}
+
+fn plume(raw: &str) -> Result<PlumeName, Breach> {
+    valid(PlumeName::parse(raw))
+}
+
+fn line(raw: &str) -> Result<Line, Breach> {
+    valid(Line::parse(raw))
+}
+
+fn ruling(decided: &str) -> Result<Ruling, Breach> {
+    Ok(Ruling {
+        decided: line(decided)?,
+        why: valid(Prose::parse(
+            "A leaked token works for a day at most.\n\nNo work stops.",
+        ))?,
+        considered: vec![line("Rotate hourly")?, line("Keep tokens, add revocation")?],
+    })
+}
+
+fn draft(name: &str, decision: &DecisionId) -> Result<DraftItem, Breach> {
+    Ok(DraftItem {
+        name: valid(ItemName::parse(name))?,
+        title: valid(Title::parse("Rotate plume tokens daily"))?,
+        decision: decision.clone(),
+        tags: [valid(Tag::parse("auth"))?, valid(Tag::parse("sessions"))?].into(),
+        outcome: valid(Outcome::parse("No token lives longer than a day."))?,
+        why: Some(valid(Prose::parse("Tokens leak.\nShort lives limit it."))?),
+        repo: Some(valid(RepoName::parse("made-by-moonlight/plumage"))?),
+        checks: vec![
+            valid(CheckCommand::parse("just check"))?,
+            valid(CheckCommand::parse("just test && echo 'fine'"))?,
+        ],
+        paths: vec![line("crates/auth src")?, line("docs/auth.md")?],
+        out_of_scope: vec![line("The login page")?],
+        needs: [valid(ItemName::parse("alpha"))?].into(),
+    })
+}
+
+fn started(id: &str) -> Result<Thread, Breach> {
+    Ok(Thread {
+        id: valid(ThreadId::parse(id))?,
+        title: valid(Title::parse("Plume identity at scale"))?,
+        tags: BTreeSet::new(),
+        repo: None,
+        started_by: plume("ethan")?,
+        started_at: UnixMillis::new(10),
+        messages: Vec::new(),
+        decisions: Vec::new(),
+        drafts: Vec::new(),
+        sent: Vec::new(),
+        closed: None,
+    })
+}
+
+fn full(thread: &Thread) -> Result<Thread, Breach> {
+    let first = DecisionId::of(&thread.id, 1);
+    let second = DecisionId::of(&thread.id, 2);
+    let decided = Decision {
+        id: first.clone(),
+        answers: None,
+        first: Recorded {
+            by: plume("ethan")?,
+            at: UnixMillis::new(12),
+            ruling: ruling("Rotate plume tokens daily")?,
+        },
+        edits: Vec::new(),
+    }
+    .edited(
+        &plume("barn")?,
+        UnixMillis::new(14),
+        ruling("Rotate daily, over the live connection")?,
+    );
+    let answered = Decision {
+        id: second,
+        answers: Some(QuestionId::of(&valid(ItemName::parse("rejoin"))?, 2)),
+        first: Recorded {
+            by: plume("barn")?,
+            at: UnixMillis::new(15),
+            ruling: Ruling {
+                considered: Vec::new(),
+                ..ruling("Keep a rotated token on rejoin")?
+            },
+        },
+        edits: Vec::new(),
+    };
+    let sent = SentItem {
+        draft: draft("token-rotation", &first)?,
+        by: plume("ethan")?,
+        at: UnixMillis::new(16),
+    };
+    let lean = DraftItem {
+        tags: BTreeSet::new(),
+        why: None,
+        repo: None,
+        checks: Vec::new(),
+        paths: Vec::new(),
+        out_of_scope: Vec::new(),
+        needs: BTreeSet::new(),
+        ..draft("renewal-frame", &first)?
+    };
+    Ok(Thread {
+        tags: [valid(Tag::parse("auth"))?].into(),
+        repo: Some(valid(RepoName::parse("made-by-moonlight/plumage"))?),
+        messages: vec![
+            Message {
+                by: plume("ethan")?,
+                at: UnixMillis::new(11),
+                text: valid(Prose::parse("Plumes keep one token for life.\n\nA risk?"))?,
+            },
+            Message {
+                by: plume("tawny")?,
+                at: UnixMillis::new(11),
+                text: valid(Prose::parse("Yes \u{1f989} \"quoted\" \\ back"))?,
+            },
+        ],
+        decisions: vec![decided, answered],
+        drafts: vec![draft("token-renewal", &first)?, lean],
+        sent: vec![sent],
+        closed: Some(Closing {
+            by: plume("barn")?,
+            at: UnixMillis::new(20),
+        }),
+        ..thread.clone()
+    })
+}
+
+async fn read<S: ThreadStore>(
+    store: &S,
+    id: &ThreadId,
+    check: &'static str,
+) -> Result<StoredThread, Breach> {
+    must(store.thread(id).await, check)?.ok_or(Breach {
+        check,
+        detail: format!("thread {id} missing"),
+    })
+}
+
+async fn write<S: ThreadStore>(
+    store: &S,
+    thread: &Thread,
+    expected: Option<Revision>,
+    items: &[Change],
+) -> Result<(), UpdateError> {
+    let change = ThreadChange {
+        thread: thread.clone(),
+        expected,
+    };
+    store.write_thread(&change, items).await
+}
+
+fn item(raw: &str, decision: &DecisionId) -> Result<Item, Breach> {
+    let item = Item::new(
+        valid(ItemName::parse(raw))?,
+        valid(Title::parse("Rotate plume tokens daily"))?,
+        Task::Work,
+        BTreeSet::new(),
+        Brief {
+            outcome: Some(valid(Outcome::parse("Tokens rotate daily."))?),
+            ..Brief::default()
+        },
+        Links {
+            decided_in: Some(decision.clone()),
+            ..Links::default()
+        },
+        UnixMillis::new(16),
+    );
+    valid(item)
+}
+
+async fn keeps_threads<S: ThreadStore>(store: &S) -> Result<Thread, Breach> {
+    let missing = must(
+        store.thread(&valid(ThreadId::parse("missing"))?).await,
+        "has no missing thread",
+    )?;
+    ensure(missing.is_none(), "has no missing thread", &missing)?;
+
+    let thread = started("plume-identity")?;
+    let check = "keeps a new thread";
+    must(write(store, &thread, None, &[]).await, check)?;
+    let stored = read(store, &thread.id, check).await?;
+    ensure(
+        stored
+            == StoredThread {
+                thread: thread.clone(),
+                revision: Revision::FIRST,
+            },
+        check,
+        &stored,
+    )?;
+
+    let again = write(store, &thread, None, &[]).await;
+    ensure(
+        matches!(again, Err(UpdateError::Stale)),
+        "refuses a new thread whose id is taken",
+        &again,
+    )?;
+
+    let check = "keeps everything said, decided and drafted in a thread";
+    let full = full(&thread)?;
+    must(write(store, &full, Some(Revision::FIRST), &[]).await, check)?;
+    let stored = read(store, &thread.id, check).await?;
+    ensure(stored.thread == full, check, &stored)?;
+    ensure(
+        stored.revision == Revision::FIRST.next(),
+        check,
+        stored.revision,
+    )?;
+
+    let stale = write(store, &full, Some(Revision::FIRST), &[]).await;
+    ensure(
+        matches!(stale, Err(UpdateError::Stale)),
+        "refuses a thread at an old revision",
+        &stale,
+    )?;
+
+    let check = "puts new drafts in the place of the stored ones";
+    let mut redrafted = full.clone();
+    redrafted.drafts.remove(0);
+    if let Some(lean) = redrafted.drafts.first_mut() {
+        lean.title = valid(Title::parse("Renew tokens over the connection"))?;
+    }
+    redrafted.closed = None;
+    must(
+        write(store, &redrafted, Some(Revision::FIRST.next()), &[]).await,
+        check,
+    )?;
+    let stored = read(store, &thread.id, check).await?;
+    ensure(stored.thread == redrafted, check, &stored)?;
+    Ok(redrafted)
+}
+
+async fn writes_items_with_threads<S: ThreadStore + ItemStore>(
+    store: &S,
+    thread: &Thread,
+) -> Result<(), Breach> {
+    let at = read(store, &thread.id, "fixture read").await?.revision;
+    let decision = DecisionId::of(&thread.id, 1);
+    let mut sent = thread.clone();
+    let lean = sent.drafts.remove(0);
+    sent.sent.push(SentItem {
+        draft: lean,
+        by: plume("ethan")?,
+        at: UnixMillis::new(30),
+    });
+    let new_item = Change::to(item("renewal-frame", &decision)?, None);
+    let gone = Change::to(item("never-added", &decision)?, Some(Revision::FIRST));
+
+    let check = "writes neither the thread nor items when one change cannot be made";
+    let refused = write(store, &sent, Some(at), &[new_item.clone(), gone]).await;
+    ensure(matches!(refused, Err(UpdateError::Stale)), check, &refused)?;
+    let stored = read(store, &thread.id, check).await?;
+    ensure(
+        stored.revision == at && &stored.thread == thread,
+        check,
+        &stored,
+    )?;
+    let absent = must(store.get(&new_item.item.name).await, check)?;
+    ensure(absent.is_none(), check, &absent)?;
+
+    let refused = write(
+        store,
+        &sent,
+        Some(at.next()),
+        std::slice::from_ref(&new_item),
+    )
+    .await;
+    ensure(matches!(refused, Err(UpdateError::Stale)), check, &refused)?;
+    let absent = must(store.get(&new_item.item.name).await, check)?;
+    ensure(absent.is_none(), check, &absent)?;
+
+    let check = "two who send one thread at once do it once";
+    let outcomes = both(
+        write(store, &sent, Some(at), std::slice::from_ref(&new_item)),
+        write(store, &sent, Some(at), std::slice::from_ref(&new_item)),
+    )
+    .await;
+    ensure(
+        matches!(
+            outcomes,
+            (Ok(()), Err(UpdateError::Stale)) | (Err(UpdateError::Stale), Ok(()))
+        ),
+        check,
+        &outcomes,
+    )?;
+    let stored = read(store, &thread.id, check).await?;
+    ensure(
+        stored.thread == sent && stored.revision == at.next(),
+        check,
+        &stored,
+    )?;
+    let added = must(store.get(&new_item.item.name).await, check)?;
+    ensure(
+        added.is_some_and(|added| added.item == new_item.item && added.revision == Revision::FIRST),
+        check,
+        &new_item.item,
+    )
+}
+
+async fn lists_threads<S: ThreadStore>(store: &S) -> Result<(), Breach> {
+    let check = "lists every thread by id";
+    must(write(store, &started("another")?, None, &[]).await, check)?;
+    let listed = must(store.threads().await, check)?;
+    let ids: Vec<&str> = listed
+        .iter()
+        .map(|stored| stored.thread.id.as_str())
+        .collect();
+    ensure(ids == ["another", "plume-identity"], check, &ids)
+}
+
+pub async fn run<S: ThreadStore + ItemStore>(store: &S) -> Result<(), Breach> {
+    let thread = keeps_threads(store).await?;
+    writes_items_with_threads(store, &thread).await?;
+    lists_threads(store).await
+}

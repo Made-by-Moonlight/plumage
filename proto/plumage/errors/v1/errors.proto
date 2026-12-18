@@ -57,4 +57,18 @@ enum ErrorReason {
   ERROR_REASON_CONTEXT_ALREADY_WANTED = 27;
   // An item is not handed in while the question that ErrorInfo.metadata["question"] names is open.
   ERROR_REASON_QUESTION_OPEN = 28;
+  ERROR_REASON_THREAD_NOT_FOUND = 29;
+  // Nothing more is said, decided or drafted in a closed thread until it is reopened.
+  // ErrorInfo.metadata["by"] names who closed it.
+  ERROR_REASON_THREAD_CLOSED = 30;
+  // The thread has no such decision. ErrorInfo.metadata["decision"] names it, if a draft named it.
+  ERROR_REASON_DECISION_NOT_FOUND = 31;
+  // The thread has no draft that ErrorInfo.metadata["item"] names.
+  ERROR_REASON_DRAFT_NOT_FOUND = 32;
+  // The draft that ErrorInfo.metadata["item"] names was sent to the board and cannot change.
+  ERROR_REASON_DRAFT_SENT = 33;
+  // A thread without drafts was sent to the board.
+  ERROR_REASON_NOTHING_TO_SEND = 34;
+  // A question was decided in a thread, but its item did not come from one.
+  ERROR_REASON_NOT_FROM_A_THREAD = 35;
 }

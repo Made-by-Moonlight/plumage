@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BranchName, CommitId, ItemName, PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark,
-    Settled, Stage as QuestionStage, Statement, Tag, Verdict,
+    BranchName, CommitId, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
+    ReleaseReason, Remark, Settled, Stage as QuestionStage, Statement, Tag, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
@@ -394,6 +394,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     .answered
                     .retain(|known| known.item != item.card.name);
                 assignment.answered.extend(answered_in(&item.questions));
+                if let Some(decision) = &item.decision {
+                    assignment.decision = Some(decision.clone());
+                }
                 if let Job::Build {
                     beginning,
                     conflicts,
@@ -449,7 +452,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         for needed in &item.links.needs {
             finished.extend(Finished::of(self.read(needed).await?));
         }
-        let answered = self.answers_about(&item).await?;
+        let (answered, decision) = self.answers_about(&item).await?;
         let ready = match &item.card.verifies {
             Some(work) => {
                 let work = self.read(work).await?;
@@ -478,6 +481,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             parent,
             finished,
             answered,
+            decision,
             job,
         });
         self.stage = Stage::Working {
@@ -488,19 +492,24 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         Ok(Whoami::Assigned(assignment))
     }
 
-    async fn answers_about(&self, item: &ItemDetail) -> Result<Vec<Question>, WhoamiError> {
+    async fn answers_about(
+        &self,
+        item: &ItemDetail,
+    ) -> Result<(Vec<Question>, Option<Decision>), WhoamiError> {
+        let mut decision = item.decision.clone();
         let mut behind = Vec::new();
         let mut next = item.card.verifies.clone().or(item.links.reworks.clone());
         while let Some(name) = next
             && behind.len() < MOST_EARLIER_WORK
         {
             let work = self.read(&name).await?;
+            decision = decision.or(work.decision);
             behind.push(work.questions);
             next = work.card.verifies.or(work.links.reworks);
         }
         let mut asked = behind.into_iter().rev().flatten().collect::<Vec<_>>();
         asked.extend(item.questions.iter().cloned());
-        Ok(answered_in(&asked).collect())
+        Ok((answered_in(&asked).collect(), decision))
     }
 
     async fn renew(&self, item: &ItemName) -> Result<(), WhoamiError> {

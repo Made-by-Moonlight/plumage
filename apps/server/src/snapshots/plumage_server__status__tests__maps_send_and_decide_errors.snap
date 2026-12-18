@@ -1,0 +1,18 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"SendDraftsError::NotFound\",\nsuper::send_drafts(&SendDraftsError::NotFound)),\n(\"SendDraftsError::Closed\",\nsuper::send_drafts(&SendDraftsError::Closed { by: tawny() })),\n(\"SendDraftsError::NothingToSend\",\nsuper::send_drafts(&SendDraftsError::NothingToSend)),\n(\"SendDraftsError::NameTaken\",\nsuper::send_drafts(&SendDraftsError::NameTaken(item()))),\n(\"SendDraftsError::UnknownNeed\",\nsuper::send_drafts(&SendDraftsError::UnknownNeed(item()))),\n(\"SendDraftsError::Contended\",\nsuper::send_drafts(&SendDraftsError::Contended)),\n(\"SendDraftsError::Unavailable\",\nsuper::send_drafts(&SendDraftsError::Unavailable(fault()))),\n(\"DecideQuestionError::NotFound\",\nsuper::decide_question(&DecideQuestionError::NotFound)),\n(\"DecideQuestionError::NotFromAThread\",\nsuper::decide_question(&DecideQuestionError::NotFromAThread)),\n(\"DecideQuestionError::AlreadyAnswered\",\nsuper::decide_question(&DecideQuestionError::AlreadyAnswered\n{ by: tawny() })),\n(\"DecideQuestionError::Withdrawn\",\nsuper::decide_question(&DecideQuestionError::Withdrawn { by: tawny() })),\n(\"DecideQuestionError::Closed\",\nsuper::decide_question(&DecideQuestionError::Closed { by: tawny() })),\n(\"DecideQuestionError::Contended\",\nsuper::decide_question(&DecideQuestionError::Contended)),\n(\"DecideQuestionError::Unavailable\",\nsuper::decide_question(&DecideQuestionError::Unavailable(fault()))),])"
+---
+SendDraftsError::NotFound              NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+SendDraftsError::Closed                FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+SendDraftsError::NothingToSend         FailedPrecondition   ERROR_REASON_NOTHING_TO_SEND           []
+SendDraftsError::NameTaken             AlreadyExists        ERROR_REASON_ITEM_ALREADY_EXISTS       [("item", "rotate")]
+SendDraftsError::UnknownNeed           FailedPrecondition   ERROR_REASON_UNKNOWN_LINKED_ITEM       [("item", "rotate")]
+SendDraftsError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
+SendDraftsError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+DecideQuestionError::NotFound          NotFound             ERROR_REASON_QUESTION_NOT_FOUND        []
+DecideQuestionError::NotFromAThread    FailedPrecondition   ERROR_REASON_NOT_FROM_A_THREAD         []
+DecideQuestionError::AlreadyAnswered   FailedPrecondition   ERROR_REASON_ALREADY_ANSWERED          [("by", "tawny")]
+DecideQuestionError::Withdrawn         FailedPrecondition   ERROR_REASON_QUESTION_WITHDRAWN        [("by", "tawny")]
+DecideQuestionError::Closed            FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+DecideQuestionError::Contended         Aborted              ERROR_REASON_CONTENDED                 []
+DecideQuestionError::Unavailable       Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

@@ -480,6 +480,7 @@ mod board {
             needs: [name("x")].into(),
             reworks: Some(name("x")),
             decision: None,
+            decided_in: None,
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);

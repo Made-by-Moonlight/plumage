@@ -27,6 +27,14 @@ Links
   needs          clock-port
   reworks        old-rotation
   decision       docs/repo-design.md
+  decided in     token-lives-d1
+
+Decided in design thread token-lives
+  token-lives-d1, ana decided 1 min ago
+  decided        Tokens live a day.
+  why            A leak lasts no longer.
+  considered     A week
+  answers        token-rotation-q1
 
 Questions
   token-rotation-q1, ethan-tawny asked 1 min ago

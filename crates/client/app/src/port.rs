@@ -1,9 +1,10 @@
 use std::future::Future;
 
-use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links};
+use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Fault, ItemName, PlumeName, Prose, Question, QuestionId,
-    ReleaseReason, Remark, RepoName, Statement, Tag, Title, UnixMillis, Verdict,
+    AnswerText, BranchName, CommitId, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName,
+    Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread,
+    ThreadId, Title, UnixMillis, Verdict,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -284,4 +285,154 @@ pub trait BoardApi: Send + Sync {
 
     /// Lets plumes take an item that waited for a person. Repeating it is safe.
     fn allow(&self, name: &ItemName) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+}
+
+/// A design thread to start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewThread {
+    pub title: Title,
+    pub tags: Vec<Tag>,
+    /// Where the work drafted in it goes, unless a draft names another repo.
+    pub repo: Option<RepoName>,
+    pub by: PlumeName,
+    /// What they say first.
+    pub first: Option<Prose>,
+}
+
+/// The design threads as the server has them, with its own clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Threads {
+    pub now: UnixMillis,
+    /// Open ones first, each with the one active last first.
+    pub threads: Vec<ThreadView>,
+}
+
+/// What sending a thread's drafts to the board did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentDrafts {
+    pub thread: Thread,
+    /// The items put on the board; empty if an earlier send already had.
+    pub items: Vec<ItemName>,
+}
+
+/// A question answered and recorded as a decision of the thread its item came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecidedQuestion {
+    pub question: Question,
+    pub thread: ThreadId,
+    pub decision: Decision,
+}
+
+/// Every answer the design part of the server can give, named by its `ErrorReason`.
+#[derive(Debug, thiserror::Error)]
+pub enum DesignApiError {
+    #[error("there is no thread with this id")]
+    ThreadNotFound,
+    #[error("{by} closed this thread")]
+    ThreadClosed { by: PlumeName },
+    #[error("there is no decision with this id")]
+    DecisionNotFound,
+    #[error("the thread has no decision {0}")]
+    UnknownDecision(DecisionId),
+    #[error("the thread has no draft named {0}")]
+    DraftNotFound(ItemName),
+    #[error("{0} was sent to the board and cannot change")]
+    DraftSent(ItemName),
+    #[error("the thread has nothing drafted to send")]
+    NothingToSend,
+    #[error("the question is about an item that did not come from a thread")]
+    NotFromAThread,
+    #[error("an item named {0} is on the board")]
+    NameTaken(ItemName),
+    #[error("there is no item or draft named {0} to finish first")]
+    UnknownNeed(ItemName),
+    #[error("there is no question with this id")]
+    QuestionNotFound,
+    #[error("{by} already answered this question")]
+    AlreadyAnswered { by: PlumeName },
+    #[error("{by} withdrew this question")]
+    QuestionWithdrawn { by: PlumeName },
+    #[error("others kept changing this thread")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("could not reach the server")]
+    Unreachable(#[source] Fault),
+    #[error("the server answered in a way this client does not understand")]
+    BadResponse(#[source] Fault),
+}
+
+/// Where people work out what to build before it goes on the board. Implemented over gRPC in
+/// `client/adapters/api`. A person writes under the name they go by; a plume, such as a design
+/// agent, would write under its own.
+pub trait DesignApi: Send + Sync {
+    fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send;
+
+    /// Starting the very same thread again returns the first.
+    fn start_thread(
+        &self,
+        new: &NewThread,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    fn say(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        text: &Prose,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Closes the thread, or opens it again with `reopen`. Safe to repeat.
+    fn close(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        reopen: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Recording the very same decision again returns the first.
+    fn record_decision(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send;
+
+    /// Words a decision anew and keeps the earlier wordings. Safe to repeat.
+    fn edit_decision(
+        &self,
+        id: &DecisionId,
+        by: &PlumeName,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<Decision, DesignApiError>> + Send;
+
+    /// Drafts work in the thread, or replaces the unsent draft with its name.
+    fn draft(
+        &self,
+        id: &ThreadId,
+        draft: &DraftItem,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    fn discard(
+        &self,
+        id: &ThreadId,
+        name: &ItemName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Puts every draft on the board, each linked to its decision, or none. Safe to repeat.
+    fn send(
+        &self,
+        id: &ThreadId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<SentDrafts, DesignApiError>> + Send;
+
+    /// Answers a question about an item from a thread and records the answer as a decision there.
+    fn decide_question(
+        &self,
+        id: &QuestionId,
+        by: &PlumeName,
+        answer: &AnswerText,
+        ruling: &Ruling,
+    ) -> impl Future<Output = Result<DecidedQuestion, DesignApiError>> + Send;
 }

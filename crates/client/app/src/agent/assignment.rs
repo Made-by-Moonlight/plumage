@@ -1,7 +1,9 @@
 use std::path::PathBuf;
 
 use plumage_client_domain::{CardState, ItemDetail};
-use plumage_kernel::{BranchName, CommitId, ItemName, Outcome, PlumeName, Prose, Question};
+use plumage_kernel::{
+    BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
+};
 
 /// Everything one agent is told about the one item it works on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,6 +19,9 @@ pub struct Assignment {
     /// What people answered about this item, the work it verifies and the work it puts right,
     /// oldest first.
     pub answered: Vec<Question>,
+    /// The decision of a design thread that this item carries out, or that the work it verifies
+    /// or puts right carries out, as it is worded now.
+    pub decision: Option<Decision>,
     pub job: Job,
 }
 

@@ -1,0 +1,205 @@
+syntax = "proto3";
+
+package plumage.design.v1;
+
+import "plumage/board/v1/board.proto";
+
+// Where people work out what to build: threads of messages and decisions, and the work items drafted
+// from them, until they are sent to the board. A person writes under the name they go by, as when they
+// answer a question; a plume, such as a design agent, would write under its own.
+service DesignService {
+  // Every thread, open ones first and each with the one active last first, with the questions plumes
+  // asked about the items that came from it.
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
+  // Starts a thread, named after its title. Starting the very same thread again returns the first.
+  rpc StartThread(StartThreadRequest) returns (StartThreadResponse);
+  // Adds a message to an open thread.
+  rpc SayInThread(SayInThreadRequest) returns (SayInThreadResponse);
+  // Closes a thread, or opens it again. Safe to repeat.
+  rpc CloseThread(CloseThreadRequest) returns (CloseThreadResponse);
+  // Records a decision in an open thread. Recording the very same decision again returns the first.
+  rpc RecordDecision(RecordDecisionRequest) returns (RecordDecisionResponse);
+  // Words a decision anew. The earlier wordings are kept and returned with it. Safe to repeat.
+  rpc EditDecision(EditDecisionRequest) returns (EditDecisionResponse);
+  // Drafts a work item in an open thread, or replaces the draft with its name.
+  rpc DraftWork(DraftWorkRequest) returns (DraftWorkResponse);
+  // Takes a draft that is not sent out of a thread.
+  rpc DiscardDraft(DiscardDraftRequest) returns (DiscardDraftResponse);
+  // Puts every draft of the thread on the board as open work, each linked to its decision, or none of
+  // them. Drafts are kept as sent, so sending again adds nothing.
+  rpc SendDrafts(SendDraftsRequest) returns (SendDraftsResponse);
+  // Answers a question about an item from a thread, and records the answer as a decision of that
+  // thread, in one step. AnswerQuestion stays as it is and records no decision.
+  rpc DecideQuestion(DecideQuestionRequest) returns (DecideQuestionResponse);
+}
+
+message Message {
+  string by = 1;
+  int64 at_ms = 2;
+  string text = 3;
+}
+
+// A work item drafted in a thread. Empty strings and lists mean not given.
+message DraftItem {
+  // What it is called on the board.
+  string name = 1;
+  string title = 2;
+  // The thread's decision it carries out, such as `tokens-d1`.
+  string decision = 3;
+  // Left empty, the item gets the thread's tags.
+  repeated string tags = 4;
+  string outcome = 5;
+  string why = 6;
+  // Left empty, the item is in the thread's repo.
+  string repo = 7;
+  // Left empty, the repo's default checks apply.
+  repeated string checks = 8;
+  repeated string paths = 9;
+  repeated string out_of_scope = 10;
+  // Items on the board, or other drafts of the thread, to finish first.
+  repeated string needs = 11;
+}
+
+message SentItem {
+  DraftItem draft = 1;
+  string by = 2;
+  int64 at_ms = 3;
+}
+
+message Closing {
+  string by = 1;
+  int64 at_ms = 2;
+}
+
+message Thread {
+  // Made from its title, such as `plume-identity-at-scale`.
+  string id = 1;
+  string title = 2;
+  repeated string tags = 3;
+  string repo = 4;
+  string started_by = 5;
+  int64 started_at_ms = 6;
+  // Oldest first.
+  repeated Message messages = 7;
+  // In the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 8;
+  // Not sent yet.
+  repeated DraftItem drafts = 9;
+  // On the board, in the order they were sent.
+  repeated SentItem sent = 10;
+  // Not set while it is open.
+  Closing closed = 11;
+}
+
+message ThreadView {
+  Thread thread = 1;
+  // About the items that came from it, oldest first.
+  repeated plumage.board.v1.AskedQuestion questions = 2;
+}
+
+message ListThreadsRequest {}
+
+message ListThreadsResponse {
+  int64 now_ms = 1;
+  repeated ThreadView threads = 2;
+}
+
+message StartThreadRequest {
+  string title = 1;
+  repeated string tags = 2;
+  string repo = 3;
+  string by = 4;
+  // What they say first. May be left out.
+  string text = 5;
+}
+
+message StartThreadResponse {
+  Thread thread = 1;
+}
+
+message SayInThreadRequest {
+  string id = 1;
+  string by = 2;
+  string text = 3;
+}
+
+message SayInThreadResponse {
+  Thread thread = 1;
+}
+
+message CloseThreadRequest {
+  string id = 1;
+  string by = 2;
+  // Opens it again instead.
+  bool reopen = 3;
+}
+
+message CloseThreadResponse {
+  Thread thread = 1;
+}
+
+message RecordDecisionRequest {
+  string id = 1;
+  string by = 2;
+  plumage.board.v1.Ruling ruling = 3;
+}
+
+message RecordDecisionResponse {
+  plumage.board.v1.Decision decision = 1;
+}
+
+message EditDecisionRequest {
+  // The decision's id, such as `tokens-d1`.
+  string id = 1;
+  string by = 2;
+  plumage.board.v1.Ruling ruling = 3;
+}
+
+message EditDecisionResponse {
+  plumage.board.v1.Decision decision = 1;
+}
+
+message DraftWorkRequest {
+  string id = 1;
+  DraftItem draft = 2;
+}
+
+message DraftWorkResponse {
+  Thread thread = 1;
+}
+
+message DiscardDraftRequest {
+  string id = 1;
+  // The draft's name.
+  string name = 2;
+}
+
+message DiscardDraftResponse {
+  Thread thread = 1;
+}
+
+message SendDraftsRequest {
+  string id = 1;
+  string by = 2;
+}
+
+message SendDraftsResponse {
+  Thread thread = 1;
+  // The items this put on the board; empty if an earlier send already had.
+  repeated string items = 2;
+}
+
+message DecideQuestionRequest {
+  // The question's id, such as `token-rotation-q1`.
+  string question = 1;
+  string by = 2;
+  string answer = 3;
+  plumage.board.v1.Ruling ruling = 4;
+}
+
+message DecideQuestionResponse {
+  plumage.board.v1.Question question = 1;
+  // The thread the decision was recorded in.
+  string thread = 2;
+  plumage.board.v1.Decision decision = 3;
+}

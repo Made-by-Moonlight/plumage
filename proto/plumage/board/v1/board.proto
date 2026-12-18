@@ -179,6 +179,35 @@ message Links {
   string reworks = 3;
   // Where the decision behind this item is written down.
   string decision = 4;
+  // The decision of a design thread that this item carries out, such as `tokens-d1`. Only items sent
+  // from a thread have one; AddItem leaves it empty.
+  string decided_in = 5;
+}
+
+// What was decided, why, and what else was considered.
+message Ruling {
+  // One line.
+  string decided = 1;
+  string why = 2;
+  // The other ways that were weighed and not taken, one line each.
+  repeated string considered = 3;
+}
+
+// One wording of a decision, as somebody wrote it down.
+message DecisionWording {
+  string by = 1;
+  int64 at_ms = 2;
+  Ruling ruling = 3;
+}
+
+// A decision of a design thread. An edit is added after the first wording and never takes it away.
+message Decision {
+  // Such as `tokens-d1`: the thread's id, `-d` and its number.
+  string id = 1;
+  // The question of a plume that it answered, if it came from one.
+  string answers = 2;
+  // Oldest first. The first is how it was recorded; the last is what holds now.
+  repeated DecisionWording wordings = 3;
 }
 
 message ProgressEntry {
@@ -233,6 +262,8 @@ message GetItemResponse {
   WorkResult result = 6;
   // Every question asked about the item, oldest first.
   repeated Question questions = 7;
+  // The decision that links.decided_in names, as it is worded now. Not set for other items.
+  Decision decision = 8;
 }
 
 message AddItemRequest {

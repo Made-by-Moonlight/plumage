@@ -1,7 +1,7 @@
 use std::future::Future;
 
 use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Thread, ThreadId, UnixMillis};
 
 /// The time now. Comes in through a port so tests and simulations control it.
 pub trait Clock: Send + Sync {
@@ -169,4 +169,40 @@ pub trait ItemStore: Send + Sync {
     /// nobody ever sees some of the changes without the others. An item is read with its
     /// open question, if it has one, and as waiting exactly while that awaits a person.
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
+}
+
+/// A design thread as the store holds it, with the revision a write must name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredThread {
+    pub thread: Thread,
+    pub revision: Revision,
+}
+
+/// A thread to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadChange {
+    pub thread: Thread,
+    /// The revision the thread must still be at, or `None` for a new thread, whose id must be free.
+    pub expected: Option<Revision>,
+}
+
+/// Where design threads live, beside the items they become. Every adapter must pass
+/// `plumage_backend_testing::thread_store_contract`.
+pub trait ThreadStore: Send + Sync {
+    fn thread(
+        &self,
+        id: &ThreadId,
+    ) -> impl Future<Output = Result<Option<StoredThread>, ItemStoreError>> + Send;
+
+    /// Every thread, ordered by id.
+    fn threads(&self) -> impl Future<Output = Result<Vec<StoredThread>, ItemStoreError>> + Send;
+
+    /// Writes the thread and makes every change to items with it, or none of them if any cannot be
+    /// made, in one transaction. Messages, decisions and their wordings, and sent drafts are only
+    /// ever added; drafts that are not sent yet take the place of the ones stored.
+    fn write_thread(
+        &self,
+        thread: &ThreadChange,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }

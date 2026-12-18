@@ -2,10 +2,12 @@ use std::error::Error;
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, Draft, Judgement,
-    Links, Submission,
+    BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, DesignActions,
+    DesignApi, Draft, Judgement, Links, Submission,
 };
-use plumage_kernel::{AnswerText, ItemName, PlumeName, QuestionId, Remark, Title};
+use plumage_kernel::{
+    AnswerText, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, Ruling, Title,
+};
 
 use crate::detail::item_text;
 use crate::questions::questions_text;
@@ -37,7 +39,7 @@ fn report_text(name: &ItemName, report: &CheckReport) -> String {
     }
 }
 
-fn print<E: Error>(result: Result<String, E>) -> ExitCode {
+pub fn print<E: Error>(result: Result<String, E>) -> ExitCode {
     match result {
         Ok(text) => {
             print!("{text}");
@@ -50,7 +52,7 @@ fn print<E: Error>(result: Result<String, E>) -> ExitCode {
     }
 }
 
-fn say<E: Error>(result: Result<String, E>) -> ExitCode {
+pub fn say<E: Error>(result: Result<String, E>) -> ExitCode {
     match result {
         Ok(text) => {
             println!("{text}");
@@ -105,11 +107,12 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             needs: args.needs,
             reworks: args.reworks,
             decision: args.decision,
+            decided_in: None,
         },
     }
 }
 
-fn named(person: Option<PlumeName>) -> PlumeName {
+pub fn named(person: Option<PlumeName>) -> PlumeName {
     let login = || std::env::var("USER").unwrap_or_default();
     person.unwrap_or_else(|| PlumeName::for_person(&login()))
 }
@@ -137,7 +140,53 @@ async fn want_more<A: BoardApi>(
     }))
 }
 
-pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
+async fn submit<A: BoardApi>(
+    actions: &BoardActions<'_, A>,
+    name: &ItemName,
+    plume: &PlumeName,
+    summary: Prose,
+    final_commit: Option<CommitId>,
+) -> ExitCode {
+    let submission = Submission {
+        summary,
+        final_commit,
+    };
+    let submitted = actions.submit(name, plume, &submission).await;
+    say(submitted.map(|()| format!("submitted {name}; its checks come next")))
+}
+
+async fn judge<A: BoardApi>(
+    actions: &BoardActions<'_, A>,
+    name: &ItemName,
+    plume: &PlumeName,
+    judgement: &Judgement,
+) -> ExitCode {
+    let judged = actions.judge(name, plume, judgement).await;
+    say(judged.map(|rework| match rework {
+        Some(rework) => format!("{name} closed; {rework} will put the work right"),
+        None => format!("{name} closed"),
+    }))
+}
+
+async fn answer_as_decision<A: DesignApi>(
+    api: &A,
+    question: &QuestionId,
+    person: &PlumeName,
+    answer: &AnswerText,
+    ruling: &Ruling,
+) -> ExitCode {
+    let decided = DesignActions { api }
+        .decide_question(question, person, answer, ruling)
+        .await;
+    say(decided.map(|decided| {
+        format!(
+            "answered {question}; {} can go on, and {} records it in {}",
+            decided.question.item, decided.decision.id, decided.thread
+        )
+    }))
+}
+
+pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> ExitCode {
     let actions = BoardActions { api };
     match command {
         BoardCommand::Board => print(actions.load().await.map(|view| board_text(&view))),
@@ -173,14 +222,7 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
             plume,
             summary,
             commit,
-        } => {
-            let submission = Submission {
-                summary,
-                final_commit: commit,
-            };
-            let submitted = actions.submit(&name, &plume, &submission).await;
-            say(submitted.map(|()| format!("submitted {name}; its checks come next")))
-        }
+        } => submit(&actions, &name, &plume, summary, commit).await,
         BoardCommand::Done { name, plume } => {
             let reported = actions.report_checks_by_hand(&name, &plume, &[]).await;
             say(reported.map(|report| report_text(&name, &report)))
@@ -204,11 +246,7 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
                 reasons,
                 commit: None,
             };
-            let judged = actions.judge(&name, &plume, &judgement).await;
-            say(judged.map(|rework| match rework {
-                Some(rework) => format!("{name} closed; {rework} will put the work right"),
-                None => format!("{name} closed"),
-            }))
+            judge(&actions, &name, &plume, &judgement).await
         }
         BoardCommand::Questions => print(
             actions
@@ -220,7 +258,23 @@ pub async fn run<A: BoardApi>(api: &A, command: BoardCommand) -> ExitCode {
             question,
             answer,
             person,
-        } => answer_question(&actions, &question, &named(person), &answer).await,
+            decide,
+            why,
+            considered,
+        } => {
+            let person = named(person);
+            match (decide, why) {
+                (Some(decided), Some(why)) => {
+                    let ruling = Ruling {
+                        decided,
+                        why,
+                        considered,
+                    };
+                    answer_as_decision(api, &question, &person, &answer, &ruling).await
+                }
+                (Some(_) | None, _) => answer_question(&actions, &question, &person, &answer).await,
+            }
+        }
         BoardCommand::MoreContext {
             question,
             missing,

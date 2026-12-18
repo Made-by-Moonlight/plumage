@@ -7,9 +7,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, ItemKind, ItemName, Line, NameError, Opening, Outcome, PlumeName, Prose,
-    Question, QuestionId, QuestionText, ReleaseReason, Remark, RepoName, Stage, Statement, Step,
-    Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict,
+    CommitIdError, Decision, DecisionId, ItemKind, ItemName, Line, NameError, Opening, Outcome,
+    PlumeName, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
+    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, Title, TitleError, Turn, UnixMillis,
+    Verdict,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -53,6 +54,16 @@ pub enum WireError {
     UnknownReason(String),
     #[error("the error has no reason attached")]
     NoReason,
+    #[error("error reason {0:?} does not belong to this request")]
+    OtherReason(String),
+    #[error("the response has no thread")]
+    MissingThread,
+    #[error("the response has no decision")]
+    MissingDecision,
+    #[error("decision {decision:?} has no wording")]
+    NoWording { decision: String },
+    #[error("a draft is missing")]
+    MissingDraft,
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -76,7 +87,7 @@ pub fn question_id(field: &'static str, raw: &str) -> Result<QuestionId, WireErr
     QuestionId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn statement(sent: &pb::Statement) -> Result<Statement, WireError> {
+pub(crate) fn statement(sent: &pb::Statement) -> Result<Statement, WireError> {
     let choices = sent.choices.iter().map(|choice| {
         Ok(Choice {
             text: text("choices.text", Line::parse)(&choice.text)?,
@@ -109,7 +120,7 @@ fn turn(sent: &pb::QuestionTurn) -> Result<Turn, WireError> {
     })
 }
 
-fn question(sent: &pb::Question) -> Result<Question, WireError> {
+pub(crate) fn question(sent: &pb::Question) -> Result<Question, WireError> {
     let mut turns = sent.turns.iter().map(turn);
     let Some(Turn {
         by,
@@ -134,19 +145,13 @@ pub fn required_question(sent: Option<&pb::Question>) -> Result<Question, WireEr
 }
 
 pub fn questions(response: &pb::ListQuestionsResponse) -> Result<Questions, WireError> {
-    let asked = response.questions.iter().map(|asked| {
-        Ok(AskedQuestion {
-            question: required_question(asked.question.as_ref())?,
-            title: Title::parse(&asked.title).map_err(WireError::BadTitle)?,
-            outcome: given(&asked.outcome, text("outcome", Outcome::parse))?,
-            explainer: (!asked.explainer.is_empty())
-                .then(|| plume("explainer", &asked.explainer))
-                .transpose()?,
-        })
-    });
     Ok(Questions {
         now: UnixMillis::new(response.now_ms),
-        asked: asked.collect::<Result<_, _>>()?,
+        asked: response
+            .questions
+            .iter()
+            .map(asked)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -234,7 +239,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
     })
 }
 
-fn given<T>(
+pub(crate) fn given<T>(
     raw: &str,
     parse: impl Fn(&str) -> Result<T, WireError>,
 ) -> Result<Option<T>, WireError> {
@@ -245,14 +250,14 @@ fn given<T>(
     }
 }
 
-fn each<T>(
+pub(crate) fn each<T>(
     raw: &[String],
     parse: impl Fn(&str) -> Result<T, WireError>,
 ) -> Result<Vec<T>, WireError> {
     raw.iter().map(|one| parse(one)).collect()
 }
 
-fn text<T>(
+pub(crate) fn text<T>(
     field: &'static str,
     parse: impl Fn(&str) -> Result<T, TextError>,
 ) -> impl Fn(&str) -> Result<T, WireError> {
@@ -282,6 +287,7 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         needs: each(&links.needs, |raw| name("needs", raw))?,
         reworks: given(&links.reworks, |raw| name("reworks", raw))?,
         decision: given(&links.decision, text("decision", Line::parse))?,
+        decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
     })
 }
 
@@ -340,6 +346,59 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(question)
             .collect::<Result<_, _>>()?,
+        decision: response.decision.as_ref().map(decision).transpose()?,
+    })
+}
+
+pub fn decision_id(field: &'static str, raw: &str) -> Result<DecisionId, WireError> {
+    DecisionId::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+pub fn ruling(sent: Option<&pb::Ruling>) -> Result<Ruling, WireError> {
+    let missing = pb::Ruling::default();
+    let sent = sent.unwrap_or(&missing);
+    Ok(Ruling {
+        decided: text("ruling.decided", Line::parse)(&sent.decided)?,
+        why: text("ruling.why", Prose::parse)(&sent.why)?,
+        considered: each(&sent.considered, text("ruling.considered", Line::parse))?,
+    })
+}
+
+pub fn ruling_request(ruling: &Ruling) -> pb::Ruling {
+    pb::Ruling {
+        decided: ruling.decided.to_string(),
+        why: ruling.why.to_string(),
+        considered: all_sent(&ruling.considered),
+    }
+}
+
+pub fn decision(sent: &pb::Decision) -> Result<Decision, WireError> {
+    let mut wordings = sent.wordings.iter().map(|wording| {
+        Ok(Recorded {
+            by: plume("by", &wording.by)?,
+            at: UnixMillis::new(wording.at_ms),
+            ruling: ruling(wording.ruling.as_ref())?,
+        })
+    });
+    let first = wordings.next().transpose()?.ok_or(WireError::NoWording {
+        decision: sent.id.clone(),
+    })?;
+    Ok(Decision {
+        id: decision_id("id", &sent.id)?,
+        answers: given(&sent.answers, |raw| question_id("answers", raw))?,
+        first,
+        edits: wordings.collect::<Result<_, _>>()?,
+    })
+}
+
+pub fn asked(asked: &pb::AskedQuestion) -> Result<AskedQuestion, WireError> {
+    Ok(AskedQuestion {
+        question: required_question(asked.question.as_ref())?,
+        title: Title::parse(&asked.title).map_err(WireError::BadTitle)?,
+        outcome: given(&asked.outcome, text("outcome", Outcome::parse))?,
+        explainer: (!asked.explainer.is_empty())
+            .then(|| plume("explainer", &asked.explainer))
+            .transpose()?,
     })
 }
 
@@ -374,7 +433,7 @@ pub fn sent<T: Display>(value: Option<&T>) -> String {
     value.map(ToString::to_string).unwrap_or_default()
 }
 
-fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
+pub(crate) fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()
 }
 
@@ -424,6 +483,7 @@ pub fn links_request(links: &Links) -> pb::Links {
         needs: all_sent(&links.needs),
         reworks: sent(links.reworks.as_ref()),
         decision: sent(links.decision.as_ref()),
+        decided_in: sent(links.decided_in.as_ref()),
     }
 }
 
@@ -526,6 +586,7 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            decision: None,
         })
         .unwrap();
 
@@ -559,7 +620,23 @@ mod tests {
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            decision: None,
         };
+        let mut bad = full();
+        bad.decision = Some(plumage_protocol::board::v1::Decision {
+            id: "tokens-d1".to_owned(),
+            ..Default::default()
+        });
+        assert!(matches!(detail(bad), Err(WireError::NoWording { .. })));
+        let mut bad = full();
+        bad.links.as_mut().unwrap().decided_in = "tokens".to_owned();
+        assert!(matches!(
+            detail(bad),
+            Err(WireError::BadName {
+                field: "decided_in",
+                ..
+            })
+        ));
         let mut bad = full();
         bad.item = None;
         assert!(matches!(detail(bad), Err(WireError::MissingItem)));
