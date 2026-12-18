@@ -1365,11 +1365,13 @@ class ProposalCard extends StatelessWidget {
     required this.proposal,
     required this.onAccept,
     required this.onPutAside,
+    this.isCompact = false,
   });
 
   final ProposalDto proposal;
   final ValueChanged<bool>? onAccept;
   final VoidCallback? onPutAside;
+  final bool isCompact;
 
   @override
   Widget build(BuildContext context) {
@@ -1419,24 +1421,28 @@ class ProposalCard extends StatelessWidget {
                           fontWeight: FontWeight.w600,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      SelectableText(
-                        [
-                          'Because ${proposal.why ?? ''}',
-                          if (proposal.considered.isNotEmpty)
-                            'Also considered: ${proposal.considered.join('; ')}.',
-                        ].join(' '),
-                        style: TextStyle(
-                          color: colors.text2,
-                          fontSize: 14,
-                          height: 1.5,
+                      if (!isCompact) ...[
+                        const SizedBox(height: 4),
+                        SelectableText(
+                          [
+                            'Because ${proposal.why ?? ''}',
+                            if (proposal.considered.isNotEmpty)
+                              'Also considered: ${proposal.considered.join('; ')}.',
+                          ].join(' '),
+                          style: TextStyle(
+                            color: colors.text2,
+                            fontSize: 14,
+                            height: 1.5,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                     for (final draft in proposal.drafts) ...[
                       const SizedBox(height: 6),
                       Text(
-                        'Work: ${draft.name}, ${draft.outcome}',
+                        isCompact
+                            ? 'Work: ${draft.name}'
+                            : 'Work: ${draft.name}, ${draft.outcome}',
                         style: TextStyle(color: colors.text2, fontSize: 13),
                       ),
                     ],
@@ -1691,6 +1697,7 @@ class PlanPanel extends StatelessWidget {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: ProposalCard(
                         proposal: proposal,
+                        isCompact: true,
                         onAccept: isBusy || !isOpen
                             ? null
                             : (edits) => onAccept(proposal, edits),
