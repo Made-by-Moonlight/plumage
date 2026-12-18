@@ -1275,11 +1275,21 @@ class MessageBubble extends StatelessWidget {
   }
 }
 
-String rulingWords(WordingDto wording) => [
-  'Because ${wording.why}',
-  if (wording.considered.isNotEmpty)
-    'Also considered: ${wording.considered.join('; ')}.',
-].join(' ');
+String rulingWords(WordingDto wording) =>
+    reasonWords(wording.why, wording.considered);
+
+String reasonWords(String? why, List<String> considered) {
+  String sentence(String text) {
+    final trimmed = text.trim();
+    return trimmed.endsWith('.') ? trimmed : '$trimmed.';
+  }
+
+  return [
+    if (why != null && why.trim().isNotEmpty) 'Why: ${sentence(why)}',
+    if (considered.isNotEmpty)
+      'Also considered: ${sentence(considered.map((one) => one.trim().replaceFirst(RegExp(r'\.$'), '')).join('; '))}',
+  ].join(' ');
+}
 
 class DecisionCard extends StatelessWidget {
   const DecisionCard({super.key, required this.decision, required this.onEdit});
@@ -1424,11 +1434,7 @@ class ProposalCard extends StatelessWidget {
                       if (!isCompact) ...[
                         const SizedBox(height: 4),
                         SelectableText(
-                          [
-                            'Because ${proposal.why ?? ''}',
-                            if (proposal.considered.isNotEmpty)
-                              'Also considered: ${proposal.considered.join('; ')}.',
-                          ].join(' '),
+                          reasonWords(proposal.why, proposal.considered),
                           style: TextStyle(
                             color: colors.text2,
                             fontSize: 14,
