@@ -369,8 +369,8 @@ So prose is fixed and small, and enforced by `just check`:
   plume's repo and tags to `AssignItem`.
 - Keeping every release reason as data. Only giving up is; the roost and
   `AgentSession` write the others in the item's progress log.
-- Design threads, decisions, the atlas, brains and themes from the design
-  canvas. A question has an id of its own, so a thread can show it later (#7).
+- The design agent, the atlas, brains and themes from the design canvas. A thread
+  message names who wrote it, so a plume can write in one later (#7).
 - `just new` templates and `just up`. Each lands when there is something real
   to scaffold or start.
 - A live board: clients poll every two seconds; server streaming comes later.
@@ -682,3 +682,25 @@ So prose is fixed and small, and enforced by `just check`:
   server trusts it.
 - The app has a rail with the sections that exist. What was typed is kept for each question
   until it is sent.
+
+### Built in the design threads slice
+
+- A thread is a record of its own in `kernel`: a title, tags, a repo, messages, decisions
+  and drafts. Its id comes from its title, such as `plume-identity`. Every change is one
+  conditional write of the whole thread, retried a few times like an item's.
+- A decision says what was decided, why, and what else was considered, with an id such as
+  `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
+  shown. Recording the same wording twice gives back the first.
+- A draft has everything `plumage add` takes for work and names the decision it carries
+  out. Verifications are not drafted: checks passing opens them as they do for any work.
+- Sending turns every draft into an item in the same transaction as the thread's change,
+  or none. Each item keeps the free-text `Links.decision` and gets `Links.decided_in`. A
+  sent draft stays in the thread as sent, so sending again adds nothing.
+- `whoami` puts the decision, with its reasons and what was not taken, above the notes.
+- A question about an item from a thread shows in that thread. `DecideQuestion` answers it
+  and records a decision in one go; answering anywhere else is unchanged.
+- `DesignService` is a new service beside `BoardService`, and the rest is new fields, so
+  older clients and roosts keep working. A newer client against an older server is told
+  the server answered in a way it does not understand.
+- The design agent is shown off in the app, with the reason. Nothing answers in a thread
+  but people, under their login name or `--as`.
