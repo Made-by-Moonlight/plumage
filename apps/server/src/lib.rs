@@ -34,6 +34,7 @@ where
         Arc::clone(&store),
         Arc::clone(&clock),
         default_checks.clone(),
+        limits.lease,
     );
     tonic::transport::Server::builder()
         .add_service(BoardServiceServer::new(BoardHandler::new(

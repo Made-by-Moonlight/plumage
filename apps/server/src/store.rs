@@ -5,7 +5,7 @@ use plumage_backend_app::{
 use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
-use plumage_kernel::{ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
+use plumage_kernel::{DesignerSeen, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
 
 pub enum AnyStore {
     Sqlite(SqliteItemStore),
@@ -134,6 +134,20 @@ impl ThreadStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.write_thread(change, items).await,
             AnyStore::Postgres(store) => store.write_thread(change, items).await,
+        }
+    }
+
+    async fn seen_designer(&self, seen: &DesignerSeen) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.seen_designer(seen).await,
+            AnyStore::Postgres(store) => store.seen_designer(seen).await,
+        }
+    }
+
+    async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.designers().await,
+            AnyStore::Postgres(store) => store.designers().await,
         }
     }
 }

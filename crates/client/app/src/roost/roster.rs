@@ -237,6 +237,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Idle
                     | Doing::Starting { .. }
                     | Doing::Working { .. }
+                    | Doing::Replying { .. }
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }

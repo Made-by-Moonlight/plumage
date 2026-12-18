@@ -109,3 +109,22 @@ class _FilledDiamondPainter extends CustomPainter {
   @override
   bool shouldRepaint(_FilledDiamondPainter old) => old.color != color;
 }
+
+class ProposalMark extends StatelessWidget {
+  const ProposalMark({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      container: true,
+      label: label,
+      child: CustomPaint(
+        size: const Size.square(14),
+        painter: _DiamondPainter(color: colors.decision, isDashed: true),
+      ),
+    );
+  }
+}

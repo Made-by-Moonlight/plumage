@@ -11,6 +11,8 @@ pub enum SendDraftsError {
     NotFound,
     #[error("{by} closed this thread; reopen it first")]
     Closed { by: PlumeName },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("this thread has no drafts to send")]
     NothingToSend,
     #[error("an item named {0} is on the board already")]
@@ -99,6 +101,7 @@ fn failed(failed: Failed<SendError>) -> SendDraftsError {
         Failed::NotFound => SendDraftsError::NotFound,
         Failed::Refused(refusal) => match refusal {
             SendError::Closed(closed) => SendDraftsError::Closed { by: closed.by },
+            SendError::OnlyProposes(only) => SendDraftsError::OnlyProposes { by: only.by },
             SendError::NothingToSend => SendDraftsError::NothingToSend,
             SendError::NameTaken(name) => SendDraftsError::NameTaken(name),
             SendError::UnknownNeed(name) => SendDraftsError::UnknownNeed(name),

@@ -31,12 +31,61 @@ service DesignService {
   // Answers a question about an item from a thread, and records the answer as a decision of that
   // thread, in one step. AnswerQuestion stays as it is and records no decision.
   rpc DecideQuestion(DecideQuestionRequest) returns (DecideQuestionResponse);
+  // Turns the thread's design agent on or off. Turned on, it answers what a person wrote last.
+  rpc SwitchDesignAgent(SwitchDesignAgentRequest) returns (SwitchDesignAgentResponse);
+  // For a designer plume: the one reply it writes now, held for it on a lease. Unset if no thread
+  // waits for one. Asking says that the plume is around.
+  rpc TakeReply(TakeReplyRequest) returns (TakeReplyResponse);
+  // For a designer plume: renews its hold on a reply, or lets go of it.
+  rpc KeepReply(KeepReplyRequest) returns (KeepReplyResponse);
+  // For a designer plume that holds the reply: a message, with what it proposes. Nothing proposed
+  // counts until a person accepts it. Safe to repeat.
+  rpc Reply(ReplyRequest) returns (ReplyResponse);
+  // Records a proposal's decision under the person's name, worded as they edited it, and makes its
+  // drafts ordinary drafts. Safe to repeat.
+  rpc AcceptProposal(AcceptProposalRequest) returns (AcceptProposalResponse);
+  // Puts a proposal aside. Safe to repeat.
+  rpc DiscardProposal(DiscardProposalRequest) returns (DiscardProposalResponse);
 }
 
 message Message {
   string by = 1;
   int64 at_ms = 2;
   string text = 3;
+  // Written by a plume as the thread's designer, which only proposes.
+  bool designer = 4;
+}
+
+// A person waits for the designer's reply.
+message Awaited {
+  // When they wrote what is to be answered.
+  int64 asked_at_ms = 1;
+  // Empty while no plume writes it.
+  string held_by = 2;
+  int64 held_since_ms = 3;
+  int64 held_until_ms = 4;
+}
+
+// What a designer suggests. None of it counts until a person accepts it.
+message Proposal {
+  // Such as `tokens-p1`.
+  string id = 1;
+  string by = 2;
+  int64 at_ms = 3;
+  // A decision to record, which the drafts then carry out. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 4;
+  repeated DraftItem drafts = 5;
+  // Empty until a person accepts it or puts it aside.
+  string handled_by = 6;
+  int64 handled_at_ms = 7;
+  bool accepted = 8;
+}
+
+// A designer plume that asked for replies to write.
+message Designer {
+  string plume = 1;
+  string repo = 2;
+  int64 seen_ms = 3;
 }
 
 // A work item drafted in a thread. Empty strings and lists mean not given.
@@ -89,6 +138,12 @@ message Thread {
   repeated SentItem sent = 10;
   // Not set while it is open.
   Closing closed = 11;
+  // Whether a designer plume answers what people write.
+  bool design_agent = 12;
+  // Not set unless a person waits for the designer.
+  Awaited awaited = 13;
+  // In the order they were made.
+  repeated Proposal proposals = 14;
 }
 
 message ThreadView {
@@ -102,6 +157,8 @@ message ListThreadsRequest {}
 message ListThreadsResponse {
   int64 now_ms = 1;
   repeated ThreadView threads = 2;
+  // Ordered by name.
+  repeated Designer designers = 3;
 }
 
 message StartThreadRequest {
@@ -111,6 +168,8 @@ message StartThreadRequest {
   string by = 4;
   // What they say first. May be left out.
   string text = 5;
+  // Whether a designer plume answers in it.
+  bool design_agent = 6;
 }
 
 message StartThreadResponse {
@@ -202,4 +261,69 @@ message DecideQuestionResponse {
   // The thread the decision was recorded in.
   string thread = 2;
   plumage.board.v1.Decision decision = 3;
+}
+
+message SwitchDesignAgentRequest {
+  string id = 1;
+  bool on = 2;
+}
+
+message SwitchDesignAgentResponse {
+  Thread thread = 1;
+}
+
+message TakeReplyRequest {
+  string plume = 1;
+  // The repo the plume reads. It takes threads in this repo or in none.
+  string repo = 2;
+}
+
+message TakeReplyResponse {
+  Thread thread = 1;
+}
+
+message KeepReplyRequest {
+  string id = 1;
+  string plume = 2;
+  // Lets go of it instead, for another plume to write.
+  bool let_go = 3;
+}
+
+message KeepReplyResponse {
+  Thread thread = 1;
+}
+
+message ReplyRequest {
+  string id = 1;
+  string plume = 2;
+  string text = 3;
+  // A decision to propose. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 4;
+  // Drafts to propose. With a ruling they carry it out and their decision is ignored.
+  repeated DraftItem drafts = 5;
+}
+
+message ReplyResponse {
+  Thread thread = 1;
+}
+
+message AcceptProposalRequest {
+  // The proposal's id, such as `tokens-p1`.
+  string id = 1;
+  string by = 2;
+  // The decision as the person worded it. Not set to take it as proposed.
+  plumage.board.v1.Ruling ruling = 3;
+}
+
+message AcceptProposalResponse {
+  Thread thread = 1;
+}
+
+message DiscardProposalRequest {
+  string id = 1;
+  string by = 2;
+}
+
+message DiscardProposalResponse {
+  Thread thread = 1;
 }

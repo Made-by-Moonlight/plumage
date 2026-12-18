@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    CheckCommand, DecisionId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId, RepoName, Tag,
-    ThreadId, Title, UnixMillis,
+    CheckCommand, DecisionId, ItemName, Line, Outcome, PlumeName, ProposalId, Prose, QuestionId,
+    RepoName, Tag, ThreadId, Title, UnixMillis,
 };
 
 /// Something said in a design thread. A person writes under their login name; a plume, such as a
@@ -12,6 +12,55 @@ pub struct Message {
     pub by: PlumeName,
     pub at: UnixMillis,
     pub text: Prose,
+    /// Written by a plume as the thread's designer, which only proposes, not by a person.
+    pub designer: bool,
+}
+
+/// A designer plume writing a reply, until it lets go or its hold lapses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyHold {
+    pub by: PlumeName,
+    pub since: UnixMillis,
+    pub until: UnixMillis,
+}
+
+/// A thread waits for its designer to answer what a person wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Awaited {
+    /// When the person wrote what is to be answered. Writing again moves it on.
+    pub asked_at: UnixMillis,
+    pub hold: Option<ReplyHold>,
+}
+
+/// Who took a proposal or put it aside, and when.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Handled {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub accepted: bool,
+}
+
+/// What a designer suggests. None of it counts until a person accepts it: the decision is then
+/// recorded under the person's name, and the drafts become ordinary drafts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub id: ProposalId,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    /// A decision to record. When there is one, every draft carries it out, and is given its id
+    /// once it is recorded.
+    pub ruling: Option<Ruling>,
+    /// Work to draft. Without a ruling, each names a decision the thread has.
+    pub drafts: Vec<DraftItem>,
+    pub handled: Option<Handled>,
+}
+
+/// A designer plume that asked for replies to write, and when it last did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignerSeen {
+    pub plume: PlumeName,
+    pub repo: RepoName,
+    pub at: UnixMillis,
 }
 
 /// What was decided, why, and what else was considered.
@@ -126,9 +175,32 @@ pub struct Thread {
     /// On the board, in the order they were sent.
     pub sent: Vec<SentItem>,
     pub closed: Option<Closing>,
+    /// Whether a designer plume answers what people write.
+    pub design_agent: bool,
+    /// Set while a person waits for the designer's reply.
+    pub awaited: Option<Awaited>,
+    /// In the order they were made.
+    pub proposals: Vec<Proposal>,
 }
 
 impl Thread {
+    /// The plumes that answered in it as its designer. They only ever propose here.
+    pub fn designers(&self) -> BTreeSet<&PlumeName> {
+        let wrote = self.messages.iter().filter(|message| message.designer);
+        let proposed = self.proposals.iter().map(|proposal| &proposal.by);
+        wrote.map(|message| &message.by).chain(proposed).collect()
+    }
+
+    pub fn proposal(&self, id: &ProposalId) -> Option<&Proposal> {
+        self.proposals.iter().find(|proposal| &proposal.id == id)
+    }
+
+    /// The id the next proposal gets.
+    pub fn next_proposal(&self) -> ProposalId {
+        let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
+        ProposalId::of(&self.id, count.saturating_add(1))
+    }
+
     pub fn decision(&self, id: &DecisionId) -> Option<&Decision> {
         self.decisions.iter().find(|decision| &decision.id == id)
     }
@@ -148,9 +220,14 @@ impl Thread {
             .flat_map(|decision| decision.wordings().map(|wording| wording.at));
         let sent = self.sent.iter().map(|sent| sent.at);
         let closed = self.closed.iter().map(|closing| closing.at);
+        let handled = self
+            .proposals
+            .iter()
+            .filter_map(|proposal| proposal.handled.as_ref().map(|handled| handled.at));
         said.chain(decided)
             .chain(sent)
             .chain(closed)
+            .chain(handled)
             .fold(self.started_at, std::cmp::max)
     }
 }
@@ -183,12 +260,18 @@ mod tests {
                 by: PlumeName::parse("ethan").unwrap(),
                 at: UnixMillis::new(2),
                 text: Prose::parse("Rotate?").unwrap(),
+                designer: false,
             }],
             decisions: Vec::new(),
             drafts: Vec::new(),
             sent: Vec::new(),
             closed: None,
+            design_agent: false,
+            awaited: None,
+            proposals: Vec::new(),
         };
+        assert!(thread.designers().is_empty());
+        assert_eq!(thread.next_proposal().number(), 1);
         let id = thread.next_decision();
         assert_eq!(id, DecisionId::of(&thread.id, 1));
         let barn = PlumeName::parse("barn").unwrap();

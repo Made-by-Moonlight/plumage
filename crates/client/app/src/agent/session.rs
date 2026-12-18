@@ -5,15 +5,16 @@ use std::sync::Arc;
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BranchName, CommitId, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
-    ReleaseReason, Remark, Settled, Stage as QuestionStage, Statement, Tag, Verdict,
+    ReleaseReason, Remark, Settled, Stage as QuestionStage, Statement, Tag, ThreadId, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
+use super::reply::DesignJob;
 use super::wording;
 use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
-    ClaimAction, JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening, Place,
-    PrepareError, Prepared, ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder,
+    ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening,
+    Place, PrepareError, Prepared, ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder,
     SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, Submission,
     SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
 };
@@ -84,6 +85,16 @@ pub enum Standing {
     ClaimLost {
         item: ItemName,
     },
+    /// A designer's agent was given its thread and has not replied yet.
+    Designing {
+        thread: ThreadId,
+        /// Set when the server could not be used for the agent's last call.
+        unheard: Option<String>,
+    },
+    /// The designer replied, and its session's one job is done.
+    Replied {
+        thread: ThreadId,
+    },
 }
 
 /// A workspace for an item could not be made ready.
@@ -145,6 +156,8 @@ pub enum Whoami {
     RemoteUnreachable(ItemName),
     /// The session's one item is behind it.
     Done,
+    /// The plume is the designer of a thread and writes one reply in it.
+    Design(Box<DesignJob>),
 }
 
 /// `whoami` has no answer yet. Asking again is safe.
@@ -156,6 +169,8 @@ pub enum WhoamiError {
     Renewing(#[source] ActOnClaimError),
     #[error("your item could not be read")]
     Reading(#[source] ShowItemError),
+    #[error("your thread could not be read")]
+    Replying(#[source] DesignApiError),
 }
 
 /// Notes for whoever works on the item next.
@@ -280,7 +295,7 @@ pub enum GiveBackError {
 }
 
 #[derive(Debug)]
-enum Stage {
+pub(super) enum Stage {
     Waiting(Standing),
     Working {
         assignment: Box<Assignment>,
@@ -304,12 +319,14 @@ enum NoItem {
 /// is dropped halfway may have changed the board without the session knowing.
 #[derive(Debug)]
 pub struct AgentSession<B, W> {
-    board: B,
+    pub(super) board: B,
     workspaces: W,
-    seat: Seat,
+    pub(super) seat: Seat,
     folder: PathBuf,
-    stage: Stage,
+    pub(super) stage: Stage,
     unrecorded: Vec<Leftovers>,
+    /// Set for a designer's session, which writes one reply in this thread and does nothing else.
+    pub(super) replying: Option<ThreadId>,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -344,7 +361,28 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
+            replying: None,
         })
+    }
+
+    /// A designer's session, which writes the reply the plume holds in one thread. Its folder is
+    /// a fresh checkout to read, made beforehand, which nothing is kept from.
+    pub fn replying(
+        board: B,
+        workspaces: W,
+        seat: Seat,
+        folder: PathBuf,
+        thread: ThreadId,
+    ) -> Self {
+        Self {
+            board,
+            workspaces,
+            seat,
+            folder,
+            stage: Stage::Waiting(Standing::NothingAsked),
+            unrecorded: Vec::new(),
+            replying: Some(thread),
+        }
     }
 
     /// Where to start the harness. The item's files appear here when it calls `whoami`.

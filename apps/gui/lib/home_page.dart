@@ -246,8 +246,9 @@ class ClientDesk implements DesignDesk {
     String title,
     String tags,
     String repo,
-    String first,
-  ) async {
+    String first, {
+    required bool designAgent,
+  }) async {
     String? started;
     final failure = await call((client) async {
       started = await client.startThread(
@@ -255,10 +256,24 @@ class ClientDesk implements DesignDesk {
         tags: tags,
         repo: repo,
         first: first,
+        designAgent: designAgent,
       );
     });
     return (thread: started, failure: failure);
   }
+
+  @override
+  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
+      call((client) => client.switchDesignAgent(thread: thread, on_: on));
+
+  @override
+  Future<DesignFailure?> accept(String proposal, RulingInput? edited) => call(
+    (client) => client.acceptProposal(proposal: proposal, edited: edited),
+  );
+
+  @override
+  Future<DesignFailure?> putAside(String proposal) =>
+      call((client) => client.discardProposal(proposal: proposal));
 
   @override
   Future<DesignFailure?> say(String thread, String text) =>

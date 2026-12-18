@@ -1,7 +1,9 @@
 use std::future::Future;
 
 use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Thread, ThreadId, UnixMillis};
+use plumage_kernel::{
+    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, Thread, ThreadId, UnixMillis,
+};
 
 /// The time now. Comes in through a port so tests and simulations control it.
 pub trait Clock: Send + Sync {
@@ -205,4 +207,14 @@ pub trait ThreadStore: Send + Sync {
         thread: &ThreadChange,
         items: &[Change],
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Notes that a designer plume asked for replies to write, in the place of what was noted of
+    /// it before.
+    fn seen_designer(
+        &self,
+        seen: &DesignerSeen,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every designer plume noted, ordered by name.
+    fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> + Send;
 }

@@ -14,9 +14,9 @@ mod roost {
     use plumage_client_app::{
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
-        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Roost, RoostControlError,
-        RoostPorts, SaveError, SaveRecordError, StartSessionError, StopSessionError, Submission,
-        ToolCall, ToolKind, ToolStatus, TurnEnd, UnsavedWork,
+        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
+        RoostControlError, RoostPorts, SaveError, SaveRecordError, StartSessionError,
+        StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, TurnEnd, UnsavedWork,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -62,6 +62,7 @@ mod roost {
                 remote: RemoteAddress::new("fake"),
             },
             tags: Vec::new(),
+            role: Role::Builder,
         }
     }
 

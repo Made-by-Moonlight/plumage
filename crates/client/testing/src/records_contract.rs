@@ -1,7 +1,7 @@
 use plumage_client_app::{
     Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
-    RemoteAddress, Removal, RepoSource, SessionId, SessionMarker, SessionTrace, Submission, Tally,
-    UnsavedWork,
+    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
+    Tally, UnsavedWork,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
 
@@ -18,6 +18,7 @@ fn setup(name: &str) -> Result<PlumeSetup, Breach> {
             remote: RemoteAddress::new("https://me:s3cret@example.com/repo"),
         },
         tags: vec![must::<_, NameError>("auth".parse(), "a tag has a name")?],
+        role: Role::Builder,
     })
 }
 
@@ -26,7 +27,10 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
     let summary = must::<_, TextError>("Done.\n\"Twice\".".parse(), "a summary has text")?;
     let commit = must::<_, _>("a1".repeat(20).parse(), "a commit has an id")?;
     Ok(PlumeRecord {
-        setup: setup(name)?,
+        setup: PlumeSetup {
+            role: Role::Designer,
+            ..setup(name)?
+        },
         session: Some(SessionTrace {
             marker: SessionMarker::new("PLUMAGE_SESSION_1"),
             processes: vec![KnownProcess {

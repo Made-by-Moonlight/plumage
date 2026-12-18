@@ -2,7 +2,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use plumage_backend_domain::{Item, thread};
-use plumage_kernel::{Fault, ItemName, Thread, UnixMillis};
+use plumage_kernel::{DesignerSeen, Fault, ItemName, Thread, UnixMillis};
 
 use crate::list_questions::asked_about;
 use crate::{AskedQuestion, Clock, ItemStore, ItemStoreError, ThreadStore};
@@ -20,6 +20,8 @@ pub struct Threads {
     pub now: UnixMillis,
     /// Open threads first, then closed ones, each with the one active last first.
     pub threads: Vec<ThreadView>,
+    /// The designer plumes that asked for replies to write, ordered by name.
+    pub designers: Vec<DesignerSeen>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -66,9 +68,11 @@ impl<S: ItemStore + ThreadStore, C: Clock> ListThreads<'_, S, C> {
                 Reverse(view.thread.last_active()),
             )
         });
+        let designers = self.store.designers().await.map_err(unavailable)?;
         Ok(Threads {
             now,
             threads: views,
+            designers,
         })
     }
 }

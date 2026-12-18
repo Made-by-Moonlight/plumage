@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use plumage_backend_app::{Revision, StoredThread};
 use plumage_kernel::{
-    CheckCommand, Closing, Decision, DecisionId, DraftItem, ItemName, Line, Message, Outcome,
-    PlumeName, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
-    Title, UnixMillis,
+    Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded,
+    ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_name, bad_text, joined, lines, optional};
@@ -20,6 +20,11 @@ pub struct ThreadRow {
     closed_by: Option<String>,
     closed_at: Option<i64>,
     revision: i64,
+    design_agent: bool,
+    asked_at: Option<i64>,
+    held_by: Option<String>,
+    held_since: Option<i64>,
+    held_until: Option<i64>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -27,6 +32,45 @@ pub struct MessageRow {
     by_name: String,
     at: i64,
     body: String,
+    designer: bool,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ProposalRow {
+    number: i64,
+    by_name: String,
+    at: i64,
+    decided: Option<String>,
+    why: Option<String>,
+    considered: Option<String>,
+    handled_by: Option<String>,
+    handled_at: Option<i64>,
+    accepted: Option<bool>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ProposedDraftRow {
+    proposal: i64,
+    #[sqlx(flatten)]
+    draft: DraftRow,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct DesignerRow {
+    plume: String,
+    repo: String,
+    seen_at: i64,
+}
+
+impl DesignerRow {
+    pub fn into_seen(self) -> Result<DesignerSeen, CorruptRow> {
+        let row = self.plume.clone();
+        Ok(DesignerSeen {
+            plume: PlumeName::parse(&self.plume).map_err(bad_name(&row, "plume"))?,
+            repo: RepoName::parse(&self.repo).map_err(bad_text(&row, "repo"))?,
+            at: UnixMillis::new(self.seen_at),
+        })
+    }
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -66,6 +110,11 @@ pub struct ThreadColumns<'a> {
     pub started_at: i64,
     pub closed_by: Option<&'a str>,
     pub closed_at: Option<i64>,
+    pub design_agent: bool,
+    pub asked_at: Option<i64>,
+    pub held_by: Option<&'a str>,
+    pub held_since: Option<i64>,
+    pub held_until: Option<i64>,
 }
 
 impl<'a> ThreadColumns<'a> {
@@ -79,6 +128,48 @@ impl<'a> ThreadColumns<'a> {
             started_at: thread.started_at.get(),
             closed_by: thread.closed.as_ref().map(|closing| closing.by.as_str()),
             closed_at: thread.closed.as_ref().map(|closing| closing.at.get()),
+            design_agent: thread.design_agent,
+            asked_at: thread
+                .awaited
+                .as_ref()
+                .map(|awaited| awaited.asked_at.get()),
+            held_by: hold(thread).map(|hold| hold.by.as_str()),
+            held_since: hold(thread).map(|hold| hold.since.get()),
+            held_until: hold(thread).map(|hold| hold.until.get()),
+        }
+    }
+}
+
+fn hold(thread: &Thread) -> Option<&ReplyHold> {
+    thread.awaited.as_ref()?.hold.as_ref()
+}
+
+pub struct ProposalColumns<'a> {
+    pub number: i64,
+    pub by: &'a str,
+    pub at: i64,
+    pub decided: Option<&'a str>,
+    pub why: Option<&'a str>,
+    pub considered: Option<String>,
+    pub handled_by: Option<&'a str>,
+    pub handled_at: Option<i64>,
+    pub accepted: Option<bool>,
+}
+
+impl<'a> ProposalColumns<'a> {
+    pub fn of(proposal: &'a Proposal) -> Self {
+        let ruling = proposal.ruling.as_ref();
+        let handled = proposal.handled.as_ref();
+        Self {
+            number: i64::from(proposal.id.number()),
+            by: proposal.by.as_str(),
+            at: proposal.at.get(),
+            decided: ruling.map(|ruling| ruling.decided.as_str()),
+            why: ruling.map(|ruling| ruling.why.as_str()),
+            considered: ruling.map(considered),
+            handled_by: handled.map(|handled| handled.by.as_str()),
+            handled_at: handled.map(|handled| handled.at.get()),
+            accepted: handled.map(|handled| handled.accepted),
         }
     }
 }
@@ -143,6 +234,7 @@ impl MessageRow {
             by: PlumeName::parse(&self.by_name).map_err(bad_name(row, "by_name"))?,
             at: UnixMillis::new(self.at),
             text: Prose::parse(&self.body).map_err(bad_text(row, "body"))?,
+            designer: self.designer,
         })
     }
 }
@@ -225,11 +317,83 @@ impl DraftRow {
     }
 }
 
+impl ProposalRow {
+    fn into_proposal(self, id: &ThreadId, drafts: Vec<DraftItem>) -> Result<Proposal, CorruptRow> {
+        let row = id.as_str();
+        let ruling = match (self.decided, self.why, self.considered) {
+            (Some(decided), Some(why), Some(considered)) => Some(Ruling {
+                decided: Line::parse(&decided).map_err(bad_text(row, "decided"))?,
+                why: Prose::parse(&why).map_err(bad_text(row, "why"))?,
+                considered: lines(&considered, Line::parse).map_err(bad_text(row, "considered"))?,
+            }),
+            (None, None, None) => None,
+            (Some(_) | None, Some(_) | None, Some(_) | None) => {
+                return Err(CorruptRow::Missing {
+                    row: row.to_owned(),
+                    column: "why",
+                });
+            }
+        };
+        let handled = match (self.handled_by, self.handled_at, self.accepted) {
+            (Some(by), Some(at), Some(accepted)) => Some(Handled {
+                by: PlumeName::parse(&by).map_err(bad_name(row, "handled_by"))?,
+                at: UnixMillis::new(at),
+                accepted,
+            }),
+            (None, None, None) => None,
+            (Some(_) | None, Some(_) | None, Some(_) | None) => {
+                return Err(CorruptRow::Missing {
+                    row: row.to_owned(),
+                    column: "handled_at",
+                });
+            }
+        };
+        Ok(Proposal {
+            id: ProposalId::of(id, number(row, self.number)?),
+            by: PlumeName::parse(&self.by_name).map_err(bad_name(row, "by_name"))?,
+            at: UnixMillis::new(self.at),
+            ruling,
+            drafts,
+            handled,
+        })
+    }
+}
+
+fn awaited(row: &ThreadRow) -> Result<Option<Awaited>, CorruptRow> {
+    let hold = match (&row.held_by, row.held_since, row.held_until) {
+        (Some(by), Some(since), Some(until)) => Some(ReplyHold {
+            by: PlumeName::parse(by).map_err(bad_name(&row.id, "held_by"))?,
+            since: UnixMillis::new(since),
+            until: UnixMillis::new(until),
+        }),
+        (None, None, None) => None,
+        (Some(_) | None, Some(_) | None, Some(_) | None) => {
+            return Err(CorruptRow::Missing {
+                row: row.id.clone(),
+                column: "held_until",
+            });
+        }
+    };
+    match (row.asked_at, hold) {
+        (Some(asked_at), hold) => Ok(Some(Awaited {
+            asked_at: UnixMillis::new(asked_at),
+            hold,
+        })),
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(CorruptRow::Missing {
+            row: row.id.clone(),
+            column: "asked_at",
+        }),
+    }
+}
+
 pub struct ThreadRows {
     pub thread: ThreadRow,
     pub messages: Vec<MessageRow>,
     pub wordings: Vec<WordingRow>,
     pub drafts: Vec<DraftRow>,
+    pub proposals: Vec<ProposalRow>,
+    pub proposed: Vec<ProposedDraftRow>,
 }
 
 impl ThreadRows {
@@ -239,8 +403,11 @@ impl ThreadRows {
             messages,
             wordings,
             drafts,
+            proposals,
+            proposed,
         } = self;
         let row = thread.id.clone();
+        let awaited = awaited(&thread)?;
         let id = ThreadId::parse(&row).map_err(bad_name(&row, "id"))?;
         let closed = match (thread.closed_by, thread.closed_at) {
             (Some(by), Some(at)) => Some(Closing {
@@ -262,6 +429,21 @@ impl ThreadRows {
                 (_, Some(item)) => sent.push(item),
                 (draft, None) => waiting.push(draft),
             }
+        }
+        let mut proposed_drafts = Vec::new();
+        for proposed in proposed {
+            let (draft, _) = proposed.draft.into_draft(&id)?;
+            proposed_drafts.push((proposed.proposal, draft));
+        }
+        let mut made = Vec::new();
+        for proposal in proposals {
+            let number = proposal.number;
+            let drafts = proposed_drafts
+                .iter()
+                .filter(|(of, _)| *of == number)
+                .map(|(_, draft)| draft.clone())
+                .collect();
+            made.push(proposal.into_proposal(&id, drafts)?);
         }
         let revision = u64::try_from(thread.revision).map_err(|source| CorruptRow::Revision {
             row: row.clone(),
@@ -287,6 +469,9 @@ impl ThreadRows {
                 drafts: waiting,
                 sent,
                 closed,
+                design_agent: thread.design_agent,
+                awaited,
+                proposals: made,
                 id,
             },
             revision: Revision(revision),

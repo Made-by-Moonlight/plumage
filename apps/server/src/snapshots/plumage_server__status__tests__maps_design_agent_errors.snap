@@ -1,0 +1,21 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"RecordDecisionError::OnlyProposes\",\nsuper::record_decision(&RecordDecisionError::OnlyProposes { by: tawny() })),\n(\"EditDecisionError::OnlyProposes\",\nsuper::edit_decision(&EditDecisionError::OnlyProposes { by: tawny() })),\n(\"SendDraftsError::OnlyProposes\",\nsuper::send_drafts(&SendDraftsError::OnlyProposes { by: tawny() })),\n(\"DecideQuestionError::OnlyProposes\",\nsuper::decide_question(&DecideQuestionError::OnlyProposes { by: tawny() })),\n(\"SwitchDesignAgentError::NotFound\",\nsuper::switch_design_agent(&SwitchDesignAgentError::NotFound)),\n(\"SwitchDesignAgentError::Closed\",\nsuper::switch_design_agent(&SwitchDesignAgentError::Closed { by: tawny() })),\n(\"SwitchDesignAgentError::Contended\",\nsuper::switch_design_agent(&SwitchDesignAgentError::Contended)),\n(\"SwitchDesignAgentError::Unavailable\",\nsuper::switch_design_agent(&SwitchDesignAgentError::Unavailable(fault()))),\n(\"TakeReplyError::Contended\", super::take_reply(&TakeReplyError::Contended)),\n(\"TakeReplyError::Unavailable\",\nsuper::take_reply(&TakeReplyError::Unavailable(fault()))),\n(\"KeepReplyError::NotFound\", super::keep_reply(&KeepReplyError::NotFound)),\n(\"KeepReplyError::Closed\",\nsuper::keep_reply(&KeepReplyError::Closed { by: tawny() })),\n(\"KeepReplyError::NotAwaited\",\nsuper::keep_reply(&KeepReplyError::NotAwaited)),\n(\"KeepReplyError::NotHeld\", super::keep_reply(&KeepReplyError::NotHeld)),\n(\"KeepReplyError::HeldByOther\",\nsuper::keep_reply(&KeepReplyError::HeldByOther { by: tawny() })),\n(\"KeepReplyError::Contended\", super::keep_reply(&KeepReplyError::Contended)),\n(\"KeepReplyError::Unavailable\",\nsuper::keep_reply(&KeepReplyError::Unavailable(fault()))),])"
+---
+RecordDecisionError::OnlyProposes      FailedPrecondition   ERROR_REASON_ONLY_PROPOSES             [("by", "tawny")]
+EditDecisionError::OnlyProposes        FailedPrecondition   ERROR_REASON_ONLY_PROPOSES             [("by", "tawny")]
+SendDraftsError::OnlyProposes          FailedPrecondition   ERROR_REASON_ONLY_PROPOSES             [("by", "tawny")]
+DecideQuestionError::OnlyProposes      FailedPrecondition   ERROR_REASON_ONLY_PROPOSES             [("by", "tawny")]
+SwitchDesignAgentError::NotFound       NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+SwitchDesignAgentError::Closed         FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+SwitchDesignAgentError::Contended      Aborted              ERROR_REASON_CONTENDED                 []
+SwitchDesignAgentError::Unavailable    Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+TakeReplyError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+TakeReplyError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+KeepReplyError::NotFound               NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+KeepReplyError::Closed                 FailedPrecondition   ERROR_REASON_THREAD_CLOSED             [("by", "tawny")]
+KeepReplyError::NotAwaited             FailedPrecondition   ERROR_REASON_REPLY_NOT_AWAITED         []
+KeepReplyError::NotHeld                FailedPrecondition   ERROR_REASON_REPLY_NOT_AWAITED         []
+KeepReplyError::HeldByOther            FailedPrecondition   ERROR_REASON_REPLY_NOT_AWAITED         [("by", "tawny")]
+KeepReplyError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+KeepReplyError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

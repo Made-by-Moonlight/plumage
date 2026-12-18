@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, RepoSource, ResumeError, Resumed, Review,
-    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
-    UnsavedWork, WorkOrder, Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadingOrder, RepoSource, ResumeError,
+    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
+    StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -604,6 +604,25 @@ impl FakeWorkspaces {
         Ok(path)
     }
 
+    fn open_reading_now(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("open_reading");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let repo = &order.repo.name;
+        world.fetch(repo);
+        let tip = world
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let files = tip.map(|tip| world.files(&tip)).unwrap_or_default();
+        let path = checks_of(&order.plume, repo);
+        world.checkouts.insert(path.clone(), files);
+        Ok(path)
+    }
+
     fn close_checkout_now(&self, place: &Place) -> Result<(), CheckoutError> {
         let mut world = self.world();
         world.calls.push("close_checkout");
@@ -740,6 +759,13 @@ impl Workspaces for FakeWorkspaces {
         order: &CheckoutOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
         ready(self.open_checkout_now(order))
+    }
+
+    fn open_reading(
+        &self,
+        order: &ReadingOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(self.open_reading_now(order))
     }
 
     fn close_checkout(

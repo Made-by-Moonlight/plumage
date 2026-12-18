@@ -4,7 +4,7 @@ mod socket {
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource,
+        Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
         RoostControl, RoostControlError, RoostStatus, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
@@ -46,6 +46,9 @@ mod socket {
             Doing::Idle,
             Doing::Starting { item: item() },
             Doing::Working { item: item() },
+            Doing::Replying {
+                thread: "tokens".parse().unwrap(),
+            },
             Doing::AwaitingCheck { item: item() },
             Doing::Checking {
                 item: item(),
@@ -147,8 +150,14 @@ mod socket {
                 remote: RemoteAddress::new("git@example.com:a/b"),
             },
             tags: vec!["rust".parse().unwrap()],
+            role: Role::Builder,
         };
         socket.spawn(&setup).await.unwrap();
+        let designer = PlumeSetup {
+            role: Role::Designer,
+            ..setup.clone()
+        };
+        socket.spawn(&designer).await.unwrap();
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
@@ -161,6 +170,7 @@ mod socket {
             *roost.asked.lock().unwrap(),
             [
                 format!("{setup:?} git@example.com:a/b"),
+                format!("{designer:?} git@example.com:a/b"),
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),
@@ -246,6 +256,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 14);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 15);
     }
 }

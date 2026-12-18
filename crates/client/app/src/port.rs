@@ -2,9 +2,9 @@ use std::future::Future;
 
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName,
-    Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread,
-    ThreadId, Title, UnixMillis, Verdict,
+    AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, Fault,
+    ItemName, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+    Ruling, Statement, Tag, Thread, ThreadId, Title, UnixMillis, Verdict,
 };
 
 /// The board as the server last saw it, with the server's own clock.
@@ -297,6 +297,8 @@ pub struct NewThread {
     pub by: PlumeName,
     /// What they say first.
     pub first: Option<Prose>,
+    /// Whether a designer plume answers in it.
+    pub design_agent: bool,
 }
 
 /// The design threads as the server has them, with its own clock.
@@ -305,6 +307,8 @@ pub struct Threads {
     pub now: UnixMillis,
     /// Open ones first, each with the one active last first.
     pub threads: Vec<ThreadView>,
+    /// The designer plumes that asked for replies to write, ordered by name.
+    pub designers: Vec<DesignerSeen>,
 }
 
 /// What sending a thread's drafts to the board did.
@@ -352,6 +356,16 @@ pub enum DesignApiError {
     AlreadyAnswered { by: PlumeName },
     #[error("{by} withdrew this question")]
     QuestionWithdrawn { by: PlumeName },
+    #[error("there is no proposal with this id")]
+    ProposalNotFound,
+    #[error("{by} already took or put aside this proposal")]
+    ProposalHandled { by: PlumeName, accepted: bool },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
+    #[error("nobody waits for this reply, or another plume writes it")]
+    ReplyNotAwaited { by: Option<PlumeName> },
+    #[error("{0} is proposed twice")]
+    DraftedTwice(ItemName),
     #[error("others kept changing this thread")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -435,4 +449,64 @@ pub trait DesignApi: Send + Sync {
         answer: &AnswerText,
         ruling: &Ruling,
     ) -> impl Future<Output = Result<DecidedQuestion, DesignApiError>> + Send;
+
+    /// Turns the thread's designer on or off. Safe to repeat.
+    fn switch_design_agent(
+        &self,
+        id: &ThreadId,
+        on: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Records the proposal's decision under `by`, worded as `edited` if given, and makes its
+    /// drafts ordinary drafts. Safe to repeat.
+    fn accept_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+        edited: Option<&Ruling>,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Puts the proposal aside. Safe to repeat.
+    fn discard_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+}
+
+/// What a designer plume answers in a thread: a message, and what it proposes for a person to
+/// accept. With a ruling, the drafts carry it out, whatever decision they name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub text: Prose,
+    pub ruling: Option<Ruling>,
+    pub drafts: Vec<DraftItem>,
+}
+
+/// The design threads as a designer plume sees them: the one reply it writes, held on a lease.
+/// Implemented over gRPC in `client/adapters/api`. It can only ever propose.
+pub trait Replies: Send + Sync {
+    /// The thread whose reply the plume writes now, held for it, or `None` if none waits. Asking
+    /// also tells people that the plume is around.
+    fn take_reply(
+        &self,
+        plume: &PlumeName,
+        repo: &RepoName,
+    ) -> impl Future<Output = Result<Option<Thread>, DesignApiError>> + Send;
+
+    /// Renews the plume's hold on the reply, or lets go of it.
+    fn keep_reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Writes the reply the plume holds. Safe to repeat.
+    fn reply(
+        &self,
+        id: &ThreadId,
+        plume: &PlumeName,
+        reply: &Reply,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 }

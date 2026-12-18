@@ -109,6 +109,32 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         }
         ErrorReason::Contended => DesignApiError::Contended,
         ErrorReason::BoardUnavailable => DesignApiError::BoardUnavailable,
+        ErrorReason::ProposalNotFound => DesignApiError::ProposalNotFound,
+        ErrorReason::ProposalHandled => {
+            let accepted = match info.metadata.get("accepted").map(String::as_str) {
+                Some("true") => true,
+                Some("false") => false,
+                Some(_) | None => {
+                    return design_bad(WireError::OtherReason(info.reason.clone()));
+                }
+            };
+            read(
+                named(info, "by", wire::plume)
+                    .map(|by| DesignApiError::ProposalHandled { by, accepted }),
+            )
+        }
+        ErrorReason::OnlyProposes => {
+            read(named(info, "by", wire::plume).map(|by| DesignApiError::OnlyProposes { by }))
+        }
+        ErrorReason::ReplyNotAwaited => match info.metadata.get("by") {
+            None => DesignApiError::ReplyNotAwaited { by: None },
+            Some(by) => read(
+                wire::plume("by", by).map(|by| DesignApiError::ReplyNotAwaited { by: Some(by) }),
+            ),
+        },
+        ErrorReason::DraftedTwice => {
+            read(named(info, "name", wire::name).map(DesignApiError::DraftedTwice))
+        }
         ErrorReason::ItemNotFound
         | ErrorReason::UnknownVerifiedItem
         | ErrorReason::VerifiesAVerification
@@ -209,7 +235,12 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::DraftNotFound
         | ErrorReason::DraftSent
         | ErrorReason::NothingToSend
-        | ErrorReason::NotFromAThread => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::NotFromAThread
+        | ErrorReason::ProposalNotFound
+        | ErrorReason::ProposalHandled
+        | ErrorReason::OnlyProposes
+        | ErrorReason::ReplyNotAwaited
+        | ErrorReason::DraftedTwice => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -382,6 +413,51 @@ mod tests {
             (decision, [("decision", "no")]),
             (sent, [("item", "")]),
             (taken, [("item", "")]),
+        ] {
+            assert!(matches!(
+                into_design_error(with_reason(reason, &metadata)),
+                DesignApiError::BadResponse(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn reads_what_a_designer_error_names_from_metadata() {
+        let handled = ErrorReason::ProposalHandled.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(handled, &[("by", "ana"), ("accepted", "false")])),
+            DesignApiError::ProposalHandled { by, accepted: false } if by.as_str() == "ana"
+        ));
+        let proposes = ErrorReason::OnlyProposes.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(proposes, &[("by", "owl")])),
+            DesignApiError::OnlyProposes { by } if by.as_str() == "owl"
+        ));
+        let awaited = ErrorReason::ReplyNotAwaited.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(awaited, &[])),
+            DesignApiError::ReplyNotAwaited { by: None }
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(awaited, &[("by", "owl")])),
+            DesignApiError::ReplyNotAwaited { by: Some(by) } if by.as_str() == "owl"
+        ));
+        let twice = ErrorReason::DraftedTwice.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(twice, &[("name", "rotate")])),
+            DesignApiError::DraftedTwice(item) if item.as_str() == "rotate"
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(
+                ErrorReason::ProposalNotFound.as_str_name(),
+                &[]
+            )),
+            DesignApiError::ProposalNotFound
+        ));
+        for (reason, metadata) in [
+            (handled, [("by", "ana"), ("accepted", "maybe")]),
+            (proposes, [("by", ""), ("x", "")]),
+            (twice, [("name", ""), ("x", "")]),
         ] {
             assert!(matches!(
                 into_design_error(with_reason(reason, &metadata)),

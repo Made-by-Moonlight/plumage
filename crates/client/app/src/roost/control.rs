@@ -1,6 +1,6 @@
 use std::future::Future;
 
-use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
 
 use crate::{HarnessMissing, PlumeSetup, UnsavedWork, age_label};
 
@@ -17,6 +17,10 @@ pub enum Doing {
     },
     Working {
         item: ItemName,
+    },
+    /// A designer plume writes its reply in a design thread.
+    Replying {
+        thread: ThreadId,
     },
     /// Its work is submitted, and is made ready to be checked or reported on.
     AwaitingCheck {
@@ -63,6 +67,7 @@ impl Doing {
             Self::Idle => "idle, nothing on the board is for it".to_owned(),
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
+            Self::Replying { thread } => format!("replying in design thread {thread}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
             Self::Checking {
                 item,
@@ -111,6 +116,7 @@ impl Doing {
             | Self::LookingForWork
             | Self::Starting { .. }
             | Self::Working { .. }
+            | Self::Replying { .. }
             | Self::AwaitingCheck { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
@@ -122,6 +128,7 @@ impl Doing {
         match self {
             Self::Starting { .. }
             | Self::Working { .. }
+            | Self::Replying { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. } => true,
             Self::ClearingUp
@@ -144,6 +151,7 @@ impl Doing {
             | Self::Idle
             | Self::Starting { .. }
             | Self::Working { .. }
+            | Self::Replying { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
             | Self::Paused { .. }

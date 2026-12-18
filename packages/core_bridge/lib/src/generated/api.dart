@@ -7,11 +7,13 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `close_thread_refused`, `column_dto`, `counted`, `decide_question_refused`, `decision_dto`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `edit_decision_refused`, `field`, `given`, `lines`, `local`, `machine`, `name_in`, `naming`, `not_answered`, `person`, `question_dto`, `question_id_in`, `questions_dto`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `ruling_in`, `runtime`, `say_in_thread_refused`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `close_thread_refused`, `column_dto`, `counted`, `decide_question_refused`, `decision_dto`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `edit_decision_refused`, `field`, `given`, `lines`, `local`, `machine`, `name_in`, `naming`, `not_answered`, `person`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `ruling_in`, `runtime`, `say_in_thread_refused`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
+  Future<void> acceptProposal({required String proposal, RulingInput? edited});
+
   Future<void> answer({required String questionId, required String text});
 
   Future<void> closeThread({required String thread, required bool reopen});
@@ -28,6 +30,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<DesignDto> design();
 
   Future<void> discardDraft({required String thread, required String name});
+
+  Future<void> discardProposal({required String proposal});
 
   Future<void> draftWork({required String thread, required DraftInput draft});
 
@@ -63,7 +67,10 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String tags,
     required String repo,
     required String first,
+    required bool designAgent,
   });
+
+  Future<void> switchDesignAgent({required String thread, required bool on_});
 }
 
 class AnswerFailure implements FrbException {
@@ -318,12 +325,17 @@ enum DesignProblem {
   alreadyAnswered,
   withdrawn,
   notFromAThread,
+  onlyProposes,
+  proposalGone,
+  proposalHandled,
   contended,
   runtimeUnavailable,
   serverUnreachable,
   boardUnavailable,
   serverMisbehaved,
 }
+
+enum DesigningKind { off, ready, writing, waiting, nobodyAround }
 
 class DraftDto {
   final String name;
@@ -448,17 +460,23 @@ class EntryDto {
   final MessageDto? message;
   final DecisionDto? decision;
   final QuestionDto? question;
+  final ProposalDto? proposal;
 
   const EntryDto({
     required this.kind,
     this.message,
     this.decision,
     this.question,
+    this.proposal,
   });
 
   @override
   int get hashCode =>
-      kind.hashCode ^ message.hashCode ^ decision.hashCode ^ question.hashCode;
+      kind.hashCode ^
+      message.hashCode ^
+      decision.hashCode ^
+      question.hashCode ^
+      proposal.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -468,20 +486,28 @@ class EntryDto {
           kind == other.kind &&
           message == other.message &&
           decision == other.decision &&
-          question == other.question;
+          question == other.question &&
+          proposal == other.proposal;
 }
 
-enum EntryKind { message, decision, question }
+enum EntryKind { message, decision, question, proposal }
 
 class MessageDto {
   final String by;
   final String age;
   final String text;
+  final bool designer;
 
-  const MessageDto({required this.by, required this.age, required this.text});
+  const MessageDto({
+    required this.by,
+    required this.age,
+    required this.text,
+    required this.designer,
+  });
 
   @override
-  int get hashCode => by.hashCode ^ age.hashCode ^ text.hashCode;
+  int get hashCode =>
+      by.hashCode ^ age.hashCode ^ text.hashCode ^ designer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -490,7 +516,59 @@ class MessageDto {
           runtimeType == other.runtimeType &&
           by == other.by &&
           age == other.age &&
-          text == other.text;
+          text == other.text &&
+          designer == other.designer;
+}
+
+class ProposalDto {
+  final String id;
+  final String by;
+  final String age;
+  final String? decided;
+  final String? why;
+  final List<String> considered;
+  final List<DraftDto> drafts;
+  final String? handledBy;
+  final bool accepted;
+
+  const ProposalDto({
+    required this.id,
+    required this.by,
+    required this.age,
+    this.decided,
+    this.why,
+    required this.considered,
+    required this.drafts,
+    this.handledBy,
+    required this.accepted,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      by.hashCode ^
+      age.hashCode ^
+      decided.hashCode ^
+      why.hashCode ^
+      considered.hashCode ^
+      drafts.hashCode ^
+      handledBy.hashCode ^
+      accepted.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProposalDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          by == other.by &&
+          age == other.age &&
+          decided == other.decided &&
+          why == other.why &&
+          considered == other.considered &&
+          drafts == other.drafts &&
+          handledBy == other.handledBy &&
+          accepted == other.accepted;
 }
 
 class QuestionDto {
@@ -681,6 +759,10 @@ class ThreadDto {
   final List<QuestionDto> openQuestions;
   final List<DraftDto> drafts;
   final List<SentDto> sent;
+  final bool designAgent;
+  final DesigningKind designing;
+  final String? designingBy;
+  final List<ProposalDto> openProposals;
 
   const ThreadDto({
     required this.id,
@@ -696,6 +778,10 @@ class ThreadDto {
     required this.openQuestions,
     required this.drafts,
     required this.sent,
+    required this.designAgent,
+    required this.designing,
+    this.designingBy,
+    required this.openProposals,
   });
 
   @override
@@ -712,7 +798,11 @@ class ThreadDto {
       decisions.hashCode ^
       openQuestions.hashCode ^
       drafts.hashCode ^
-      sent.hashCode;
+      sent.hashCode ^
+      designAgent.hashCode ^
+      designing.hashCode ^
+      designingBy.hashCode ^
+      openProposals.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -731,7 +821,11 @@ class ThreadDto {
           decisions == other.decisions &&
           openQuestions == other.openQuestions &&
           drafts == other.drafts &&
-          sent == other.sent;
+          sent == other.sent &&
+          designAgent == other.designAgent &&
+          designing == other.designing &&
+          designingBy == other.designingBy &&
+          openProposals == other.openProposals;
 }
 
 class TurnDto {

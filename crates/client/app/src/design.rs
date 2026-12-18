@@ -1,7 +1,7 @@
 use plumage_client_domain::DesignView;
 use plumage_kernel::{
-    AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, Prose, QuestionId,
-    Ruling, Thread, ThreadId,
+    AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, ProposalId, Prose,
+    QuestionId, Ruling, Thread, ThreadId,
 };
 
 use crate::{DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts};
@@ -36,6 +36,11 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::AlreadyAnswered { .. }
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::Contended
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::InvalidFields(_) => LoadThreadsError::ServerMisbehaved(None),
     }
 }
@@ -74,6 +79,11 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => StartThreadError::ServerMisbehaved(None),
     }
 }
@@ -116,6 +126,11 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => SayInThreadError::ServerMisbehaved(None),
     }
 }
@@ -156,6 +171,11 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => CloseThreadError::ServerMisbehaved(None),
     }
 }
@@ -167,6 +187,8 @@ pub enum RecordDecisionError {
     NotFound,
     #[error("{by} closed this thread")]
     Closed { by: PlumeName },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -188,6 +210,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         DesignApiError::Unreachable(fault) => RecordDecisionError::ServerUnreachable(fault),
         DesignApiError::BoardUnavailable => RecordDecisionError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => RecordDecisionError::ServerMisbehaved(Some(fault)),
+        DesignApiError::OnlyProposes { by } => RecordDecisionError::OnlyProposes { by },
         DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
@@ -198,6 +221,10 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => RecordDecisionError::ServerMisbehaved(None),
     }
 }
@@ -207,6 +234,8 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
 pub enum EditDecisionError {
     #[error("there is no decision with this id")]
     NotFound,
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -227,6 +256,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         DesignApiError::Unreachable(fault) => EditDecisionError::ServerUnreachable(fault),
         DesignApiError::BoardUnavailable => EditDecisionError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => EditDecisionError::ServerMisbehaved(Some(fault)),
+        DesignApiError::OnlyProposes { by } => EditDecisionError::OnlyProposes { by },
         DesignApiError::ThreadNotFound
         | DesignApiError::ThreadClosed { .. }
         | DesignApiError::UnknownDecision(_)
@@ -238,6 +268,10 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => EditDecisionError::ServerMisbehaved(None),
     }
 }
@@ -288,6 +322,11 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::NotFromAThread
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => DraftWorkError::ServerMisbehaved(None),
     }
 }
@@ -334,6 +373,11 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::UnknownNeed(_)
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => DiscardDraftError::ServerMisbehaved(None),
     }
 }
@@ -351,6 +395,8 @@ pub enum SendDraftsError {
     NameTaken(ItemName),
     #[error("there is no item or draft named {0} to finish first")]
     UnknownNeed(ItemName),
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -375,6 +421,7 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::Unreachable(fault) => SendDraftsError::ServerUnreachable(fault),
         DesignApiError::BoardUnavailable => SendDraftsError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => SendDraftsError::ServerMisbehaved(Some(fault)),
+        DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
         DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
@@ -382,6 +429,10 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         | DesignApiError::NotFromAThread
         | DesignApiError::QuestionNotFound
         | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::QuestionWithdrawn { .. } => SendDraftsError::ServerMisbehaved(None),
     }
 }
@@ -399,6 +450,8 @@ pub enum DecideQuestionError {
     Withdrawn { by: PlumeName },
     #[error("{by} closed this thread")]
     Closed { by: PlumeName },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -423,6 +476,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         DesignApiError::Unreachable(fault) => DecideQuestionError::ServerUnreachable(fault),
         DesignApiError::BoardUnavailable => DecideQuestionError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => DecideQuestionError::ServerMisbehaved(Some(fault)),
+        DesignApiError::OnlyProposes { by } => DecideQuestionError::OnlyProposes { by },
         DesignApiError::ThreadNotFound
         | DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
@@ -430,7 +484,116 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::DraftSent(_)
         | DesignApiError::NothingToSend
         | DesignApiError::NameTaken(_)
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_)
         | DesignApiError::UnknownNeed(_) => DecideQuestionError::ServerMisbehaved(None),
+    }
+}
+
+/// Turning the design agent on or off failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SwitchDesignAgentError {
+    #[error("there is no thread with this id")]
+    NotFound,
+    #[error("{by} closed this thread")]
+    Closed { by: PlumeName },
+    #[error("others kept changing this thread; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
+    match error {
+        DesignApiError::ThreadNotFound => SwitchDesignAgentError::NotFound,
+        DesignApiError::ThreadClosed { by } => SwitchDesignAgentError::Closed { by },
+        DesignApiError::Contended => SwitchDesignAgentError::Contended,
+        DesignApiError::InvalidFields(fields) => SwitchDesignAgentError::InvalidFields(fields),
+        DesignApiError::Unreachable(fault) => SwitchDesignAgentError::ServerUnreachable(fault),
+        DesignApiError::BoardUnavailable => SwitchDesignAgentError::BoardUnavailable,
+        DesignApiError::BadResponse(fault) => SwitchDesignAgentError::ServerMisbehaved(Some(fault)),
+        DesignApiError::DecisionNotFound
+        | DesignApiError::UnknownDecision(_)
+        | DesignApiError::DraftNotFound(_)
+        | DesignApiError::DraftSent(_)
+        | DesignApiError::NothingToSend
+        | DesignApiError::NotFromAThread
+        | DesignApiError::NameTaken(_)
+        | DesignApiError::UnknownNeed(_)
+        | DesignApiError::QuestionNotFound
+        | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::QuestionWithdrawn { .. }
+        | DesignApiError::ProposalNotFound
+        | DesignApiError::ProposalHandled { .. }
+        | DesignApiError::OnlyProposes { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_) => SwitchDesignAgentError::ServerMisbehaved(None),
+    }
+}
+
+/// Taking or putting aside what a designer proposed failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ProposalActionError {
+    #[error("there is no such proposal")]
+    NotFound,
+    #[error("{by} closed this thread")]
+    Closed { by: PlumeName },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
+    #[error("{by} already {} this proposal", if *accepted { "accepted" } else { "put aside" })]
+    AlreadyHandled { by: PlumeName, accepted: bool },
+    #[error("an item named {0} is on the board; put the proposal aside and draft it anew")]
+    NameTaken(ItemName),
+    #[error("there is no item or draft named {0} to finish first")]
+    UnknownNeed(ItemName),
+    #[error("others kept changing this thread; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+fn proposal_failed(error: DesignApiError) -> ProposalActionError {
+    match error {
+        DesignApiError::ProposalNotFound | DesignApiError::ThreadNotFound => {
+            ProposalActionError::NotFound
+        }
+        DesignApiError::ThreadClosed { by } => ProposalActionError::Closed { by },
+        DesignApiError::OnlyProposes { by } => ProposalActionError::OnlyProposes { by },
+        DesignApiError::ProposalHandled { by, accepted } => {
+            ProposalActionError::AlreadyHandled { by, accepted }
+        }
+        DesignApiError::NameTaken(name) => ProposalActionError::NameTaken(name),
+        DesignApiError::UnknownNeed(name) => ProposalActionError::UnknownNeed(name),
+        DesignApiError::Contended => ProposalActionError::Contended,
+        DesignApiError::InvalidFields(fields) => ProposalActionError::InvalidFields(fields),
+        DesignApiError::Unreachable(fault) => ProposalActionError::ServerUnreachable(fault),
+        DesignApiError::BoardUnavailable => ProposalActionError::BoardUnavailable,
+        DesignApiError::BadResponse(fault) => ProposalActionError::ServerMisbehaved(Some(fault)),
+        DesignApiError::DecisionNotFound
+        | DesignApiError::UnknownDecision(_)
+        | DesignApiError::DraftNotFound(_)
+        | DesignApiError::DraftSent(_)
+        | DesignApiError::NothingToSend
+        | DesignApiError::NotFromAThread
+        | DesignApiError::QuestionNotFound
+        | DesignApiError::AlreadyAnswered { .. }
+        | DesignApiError::QuestionWithdrawn { .. }
+        | DesignApiError::ReplyNotAwaited { .. }
+        | DesignApiError::DraftedTwice(_) => ProposalActionError::ServerMisbehaved(None),
     }
 }
 
@@ -445,6 +608,7 @@ impl<A: DesignApi> DesignActions<'_, A> {
         Ok(DesignView {
             now: threads.now,
             threads: threads.threads,
+            designers: threads.designers,
         })
     }
 
@@ -533,5 +697,42 @@ impl<A: DesignApi> DesignActions<'_, A> {
             .decide_question(id, by, answer, ruling)
             .await
             .map_err(decide_question_failed)
+    }
+
+    /// Turns the thread's design agent on or off.
+    pub async fn switch_design_agent(
+        &self,
+        id: &ThreadId,
+        on: bool,
+    ) -> Result<Thread, SwitchDesignAgentError> {
+        self.api
+            .switch_design_agent(id, on)
+            .await
+            .map_err(switch_failed)
+    }
+
+    /// Takes what a designer proposed: its decision is recorded under `by`, as `edited` words it
+    /// if given, and its drafts become ordinary drafts.
+    pub async fn accept_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+        edited: Option<&Ruling>,
+    ) -> Result<Thread, ProposalActionError> {
+        self.api
+            .accept_proposal(id, by, edited)
+            .await
+            .map_err(proposal_failed)
+    }
+
+    pub async fn discard_proposal(
+        &self,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<Thread, ProposalActionError> {
+        self.api
+            .discard_proposal(id, by)
+            .await
+            .map_err(proposal_failed)
     }
 }

@@ -1,8 +1,11 @@
 use std::process::ExitCode;
 
-use plumage_client_app::{DesignActions, DesignApi, DesignView, NewThread, ThreadView, age_label};
+use plumage_client_app::{
+    DesignActions, DesignApi, DesignView, Designing, NewThread, ThreadView, age_label,
+};
 use plumage_kernel::{
-    Decision, DraftItem, ItemName, PlumeName, Ruling, Thread, ThreadId, Title, UnixMillis,
+    Decision, DraftItem, ItemName, PlumeName, Proposal, ProposalId, Ruling, Thread, ThreadId,
+    Title, UnixMillis,
 };
 
 use crate::commands::{named, print, say};
@@ -140,7 +143,49 @@ fn section(heading: &str, body: &[String]) -> String {
     }
 }
 
-pub fn thread_text(view: &ThreadView, now: UnixMillis) -> String {
+fn designing_text(designing: &Designing) -> Option<String> {
+    match designing {
+        Designing::Off => None,
+        Designing::Ready => Some("design agent: on\n".to_owned()),
+        Designing::Writing { by } => Some(format!("design agent: {by} is writing a reply\n")),
+        Designing::Waiting => Some("design agent: a designer will reply soon\n".to_owned()),
+        Designing::NobodyAround => Some(
+            "design agent: on, but no designer plume for this repo is running, so nobody will \
+             reply; add one with `plumage spawn --designer`, or resume a paused one\n"
+                .to_owned(),
+        ),
+    }
+}
+
+fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
+    let fate = match &proposal.handled {
+        None => "waits for you: `plumage accept` or `plumage put-aside`".to_owned(),
+        Some(handled) if handled.accepted => format!("accepted by {}", handled.by),
+        Some(handled) => format!("put aside by {}", handled.by),
+    };
+    let mut text = format!(
+        "  {} proposed by {} {} ago, {fate}\n",
+        proposal.id,
+        proposal.by,
+        age_label(now, proposal.at)
+    );
+    let ruling = proposal.ruling.iter();
+    let decided = ruling
+        .clone()
+        .map(|ruling| format!("    decide: {}\n    why: {}\n", ruling.decided, ruling.why));
+    let considered = ruling
+        .flat_map(|ruling| &ruling.considered)
+        .map(|considered| format!("    considered: {considered}\n"));
+    let drafts = proposal
+        .drafts
+        .iter()
+        .map(|draft| format!("    draft {}: {}\n", draft.name, draft.title.as_str()));
+    text.extend(decided.chain(considered).chain(drafts));
+    text
+}
+
+pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
+    let now = design.now;
     let Thread {
         id,
         title,
@@ -153,6 +198,9 @@ pub fn thread_text(view: &ThreadView, now: UnixMillis) -> String {
         drafts,
         sent,
         closed,
+        design_agent: _,
+        awaited: _,
+        proposals,
     } = &view.thread;
     let state = match closed {
         Some(closing) => format!(
@@ -173,10 +221,12 @@ pub fn thread_text(view: &ThreadView, now: UnixMillis) -> String {
         ),
         row("repo", repo.as_ref()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
+        designing_text(&design.designing(view)),
     ];
     let said = messages.iter().map(|message| {
         let ago = age_label(now, message.at);
-        let mut text = format!("  {} {ago} ago\n", message.by);
+        let role = if message.designer { ", designer" } else { "" };
+        let mut text = format!("  {}{role} {ago} ago\n", message.by);
         for line in message.text.as_str().lines() {
             text.push_str("    ");
             text.push_str(line);
@@ -216,6 +266,13 @@ pub fn thread_text(view: &ThreadView, now: UnixMillis) -> String {
                 .map(|decision| decision_text(decision, now))
                 .collect::<Vec<_>>(),
         ),
+        section(
+            "Proposed by designers",
+            &proposals
+                .iter()
+                .map(|proposal| proposal_text(proposal, now))
+                .collect::<Vec<_>>(),
+        ),
         section("Questions from the swarm", &asked.collect::<Vec<_>>()),
         section("Drafts", &drafts.iter().map(draft_text).collect::<Vec<_>>()),
         section("On the board", &on_board.collect::<Vec<_>>()),
@@ -226,7 +283,7 @@ pub fn thread_text(view: &ThreadView, now: UnixMillis) -> String {
 async fn show<A: DesignApi>(actions: &DesignActions<'_, A>, thread: &ThreadId) -> ExitCode {
     let loaded = actions.load().await.map(|view| {
         view.thread(thread.as_str())
-            .map(|found| thread_text(found, view.now))
+            .map(|found| thread_text(found, &view))
     });
     match loaded {
         Ok(None) => {
@@ -299,6 +356,72 @@ async fn start<A: DesignApi>(
     }
 }
 
+async fn accept<A: DesignApi>(
+    actions: &DesignActions<'_, A>,
+    proposal: &ProposalId,
+    person: &PlumeName,
+    edited: Option<&Ruling>,
+) -> ExitCode {
+    let accepted = actions.accept_proposal(proposal, person, edited).await;
+    say(accepted.map(|thread| {
+        format!(
+            "accepted {proposal}; {} waiting to be sent from {}",
+            counted(thread.drafts.len(), "draft is", "drafts are"),
+            thread.id
+        )
+    }))
+}
+
+async fn with_designer<A: DesignApi>(
+    actions: &DesignActions<'_, A>,
+    command: DesignCommand,
+) -> ExitCode {
+    match command {
+        DesignCommand::DesignAgent { thread, off } => {
+            let switched = actions.switch_design_agent(&thread, !off).await;
+            say(switched.map(|thread| {
+                let on = if thread.design_agent { "on" } else { "off" };
+                format!("the design agent of {} is {on}", thread.id)
+            }))
+        }
+        DesignCommand::Accept {
+            proposal,
+            decided,
+            why,
+            considered,
+            person,
+        } => {
+            let edited = match (decided, why) {
+                (None, None) => None,
+                (Some(decided), Some(why)) => Some(Ruling {
+                    decided,
+                    why,
+                    considered,
+                }),
+                (Some(_), None) | (None, Some(_)) => {
+                    eprintln!("plumage: to word the decision anew, give both --decided and --why");
+                    return ExitCode::FAILURE;
+                }
+            };
+            accept(actions, &proposal, &named(person), edited.as_ref()).await
+        }
+        DesignCommand::PutAside { proposal, person } => {
+            let discarded = actions.discard_proposal(&proposal, &named(person)).await;
+            say(discarded.map(|thread| format!("put {proposal} aside in {}", thread.id)))
+        }
+        DesignCommand::Threads
+        | DesignCommand::Thread { .. }
+        | DesignCommand::NewThread { .. }
+        | DesignCommand::Say { .. }
+        | DesignCommand::Decide { .. }
+        | DesignCommand::Redecide { .. }
+        | DesignCommand::Draft(_)
+        | DesignCommand::Discard { .. }
+        | DesignCommand::Send { .. }
+        | DesignCommand::CloseThread { .. } => ExitCode::FAILURE,
+    }
+}
+
 pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
     let actions = DesignActions { api };
     match command {
@@ -310,6 +433,7 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
             repo,
             text,
             person,
+            design_agent,
         } => {
             start(&actions, &title, |title| NewThread {
                 title,
@@ -317,9 +441,13 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
                 repo,
                 by: named(person),
                 first: text,
+                design_agent,
             })
             .await
         }
+        command @ (DesignCommand::DesignAgent { .. }
+        | DesignCommand::Accept { .. }
+        | DesignCommand::PutAside { .. }) => with_designer(&actions, command).await,
         DesignCommand::Say {
             thread,
             text,
@@ -436,6 +564,7 @@ mod tests {
                     text: "How long should a token live?\nA day seems enough."
                         .parse()
                         .unwrap(),
+                    designer: false,
                 }],
                 decisions: vec![first.edited(
                     &ana(),
@@ -449,6 +578,9 @@ mod tests {
                     at: UnixMillis::new(90_000),
                 }],
                 closed: None,
+                design_agent: false,
+                awaited: None,
+                proposals: Vec::new(),
             },
             questions: Vec::<AskedQuestion>::new(),
         }
@@ -465,7 +597,12 @@ mod tests {
             outcome: None,
             explainer: None,
         });
-        insta::assert_snapshot!(thread_text(&view, UnixMillis::new(120_000)));
+        let design = DesignView {
+            now: UnixMillis::new(120_000),
+            threads: Vec::new(),
+            designers: Vec::new(),
+        };
+        insta::assert_snapshot!(thread_text(&view, &design));
     }
 
     #[test]
@@ -479,11 +616,13 @@ mod tests {
         let view = DesignView {
             now: UnixMillis::new(120_000),
             threads: vec![thread(), closed],
+            designers: Vec::new(),
         };
         insta::assert_snapshot!(threads_text(&view));
         let none = DesignView {
             now: UnixMillis::new(0),
             threads: Vec::new(),
+            designers: Vec::new(),
         };
         assert!(threads_text(&none).starts_with("No design thread is open."));
     }

@@ -14,6 +14,18 @@ pub struct PlumeSetup {
     pub model: Option<String>,
     pub repo: RepoSource,
     pub tags: Vec<Tag>,
+    pub role: Role,
+}
+
+/// What a plume is for. It never changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Role {
+    /// Takes items from the board, builds and verifies them.
+    #[default]
+    Builder,
+    /// Answers in design threads whose design agent is on. It reads the repo and only proposes:
+    /// it takes no items and changes nothing on the board.
+    Designer,
 }
 
 /// Work found on an item, and whether its checks were reported.

@@ -8,7 +8,7 @@ mod roost {
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        BoardApi, Doing, Draft, PlumeSetup, RemoteAddress, Removed, RepoSource, RoostControl,
+        BoardApi, Doing, Draft, PlumeSetup, RemoteAddress, Removed, RepoSource, Role, RoostControl,
         UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
@@ -194,6 +194,7 @@ mod roost {
                     remote: RemoteAddress::new(remote.to_str().unwrap()),
                 },
                 tags: Vec::new(),
+                role: Role::Builder,
             };
             self.socket.spawn(&setup).await.unwrap();
         }

@@ -14,8 +14,8 @@ use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Outcome, PlumeName, Prose,
-    QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
+    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Outcome, PlumeName, ProposalId,
+    Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -141,6 +141,11 @@ struct SpawnArgs {
         help = "It is given items with this tag first; repeat for more"
     )]
     tags: Vec<Tag>,
+    #[arg(
+        long,
+        help = "It answers in design threads whose design agent is on, and takes no items"
+    )]
+    designer: bool,
 }
 
 #[derive(Debug, Subcommand)]
@@ -223,6 +228,8 @@ struct DraftArgs {
 }
 
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
+const DESIGN_AGENT: &str =
+    "Have a designer plume answer in it. It reads the repo and only proposes";
 
 #[derive(Debug, Subcommand)]
 enum DesignCommand {
@@ -247,6 +254,39 @@ enum DesignCommand {
         repo: Option<RepoName>,
         #[arg(long = "say", help = "What you say first")]
         text: Option<Prose>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+        #[arg(long, help = DESIGN_AGENT)]
+        design_agent: bool,
+    },
+    #[command(about = "Turn a thread's design agent on, or off with --off.")]
+    DesignAgent {
+        thread: ThreadId,
+        #[arg(long)]
+        off: bool,
+    },
+    #[command(
+        about = "Take what a designer proposed: its decision is recorded under your name and its \
+                 drafts become ordinary drafts."
+    )]
+    Accept {
+        #[arg(help = "As `plumage thread` prints it, such as token-lives-p1")]
+        proposal: ProposalId,
+        #[arg(long, help = "Word the decision anew; give --why with it")]
+        decided: Option<Line>,
+        #[arg(long, help = "Why it was decided so")]
+        why: Option<Prose>,
+        #[arg(
+            long = "considered",
+            help = "Another way that was weighed and not taken; repeat for more"
+        )]
+        considered: Vec<Line>,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Put aside what a designer proposed.")]
+    PutAside {
+        proposal: ProposalId,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },

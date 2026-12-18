@@ -71,6 +71,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageDto dco_decode_box_autoadd_message_dto(dynamic raw);
 
   @protected
+  ProposalDto dco_decode_box_autoadd_proposal_dto(dynamic raw);
+
+  @protected
   QuestionDto dco_decode_box_autoadd_question_dto(dynamic raw);
 
   @protected
@@ -108,6 +111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   DesignProblem dco_decode_design_problem(dynamic raw);
+
+  @protected
+  DesigningKind dco_decode_designing_kind(dynamic raw);
 
   @protected
   DraftDto dco_decode_draft_dto(dynamic raw);
@@ -149,6 +155,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<ProposalDto> dco_decode_list_proposal_dto(dynamic raw);
+
+  @protected
   List<QuestionDto> dco_decode_list_question_dto(dynamic raw);
 
   @protected
@@ -176,10 +185,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageDto? dco_decode_opt_box_autoadd_message_dto(dynamic raw);
 
   @protected
+  ProposalDto? dco_decode_opt_box_autoadd_proposal_dto(dynamic raw);
+
+  @protected
   QuestionDto? dco_decode_opt_box_autoadd_question_dto(dynamic raw);
 
   @protected
+  RulingInput? dco_decode_opt_box_autoadd_ruling_input(dynamic raw);
+
+  @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
+
+  @protected
+  ProposalDto dco_decode_proposal_dto(dynamic raw);
 
   @protected
   QuestionDto dco_decode_question_dto(dynamic raw);
@@ -275,6 +293,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer);
 
   @protected
+  ProposalDto sse_decode_box_autoadd_proposal_dto(SseDeserializer deserializer);
+
+  @protected
   QuestionDto sse_decode_box_autoadd_question_dto(SseDeserializer deserializer);
 
   @protected
@@ -316,6 +337,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DesignProblem sse_decode_design_problem(SseDeserializer deserializer);
 
   @protected
+  DesigningKind sse_decode_designing_kind(SseDeserializer deserializer);
+
+  @protected
   DraftDto sse_decode_draft_dto(SseDeserializer deserializer);
 
   @protected
@@ -355,6 +379,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<ProposalDto> sse_decode_list_proposal_dto(SseDeserializer deserializer);
+
+  @protected
   List<QuestionDto> sse_decode_list_question_dto(SseDeserializer deserializer);
 
   @protected
@@ -386,7 +413,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ProposalDto? sse_decode_opt_box_autoadd_proposal_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   QuestionDto? sse_decode_opt_box_autoadd_question_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RulingInput? sse_decode_opt_box_autoadd_ruling_input(
     SseDeserializer deserializer,
   );
 
@@ -394,6 +431,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
 
   @protected
   QuestionDto sse_decode_question_dto(SseDeserializer deserializer);
@@ -501,6 +541,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_proposal_dto(
+    ProposalDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_question_dto(
     QuestionDto self,
     SseSerializer serializer,
@@ -547,6 +593,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_design_problem(DesignProblem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_designing_kind(DesigningKind self, SseSerializer serializer);
 
   @protected
   void sse_encode_draft_dto(DraftDto self, SseSerializer serializer);
@@ -600,6 +649,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_proposal_dto(
+    List<ProposalDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_question_dto(
     List<QuestionDto> self,
     SseSerializer serializer,
@@ -642,8 +697,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_proposal_dto(
+    ProposalDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_question_dto(
     QuestionDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_ruling_input(
+    RulingInput? self,
     SseSerializer serializer,
   );
 
@@ -652,6 +719,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     StatementDto? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_question_dto(QuestionDto self, SseSerializer serializer);

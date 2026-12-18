@@ -511,9 +511,13 @@ void main() {
         field('Tags, separated by spaces'),
         'auth sessions',
       );
+      await tester.tap(find.text('Design agent answers'));
+      await tester.pump();
       await tester.tap(find.text('Start the thread'));
       await tester.pumpAndSettle();
-      expect(desk.calls, ['start Plume identity at scale|auth sessions||']);
+      expect(desk.calls, [
+        'start Plume identity at scale|auth sessions|||agent',
+      ]);
 
       await tester.pumpWidget(
         app(
@@ -716,15 +720,103 @@ void main() {
       },
     );
 
-    testWidgets('the design agent is shown off, with the reason', (
+    testWidgets('the design agent can be switched on, with the reason', (
       tester,
     ) async {
-      await tester.pumpWidget(app(design: designWith([thread()])));
+      final desk = FakeDesk();
+      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
       await openDesign(tester);
-      final toggle = tester.widget<Switch>(find.byType(Switch));
-      expect(toggle.onChanged, isNull);
-      expect(find.text('Design agent: not built yet'), findsOneWidget);
+      expect(find.text('Design agent: off'), findsOneWidget);
       expect(find.byTooltip(agentReason), findsOneWidget);
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      expect(desk.calls, ['agent plume-identity on']);
+    });
+
+    testWidgets('says plainly when no designer will reply', (tester) async {
+      await tester.pumpWidget(
+        app(
+          design: designWith([thread(designing: DesigningKind.nobodyAround)]),
+        ),
+      );
+      await openDesign(tester);
+      expect(
+        find.text('Design agent: on, but nobody will reply'),
+        findsOneWidget,
+      );
+      expect(find.text(nobodyAround), findsOneWidget);
+    });
+
+    testWidgets('a proposal is accepted, edited or put aside', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(designing: DesigningKind.ready, proposed: [proposal]),
+          ]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      expect(find.textContaining('Proposed by owl'), findsNWidgets(2));
+      expect(find.text('Proposed by the designer'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Accept').first);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(TextButton, 'Discard').first);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Edit').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'What was decided, in one line'),
+        'Rotate tokens every day',
+      );
+      await tester.tap(find.text('Accept as edited'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, [
+        'accept plume-identity-p1 as proposed',
+        'put aside plume-identity-p1',
+        'accept plume-identity-p1 Rotate tokens every day',
+      ]);
+    });
+
+    testWidgets('a designer message is marked as the plume\'s', (tester) async {
+      final said = ThreadDto(
+        id: 'plume-identity',
+        title: 'Plume identity at scale',
+        tags: const [],
+        startedBy: 'ana',
+        active: 'now',
+        summary: '',
+        entries: const [
+          EntryDto(
+            kind: EntryKind.message,
+            message: MessageDto(
+              by: 'owl',
+              age: 'now',
+              text: 'Two ways to go.',
+              designer: true,
+            ),
+          ),
+        ],
+        decisions: const [],
+        openQuestions: const [],
+        drafts: const [],
+        sent: const [],
+        designAgent: true,
+        designing: DesigningKind.writing,
+        designingBy: 'owl',
+        openProposals: const [],
+      );
+      await tester.pumpWidget(app(design: designWith([said])));
+      await openDesign(tester);
+      expect(find.text('owl, designer plume, now'), findsOneWidget);
+      expect(
+        find.text('Design agent: owl is writing a reply…'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a closed thread can be reopened and takes no new words', (

@@ -1,4 +1,4 @@
-use plumage_backend_domain::{Closed, thread};
+use plumage_backend_domain::{Closed, DecideError, OnlyProposes, thread};
 use plumage_kernel::{Decision, Fault, PlumeName, Ruling, ThreadId};
 
 use crate::rewrite::{Failed, Rewrite, rewrite};
@@ -10,6 +10,8 @@ pub enum RecordDecisionError {
     NotFound,
     #[error("{by} closed this thread; reopen it first")]
     Closed { by: PlumeName },
+    #[error("{by} answers in this thread as its designer, so it may only propose")]
+    OnlyProposes { by: PlumeName },
     #[error("others kept writing in this thread; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -44,7 +46,12 @@ impl<S: ThreadStore, C: Clock> RecordDecision<'_, S, C> {
         .await
         .map_err(|failed| match failed {
             Failed::NotFound => RecordDecisionError::NotFound,
-            Failed::Refused(Closed { by }) => RecordDecisionError::Closed { by },
+            Failed::Refused(DecideError::Closed(Closed { by })) => {
+                RecordDecisionError::Closed { by }
+            }
+            Failed::Refused(DecideError::OnlyProposes(OnlyProposes { by })) => {
+                RecordDecisionError::OnlyProposes { by }
+            }
             Failed::Contended => RecordDecisionError::Contended,
             Failed::Unavailable(fault) => RecordDecisionError::Unavailable(fault),
         })

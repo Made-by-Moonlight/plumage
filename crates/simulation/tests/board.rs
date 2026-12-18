@@ -15,13 +15,14 @@ mod board {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction,
-        DesignActions, DesignApi, DesignApiError, Draft, Judgement, NewThread, Submission,
+        DesignActions, DesignApi, DesignApiError, Draft, Judgement, NewThread, Replies, Reply,
+        Submission,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, DecisionId, DraftItem, ItemName, Outcome,
-        PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage,
-        Statement, Step, ThreadId, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemName,
+        Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark,
+        RepoName, Ruling, Stage, Statement, Step, ThreadId, Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -116,6 +117,12 @@ mod board {
             items: &[Change],
         ) -> Result<(), UpdateError> {
             self.store.write_thread(change, items).await
+        }
+        async fn seen_designer(&self, seen: &DesignerSeen) -> Result<(), ItemStoreError> {
+            self.store.seen_designer(seen).await
+        }
+        async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
+            self.store.designers().await
         }
     }
 
@@ -298,6 +305,7 @@ mod board {
                 repo: Some(RepoName::parse("plumage").unwrap()),
                 by: person(),
                 first: Some(prose("How long should a token live?")),
+                design_agent: true,
             };
             self.api.start_thread(&new).await.unwrap().id
         }
@@ -832,6 +840,47 @@ mod board {
         DraftSent,
         NothingToSend,
         NotFromAThread,
+        ProposalNotFound,
+        ProposalHandled,
+        OnlyProposes,
+        ReplyNotAwaited,
+        DraftedTwice,
+    }
+
+    fn owl() -> PlumeName {
+        PlumeName::parse("owl").unwrap()
+    }
+
+    fn proposing(text: &str, drafts: &[&str]) -> Reply {
+        let drafted = |name: &str| DraftItem {
+            name: item(name),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            decision: DecisionId::parse("token-lives-d1").unwrap(),
+            tags: std::collections::BTreeSet::new(),
+            outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
+            why: None,
+            repo: None,
+            checks: Vec::new(),
+            paths: Vec::new(),
+            out_of_scope: Vec::new(),
+            needs: std::collections::BTreeSet::new(),
+        };
+        Reply {
+            text: prose(text),
+            ruling: Some(ruling()),
+            drafts: drafts.iter().map(|name| drafted(name)).collect(),
+        }
+    }
+
+    async fn designer_replies(
+        world: &World,
+        id: &ThreadId,
+        reply: &Reply,
+    ) -> Result<(), DesignApiError> {
+        let repo = RepoName::parse("plumage").unwrap();
+        let taken = world.api.take_reply(&owl(), &repo).await.unwrap();
+        assert_eq!(taken.map(|thread| thread.id).as_ref(), Some(id));
+        world.api.reply(id, &owl(), reply).await.map(|_| ())
     }
 
     async fn trigger_in_a_thread(world: &World, reason: InThread) -> Result<(), DesignApiError> {
@@ -866,6 +915,41 @@ mod board {
                 world.api.discard(id, &item("rotate")).await.map(|_| ())
             }
             InThread::NothingToSend => world.api.send(id, &ana).await.map(|_| ()),
+            InThread::ProposalNotFound => {
+                let missing = ProposalId::parse("token-lives-p9").unwrap();
+                world.api.discard_proposal(&missing, &ana).await.map(|_| ())
+            }
+            InThread::ProposalHandled => {
+                designer_replies(world, id, &proposing("Rotate daily.", &["rotate"]))
+                    .await
+                    .unwrap();
+                let proposal = ProposalId::parse("token-lives-p1").unwrap();
+                world.api.discard_proposal(&proposal, &ana).await.unwrap();
+                let barn = PlumeName::parse("barn").unwrap();
+                world
+                    .api
+                    .accept_proposal(&proposal, &barn, None)
+                    .await
+                    .map(|_| ())
+            }
+            InThread::OnlyProposes => {
+                designer_replies(world, id, &proposing("Rotate daily.", &[]))
+                    .await
+                    .unwrap();
+                let proposal = ProposalId::parse("token-lives-p1").unwrap();
+                world
+                    .api
+                    .accept_proposal(&proposal, &owl(), None)
+                    .await
+                    .map(|_| ())
+            }
+            InThread::ReplyNotAwaited => {
+                let reply = proposing("Unasked.", &[]);
+                world.api.reply(id, &owl(), &reply).await.map(|_| ())
+            }
+            InThread::DraftedTwice => {
+                designer_replies(world, id, &proposing("Twice.", &["rotate", "rotate"])).await
+            }
             InThread::NotFromAThread => {
                 world.claim("work", "tawny").await.unwrap();
                 world.ask("work", "tawny").await.unwrap();
@@ -890,6 +974,11 @@ mod board {
             ErrorReason::DraftSent => return in_thread(InThread::DraftSent).await,
             ErrorReason::NothingToSend => return in_thread(InThread::NothingToSend).await,
             ErrorReason::NotFromAThread => return in_thread(InThread::NotFromAThread).await,
+            ErrorReason::ProposalNotFound => return in_thread(InThread::ProposalNotFound).await,
+            ErrorReason::ProposalHandled => return in_thread(InThread::ProposalHandled).await,
+            ErrorReason::OnlyProposes => return in_thread(InThread::OnlyProposes).await,
+            ErrorReason::ReplyNotAwaited => return in_thread(InThread::ReplyNotAwaited).await,
+            ErrorReason::DraftedTwice => return in_thread(InThread::DraftedTwice).await,
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => {
                 let mut raw = BoardServiceClient::connect(world.url.clone())
@@ -1064,6 +1153,11 @@ mod board {
                 "ERROR_REASON_DRAFT_SENT -> Err(DraftSent(ItemName(\"rotate\")))",
                 "ERROR_REASON_NOTHING_TO_SEND -> Err(NothingToSend)",
                 "ERROR_REASON_NOT_FROM_A_THREAD -> Err(NotFromAThread)",
+                "ERROR_REASON_PROPOSAL_NOT_FOUND -> Err(ProposalNotFound)",
+                "ERROR_REASON_PROPOSAL_HANDLED -> Err(ProposalHandled { by: PlumeName(\"ana\"), accepted: false })",
+                "ERROR_REASON_ONLY_PROPOSES -> Err(OnlyProposes { by: PlumeName(\"owl\") })",
+                "ERROR_REASON_REPLY_NOT_AWAITED -> Err(ReplyNotAwaited { by: None })",
+                "ERROR_REASON_DRAFTED_TWICE -> Err(DraftedTwice(ItemName(\"rotate\")))",
             ]
         );
     }
