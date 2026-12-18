@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/questions_screen.dart';
@@ -382,6 +383,7 @@ void main() {
 
     await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.tab);
+    await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.enter);
     expect(find.text('Why it matters'), findsOneWidget);
     for (var tabs = 0; tabs < 12 && typed(tester).isEmpty; tabs++) {
@@ -404,5 +406,346 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
     expect(sent, ['Hello']);
+  });
+
+  group('design', () {
+    final composer = find.byWidgetPredicate(
+      (one) =>
+          one is TextField &&
+          one.decoration?.hintText?.startsWith('Think out loud') == true,
+    );
+    String composed(WidgetTester tester) =>
+        tester.widget<TextField>(composer).controller!.text;
+    Finder field(String label) => find.byWidgetPredicate(
+      (one) => one is TextField && one.decoration?.labelText == label,
+    );
+
+    Future<void> openDesign(WidgetTester tester) async {
+      await tester.tap(rail(Section.design));
+      await tester.pump();
+    }
+
+    test('explains every design failure', () {
+      final messages = DesignProblem.values
+          .map(
+            (problem) => designFailureMessage(DesignFailure(problem: problem)),
+          )
+          .toSet();
+      expect(messages, hasLength(DesignProblem.values.length));
+      expect(
+        designFailureMessage(
+          const DesignFailure(problem: DesignProblem.closed, by: 'ana'),
+        ),
+        contains('ana closed'),
+      );
+    });
+
+    for (final width in [800.0, 1440.0]) {
+      testWidgets('fits a ${width.toInt()} px window', (tester) async {
+        tester.view.physicalSize = Size(width, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final asked = [first, answered];
+        await tester.pumpWidget(
+          app(
+            design: designWith([
+              thread(asked: asked),
+              thread(id: 'old', title: 'Where brains live', closedBy: 'ana'),
+            ]),
+          ),
+        );
+        await openDesign(tester);
+        expect(find.text('Plume identity at scale'), findsWidgets);
+        expect(find.text('From the swarm'), findsOneWidget);
+        final recorded = find.text(
+          'Decision recorded: Rotate plume tokens daily',
+        );
+        await tester.dragUntilVisible(
+          recorded,
+          find.byType(ListView).at(1),
+          const Offset(0, 200),
+        );
+        expect(recorded, findsOneWidget);
+        if (width < 1000) {
+          await tester.tap(find.textContaining('Plan ('));
+          await tester.pump();
+        }
+        expect(find.text('Send 1 item to the board'), findsOneWidget);
+        expect(find.text('New work for the board'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('marks the rail while a question from a thread waits', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(asked: [first]),
+          ]),
+        ),
+      );
+      expect(find.byKey(const Key('design-wait')), findsOneWidget);
+      await tester.pumpWidget(app(design: designWith([thread()])));
+      expect(find.byKey(const Key('design-wait')), findsNothing);
+    });
+
+    testWidgets('a person goes from a new thread to items on the board', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(app(design: designWith(const []), desk: desk));
+      await openDesign(tester);
+      expect(
+        find.text('Start a thread to work out what to build.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('New thread'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('Title'), 'Plume identity at scale');
+      await tester.enterText(
+        field('Tags, separated by spaces'),
+        'auth sessions',
+      );
+      await tester.tap(find.text('Start the thread'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, ['start Plume identity at scale|auth sessions||']);
+
+      await tester.pumpWidget(
+        app(
+          design: designWith([thread(drafts: const [])]),
+          desk: desk,
+        ),
+      );
+      await tester.enterText(composer, 'Rotate plume tokens daily');
+      await tester.pump();
+      await tester.tap(
+        find.widgetWithText(OutlinedButton, 'Record a decision'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(field('What was decided, in one line'))
+            .controller!
+            .text,
+        'Rotate plume tokens daily',
+      );
+      await tester.enterText(
+        field('Why'),
+        'It limits a leaked token to a day.',
+      );
+      await tester.enterText(
+        field('What else was considered, one per line'),
+        'Hourly\n\nLifetime tokens',
+      );
+      await tester.tap(find.text('Record it'));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls.last,
+        'decide plume-identity Rotate plume tokens daily',
+      );
+      expect(desk.rulings.last.considered, ['Hourly', 'Lifetime tokens']);
+      expect(composed(tester), '');
+      expect(find.text('Decision recorded.'), findsOneWidget);
+
+      await tester.tap(find.text('Draft work'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(
+              find.byWidgetPredicate(
+                (one) =>
+                    one is TextField &&
+                    one.decoration?.labelText?.startsWith(
+                          'Decision it carries out',
+                        ) ==
+                        true,
+              ),
+            )
+            .controller!
+            .text,
+        'plume-identity-d1',
+      );
+      await tester.enterText(
+        field('Name on the board, such as token-rotation'),
+        'token-rotation',
+      );
+      await tester.enterText(field('Title'), 'Rotate plume tokens daily');
+      await tester.enterText(
+        field('Outcome: what is true once it is done'),
+        'No token lives longer than a day.',
+      );
+      await tester.tap(find.text('Keep the draft'));
+      await tester.pumpAndSettle();
+      expect(desk.calls.last, 'draft plume-identity token-rotation');
+      expect(desk.drafts.last.outcome, 'No token lives longer than a day.');
+
+      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
+      await tester.tap(find.text('Send 1 item to the board'));
+      await tester.pump();
+      expect(desk.calls.last, 'send plume-identity');
+      expect(find.textContaining('Plumes can claim them now'), findsOneWidget);
+    });
+
+    testWidgets('what is typed is kept for each thread until it is sent', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk(
+        failure: const DesignFailure(problem: DesignProblem.serverUnreachable),
+      );
+      final both = designWith([
+        thread(),
+        thread(id: 'brains', title: 'Where brains live'),
+      ]);
+      await tester.pumpWidget(app(design: both, desk: desk));
+      await openDesign(tester);
+      await tester.enterText(composer, 'Daily, over the connection.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+      expect(find.textContaining('cannot be reached'), findsOneWidget);
+      expect(composed(tester), 'Daily, over the connection.');
+      await tester.tap(find.text('Where brains live'));
+      await tester.pump();
+      expect(composed(tester), '');
+      await tester.tap(rail(Section.board));
+      await tester.pump();
+      await openDesign(tester);
+      await tester.tap(find.text('Plume identity at scale').first);
+      await tester.pump();
+      expect(composed(tester), 'Daily, over the connection.');
+
+      desk.failure = null;
+      await tester.showKeyboard(composer);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(desk.calls.last, 'say plume-identity Daily, over the connection.');
+      expect(composed(tester), '');
+    });
+
+    testWidgets(
+      'a question from the swarm is answered in its thread as a decision',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeDesk();
+        await tester.pumpWidget(
+          app(
+            design: designWith([
+              thread(asked: [first]),
+            ]),
+            desk: desk,
+          ),
+        );
+        await openDesign(tester);
+        expect(find.text('tawny needs a decision'), findsOneWidget);
+        await tester.ensureVisible(find.text('Answer here'));
+        await tester.tap(find.text('Answer here'));
+        await tester.pumpAndSettle();
+        await tester.enterText(field('Your answer'), 'Hello');
+        await tester.enterText(
+          field('Decided, in one line'),
+          'Greet with hello',
+        );
+        await tester.enterText(field('Why'), 'It suits every reader.');
+        await tester.tap(find.text('Answer and record the decision'));
+        await tester.pumpAndSettle();
+        expect(desk.calls, ['answer greeting-q1 Hello Greet with hello']);
+
+        await tester.ensureVisible(find.text('Answer, no decision'));
+        await tester.tap(find.text('Answer, no decision'));
+        await tester.pumpAndSettle();
+        await tester.enterText(field('Your answer'), 'Hi');
+        await tester.tap(find.text('Send the answer'));
+        await tester.pumpAndSettle();
+        expect(desk.calls.last, 'answer greeting-q1 Hi -');
+      },
+    );
+
+    testWidgets(
+      'a decision is worded anew and its earlier wording stays visible',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeDesk();
+        await tester.pumpWidget(
+          app(design: designWith([thread()]), desk: desk),
+        );
+        await openDesign(tester);
+        expect(
+          find.textContaining(
+            'Earlier wording, ana 5 min ago: Rotate plume tokens weekly',
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'Also considered: Hourly rotation; Lifetime tokens.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<TextField>(
+                field('What else was considered, one per line'),
+              )
+              .controller!
+              .text,
+          'Hourly rotation\nLifetime tokens',
+        );
+        await tester.enterText(
+          field('What was decided, in one line'),
+          'Rotate tokens every day',
+        );
+        await tester.tap(find.text('Keep the new wording'));
+        await tester.pumpAndSettle();
+        expect(desk.calls, ['edit plume-identity-d1 Rotate tokens every day']);
+      },
+    );
+
+    testWidgets('the design agent is shown off, with the reason', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(design: designWith([thread()])));
+      await openDesign(tester);
+      final toggle = tester.widget<Switch>(find.byType(Switch));
+      expect(toggle.onChanged, isNull);
+      expect(find.text('Design agent: not built yet'), findsOneWidget);
+      expect(find.byTooltip(agentReason), findsOneWidget);
+    });
+
+    testWidgets('a closed thread can be reopened and takes no new words', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(
+        app(
+          design: designWith([thread(closedBy: 'ana')]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      expect(composer, findsNothing);
+      expect(find.textContaining('This thread is closed'), findsOneWidget);
+      await tester.tap(find.text('Reopen thread'));
+      await tester.pump();
+      expect(desk.calls, ['reopen plume-identity']);
+    });
   });
 }

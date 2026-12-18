@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
+import 'design_screen.dart';
 import 'failures.dart';
 
 class HomePage extends StatefulWidget {
@@ -23,6 +24,8 @@ class _HomePageState extends State<HomePage> {
   BoardFailure? boardFailure;
   QuestionsDto? questions;
   BoardFailure? questionsFailure;
+  DesignDto? design;
+  BoardFailure? designFailure;
   ServerHere serverHere = ServerHere.unknown;
   bool isStarting = false;
   String? startFailure;
@@ -48,6 +51,7 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           boardFailure = connectFailure;
           questionsFailure = connectFailure;
+          designFailure = connectFailure;
         });
       }
       return;
@@ -61,7 +65,11 @@ class _HomePageState extends State<HomePage> {
   Future<void> load() async {
     final current = client;
     if (current != null) {
-      await Future.wait([loadBoard(current), loadQuestions(current)]);
+      await Future.wait([
+        loadBoard(current),
+        loadQuestions(current),
+        loadDesign(current),
+      ]);
     }
   }
 
@@ -127,6 +135,22 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> loadDesign(BoardClient current) async {
+    try {
+      final loaded = await current.design();
+      if (mounted) {
+        setState(() {
+          design = loaded;
+          designFailure = null;
+        });
+      }
+    } on BoardFailure catch (failure) {
+      if (mounted) {
+        setState(() => designFailure = failure);
+      }
+    }
+  }
+
   Future<AnswerFailure?> react(
     Reaction reaction,
     String questionId,
@@ -159,6 +183,9 @@ class _HomePageState extends State<HomePage> {
       boardFailure: boardFailure,
       questions: questions,
       questionsFailure: questionsFailure,
+      design: design,
+      designFailure: designFailure,
+      desk: ClientDesk(client: () => client, reload: load),
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -168,4 +195,116 @@ class _HomePageState extends State<HomePage> {
       onReact: react,
     );
   }
+}
+
+DesignProblem designProblemOf(AnswerProblem problem) => switch (problem) {
+  AnswerProblem.blank => DesignProblem.blank,
+  AnswerProblem.tooLong => DesignProblem.tooLong,
+  AnswerProblem.unreadable => DesignProblem.unreadable,
+  AnswerProblem.questionGone => DesignProblem.questionGone,
+  AnswerProblem.alreadyAnswered => DesignProblem.alreadyAnswered,
+  AnswerProblem.withdrawn => DesignProblem.withdrawn,
+  AnswerProblem.contextAlreadyWanted => DesignProblem.alreadyAnswered,
+  AnswerProblem.contended => DesignProblem.contended,
+  AnswerProblem.runtimeUnavailable => DesignProblem.runtimeUnavailable,
+  AnswerProblem.serverUnreachable => DesignProblem.serverUnreachable,
+  AnswerProblem.boardUnavailable => DesignProblem.boardUnavailable,
+  AnswerProblem.serverMisbehaved => DesignProblem.serverMisbehaved,
+};
+
+class ClientDesk implements DesignDesk {
+  const ClientDesk({required this.client, required this.reload});
+
+  final BoardClient? Function() client;
+  final Future<void> Function() reload;
+
+  static const away = DesignFailure(problem: DesignProblem.serverUnreachable);
+
+  Future<DesignFailure?> call(
+    Future<void> Function(BoardClient client) action,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return away;
+    }
+    try {
+      await action(current);
+    } on DesignFailure catch (failure) {
+      return failure;
+    } on AnswerFailure catch (failure) {
+      return DesignFailure(
+        problem: designProblemOf(failure.problem),
+        by: failure.settledBy,
+      );
+    }
+    unawaited(reload());
+    return null;
+  }
+
+  @override
+  Future<Started> startThread(
+    String title,
+    String tags,
+    String repo,
+    String first,
+  ) async {
+    String? started;
+    final failure = await call((client) async {
+      started = await client.startThread(
+        title: title,
+        tags: tags,
+        repo: repo,
+        first: first,
+      );
+    });
+    return (thread: started, failure: failure);
+  }
+
+  @override
+  Future<DesignFailure?> say(String thread, String text) =>
+      call((client) => client.say(thread: thread, text: text));
+
+  @override
+  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
+      call((client) => client.closeThread(thread: thread, reopen: reopen));
+
+  @override
+  Future<DesignFailure?> decide(String thread, RulingInput ruling) =>
+      call((client) => client.recordDecision(thread: thread, ruling: ruling));
+
+  @override
+  Future<DesignFailure?> edit(String decision, RulingInput ruling) =>
+      call((client) => client.editDecision(decision: decision, ruling: ruling));
+
+  @override
+  Future<DesignFailure?> draft(String thread, DraftInput draft) =>
+      call((client) => client.draftWork(thread: thread, draft: draft));
+
+  @override
+  Future<DesignFailure?> discard(String thread, String name) =>
+      call((client) => client.discardDraft(thread: thread, name: name));
+
+  @override
+  Future<SentItems> send(String thread) async {
+    var items = <String>[];
+    final failure = await call((client) async {
+      items = await client.sendDrafts(thread: thread);
+    });
+    return (items: items, failure: failure);
+  }
+
+  @override
+  Future<DesignFailure?> answer(
+    String question,
+    String text,
+    RulingInput? ruling,
+  ) => call(
+    (client) => ruling == null
+        ? client.answer(questionId: question, text: text)
+        : client.decideQuestion(
+            questionId: question,
+            answer: text,
+            ruling: ruling,
+          ),
+  );
 }

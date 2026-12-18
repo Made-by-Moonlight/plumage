@@ -2,6 +2,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum Section {
+  design('Design', RailGlyph.design),
   board('Board', RailGlyph.board),
   questions('Questions', RailGlyph.questions);
 
@@ -22,11 +23,13 @@ class Rail extends StatelessWidget {
     super.key,
     required this.selected,
     required this.waitingQuestions,
+    required this.designQuestions,
     required this.onSelect,
   });
 
   final Section selected;
   final int waitingQuestions;
+  final int designQuestions;
   final ValueChanged<Section> onSelect;
 
   @override
@@ -48,6 +51,7 @@ class Rail extends StatelessWidget {
               section: section,
               isSelected: section == selected,
               waiting: switch (section) {
+                Section.design => designQuestions,
                 Section.board => 0,
                 Section.questions => waitingQuestions,
               },
@@ -119,7 +123,7 @@ class RailLink extends StatelessWidget {
                   top: 6,
                   right: 12,
                   child: Container(
-                    key: const Key('questions-wait'),
+                    key: Key('${section.name}-wait'),
                     width: 12,
                     height: 12,
                     decoration: BoxDecoration(

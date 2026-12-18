@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'board_screen.dart';
+import 'design_screen.dart';
 import 'failures.dart';
 import 'questions_screen.dart';
 import 'rail.dart';
@@ -15,6 +16,9 @@ class AppShell extends StatefulWidget {
     required this.boardFailure,
     required this.questions,
     required this.questionsFailure,
+    required this.design,
+    required this.designFailure,
+    required this.desk,
     required this.offer,
     required this.onReact,
   });
@@ -24,6 +28,9 @@ class AppShell extends StatefulWidget {
   final BoardFailure? boardFailure;
   final QuestionsDto? questions;
   final BoardFailure? questionsFailure;
+  final DesignDto? design;
+  final BoardFailure? designFailure;
+  final DesignDesk desk;
   final StartOffer offer;
   final Reactor onReact;
 
@@ -33,12 +40,15 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final Drafts drafts = Drafts();
+  final DesignTexts texts = DesignTexts();
   Section section = Section.board;
   String? selected;
+  String? thread;
 
   @override
   void dispose() {
     drafts.dispose();
+    texts.dispose();
     super.dispose();
   }
 
@@ -72,6 +82,7 @@ class _AppShellState extends State<AppShell> {
           Rail(
             selected: section,
             waitingQuestions: waiting,
+            designQuestions: widget.design?.waitingQuestions ?? 0,
             onSelect: (chosen) => setState(() => section = chosen),
           ),
           Expanded(
@@ -81,6 +92,15 @@ class _AppShellState extends State<AppShell> {
                 HeaderBar(title: section.label, server: widget.server),
                 Expanded(
                   child: switch (section) {
+                    Section.design => DesignScreen(
+                      design: widget.design,
+                      failure: widget.designFailure,
+                      offer: widget.offer,
+                      texts: texts,
+                      selected: thread,
+                      onSelect: (id) => setState(() => thread = id),
+                      desk: widget.desk,
+                    ),
                     Section.board => BoardScreen(
                       board: widget.board,
                       failure: widget.boardFailure,
