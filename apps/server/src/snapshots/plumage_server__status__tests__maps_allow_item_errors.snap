@@ -1,8 +1,9 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"AllowItemError::NotFound\", super::allow(&AllowItemError::NotFound)),\n(\"AllowItemError::AwaitsAnswer\",\nsuper::allow(&AllowItemError::AwaitsAnswer { question: first_question() })),\n(\"AllowItemError::Contended\", super::allow(&AllowItemError::Contended)),\n(\"AllowItemError::Unavailable\",\nsuper::allow(&AllowItemError::Unavailable(fault()))),])"
+expression: "table(&[(\"AllowItemError::NotFound\", super::allow(&AllowItemError::NotFound)),\n(\"AllowItemError::AwaitsAnswer\",\nsuper::allow(&AllowItemError::AwaitsAnswer { question: first_question() })),\n(\"AllowItemError::NothingNew\",\nsuper::allow(&AllowItemError::NothingNew { question: first_question() })),\n(\"AllowItemError::Contended\", super::allow(&AllowItemError::Contended)),\n(\"AllowItemError::Unavailable\",\nsuper::allow(&AllowItemError::Unavailable(fault()))),])"
 ---
 AllowItemError::NotFound               NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 AllowItemError::AwaitsAnswer           FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
+AllowItemError::NothingNew             FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
 AllowItemError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
 AllowItemError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

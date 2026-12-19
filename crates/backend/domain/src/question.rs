@@ -154,7 +154,7 @@ impl Item {
         Ok(Noted {
             item: Item {
                 to_explain: None,
-                ..self.with_state(state)
+                ..self.with_state(state).allowed()
             },
             entry: entry(by, now, Prose::answered(&question.id, asked, text)),
             question: question.followed_by(by, now, Step::Answered(text.clone())),
@@ -280,7 +280,7 @@ mod tests {
         );
         assert!(entry.note.branch.is_some());
         assert_eq!(item.built_by, [plume("tawny")].into());
-        assert_eq!(item.given_up_by, BTreeSet::new());
+        assert!(item.given_up_by.is_empty());
     }
 
     #[test]
@@ -452,7 +452,7 @@ mod tests {
                 .unwrap();
             item = held;
         }
-        assert_eq!(item.given_up_by, BTreeSet::new());
+        assert!(item.given_up_by.is_empty());
     }
 
     #[test]

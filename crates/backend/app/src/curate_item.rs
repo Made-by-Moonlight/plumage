@@ -115,7 +115,9 @@ impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
 }
 
 /// A person changes what an item that nobody holds asks for. The change and its record on the
-/// item are one write. Sending the same change again changes nothing.
+/// item are one write. Sending the same change again changes nothing. An edit is something new to
+/// go on, so plumes that gave the item back are offered it again, and a rework that waited for
+/// something new is offered again, its question withdrawn.
 pub struct EditItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -143,8 +145,12 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                 .await
                 .map_err(unavailable)?
                 .ok_or(EditItemError::NotFound)?;
-            let (edited, edit) = stored.item.edit(by, self.clock.now(), changes).map_err(
-                |refusal| match refusal {
+            let now = self.clock.now();
+            let released = stored.item.learned(by, now, &Remark::edited_instead());
+            let base = released.as_ref().map_or(&stored.item, |noted| &noted.item);
+            let (edited, edit) = base
+                .edit(by, now, changes)
+                .map_err(|refusal| match refusal {
                     CurateError::Taken(TakenError::HeldBy { by }) => EditItemError::HeldBy { by },
                     CurateError::Taken(TakenError::AwaitsAnswer { question }) => {
                         EditItemError::AwaitsAnswer { question }
@@ -154,13 +160,14 @@ impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
                     CurateError::NeedsItself => EditItemError::NeedsItself,
                     CurateError::ChecksOnVerification => EditItemError::ChecksOnVerification,
                     CurateError::OutcomeOnVerification => EditItemError::OutcomeOnVerification,
-                },
-            )?;
+                })?;
             let Some(edit) = edit else {
-                return Ok((edited, None));
+                return Ok((stored.item, None));
             };
             let change = Change {
                 edit: Some(edit.clone()),
+                progress: released.as_ref().map(|noted| noted.entry.clone()),
+                question: released.map(|noted| noted.question),
                 ..Change::to(edited.clone(), Some(stored.revision))
             };
             match self.store.apply(&[change]).await {

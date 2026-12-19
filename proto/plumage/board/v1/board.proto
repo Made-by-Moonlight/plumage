@@ -53,7 +53,9 @@ service BoardService {
   rpc WithdrawQuestion(WithdrawQuestionRequest) returns (WithdrawQuestionResponse);
   // Every open question, and the ones settled last.
   rpc ListQuestions(ListQuestionsRequest) returns (ListQuestionsResponse);
-  // A person lets plumes take an item that needs one. Safe to repeat.
+  // A person lets plumes take an item that needs one, and has it offered again to the plumes that
+  // gave it back. A rework that waits until something new is known is refused: answer its question,
+  // edit it, or reword its decision. Safe to repeat.
   rpc AllowItem(AllowItemRequest) returns (AllowItemResponse);
   // A person takes an item off the work no plume holds, with a reason. It stays on the board,
   // withdrawn: nobody is offered it, nor any item that needs it. Repeating it is safe; the first
@@ -67,6 +69,8 @@ service BoardService {
   rpc DeleteItems(DeleteItemsRequest) returns (DeleteItemsResponse);
   // Every plume that asked for work, builders and designers alike, with what it last asked with.
   rpc ListPlumes(ListPlumesRequest) returns (ListPlumesResponse);
+  // A person has every item a plume gave back offered to it again. Safe to repeat.
+  rpc OfferAgain(OfferAgainRequest) returns (OfferAgainResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -95,6 +99,17 @@ message Item {
   repeated string waits_on_withdrawn = 12;
   // Whether a plume ever claimed the item. Only an item none did can be deleted.
   bool claimed_before = 13;
+  // The plumes that gave the item back and are not offered it yet, ordered by name.
+  repeated GaveUp given_up = 14;
+}
+
+// A plume gave an item back. It is not offered the item again until `until_ms`, or until the item is
+// edited, a question on it is answered, something it needs is finished or changes, or a person allows
+// it or has the plume try again.
+message GaveUp {
+  string plume = 1;
+  int64 at_ms = 2;
+  int64 until_ms = 3;
 }
 
 message Withdrawal {
@@ -607,4 +622,13 @@ message ListPlumesRequest {}
 message ListPlumesResponse {
   // Ordered by name.
   repeated Plume plumes = 1;
+}
+
+message OfferAgainRequest {
+  string plume = 1;
+}
+
+message OfferAgainResponse {
+  // The items it gave back, which it is offered again, ordered by name.
+  repeated string items = 1;
 }

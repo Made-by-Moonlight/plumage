@@ -234,6 +234,7 @@ mod atlas_actions {
     fn decided(atlas: &Atlas) -> plumage_kernel::Decision {
         let designing = DesignActions { api: &atlas.design };
         let thread = block_on(designing.start(&NewThread {
+            reads: Vec::new(),
             title: Title::parse("Token lives").unwrap(),
             tags: Vec::new(),
             repo: None,

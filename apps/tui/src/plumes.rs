@@ -1,10 +1,12 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    PlumeSetup, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
-    RoostStatus, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
+    BoardActions, BoardApi, BoardView, Doing, PlumeSetup, RemoteAddress, Removed, RepoSource, Role,
+    RoostControl, RoostControlError, RoostStatus, Toolchain, ToolchainError, ToolchainVariable,
+    UnsavedWork, age_label, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 
@@ -17,7 +19,23 @@ fn now() -> UnixMillis {
     UnixMillis::new(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
 }
 
-fn plumes_text(roost: &RoostStatus, now: UnixMillis) -> String {
+fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
+    let columns = std::iter::once(&board.waiting).chain(&board.columns);
+    let mut counts = BTreeMap::new();
+    let gave_up = columns
+        .flat_map(|column| &column.cards)
+        .flat_map(|card| &card.given_up);
+    for gave_up in gave_up {
+        *counts.entry(gave_up.plume.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn plumes_text(
+    roost: &RoostStatus,
+    given_back: &BTreeMap<PlumeName, usize>,
+    now: UnixMillis,
+) -> String {
     let paused = roost.paused.map(|since| {
         format!(
             "paused since {} ago; carry on with `plumage resume`",
@@ -37,12 +55,19 @@ fn plumes_text(roost: &RoostStatus, now: UnixMillis) -> String {
     }
     for plume in &roost.plumes {
         let repo = plume.repo.as_ref().map_or("-", |repo| repo.as_str());
+        let skipping = given_back.get(&plume.plume).copied().unwrap_or(0);
+        let doing = if matches!(plume.doing, Doing::Idle) && skipping > 0 {
+            let items = if skipping == 1 { "item" } else { "items" };
+            format!("idle, skipping {skipping} {items} it gave back")
+        } else {
+            plume.doing.words(now)
+        };
         lines.push(format!(
             "{:<14} {:<12} {:<16} {}",
             plume.plume.as_str(),
             plume.harness,
             repo,
-            plume.doing.words(now)
+            doing
         ));
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
@@ -188,7 +213,11 @@ async fn set_toolchain(
     ))
 }
 
-async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String, Refused> {
+async fn act(
+    roost: &impl RoostControl,
+    board: &impl BoardApi,
+    command: PlumeCommand,
+) -> Result<String, Refused> {
     let refused = Refused::Roost;
     match command {
         PlumeCommand::Spawn(args) => {
@@ -200,7 +229,13 @@ async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String,
             Ok(format!("spawned {}\n", setup.plume))
         }
         PlumeCommand::Repo(command) => repo(roost, command).await,
-        PlumeCommand::Plumes => Ok(plumes_text(&roost.status().await.map_err(refused)?, now())),
+        PlumeCommand::Plumes => {
+            let status = roost.status().await.map_err(refused)?;
+            let loaded = BoardActions { api: board }.load().await;
+            let skipping =
+                loaded.map_or_else(|_unreachable| BTreeMap::new(), |view| given_back(&view));
+            Ok(plumes_text(&status, &skipping, now()))
+        }
         PlumeCommand::Pause => {
             roost.pause().await.map_err(refused)?;
             Ok("paused; nothing is running\n".to_owned())
@@ -211,7 +246,21 @@ async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String,
         }
         PlumeCommand::Retry { name } => {
             roost.retry(&name).await.map_err(refused)?;
-            Ok(format!("{name} is trying again\n"))
+            let offered = BoardActions { api: board }.offer_again(&name).await;
+            Ok(match offered {
+                Ok(items) if items.is_empty() => format!("{name} is trying again\n"),
+                Ok(items) => {
+                    let names: Vec<String> = items.iter().map(ToString::to_string).collect();
+                    format!(
+                        "{name} is trying again, and is offered again what it gave back: {}\n",
+                        names.join(", ")
+                    )
+                }
+                Err(error) => format!(
+                    "{name} is trying again, but what it gave back is not offered to it yet: {}\n",
+                    full_reason(&error)
+                ),
+            })
         }
         PlumeCommand::Remove {
             name,
@@ -233,8 +282,12 @@ async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String,
     }
 }
 
-pub async fn run(roost: &impl RoostControl, command: PlumeCommand) -> ExitCode {
-    match act(roost, command).await {
+pub async fn run(
+    roost: &impl RoostControl,
+    board: &impl BoardApi,
+    command: PlumeCommand,
+) -> ExitCode {
+    match act(roost, board, command).await {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS
@@ -249,11 +302,14 @@ pub async fn run(roost: &impl RoostControl, command: PlumeCommand) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Doing, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
+        BoardView, Card, CardState, Doing, GaveUp, PlumeStatus, RemoteAddress, Removed, RepoSource,
+        RoostStatus, Toolchain,
     };
-    use plumage_kernel::{ItemName, UnixMillis};
+    use plumage_kernel::{ItemKind, ItemName, Title, UnixMillis};
 
-    use super::{plumes_text, reachable_from_anywhere, removed_text, repos_text};
+    use std::collections::BTreeMap;
+
+    use super::{given_back, plumes_text, reachable_from_anywhere, removed_text, repos_text};
 
     fn repos() -> Vec<RepoSource> {
         vec![RepoSource {
@@ -336,7 +392,11 @@ mod tests {
             toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
             repos: repos(),
         };
-        insta::assert_snapshot!(plumes_text(&running, UnixMillis::new(1_000)));
+        insta::assert_snapshot!(plumes_text(
+            &running,
+            &BTreeMap::new(),
+            UnixMillis::new(1_000)
+        ));
         let empty = RoostStatus {
             paused: None,
             plumes: Vec::new(),
@@ -344,13 +404,55 @@ mod tests {
             toolchain: Toolchain::default(),
             repos: Vec::new(),
         };
-        insta::assert_snapshot!(plumes_text(&empty, UnixMillis::new(0)), @r"
+        insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), UnixMillis::new(0)), @r"
         no harness is here
         no plumes here yet; add one with `plumage spawn`
         no repos here yet; add one with `plumage repo add NAME REMOTE`
         ");
         insta::assert_snapshot!(repos_text(&running), @"plumage                  https://kit:***@example.com/plumage.git");
         insta::assert_snapshot!(repos_text(&empty), @"no repos here yet; add one with `plumage repo add NAME REMOTE`");
+    }
+
+    #[test]
+    fn says_how_many_items_an_idle_plume_gave_back_and_is_skipping() {
+        let now = UnixMillis::new(1_000);
+        let card = |name: &str| Card {
+            name: name.parse().unwrap(),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            kind: ItemKind::Work,
+            verifies: None,
+            tags: Vec::new(),
+            added_at: now,
+            state: CardState::Open,
+            needs_person: false,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            claimed_before: true,
+            given_up: vec![GaveUp {
+                plume: "wren".parse().unwrap(),
+                until: UnixMillis::new(60_000),
+            }],
+        };
+        let board = BoardView::arrange(now, vec![card("a"), card("b")]);
+        let idle = |name: &str| PlumeStatus {
+            plume: name.parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: None,
+            doing: Doing::Idle,
+            notices: Vec::new(),
+        };
+        let roost = RoostStatus {
+            paused: None,
+            plumes: vec![idle("kite"), idle("wren")],
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            repos: repos(),
+        };
+        insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), now), @r"
+        kite           claude       -                idle, nothing on the board is for it
+        wren           claude       -                idle, skipping 2 items it gave back
+        ");
     }
 
     #[test]
@@ -382,12 +484,12 @@ mod tests {
             ),
         ];
         let later = UnixMillis::new(7_200_000);
-        insta::assert_snapshot!(plumes_text(&paused(plumes), later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         snowy          claude       -                paused
         tawny          claude       plumage          paused, keeping token-rotation; its claim could not be looked after: the server could not be reached
         ");
-        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         no plumes here yet; add one with `plumage spawn`
         ");

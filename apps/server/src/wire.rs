@@ -3,8 +3,8 @@ use std::fmt::Display;
 
 use plumage_backend_app::{AskedQuestion, ItemView, Questions};
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, Item, ItemChanges, ItemState, Links, Opening, ProgressEntry,
-    Question, Statement, Step, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links, Opening,
+    ProgressEntry, Question, Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
@@ -54,6 +54,15 @@ pub fn item(item: &Item) -> pb::Item {
         withdrawn: item.withdrawn.as_ref().map(withdrawal),
         waits_on_withdrawn: Vec::new(),
         claimed_before: item.claimed_before,
+        given_up: item
+            .given_up_by
+            .iter()
+            .map(|(plume, at)| pb::GaveUp {
+                plume: plume.to_string(),
+                at_ms: at.get(),
+                until_ms: at.plus(GIVING_UP_LASTS).get(),
+            })
+            .collect(),
     }
 }
 

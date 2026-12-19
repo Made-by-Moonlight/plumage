@@ -436,6 +436,24 @@ impl BoardApi for GrpcBoardApi {
             .collect::<Result<Vec<_>, _>>()
             .map_err(unreadable)
     }
+
+    async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .offer_again(pb::OfferAgainRequest {
+                plume: plume.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        response
+            .items
+            .iter()
+            .map(|raw| wire::name("items", raw))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(unreadable)
+    }
 }
 
 #[cfg(test)]

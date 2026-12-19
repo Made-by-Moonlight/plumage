@@ -65,6 +65,7 @@ fn started(id: &str) -> Result<Thread, Breach> {
         title: valid(Title::parse("Plume identity at scale"))?,
         tags: BTreeSet::new(),
         repo: None,
+        reads: std::collections::BTreeSet::default(),
         started_by: plume("ethan")?,
         started_at: UnixMillis::new(10),
         messages: Vec::new(),

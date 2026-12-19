@@ -1,11 +1,12 @@
-use plumage_backend_domain::{Item, ItemState};
+use plumage_backend_domain::{Backlog, Item, ItemState};
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{Fault, ItemName, UnixMillis};
 
 use crate::{Clock, ItemStore, ItemStoreError};
 
-/// Every item on the board, each with its state as of `now`: lapsed claims read as open.
+/// Every item on the board, each with its state as of `now`: lapsed claims read as open, and only
+/// the plumes it is still not offered to as having given it up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     pub now: UnixMillis,
@@ -31,13 +32,14 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
         let stored = self.store.list().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => ListBoardError::Unavailable(fault),
         })?;
+        let backlog = Backlog::new(stored.iter().map(|stored| &stored.item), now);
         let items = stored
-            .into_iter()
+            .iter()
             .map(|stored| {
                 let state: ItemState = stored.item.state_at(now);
                 Item {
                     state,
-                    ..stored.item
+                    ..backlog.as_skipping(&stored.item)
                 }
             })
             .collect::<Vec<Item>>();

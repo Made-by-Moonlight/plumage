@@ -159,6 +159,9 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
         title: Title::parse(&sent.title).map_err(WireError::BadTitle)?,
         tags: each(&sent.tags, tag("tags"))?.into_iter().collect(),
         repo: given(&sent.repo, text("repo", RepoName::parse))?,
+        reads: each(&sent.reads, text("reads", RepoName::parse))?
+            .into_iter()
+            .collect(),
         started_by: plume("started_by", &sent.started_by)?,
         started_at: UnixMillis::new(sent.started_at_ms),
         messages: messages.collect::<Result<_, WireError>>()?,
@@ -350,6 +353,7 @@ impl DesignApi for GrpcBoardApi {
                 by: new.by.to_string(),
                 text: sent(new.first.as_ref()),
                 design_agent: new.design_agent,
+                reads: new.reads.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(into_design_error)?;
@@ -388,6 +392,19 @@ impl DesignApi for GrpcBoardApi {
                 id: id.to_string(),
                 by: by.to_string(),
                 reopen,
+            })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn set_reads(&self, id: &ThreadId, reads: &[RepoName]) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .set_thread_reads(pb::SetThreadReadsRequest {
+                id: id.to_string(),
+                reads: reads.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(into_design_error)?;

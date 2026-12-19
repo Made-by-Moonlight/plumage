@@ -95,6 +95,7 @@ mod tests {
                 title: Title::parse("Tokens").unwrap(),
                 tags: BTreeSet::new(),
                 repo: Some(RepoName::parse("plumage").unwrap()),
+                reads: BTreeSet::default(),
                 started_by: PlumeName::parse("ethan").unwrap(),
                 started_at: UnixMillis::new(0),
                 messages: Vec::new(),

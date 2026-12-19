@@ -360,6 +360,7 @@ impl FakeBoardApi {
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
             claimed_before: false,
+            given_up: Vec::new(),
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
@@ -904,6 +905,21 @@ impl FakeBoardApi {
         })
     }
 
+    fn offer_again_now(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {
+        let mut state = self.state();
+        state.called("offer_again")?;
+        let mut offered = Vec::new();
+        for item in &mut state.items {
+            let before = item.card.given_up.len();
+            item.card.given_up.retain(|gave_up| &gave_up.plume != plume);
+            if item.card.given_up.len() != before {
+                offered.push(item.card.name.clone());
+            }
+        }
+        offered.sort();
+        Ok(offered)
+    }
+
     fn plumes_now(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
         let mut state = self.state();
         state.called("plumes")?;
@@ -1278,5 +1294,10 @@ impl BoardApi for FakeBoardApi {
     async fn plumes(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
         self.answering().await;
         self.plumes_now()
+    }
+
+    async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {
+        self.answering().await;
+        self.offer_again_now(plume)
     }
 }

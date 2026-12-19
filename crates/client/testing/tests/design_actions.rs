@@ -56,6 +56,7 @@ mod design_actions {
 
     fn new_thread() -> NewThread {
         NewThread {
+            reads: Vec::new(),
             title: Title::parse("Token lives").unwrap(),
             tags: Vec::new(),
             repo: None,
@@ -832,6 +833,14 @@ mod design_actions {
         assert!(matches!(
             block_on(actions.send(&thread_id(), &ana())),
             Err(SendDraftsError::UnknownNeed(_))
+        ));
+        api.fail_next(DesignApiError::NoChecks {
+            item: item(),
+            repo: "ninox".parse().unwrap(),
+        });
+        assert!(matches!(
+            block_on(actions.send(&thread_id(), &ana())),
+            Err(SendDraftsError::NoChecks { item: named, repo }) if named == item() && repo.as_str() == "ninox"
         ));
         api.fail_next(DesignApiError::Contended);
         assert!(matches!(

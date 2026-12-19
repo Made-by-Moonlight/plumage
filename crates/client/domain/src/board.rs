@@ -30,6 +30,12 @@ pub enum CardState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GaveUp {
+    pub plume: PlumeName,
+    pub until: UnixMillis,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub name: ItemName,
     pub title: Title,
@@ -43,6 +49,7 @@ pub struct Card {
     pub withdrawn: Option<Withdrawal>,
     pub waits_on_withdrawn: Vec<ItemName>,
     pub claimed_before: bool,
+    pub given_up: Vec<GaveUp>,
 }
 
 impl Card {
@@ -251,6 +258,7 @@ mod tests {
 
     fn card(name: &str, added_at: i64, state: CardState) -> Card {
         Card {
+            given_up: Vec::new(),
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,

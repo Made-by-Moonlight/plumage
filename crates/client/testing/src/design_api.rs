@@ -8,8 +8,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     AnswerText, Awaited, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled, ItemName,
-    Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Ruling, SentItem, Stage,
-    Step, Thread, ThreadId, UnixMillis,
+    Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, RepoName, Ruling,
+    SentItem, Stage, Step, Thread, ThreadId, UnixMillis,
 };
 
 use crate::FakeClock;
@@ -190,6 +190,7 @@ impl FakeDesignApi {
             title: new.title.clone(),
             tags: new.tags.iter().cloned().collect(),
             repo: new.repo.clone(),
+            reads: new.reads.iter().cloned().collect(),
             started_by: new.by.clone(),
             started_at: at,
             messages: new
@@ -258,6 +259,14 @@ impl FakeDesignApi {
             (false, Some(closing)) => Some(closing),
             (false, None) => Some(Closing { by: by.clone(), at }),
         };
+        Ok(thread.clone())
+    }
+
+    fn set_reads_now(&self, id: &ThreadId, reads: &[RepoName]) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        state.called("set_reads")?;
+        let thread = state.open(id)?;
+        thread.reads = reads.iter().cloned().collect();
         Ok(thread.clone())
     }
 
@@ -503,6 +512,14 @@ impl DesignApi for FakeDesignApi {
         reopen: bool,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
         std::future::ready(self.close_now(id, by, reopen))
+    }
+
+    fn set_reads(
+        &self,
+        id: &ThreadId,
+        reads: &[RepoName],
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.set_reads_now(id, reads))
     }
 
     fn record_decision(

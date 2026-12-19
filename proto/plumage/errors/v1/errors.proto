@@ -96,4 +96,7 @@ enum ErrorReason {
   // Other items need the item, and are not deleted with it. ErrorInfo.metadata["item"] names it and
   // ErrorInfo.metadata["by"] the items that need it, separated by spaces.
   ERROR_REASON_ITEM_NEEDED = 45;
+  // A draft for a repo names no checks, and the server has no default checks for that repo.
+  // ErrorInfo.metadata["item"] names the draft and metadata["repo"] the repo.
+  ERROR_REASON_NO_CHECKS = 46;
 }

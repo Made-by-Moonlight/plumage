@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::TryFromIntError;
 
 use plumage_backend_app::{Revision, Stored};
@@ -206,7 +206,7 @@ impl<'a> Columns<'a> {
             renewed_at: None,
             expires_at: None,
             done_at: None,
-            given_up_by: joined(item.given_up_by.iter().map(PlumeName::as_str), " "),
+            given_up_by: given_up_column(&item.given_up_by),
             paused_at: None,
             built_by: joined(item.built_by.iter().map(PlumeName::as_str), " "),
             needs_person: item.needs_person,
@@ -259,6 +259,26 @@ pub fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Ve
 
 fn plumes(raw: &str) -> Result<BTreeSet<PlumeName>, NameError> {
     raw.split_whitespace().map(PlumeName::parse).collect()
+}
+
+const GAVE_UP_AT: char = '@';
+
+fn given_up_column(given_up: &BTreeMap<PlumeName, UnixMillis>) -> String {
+    let entries: Vec<String> = given_up
+        .iter()
+        .map(|(plume, at)| format!("{plume}{GAVE_UP_AT}{}", at.get()))
+        .collect();
+    entries.join(" ")
+}
+
+fn given_up(raw: &str) -> Result<BTreeMap<PlumeName, UnixMillis>, NameError> {
+    raw.split_whitespace()
+        .map(|entry| {
+            let (plume, at) = entry.split_once(GAVE_UP_AT).unwrap_or((entry, ""));
+            let at = at.parse().map_or(UnixMillis::new(0), UnixMillis::new);
+            PlumeName::parse(plume).map(|plume| (plume, at))
+        })
+        .collect()
 }
 
 pub fn bad_name(row: &str, column: &'static str) -> impl Fn(NameError) -> CorruptRow {
@@ -328,7 +348,7 @@ impl ItemRow {
                 links: self.links()?,
                 added_at: UnixMillis::new(self.added_at),
                 state,
-                given_up_by: plumes(&self.given_up_by).map_err(bad_name(row, "given_up_by"))?,
+                given_up_by: given_up(&self.given_up_by).map_err(bad_name(row, "given_up_by"))?,
                 built_by: plumes(&self.built_by).map_err(bad_name(row, "built_by"))?,
                 needs_person: self.needs_person,
                 to_explain,

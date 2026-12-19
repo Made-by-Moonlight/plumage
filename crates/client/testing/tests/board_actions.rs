@@ -8,9 +8,9 @@ mod board_actions {
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
-        Judgement, ListPlumesError, ListQuestionsError, LoadBoardError, ProgressNote, Replies,
-        ReportChecksError, RequestContextError, SaveProgressError, ShowItemError, Submission,
-        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        Judgement, ListPlumesError, ListQuestionsError, LoadBoardError, OfferAgainError,
+        ProgressNote, Replies, ReportChecksError, RequestContextError, SaveProgressError,
+        ShowItemError, Submission, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
@@ -958,6 +958,36 @@ mod board_actions {
                 "bad response"
             ]
         );
+    }
+
+    #[test]
+    fn offering_again_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.offer_again(&tawny())) {
+                Err(OfferAgainError::Contended) => placed.push("contended"),
+                Err(OfferAgainError::InvalidFields(_)) => placed.push("invalid"),
+                Err(OfferAgainError::BoardUnavailable) => placed.push("unavailable"),
+                Err(OfferAgainError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(OfferAgainError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(OfferAgainError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
+        assert_eq!(block_on(actions.offer_again(&tawny())).unwrap(), []);
     }
 
     #[test]

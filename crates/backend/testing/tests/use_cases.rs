@@ -7,21 +7,22 @@ mod board {
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError,
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
-        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, GetItem,
-        GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        ListQuestions, ListQuestionsError, NewItem, RepoWanted, ReportChecks, ReportChecksError,
-        RequestContext, RequestContextError, Revision, SaveProgress, SaveProgressError, Submission,
-        SubmitItem, SubmitItemError, TakeError, UpdateError, WithdrawQuestion,
-        WithdrawQuestionError,
+        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditDecision,
+        EditItem, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard,
+        ListBoardError, ListQuestions, ListQuestionsError, NewItem, NewThread, OfferAgain,
+        OfferAgainError, RecordDecision, RepoWanted, ReportChecks, ReportChecksError,
+        RequestContext, RequestContextError, Revision, SaveProgress, SaveProgressError,
+        StartThread, Submission, SubmitItem, SubmitItemError, TakeError, UpdateError,
+        WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
-        Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links,
-        PauseLimit, ProgressNote, Question, Stage, Statement, Task,
+        Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
+        Lease, Links, PauseLimit, ProgressNote, Question, Stage, Statement, Task,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, QuestionId,
-        ReleaseReason, RepoName, Title, UnixMillis, Verdict,
+        CheckCommand, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
+        ReleaseReason, RepoName, Ruling, Title, UnixMillis, Verdict,
     };
 
     const LEASE: Lease = Lease {
@@ -34,6 +35,10 @@ mod board {
 
     fn plume(raw: &str) -> PlumeName {
         PlumeName::parse(raw).unwrap()
+    }
+
+    fn built_at(raw: &str) -> &'static str {
+        if raw.contains("-rework-") { "b" } else { "a" }
     }
 
     fn commit(digit: &str) -> CommitId {
@@ -169,7 +174,8 @@ mod board {
         }
 
         fn submit(&self, raw: &str, who: &str, summary: &str) -> Result<(), SubmitItemError> {
-            self.hand_in(raw, who, summary, Some("a"), None).map(|_| ())
+            self.hand_in(raw, who, summary, Some(built_at(raw)), None)
+                .map(|_| ())
         }
 
         fn judge(
@@ -224,7 +230,7 @@ mod board {
         fn build(&self, raw: &str, who: &str) -> ItemName {
             self.claim(raw, who).unwrap();
             self.submit(raw, who, "Done.").unwrap();
-            let report = self.report(raw, who, "a", &[]).unwrap();
+            let report = self.report(raw, who, built_at(raw), &[]).unwrap();
             report.verification.unwrap()
         }
 
@@ -1154,7 +1160,7 @@ mod board {
         let rework = world.fail("x", "tawny", "snowy");
         assert_eq!(world.assign("heron").unwrap(), Some(rework.to_string()));
         world.submit(rework.as_str(), "heron", "Done.").unwrap();
-        world.report(rework.as_str(), "heron", "a", &[]).unwrap();
+        world.report(rework.as_str(), "heron", "b", &[]).unwrap();
 
         for builder in ["tawny", "heron"] {
             assert_eq!(world.assign(builder).unwrap(), None);
@@ -1170,32 +1176,214 @@ mod board {
     }
 
     #[test]
-    fn after_three_failed_reworks_a_person_has_to_allow_the_next() {
+    fn a_rework_whose_verification_fails_too_waits_for_an_answer() {
         let world = World::new();
         world.add_here("x", Task::Work);
-        let mut last = name("x");
-        for _ in 0..4 {
-            assert!(world.claim(last.as_str(), "tawny").is_ok());
-            last = world.fail(last.as_str(), "tawny", "snowy");
-        }
-        assert_eq!(last, name("x-rework-4"));
+        let first = world.fail("x", "tawny", "snowy");
+        assert_eq!(first, name("x-rework-1"));
+        assert!(!world.get("x-rework-1").unwrap().needs_person);
+        world.claim("x-rework-1", "tawny").unwrap();
+        let second = world.fail("x-rework-1", "tawny", "barn");
+        assert_eq!(second, name("x-rework-2"));
+
+        let waiting = world.get("x-rework-2").unwrap();
+        assert!(waiting.is_waiting_for_news());
+        let question = waiting.open_question().unwrap().clone();
+        assert_eq!(question.asked_by(), &plume("barn"));
+        let facts = question.opening.statement.facts.as_str();
+        assert!(facts.contains("verify-x said:"), "{facts}");
+        assert!(facts.contains("verify-x-rework-1 said:"), "{facts}");
         assert_eq!(world.assign("heron").unwrap(), None);
         assert!(matches!(
-            world.claim("x-rework-4", "heron"),
-            Err(ClaimItemError::NeedsPerson)
+            world.claim("x-rework-2", "heron"),
+            Err(ClaimItemError::AwaitsAnswer { .. })
         ));
-
-        world.store.lose_next_updates(3);
         assert!(matches!(
-            world.allow("x-rework-4"),
-            Err(AllowItemError::Contended)
+            world.allow("x-rework-2"),
+            Err(AllowItemError::NothingNew { question: asked }) if asked == question.id
         ));
-        assert!(!world.allow("x-rework-4").unwrap().needs_person);
-        world.allow("x-rework-4").unwrap();
+        let listed: Vec<String> = world
+            .questions()
+            .unwrap()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert!(listed.contains(&question.id.to_string()));
+
+        world
+            .answer(question.id.as_str(), "ethan", "Rotate hourly instead.")
+            .unwrap();
+        assert!(world.get("x-rework-2").unwrap().is_allowed());
         assert_eq!(
             world.assign("heron").unwrap().as_deref(),
-            Some("x-rework-4")
+            Some("x-rework-2")
         );
+    }
+
+    fn fail_twice(world: &World, raw: &str) -> ItemName {
+        world.fail(raw, "tawny", "snowy");
+        let first = format!("{raw}-rework-1");
+        world.claim(&first, "tawny").unwrap();
+        let waiting = world.fail(&first, "tawny", "barn");
+        assert!(world.get(waiting.as_str()).unwrap().is_waiting_for_news());
+        waiting
+    }
+
+    #[test]
+    fn editing_a_waiting_rework_or_its_decision_offers_it_again() {
+        let world = World::new();
+        let ruling = |decided: &str| Ruling {
+            decided: Line::parse(decided).unwrap(),
+            why: Prose::parse("A leaked token works for a day at most.").unwrap(),
+            considered: Vec::new(),
+        };
+        let thread = block_on(
+            StartThread {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(NewThread {
+                title: Title::parse("Tokens").unwrap(),
+                tags: BTreeSet::new(),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                reads: BTreeSet::new(),
+                by: plume("ethan"),
+                first: None,
+                design_agent: false,
+            }),
+        )
+        .unwrap();
+        let record = RecordDecision {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let decision = block_on(record.run(&thread.id, &plume("ethan"), &ruling("Daily")))
+            .unwrap()
+            .id;
+        let decided = |raw: &str| NewItem {
+            brief: Brief {
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..brief()
+            },
+            links: Links {
+                decided_in: Some(decision.clone()),
+                ..Links::default()
+            },
+            ..new_item(raw, Task::Work)
+        };
+        world.add_new(decided("x")).unwrap();
+        world.add_new(decided("y")).unwrap();
+        let x = fail_twice(&world, "x");
+        let y = fail_twice(&world, "y");
+
+        let edit = EditItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let changes = ItemChanges {
+            outcome: Some(Outcome::parse("No token lives longer than an hour.").unwrap()),
+            ..ItemChanges::default()
+        };
+        block_on(edit.run(&x, &plume("ethan"), &changes)).unwrap();
+        let edited = world.detail(x.as_str());
+        assert!(edited.item.is_allowed());
+        assert_eq!(edited.item.state, ItemState::Open);
+        assert!(edited.questions[0].settled_at().is_some());
+        assert!(world.get(y.as_str()).unwrap().is_waiting_for_news());
+
+        let rewording = EditDecision {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        block_on(rewording.run(&decision, &plume("ethan"), &ruling("Hourly"))).unwrap();
+        let reworded = world.get(y.as_str()).unwrap();
+        assert!(reworded.is_allowed());
+        assert_eq!(reworded.state, ItemState::Open);
+    }
+
+    #[test]
+    fn a_rework_handed_in_unchanged_is_not_verified_again() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let rework = world.fail("x", "tawny", "snowy");
+        world.claim(rework.as_str(), "heron").unwrap();
+        let unchanged = world.hand_in(
+            rework.as_str(),
+            "heron",
+            "It meets the outcome as it is.",
+            Some("a"),
+            None,
+        );
+        assert_eq!(unchanged.unwrap(), None);
+        let waiting = world.get(rework.as_str()).unwrap();
+        assert!(waiting.is_waiting_for_news());
+        let question = waiting.open_question().unwrap();
+        assert_eq!(question.asked_by(), &plume("heron"));
+        assert_eq!(
+            question.opening.statement.facts.as_str(),
+            "It meets the outcome as it is."
+        );
+        assert!(matches!(
+            world.report(rework.as_str(), "heron", "a", &[]),
+            Err(ReportChecksError::NotSubmitted | ReportChecksError::NotClaimed)
+        ));
+        assert_eq!(world.board().unwrap().len(), 3);
+        assert_eq!(world.assign("barn").unwrap(), None);
+    }
+
+    #[test]
+    fn a_person_offers_an_item_again_to_the_plume_that_gave_it_back() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.add_here("y", Task::Work);
+        for raw in ["x", "y"] {
+            world.claim(raw, "tawny").unwrap();
+            let give_up = ClaimAction::Release(ReleaseReason::GaveUp);
+            world.act(raw, "tawny", give_up).unwrap();
+        }
+        assert_eq!(world.assign("tawny").unwrap(), None);
+        let listed = block_on(
+            ListBoard {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        assert!(
+            listed
+                .items
+                .iter()
+                .all(|item| item.given_up_by.contains_key(&plume("tawny")))
+        );
+
+        world.store.lose_next_updates(3);
+        assert!(matches!(world.allow("x"), Err(AllowItemError::Contended)));
+        assert!(world.allow("x").unwrap().is_allowed());
+        assert!(world.allow("x").unwrap().is_allowed());
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        world
+            .act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+
+        let offer = OfferAgain {
+            store: &world.store,
+        };
+        assert_eq!(
+            block_on(offer.run(&plume("tawny"))).unwrap(),
+            [name("x"), name("y")]
+        );
+        assert_eq!(block_on(offer.run(&plume("tawny"))).unwrap(), []);
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("x"));
+        world
+            .act("x", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
+            .unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            block_on(offer.run(&plume("tawny"))),
+            Err(OfferAgainError::Contended)
+        ));
+
         assert!(matches!(
             world.allow("missing"),
             Err(AllowItemError::NotFound)
@@ -1204,6 +1392,10 @@ mod board {
         assert!(matches!(
             world.allow("x"),
             Err(AllowItemError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(offer.run(&plume("tawny"))),
+            Err(OfferAgainError::Unavailable(_))
         ));
     }
 

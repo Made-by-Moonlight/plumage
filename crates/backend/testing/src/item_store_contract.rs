@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
@@ -298,7 +298,11 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let at = replaces_results(store, &gamma, &handed_in, third).await?;
     let released = Item {
         tags: BTreeSet::new(),
-        given_up_by: [plume("snowy")?, plume("tawny")?].into(),
+        given_up_by: [
+            (plume("snowy")?, UnixMillis::new(0)),
+            (plume("tawny")?, UnixMillis::new(1_234)),
+        ]
+        .into(),
         built_by: [plume("barn")?, plume("tawny")?].into(),
         needs_person: true,
         to_explain: None,
@@ -691,7 +695,16 @@ pub async fn knows_which_items_from_before_curation_were_claimed<S: ItemStore>(
         &claimed,
     )?;
     let ok = listed.iter().all(|stored| stored.item.withdrawn.is_none());
-    ensure(ok, "items from before curation are not withdrawn", &listed)
+    ensure(ok, "items from before curation are not withdrawn", &listed)?;
+    let given_back = listed
+        .iter()
+        .find(|stored| stored.item.name.as_str() == "given-back")
+        .map(|stored| stored.item.given_up_by.clone());
+    ensure(
+        given_back == Some([(plume("tawny")?, UnixMillis::new(0))].into()),
+        "a give-up from before give-ups lapsed reads as given up at the start of time",
+        &given_back,
+    )
 }
 
 pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -705,7 +718,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
             item: Item {
                 brief: Brief::default(),
                 links: Links::default(),
-                given_up_by: BTreeSet::new(),
+                given_up_by: BTreeMap::new(),
                 ..stored.item.clone()
             },
             progress: Vec::new(),

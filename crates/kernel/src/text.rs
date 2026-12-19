@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{ItemName, QuestionId};
+use crate::{CommitId, DecisionId, ItemName, QuestionId};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -234,6 +234,70 @@ impl Prose {
     }
 }
 
+const MOST_OF_EACH_VERDICT: usize = 4_900;
+
+fn shortened(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_owned();
+    }
+    let kept: String = text.chars().take(most.saturating_sub(1)).collect();
+    format!("{kept}…")
+}
+
+impl Prose {
+    /// Why a rework waits for a person instead of being offered to plumes.
+    pub fn rework_waits() -> Self {
+        Self(
+            "Plumage reworks only when something new is known, so nobody takes this item until \
+             this is answered, the item is edited, or the decision it carries out is reworded."
+                .to_owned(),
+        )
+    }
+
+    /// Two verdicts on one piece of work, side by side, each shortened to fit.
+    pub fn side_by_side(first: (&ItemName, &Prose), second: (&ItemName, &Prose)) -> Self {
+        let said = |(by, verdict): (&ItemName, &Prose)| {
+            format!(
+                "{by} said:\n{}",
+                shortened(verdict.as_str(), MOST_OF_EACH_VERDICT)
+            )
+        };
+        Self(format!("{}\n\n{}", said(first), said(second)))
+    }
+}
+
+impl Remark {
+    /// Why a rework that waited for something new is offered again after a person edited it.
+    pub fn edited_instead() -> Self {
+        Self("The item was edited, which is something new to go on.".to_owned())
+    }
+
+    /// Why a rework that waited for something new is offered again after its decision changed.
+    pub fn decision_reworded(decision: &DecisionId) -> Self {
+        Self(format!(
+            "{decision} was reworded, which is something new to go on."
+        ))
+    }
+}
+
+impl QuestionText {
+    /// Asked when the verification of a rework fails too.
+    pub fn failed_again(work: &ItemName) -> Self {
+        Self(format!(
+            "The verification of {work} failed, and so did the verification of its rework. \
+             What should the next rework do differently?"
+        ))
+    }
+
+    /// Asked when a rework is handed in at the commit it started from.
+    pub fn handed_in_unchanged(commit: &CommitId) -> Self {
+        Self(format!(
+            "This rework was handed in at {commit}, the commit it started from, unchanged. Is that \
+             work right as it is, or what should change?"
+        ))
+    }
+}
+
 /// Why the choices offered with a question cannot be kept.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ChoicesError {
@@ -283,7 +347,7 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{ItemName, QuestionId};
+    use crate::{CommitId, DecisionId, ItemName, QuestionId};
 
     #[test]
     fn the_longest_question_and_answer_still_fit_in_the_log() {
@@ -300,6 +364,35 @@ mod tests {
             Prose::answered(&id, &question, &answer),
         ] {
             assert_eq!(Prose::parse(logged.as_str()), Ok(logged));
+        }
+    }
+
+    #[test]
+    fn the_words_of_a_waiting_rework_are_valid_text() {
+        let work = ItemName::parse(&"a".repeat(64)).unwrap();
+        let long = Prose::parse(&"é".repeat(10_000)).unwrap();
+        let side_by_side = Prose::side_by_side((&work, &long), (&work, &long));
+        assert_eq!(
+            Prose::parse(side_by_side.as_str()),
+            Ok(side_by_side.clone())
+        );
+        assert!(side_by_side.as_str().contains('…'));
+        let short = Prose::parse("Fine.").unwrap();
+        let both = Prose::side_by_side((&work, &short), (&work, &short));
+        assert!(!both.as_str().contains('…'));
+        let why = Prose::rework_waits();
+        assert_eq!(Prose::parse(why.as_str()), Ok(why));
+        let edited = Remark::edited_instead();
+        assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
+        let thread = crate::ThreadId::parse(&"t".repeat(64)).unwrap();
+        let reworded = Remark::decision_reworded(&DecisionId::of(&thread, u32::MAX));
+        assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
+        let commit = CommitId::parse(&"c".repeat(40)).unwrap();
+        for asked in [
+            QuestionText::failed_again(&work),
+            QuestionText::handed_in_unchanged(&commit),
+        ] {
+            assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
         }
     }
 

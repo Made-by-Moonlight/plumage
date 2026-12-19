@@ -4,8 +4,8 @@ use std::sync::Arc;
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumes,
-    ListQuestions, NewItem, PresenceStore, ReportChecks, RequestContext, SaveProgress, Submission,
-    SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
+    ListQuestions, NewItem, OfferAgain, PresenceStore, ReportChecks, RequestContext, SaveProgress,
+    Submission, SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -596,6 +596,23 @@ where
         .map_err(|error| status::allow(&error))?;
         Ok(Response::new(pb::AllowItemResponse {
             item: Some(wire::item(&item)),
+        }))
+    }
+
+    async fn offer_again(
+        &self,
+        request: Request<pb::OfferAgainRequest>,
+    ) -> Result<Response<pb::OfferAgainResponse>, Status> {
+        let plume = wire::plume("plume", &request.get_ref().plume)
+            .map_err(|violation| status::invalid(&[violation]))?;
+        let items = OfferAgain {
+            store: &*self.store,
+        }
+        .run(&plume)
+        .await
+        .map_err(|error| status::offer_again(&error))?;
+        Ok(Response::new(pb::OfferAgainResponse {
+            items: wire::texts(&items),
         }))
     }
 

@@ -476,6 +476,21 @@ pub enum ListPlumesError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
+/// The items a plume gave back were not offered to it again.
+#[derive(Debug, thiserror::Error)]
+pub enum OfferAgainError {
+    #[error("other plumes kept changing those items; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
 /// Everything the client can do with the board.
 pub struct BoardActions<'a, A> {
     pub api: &'a A,
@@ -1238,6 +1253,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
         self.api.plumes().await.map_err(plumes_not_listed)
     }
 
+    /// A person has every item the plume gave back offered to it again, and learns which.
+    pub async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, OfferAgainError> {
+        self.api.offer_again(plume).await.map_err(not_offered_again)
+    }
+
     pub async fn allow(&self, name: &ItemName) -> Result<Card, AllowItemError> {
         self.api.allow(name).await.map_err(|error| match error {
             BoardApiError::NotFound => AllowItemError::NotFound,
@@ -1441,6 +1461,47 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
         | BoardApiError::InvalidFields(_) => ListPlumesError::ServerMisbehaved(None),
+    }
+}
+
+fn not_offered_again(error: BoardApiError) -> OfferAgainError {
+    match error {
+        BoardApiError::Contended => OfferAgainError::Contended,
+        BoardApiError::InvalidFields(fields) => OfferAgainError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => OfferAgainError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => OfferAgainError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => OfferAgainError::ServerMisbehaved(Some(fault)),
+        BoardApiError::NotFound
+        | BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. } => OfferAgainError::ServerMisbehaved(None),
     }
 }
 

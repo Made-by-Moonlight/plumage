@@ -1,7 +1,7 @@
 use plumage_client_domain::DesignView;
 use plumage_kernel::{
     AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, ProposalId, Prose,
-    QuestionId, Ruling, Thread, ThreadId,
+    QuestionId, RepoName, Ruling, Thread, ThreadId,
 };
 
 use crate::{DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts};
@@ -41,6 +41,7 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::InvalidFields(_) => LoadThreadsError::ServerMisbehaved(None),
     }
 }
@@ -84,6 +85,7 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => StartThreadError::ServerMisbehaved(None),
     }
 }
@@ -131,6 +133,7 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => SayInThreadError::ServerMisbehaved(None),
     }
 }
@@ -176,6 +179,7 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => CloseThreadError::ServerMisbehaved(None),
     }
 }
@@ -225,6 +229,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => RecordDecisionError::ServerMisbehaved(None),
     }
 }
@@ -272,6 +277,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => EditDecisionError::ServerMisbehaved(None),
     }
 }
@@ -327,6 +333,7 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => DraftWorkError::ServerMisbehaved(None),
     }
 }
@@ -378,6 +385,7 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. } => DiscardDraftError::ServerMisbehaved(None),
     }
 }
@@ -395,6 +403,10 @@ pub enum SendDraftsError {
     NameTaken(ItemName),
     #[error("there is no item or draft named {0} to finish first")]
     UnknownNeed(ItemName),
+    #[error(
+        "{item} names no checks and the server has no default checks for {repo}; name its checks"
+    )]
+    NoChecks { item: ItemName, repo: RepoName },
     #[error("{by} answers in this thread as its designer, so it may only propose")]
     OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
@@ -422,6 +434,7 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::BoardUnavailable => SendDraftsError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => SendDraftsError::ServerMisbehaved(Some(fault)),
         DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
+        DesignApiError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
         DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
@@ -488,6 +501,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. }
         | DesignApiError::UnknownNeed(_) => DecideQuestionError::ServerMisbehaved(None),
     }
 }
@@ -535,7 +549,8 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::OnlyProposes { .. }
         | DesignApiError::ReplyNotAwaited { .. }
-        | DesignApiError::DraftedTwice(_) => SwitchDesignAgentError::ServerMisbehaved(None),
+        | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. } => SwitchDesignAgentError::ServerMisbehaved(None),
     }
 }
 
@@ -593,7 +608,8 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         | DesignApiError::AlreadyAnswered { .. }
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::ReplyNotAwaited { .. }
-        | DesignApiError::DraftedTwice(_) => ProposalActionError::ServerMisbehaved(None),
+        | DesignApiError::DraftedTwice(_)
+        | DesignApiError::NoChecks { .. } => ProposalActionError::ServerMisbehaved(None),
     }
 }
 
@@ -617,6 +633,18 @@ impl<A: DesignApi> DesignActions<'_, A> {
             .start_thread(new)
             .await
             .map_err(start_thread_failed)
+    }
+
+    /// Sets the repos that work drafted in the thread reads, in place of those it had.
+    pub async fn set_reads(
+        &self,
+        id: &ThreadId,
+        reads: &[RepoName],
+    ) -> Result<Thread, SayInThreadError> {
+        self.api
+            .set_reads(id, reads)
+            .await
+            .map_err(say_in_thread_failed)
     }
 
     pub async fn say(

@@ -654,6 +654,7 @@ impl BoardClient {
                 .map_err(|_untitled| field(DesignProblem::Unreadable, "title"))?,
             tags: words(tags, "tags", Tag::parse)?,
             repo: given(repo, "repo", RepoName::parse)?,
+            reads: Vec::new(),
             by: person(),
             first: given(first, "text", Prose::parse)?,
             design_agent,
@@ -1045,6 +1046,10 @@ fn send_drafts_refused(error: &SendDraftsError) -> DesignFailure {
         SendDraftsError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         SendDraftsError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         SendDraftsError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
+        SendDraftsError::NoChecks { item, .. } => DesignFailure {
+            field: Some("checks".to_owned()),
+            ..naming(DesignProblem::Unreadable, item)
+        },
         SendDraftsError::Contended => refused(DesignProblem::Contended),
         SendDraftsError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         SendDraftsError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),

@@ -61,6 +61,18 @@ fn design_bad(error: WireError) -> DesignApiError {
     DesignApiError::BadResponse(Fault::new(error))
 }
 
+fn proposal_handled(info: &ErrorInfo) -> DesignApiError {
+    let accepted = match info.metadata.get("accepted").map(String::as_str) {
+        Some("true") => true,
+        Some("false") => false,
+        Some(_) | None => return design_bad(WireError::OtherReason(info.reason.clone())),
+    };
+    named(info, "by", wire::plume).map_or_else(design_bad, |by| DesignApiError::ProposalHandled {
+        by,
+        accepted,
+    })
+}
+
 pub fn into_design_error(status: Status) -> DesignApiError {
     let details = status.get_error_details();
     let Some(info) = details.error_info() else {
@@ -110,19 +122,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         ErrorReason::Contended => DesignApiError::Contended,
         ErrorReason::BoardUnavailable => DesignApiError::BoardUnavailable,
         ErrorReason::ProposalNotFound => DesignApiError::ProposalNotFound,
-        ErrorReason::ProposalHandled => {
-            let accepted = match info.metadata.get("accepted").map(String::as_str) {
-                Some("true") => true,
-                Some("false") => false,
-                Some(_) | None => {
-                    return design_bad(WireError::OtherReason(info.reason.clone()));
-                }
-            };
-            read(
-                named(info, "by", wire::plume)
-                    .map(|by| DesignApiError::ProposalHandled { by, accepted }),
-            )
-        }
+        ErrorReason::ProposalHandled => proposal_handled(info),
         ErrorReason::OnlyProposes => {
             read(named(info, "by", wire::plume).map(|by| DesignApiError::OnlyProposes { by }))
         }
@@ -135,6 +135,10 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         ErrorReason::DraftedTwice => {
             read(named(info, "name", wire::name).map(DesignApiError::DraftedTwice))
         }
+        ErrorReason::NoChecks => read(named(info, "item", wire::name).and_then(|item| {
+            let repo = named(info, "repo", wire::repo)?;
+            Ok(DesignApiError::NoChecks { item, repo })
+        })),
         ErrorReason::ItemWithdrawn
         | ErrorReason::NeedsItself
         | ErrorReason::OutcomeOnVerification
@@ -268,7 +272,8 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::ProposalHandled
         | ErrorReason::OnlyProposes
         | ErrorReason::ReplyNotAwaited
-        | ErrorReason::DraftedTwice => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::DraftedTwice
+        | ErrorReason::NoChecks => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 

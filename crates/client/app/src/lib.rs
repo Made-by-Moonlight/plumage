@@ -26,8 +26,9 @@ pub use atlas::{
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
-    ListPlumesError, ListQuestionsError, LoadBoardError, ReportChecksError, RequestContextError,
-    SaveProgressError, ShowItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ListPlumesError, ListQuestionsError, LoadBoardError, OfferAgainError, ReportChecksError,
+    RequestContextError, SaveProgressError, ShowItemError, SubmitItemError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{
@@ -48,7 +49,7 @@ pub use machine::{
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked,
     Column, ColumnKind, DESIGNER_AROUND, DecisionNode, DesignView, Designing, FOCUS_REACH, Focus,
-    ItemDetail, LineageGraph, Links, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry,
+    GaveUp, ItemDetail, LineageGraph, Links, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry,
     QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
     VerificationNode, WorkNode, WorkResult, age_label,
 };
