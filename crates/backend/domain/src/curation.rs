@@ -99,7 +99,7 @@ impl Item {
                 by: withdrawal.by.clone(),
             });
         }
-        self.unheld(now).map_err(CurateError::Taken)?;
+        let keeps_claim = self.editable_keeping_claim(by, now, changes)?;
         if changes
             .needs
             .as_ref()
@@ -188,7 +188,40 @@ impl Item {
             at: now,
             changes: made,
         };
-        Ok((item.with_state(ItemState::Open).allowed(), Some(edit)))
+        let edited = if keeps_claim {
+            item.with_state(self.state.clone())
+        } else {
+            item.with_state(ItemState::Open).allowed()
+        };
+        Ok((edited, Some(edit)))
+    }
+
+    fn editable_keeping_claim(
+        &self,
+        by: &PlumeName,
+        now: UnixMillis,
+        changes: &ItemChanges,
+    ) -> Result<bool, CurateError> {
+        let keeps_claim = self.holder_gives_checks(by, now, changes);
+        if !keeps_claim {
+            self.unheld(now).map_err(CurateError::Taken)?;
+        }
+        Ok(keeps_claim)
+    }
+
+    fn holder_gives_checks(&self, by: &PlumeName, now: UnixMillis, changes: &ItemChanges) -> bool {
+        let held = matches!(self.state_at(now), ItemState::Claimed(claim) if claim.plume == *by);
+        let only_checks = *changes
+            == ItemChanges {
+                checks: changes.checks.clone(),
+                ..ItemChanges::default()
+            };
+        held && only_checks
+            && self.brief.checks.is_empty()
+            && changes
+                .checks
+                .as_ref()
+                .is_some_and(|checks| !checks.is_empty())
     }
 
     pub fn has_history(&self) -> bool {
@@ -464,6 +497,34 @@ mod tests {
             (edited, None),
             "sending it again changes nothing"
         );
+    }
+
+    #[test]
+    fn the_plume_holding_work_without_checks_may_give_it_checks_and_nothing_else() {
+        let mut unchecked = work("greet", &[]);
+        unchecked.brief.checks.clear();
+        let held = unchecked
+            .claim(&plume("tawny"), at(1), LEASE, &NOBODY)
+            .unwrap();
+        let defaults = ItemChanges {
+            checks: Some(vec![CheckCommand::parse("just check").unwrap()]),
+            ..ItemChanges::default()
+        };
+        let (checked, edit) = held.edit(&plume("tawny"), at(2), &defaults).unwrap();
+        assert_eq!(checked.brief.checks, defaults.checks.clone().unwrap());
+        assert_eq!(checked.state, held.state, "the claim stays");
+        assert_eq!(edit.unwrap().by, plume("tawny"));
+
+        let taken = Err(CurateError::Taken(TakenError::HeldBy {
+            by: plume("tawny"),
+        }));
+        assert_eq!(held.edit(&plume("snowy"), at(2), &defaults), taken);
+        let more = ItemChanges {
+            tags: Some(["docs".parse().unwrap()].into()),
+            ..defaults.clone()
+        };
+        assert_eq!(held.edit(&plume("tawny"), at(2), &more), taken);
+        assert_eq!(checked.edit(&plume("tawny"), at(3), &defaults), taken);
     }
 
     #[test]

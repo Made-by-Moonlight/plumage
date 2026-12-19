@@ -60,6 +60,11 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let name = wire::repo_name(&name).map_err(misread)?;
             roost.remove_repo(&name).await?;
         }
+        Request::RepoChecks { name, checks } => {
+            let name = wire::repo_name(&name).map_err(misread)?;
+            let checks = wire::checks(&checks).map_err(misread)?;
+            roost.set_repo_checks(&name, &checks).await?;
+        }
         Request::Plumes => {
             let status = roost.status().await?;
             return Ok(Reply::Plumes {

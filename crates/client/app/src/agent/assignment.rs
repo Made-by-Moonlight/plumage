@@ -4,7 +4,8 @@ use plumage_client_domain::{CardState, Checked, ItemDetail};
 
 use crate::Needed;
 use plumage_kernel::{
-    BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question, RepoName,
+    BranchName, CheckCommand, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
+    RepoName,
 };
 
 /// Everything one agent is told about the one item it works on.
@@ -56,6 +57,9 @@ pub enum Job {
         /// The checks Plumage ran on exactly that commit. `None` if no results came with it, as
         /// from an older server.
         checked: Option<Checked>,
+        /// The checks this roost gives work in the repo that names none. Work that names none
+        /// ran none of them, so it cannot pass.
+        repo_checks: Vec<CheckCommand>,
     },
 }
 

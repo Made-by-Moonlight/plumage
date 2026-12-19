@@ -6,7 +6,7 @@ use plumage_client_app::{
     PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus, Toolchain,
     UnsavedWork,
 };
-use plumage_kernel::{Fault, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
 use tokio::time::{error::Elapsed, timeout};
@@ -90,6 +90,18 @@ impl RoostControl for RoostSocket {
     async fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
         let name = name.to_string();
         self.order(&Request::RepoRemove { name }).await
+    }
+
+    async fn set_repo_checks(
+        &self,
+        name: &RepoName,
+        checks: &[CheckCommand],
+    ) -> Result<(), RoostControlError> {
+        let (name, checks) = (
+            name.to_string(),
+            checks.iter().map(ToString::to_string).collect(),
+        );
+        self.order(&Request::RepoChecks { name, checks }).await
     }
 
     async fn status(&self) -> Result<RoostStatus, RoostControlError> {

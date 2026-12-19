@@ -337,6 +337,7 @@ impl Stored {
             (Some(repo), Some(remote)) => Some(RepoSource {
                 name: parse("repo", &repo)?,
                 remote: RemoteAddress::new(remote),
+                checks: Vec::new(),
             }),
             (None, None) => None,
             (Some(repo), None) => {
@@ -437,6 +438,8 @@ pub struct StoredRepos {
 struct StoredRepo {
     name: String,
     remote: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<String>,
 }
 
 impl StoredRepos {
@@ -448,6 +451,7 @@ impl StoredRepos {
                 .map(|repo| StoredRepo {
                     name: repo.name.to_string(),
                     remote: repo.remote.as_str().to_owned(),
+                    checks: repo.checks.iter().map(ToString::to_string).collect(),
                 })
                 .collect(),
         }
@@ -463,6 +467,11 @@ impl StoredRepos {
                 Ok(RepoSource {
                     name: parse("repos.name", &repo.name)?,
                     remote: RemoteAddress::new(repo.remote),
+                    checks: repo
+                        .checks
+                        .iter()
+                        .map(|check| parse("repos.checks", check))
+                        .collect::<Result<_, _>>()?,
                 })
             })
             .collect()

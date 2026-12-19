@@ -239,6 +239,18 @@ enum RepoCommand {
                  files stay on disk."
     )]
     Remove { name: RepoName },
+    #[command(
+        about = "Set the checks an item in a repo gets when it is claimed naming none of its own; \
+                 no --check clears them."
+    )]
+    Checks {
+        name: RepoName,
+        #[arg(
+            long = "check",
+            help = "A command that must pass; repeat for more, in order"
+        )]
+        checks: Vec<CheckCommand>,
+    },
 }
 
 #[derive(Debug, ClapArgs)]

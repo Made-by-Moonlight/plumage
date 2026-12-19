@@ -195,6 +195,7 @@ mod roost {
             let repo = RepoSource {
                 name: "greeter".parse().unwrap(),
                 remote: RemoteAddress::new(remote.to_str().unwrap()),
+                checks: Vec::new(),
             };
             self.socket.spawn(&setup, Some(&repo)).await.unwrap();
         }

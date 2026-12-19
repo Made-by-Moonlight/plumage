@@ -90,6 +90,7 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
     let source = RepoSource {
         name: "trial".parse().map_err(fault)?,
         remote: RemoteAddress::new(home.join("remote").to_string_lossy()),
+        checks: Vec::new(),
     };
     let seat = Seat {
         plume: "tawny".parse().map_err(fault)?,

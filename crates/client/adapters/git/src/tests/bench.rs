@@ -45,6 +45,7 @@ pub fn repo_at(address: &str) -> RepoSource {
     RepoSource {
         name: RepoName::parse("Made-by-Moonlight/plumage").unwrap(),
         remote: RemoteAddress::new(address),
+        checks: Vec::new(),
     }
 }
 

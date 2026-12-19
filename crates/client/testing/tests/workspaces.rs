@@ -13,6 +13,7 @@ mod workspaces {
         RepoSource {
             name: RepoName::parse("plumage").unwrap(),
             remote: RemoteAddress::new("fake"),
+            checks: Vec::new(),
         }
     }
 

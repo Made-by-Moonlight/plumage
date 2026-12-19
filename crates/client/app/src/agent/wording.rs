@@ -4,10 +4,10 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
-    Decision, PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict,
+    CheckCommand, Decision, PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict,
 };
 
-use super::assignment::{Assignment, Beginning, Job};
+use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
 use super::reply::{DesignJob, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, SaveHandoffError,
@@ -215,6 +215,11 @@ fn submission_refused(error: &SubmitWorkError) -> String {
         ),
         SubmitWorkError::NotRecorded(why) => because("Not submitted", why),
         SubmitWorkError::NotJudged(why) => because("Your verdict was not recorded", why),
+        SubmitWorkError::Unchecked => "Not submitted, because the work names no checks, so none \
+             of the checks its repo expects ever ran on it, and nothing shows they pass. Do not \
+             pass it: call `submit` again with `verdict` set to `fail`, and say in `summary` that \
+             its checks never ran. The rework that follows runs them."
+            .to_owned(),
         SubmitWorkError::VerdictRefused(why) => format!(
             "Your verdict was refused: {why}. Calling `submit` again will not help. Call \
              `release` and say that. Then end your turn."
@@ -608,6 +613,27 @@ const DISAGREEING: &str = "If the outcome, what is out of scope, the decision, t
      disagree about what to build, do not pick one of them. Call `ask`, name each source and what \
      it says, and end your turn.";
 
+fn reads_text(reads: &[ReadCheckout]) -> String {
+    if reads.is_empty() {
+        return String::new();
+    }
+    let mut text =
+        "\n\nOther repos to read, each in its own folder at its latest default branch:\n"
+            .to_owned();
+    for read in reads {
+        text.push_str("- ");
+        text.push_str(read.repo.as_str());
+        text.push_str(": ");
+        text.push_str(&read.path.to_string_lossy().escape_debug().to_string());
+        text.push('\n');
+    }
+    text.push_str(
+        "They are for reading only. Nothing you change or commit there is saved or submitted, \
+         and the next session finds them fresh. Make every change in your own folder.",
+    );
+    text
+}
+
 fn brief(assignment: &Assignment) -> String {
     let to_explain = assignment.item.card.to_explain.as_deref();
     let mut text = match (&assignment.job, to_explain) {
@@ -626,31 +652,18 @@ fn brief(assignment: &Assignment) -> String {
                 commit,
                 work,
                 checked,
+                repo_checks,
             },
             None,
         ) => review_steps(
             assignment,
             commit.as_str(),
-            work.card.name.as_str(),
+            work,
             checked.as_ref(),
+            repo_checks,
         ),
     };
-    if !assignment.reads.is_empty() {
-        text.push_str(
-            "\n\nOther repos to read, each in its own folder at its latest default branch:\n",
-        );
-        for read in &assignment.reads {
-            text.push_str("- ");
-            text.push_str(read.repo.as_str());
-            text.push_str(": ");
-            text.push_str(&read.path.to_string_lossy().escape_debug().to_string());
-            text.push('\n');
-        }
-        text.push_str(
-            "They are for reading only. Nothing you change or commit there is saved or submitted, \
-             and the next session finds them fresh. Make every change in your own folder.",
-        );
-    }
+    text.push_str(&reads_text(&assignment.reads));
     if assignment.decision.is_some() {
         let verifying = matches!(assignment.job, Job::Verify { .. }) && to_explain.is_none();
         text.push_str(if verifying {
@@ -689,6 +702,7 @@ fn brief(assignment: &Assignment) -> String {
         commit,
         work,
         checked,
+        ..
     } = &assignment.job
     {
         content.line("");
@@ -833,9 +847,24 @@ const SANDBOXED: &str = "If your harness keeps you from running something, for e
      the work. Do not fail it for that: say in `summary` what you could not run and why, and judge \
      on the rest.";
 
-fn checks_step(work: &str, against: &str, checked: Option<&Checked>) -> String {
+fn checks_step(
+    work: &str,
+    against: &str,
+    checked: Option<&Checked>,
+    unchecked: &[CheckCommand],
+) -> String {
     let own = "Where your harness allows it, you may run narrower commands of your own, such as a \
                single test, to see something for yourself.";
+    if !unchecked.is_empty() {
+        let expected: Vec<String> = unchecked.iter().map(|check| format!("`{check}`")).collect();
+        return format!(
+            "{work} names no checks, so Plumage ran none, though every item in this repo is to \
+             pass {}. Nothing shows that the work passes them, so it cannot pass, and Plumage \
+             refuses a `pass`. Judge the rest against {against}, then give `fail`, and say first \
+             in `summary` that its checks never ran. The rework that follows runs them. {own}",
+            expected.join(" and ")
+        );
+    }
     match checked {
         None => format!(
             "No check results came with this commit, so Plumage cannot tell you whether the \
@@ -843,7 +872,8 @@ fn checks_step(work: &str, against: &str, checked: Option<&Checked>) -> String {
              {against}."
         ),
         Some(checked) if checked.runs.is_empty() => format!(
-            "{work} names no checks, so Plumage ran none. Judge the work against {against}. {own}"
+            "{work} names no checks, so Plumage ran none. Say so in `summary`. Judge the work \
+             against {against}. {own}"
         ),
         Some(checked) if checked.runs.iter().all(|run| run.passed) => format!(
             "Plumage already ran the checks of {work} on this exact commit, in a clean copy of it, \
@@ -862,11 +892,18 @@ fn checks_step(work: &str, against: &str, checked: Option<&Checked>) -> String {
 fn review_steps(
     assignment: &Assignment,
     commit: &str,
-    work: &str,
+    work: &ItemDetail,
     checked: Option<&Checked>,
+    repo_checks: &[CheckCommand],
 ) -> String {
+    let unchecked = if work.brief.checks.is_empty() {
+        repo_checks
+    } else {
+        &[]
+    };
+    let work = work.card.name.as_str();
     let against = "its outcome and every point listed for the verifier";
-    let checks = checks_step(work, against, checked);
+    let checks = checks_step(work, against, checked, unchecked);
     let sources = built_from(assignment);
     format!(
         "You are {plume}, a verifier. This session has one item: {item}, which checks {work}, \

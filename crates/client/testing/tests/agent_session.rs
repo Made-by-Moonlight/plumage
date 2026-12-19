@@ -175,6 +175,7 @@ mod agent_session {
             let source = |name: &RepoName| RepoSource {
                 name: name.clone(),
                 remote: RemoteAddress::new("fake"),
+                checks: Vec::new(),
             };
             Seat {
                 plume: plume(who),
@@ -1998,6 +1999,24 @@ mod agent_session {
 
     #[test]
     fn a_verifier_of_work_without_checks_is_told_none_ran() {
+        let world = unchecked_work();
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        assert!(
+            text.contains("a names no checks, so Plumage ran none. Say so in `summary`."),
+            "{text}"
+        );
+        assert!(!text.contains("Checks Plumage ran"), "{text}");
+        let pass = AgentCall::Submit {
+            summary: prose("Fine."),
+            verdict: Some(Verdict::Pass),
+        };
+        assert!(!say(&mut session, pass).failed);
+    }
+
+    fn unchecked_work() -> World {
         let world = World::with_item("a");
         let commit = world.land("feature", "done");
         let (item, by) = (name("a"), plume("barn"));
@@ -2009,14 +2028,50 @@ mod agent_session {
         block_on(world.board.submit(&item, &by, &submission)).unwrap();
         block_on(world.board.report_checks(&item, &by, Some(&commit), &[])).unwrap();
         world.add("verify-a", Some("a"), Links::default());
-        let mut session = world.open("tawny");
+        world
+    }
+
+    #[test]
+    fn work_that_ran_none_of_its_repo_s_checks_cannot_pass() {
+        let world = unchecked_work();
+        let mut seat = world.seat("tawny");
+        seat.repo.checks = CHECKS.map(|check| check.parse().unwrap()).to_vec();
+        let mut session = block_on(AgentSession::open(
+            world.board.clone(),
+            world.files.clone(),
+            seat,
+        ))
+        .unwrap();
 
         let text = say(&mut session, AgentCall::Whoami).text;
 
+        for part in [
+            "a names no checks, so Plumage ran none, though every item in this repo is to pass \
+             `mise exec -- just check` and `mise exec -- just test`.",
+            "it cannot pass, and Plumage refuses a `pass`.",
+            "say first in `summary` that its checks never ran",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+        assert!(matches!(
+            block_on(session.submit(prose("Looks right."), Some(Verdict::Pass))),
+            Err(SubmitWorkError::Unchecked)
+        ));
+        let pass = AgentCall::Submit {
+            summary: prose("Looks right."),
+            verdict: Some(Verdict::Pass),
+        };
+        let refused = say(&mut session, pass);
         assert!(
-            text.contains("a names no checks, so Plumage ran none."),
-            "{text}"
+            refused.failed && refused.text.contains("Do not pass it"),
+            "{}",
+            refused.text
         );
-        assert!(!text.contains("Checks Plumage ran"), "{text}");
+        assert_eq!(world.count("judge"), 0);
+        let fail = AgentCall::Submit {
+            summary: prose("Its checks never ran."),
+            verdict: Some(Verdict::Fail),
+        };
+        assert!(!say(&mut session, fail).failed);
     }
 }

@@ -1,4 +1,5 @@
 use plumage_client_app::PlumeRecords as _;
+use plumage_kernel::CheckCommand;
 
 use super::*;
 
@@ -10,6 +11,7 @@ fn design_source() -> RepoSource {
     RepoSource {
         name: design(),
         remote: RemoteAddress::new("fake-design"),
+        checks: Vec::new(),
     }
 }
 
@@ -185,4 +187,42 @@ fn a_plume_from_before_repos_carries_on_its_item_after_the_upgrade() {
             .as_deref(),
         Some("precious")
     );
+}
+
+#[test]
+fn work_without_checks_gets_its_repo_s_defaults_when_claimed() {
+    let world = World::new();
+    let defaults: Vec<CheckCommand> = ["just check", "just test"]
+        .map(|check| check.parse().unwrap())
+        .to_vec();
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    assert!(matches!(
+        roost.set_repo_checks(&design(), &defaults),
+        Err(RoostControlError::UnknownRepo)
+    ));
+    world.0.records.fail_next_writes(1);
+    assert!(matches!(
+        roost.set_repo_checks(&repo(), &defaults),
+        Err(RoostControlError::NotRecorded(_))
+    ));
+    roost.set_repo_checks(&repo(), &defaults).unwrap();
+    assert_eq!(roost.status().repos[0].checks, defaults);
+    drop(roost);
+    assert_eq!(world.0.records.repos().unwrap()[0].checks, defaults);
+    world.add("a");
+    world.add_checked("b", &["cargo test"]);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    world.has_finished("b", &status.doing);
+    let a = world.item("a");
+    assert_eq!(a.brief.checks, defaults);
+    let ran = a.result.unwrap().checked.unwrap().runs;
+    let ran: Vec<&CheckCommand> = ran.iter().map(|run| &run.command).collect();
+    assert_eq!(ran, defaults.iter().collect::<Vec<_>>());
+    assert_eq!(a.edits[0].by, plume("tawny"));
+    let b = world.item("b").brief.checks;
+    assert_eq!(b, ["cargo test".parse::<CheckCommand>().unwrap()]);
 }

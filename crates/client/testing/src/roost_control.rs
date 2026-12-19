@@ -6,7 +6,7 @@ use plumage_client_app::{
     Doing, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl, RoostControlError,
     RoostStatus, Toolchain, UnsavedWork,
 };
-use plumage_kernel::{Fault, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -161,6 +161,21 @@ impl RoostControl for FakeRoostControl {
             if state.repos.len() == before {
                 return Err(RoostControlError::UnknownRepo);
             }
+            Ok(())
+        })
+    }
+
+    fn set_repo_checks(
+        &self,
+        name: &RepoName,
+        checks: &[CheckCommand],
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("set_repo_checks", |state| {
+            let mut repos = state.repos.iter_mut();
+            let repo = repos
+                .find(|known| known.name == *name)
+                .ok_or(RoostControlError::UnknownRepo)?;
+            repo.checks = checks.to_vec();
             Ok(())
         })
     }

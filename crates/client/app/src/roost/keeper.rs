@@ -14,9 +14,9 @@ use crate::agent::{checks_failed, failed_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
-    GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered,
-    Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing,
-    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemChanges, ItemDetail,
+    Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId,
+    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 
 pub(super) enum Rest {
@@ -371,6 +371,7 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) async fn begin(&self, item: &ItemName) -> Result<RepoName, Trouble> {
         let detail = self.read(item).await?;
         let repo = self.repo_of(&detail).await?;
+        self.give_default_checks(&detail, &repo).await?;
         let submitted_before = Offered::on(&detail);
         self.ledger.change(|record| {
             record.tally.failed_checks = 0;
@@ -384,6 +385,29 @@ impl<P: RoostPorts> Keeper<P> {
             };
         })?;
         Ok(repo)
+    }
+
+    /// Gives work that names no checks of its own those of its repo here, if it has some. A server
+    /// that will not take them leaves the item as it was, and a notice says so.
+    async fn give_default_checks(&self, item: &ItemDetail, repo: &RepoName) -> Result<(), Trouble> {
+        let defaults = self.source(repo)?.checks;
+        let own = item.card.verifies.is_some() || !item.brief.checks.is_empty();
+        if own || defaults.is_empty() {
+            return Ok(());
+        }
+        let changes = ItemChanges {
+            checks: Some(defaults),
+            ..ItemChanges::default()
+        };
+        let (name, plume) = (&item.card.name, self.ledger.record().setup.plume);
+        if let Err(error) = self.board().edit(name, &plume, &changes).await {
+            let why = full_reason(&error);
+            self.ledger.change(|record| {
+                let notice = format!("{name} was not given its repo's checks: {why}");
+                record.notices.push(notice);
+            })?;
+        }
+        Ok(())
     }
 
     /// The seat of a session that works in this repo, and reads any other the roost has.

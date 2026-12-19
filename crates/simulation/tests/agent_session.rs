@@ -128,6 +128,7 @@ mod agent_session {
             let source = RepoSource {
                 name: RepoName::parse("greeter").unwrap(),
                 remote: RemoteAddress::new(remote.to_str().unwrap()),
+                checks: Vec::new(),
             };
             let seat = Seat {
                 plume: PlumeName::parse(who).unwrap(),
@@ -219,6 +220,7 @@ mod agent_session {
             commit: reviewed,
             work,
             checked,
+            ..
         } = job(&mut barn).await
         else {
             panic!("expected a review");

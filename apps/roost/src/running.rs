@@ -6,7 +6,7 @@ use plumage_client_app::{
     Clock, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
     RoostControlError, RoostStatus, Toolchain, UnsavedWork,
 };
-use plumage_kernel::{PlumeName, RepoName};
+use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
 
 use crate::ports::{Outside, SystemClock};
@@ -127,6 +127,14 @@ impl RoostControl for Running {
 
     fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.remove_repo(name))
+    }
+
+    fn set_repo_checks(
+        &self,
+        name: &RepoName,
+        checks: &[CheckCommand],
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.set_repo_checks(name, checks))
     }
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
