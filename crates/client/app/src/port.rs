@@ -3,8 +3,8 @@ use std::future::Future;
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, Fault,
-    ItemName, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
-    Ruling, Statement, Tag, Thread, ThreadId, Title, UnixMillis, Verdict,
+    ItemName, PlumeName, PlumePresence, ProposalId, Prose, Question, QuestionId, ReleaseReason,
+    Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadId, Title, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -337,6 +337,9 @@ pub trait BoardApi: Send + Sync {
 
     /// Deletes items no plume ever claimed, all or none.
     fn delete(&self, names: &[ItemName]) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+
+    /// Every plume that asked for work, builders and designers alike, ordered by name.
+    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, BoardApiError>> + Send;
 }
 
 /// A design thread to start.

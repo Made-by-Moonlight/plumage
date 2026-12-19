@@ -1,19 +1,23 @@
 #[cfg(test)]
 mod board_actions {
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
-        Judgement, ListQuestionsError, LoadBoardError, ProgressNote, ReportChecksError,
-        RequestContextError, SaveProgressError, ShowItemError, Submission, SubmitItemError,
-        WithdrawItemError, WithdrawQuestionError,
+        Judgement, ListPlumesError, ListQuestionsError, LoadBoardError, ProgressNote, Replies,
+        ReportChecksError, RequestContextError, SaveProgressError, ShowItemError, Submission,
+        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
-    use plumage_client_testing::{FakeBoardApi, InjectedFault};
+    use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
-        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
-        QuestionId, ReleaseReason, Remark, RepoName, Statement, Title, UnixMillis, Verdict,
+        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName,
+        PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark, RepoName, Statement,
+        Tag, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -1232,6 +1236,81 @@ mod board_actions {
             }
         }
         assert_eq!(placed, ["unavailable", "unreachable", "bad response",]);
+    }
+
+    #[test]
+    fn listing_plumes_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in all_api_errors() {
+            api.fail_next(error);
+            match block_on(actions.plumes()) {
+                Err(ListPlumesError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ListPlumesError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ListPlumesError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ListPlumesError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(placed, ["unavailable", "unreachable", "bad response"]);
+    }
+
+    #[test]
+    fn lists_plumes_ordered_by_name_as_they_ask_for_work() {
+        let clock = FakeClock::at(UnixMillis::new(1000));
+        let api = FakeBoardApi::leasing(&clock, Duration::from_secs(60));
+        let actions = BoardActions { api: &api };
+        let repo = RepoName::parse("plumage").unwrap();
+        let auth = Tag::parse("auth").unwrap();
+        let ui = Tag::parse("ui").unwrap();
+
+        assert_eq!(block_on(actions.plumes()).unwrap(), []);
+
+        block_on(actions.assign_item(&Assignee {
+            plume: PlumeName::parse("wren").unwrap(),
+            repos: vec![repo.clone()],
+            tags: vec![auth.clone()],
+        }))
+        .unwrap();
+
+        clock.set(UnixMillis::new(2000));
+        block_on(api.take_reply(
+            &PlumeName::parse("kite").unwrap(),
+            std::slice::from_ref(&repo),
+        ))
+        .unwrap();
+
+        assert_eq!(
+            block_on(actions.plumes()).unwrap(),
+            [
+                PlumePresence {
+                    plume: PlumeName::parse("kite").unwrap(),
+                    role: PlumeRole::Designer,
+                    repos: BTreeSet::from([repo.clone()]),
+                    tags: BTreeSet::new(),
+                    asked_at: UnixMillis::new(2000),
+                },
+                PlumePresence {
+                    plume: PlumeName::parse("wren").unwrap(),
+                    role: PlumeRole::Builder,
+                    repos: BTreeSet::from([repo.clone()]),
+                    tags: BTreeSet::from([auth]),
+                    asked_at: UnixMillis::new(1000),
+                },
+            ]
+        );
+
+        let noted = PlumePresence {
+            plume: PlumeName::parse("kite").unwrap(),
+            role: PlumeRole::Designer,
+            repos: BTreeSet::from([repo]),
+            tags: BTreeSet::from([ui]),
+            asked_at: UnixMillis::new(3000),
+        };
+        api.note_plume(noted.clone());
+        let listed = block_on(actions.plumes()).unwrap();
+        assert_eq!(listed[0], noted);
     }
 
     #[test]
