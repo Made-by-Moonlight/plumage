@@ -169,10 +169,12 @@ mod tests {
                 harness: "codex".to_owned(),
                 repo: None,
                 doing: Doing::Idle,
+                identity: None,
                 notices: Vec::new(),
             }],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            identity: None,
             repos: Vec::new(),
         }
     }

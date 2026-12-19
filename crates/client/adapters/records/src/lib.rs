@@ -7,16 +7,17 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use serde::Serialize;
 
-use stored::{Loaded, Stored, StoredPause, StoredRepos, StoredToolchain};
+use stored::{Loaded, Stored, StoredPause, StoredRepos, StoredRoostIdentity, StoredToolchain};
 
 pub const PAUSED: &str = "_paused.json";
 pub const TOOLCHAIN: &str = "_toolchain.settings";
+pub const IDENTITY: &str = "_identity.settings";
 pub const REPOS: &str = "_repos.settings";
 
 #[derive(Debug, Clone)]
@@ -206,6 +207,33 @@ impl PlumeRecords for RecordFiles {
             self.delete(&path)
         } else {
             self.write(&path, &StoredToolchain::of(toolchain))
+        }
+    }
+
+    fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError> {
+        let path = self.folder.join(IDENTITY);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredRoostIdentity =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        stored
+            .parse()
+            .map(Some)
+            .map_err(|error| damaged(error.to_string()))
+    }
+
+    fn set_identity(&self, identity: Option<&GitIdentity>) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(IDENTITY);
+        match identity {
+            Some(identity) => self.write(&path, &StoredRoostIdentity::of(identity)),
+            None => self.delete(&path),
         }
     }
 

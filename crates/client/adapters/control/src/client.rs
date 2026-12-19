@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus, Toolchain,
-    UnsavedWork,
+    GitIdentity, PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
+    Toolchain, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
@@ -111,6 +111,7 @@ impl RoostControl for RoostSocket {
                 plumes,
                 advice,
                 toolchain,
+                identity,
                 repos,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
@@ -120,6 +121,10 @@ impl RoostControl for RoostSocket {
                     .collect::<Result<_, _>>()?,
                 advice,
                 toolchain: toolchain.parse().map_err(failed)?,
+                identity: identity
+                    .map(wire::WireIdentity::parse)
+                    .transpose()
+                    .map_err(failed)?,
                 repos: repos
                     .into_iter()
                     .map(|repo| repo.parse().map_err(failed))
@@ -143,6 +148,14 @@ impl RoostControl for RoostSocket {
     async fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
         let stored = wire::StoredToolchain::of(toolchain);
         self.order(&Request::Toolchain(stored)).await
+    }
+
+    async fn set_identity(
+        &self,
+        plume: Option<&PlumeName>,
+        identity: Option<&GitIdentity>,
+    ) -> Result<(), RoostControlError> {
+        self.order(&Request::identity(plume, identity)).await
     }
 
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {

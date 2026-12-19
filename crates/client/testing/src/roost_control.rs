@@ -3,8 +3,8 @@ use std::future::{Ready, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Doing, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl, RoostControlError,
-    RoostStatus, Toolchain, UnsavedWork,
+    Doing, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl,
+    RoostControlError, RoostStatus, Toolchain, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 
@@ -35,6 +35,7 @@ struct State {
     plumes: Vec<PlumeStatus>,
     advice: Vec<String>,
     toolchain: Toolchain,
+    identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
@@ -88,6 +89,7 @@ impl FakeRoostControl {
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
             toolchain: state.toolchain.clone(),
+            identity: state.identity.clone(),
             repos: state.repos.clone(),
         })
     }
@@ -144,6 +146,7 @@ impl RoostControl for FakeRoostControl {
                 harness: setup.harness.clone(),
                 repo: None,
                 doing: Doing::LookingForWork,
+                identity: None,
                 notices: Vec::new(),
             });
             Ok(())
@@ -202,6 +205,20 @@ impl RoostControl for FakeRoostControl {
             state.paused = None;
             for plume in &mut state.plumes {
                 plume.doing = Doing::LookingForWork;
+            }
+            Ok(())
+        })
+    }
+
+    fn set_identity(
+        &self,
+        plume: Option<&PlumeName>,
+        identity: Option<&GitIdentity>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("identity", |state| {
+            match plume {
+                Some(plume) => known(state, plume).map(|_| ())?,
+                None => state.identity = identity.cloned(),
             }
             Ok(())
         })

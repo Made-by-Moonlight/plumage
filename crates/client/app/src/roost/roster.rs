@@ -6,10 +6,11 @@ use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
 use super::ledger::Ledger;
 use super::signal::{Farewell, First, Rest, race};
 use super::trouble::Trouble;
+use crate::{ChosenIdentity, GitIdentity};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
     PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, RoostControlError, RoostPorts,
-    RoostStatus, Tally, Toolchain, UnsavedWork, full_reason,
+    RoostStatus, Tally, Toolchain, UnsavedWork, Workspaces as _, full_reason,
 };
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
@@ -19,6 +20,10 @@ pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
     pub toolchain: Toolchain,
+    /// What plumes without an identity of their own commit with, in place of the machine's.
+    pub identity: Option<GitIdentity>,
+    /// What this machine's own git settings gave when a keeper last looked.
+    pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
 }
@@ -29,6 +34,13 @@ pub struct Roost<P: RoostPorts> {
     known: Arc<Mutex<Known<P>>>,
 }
 
+impl<P> Known<P> {
+    /// What a plume with this identity of its own commits with, if anything gives it one.
+    pub fn identity_for(&self, own: Option<&GitIdentity>) -> Option<ChosenIdentity> {
+        ChosenIdentity::choose(own, self.identity.as_ref(), self.machine.as_ref())
+    }
+}
+
 impl<P: RoostPorts> Roost<P> {
     /// Reads the plumes and ends whatever a previous run left behind, before anything touches a
     /// workspace. Run each keeper returned. A plume whose last session cannot be ended has one
@@ -37,6 +49,8 @@ impl<P: RoostPorts> Roost<P> {
         let ports = Arc::new(ports);
         let paused = ports.records().paused_since()?;
         let toolchain = ports.records().toolchain()?;
+        let identity = ports.records().identity()?;
+        let machine = ports.workspaces().machine_identity().await;
         let records = ports.records().load()?;
         let repos = ports.records().repos()?;
         let mut plumes = BTreeMap::new();
@@ -60,13 +74,28 @@ impl<P: RoostPorts> Roost<P> {
             plumes,
             paused,
             toolchain,
+            identity,
+            machine,
             repos,
         }));
+        Self::apply_identities(
+            &ports,
+            &known.lock().unwrap_or_else(PoisonError::into_inner),
+        );
         let keepers = ledgers
             .into_iter()
             .map(|ledger| Keeper::new(Arc::clone(&ports), ledger, Arc::clone(&known), true))
             .collect();
         Ok((Self { ports, known }, keepers))
+    }
+
+    fn apply_identities(ports: &P, known: &Known<P>) {
+        for (plume, ledger) in &known.plumes {
+            let own = ledger.record().identity;
+            if let Some(chosen) = known.identity_for(own.as_ref()) {
+                ports.workspaces().use_identity(plume, &chosen.identity);
+            }
+        }
     }
 
     fn known(&self) -> MutexGuard<'_, Known<P>> {
@@ -128,9 +157,17 @@ impl<P: RoostPorts> Roost<P> {
         let known = self.known();
         RoostStatus {
             paused: known.paused,
-            plumes: known.plumes.values().map(|one| one.status()).collect(),
+            plumes: known
+                .plumes
+                .values()
+                .map(|one| PlumeStatus {
+                    identity: known.identity_for(one.record().identity.as_ref()),
+                    ..one.status()
+                })
+                .collect(),
             advice: Vec::new(),
             toolchain: known.toolchain.clone(),
+            identity: known.identity.clone(),
             repos: known.repos.clone(),
         }
     }
@@ -239,6 +276,31 @@ impl<P: RoostPorts> Roost<P> {
             .set_toolchain(toolchain)
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
         known.toolchain = toolchain.clone();
+        Ok(())
+    }
+
+    /// Writes the identity down first, so that it holds after a restart. Without a plume it is the
+    /// roost's, for every plume without one of its own. Work started from now on carries it.
+    pub fn set_identity(
+        &self,
+        plume: Option<&PlumeName>,
+        identity: Option<&GitIdentity>,
+    ) -> Result<(), RoostControlError> {
+        let own = plume.map(|plume| self.find(plume)).transpose()?;
+        let mut known = self.known();
+        let not_written = |error| RoostControlError::NotRecorded(full_reason(&error));
+        if let Some(ledger) = own {
+            ledger
+                .change(|record| record.identity = identity.cloned())
+                .map_err(not_written)?;
+        } else {
+            self.ports
+                .records()
+                .set_identity(identity)
+                .map_err(not_written)?;
+            known.identity = identity.cloned();
+        }
+        Self::apply_identities(&self.ports, &known);
         Ok(())
     }
 

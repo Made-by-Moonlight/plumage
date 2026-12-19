@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Doing, PlumeSetup, RemoteAddress, Removed, RepoSource, Role,
-    RoostControl, RoostControlError, RoostStatus, Toolchain, ToolchainError, ToolchainVariable,
-    UnsavedWork, age_label, full_reason,
+    BoardActions, BoardApi, BoardView, Doing, GitIdentity, IdentityError, NO_IDENTITY, PlumeSetup,
+    RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError, RoostStatus,
+    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 
@@ -46,6 +46,12 @@ fn plumes_text(
     if !roost.toolchain.is_empty() {
         lines.push(roost.toolchain.words());
     }
+    if let Some(identity) = &roost.identity {
+        lines.push(format!(
+            "plumes without an identity of their own commit as {}",
+            identity.words()
+        ));
+    }
     lines.extend(roost.advice.iter().cloned());
     if roost.plumes.is_empty() {
         lines.push("no plumes here yet; add one with `plumage spawn`".to_owned());
@@ -69,6 +75,10 @@ fn plumes_text(
             repo,
             doing
         ));
+        lines.push(match &plume.identity {
+            Some(chosen) => format!("    commits as: {}", chosen.words()),
+            None => "    commits as: nobody yet; `plumage identity` says how to set one".to_owned(),
+        });
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
     }
@@ -199,6 +209,54 @@ enum Refused {
     Roost(RoostControlError),
     #[error(transparent)]
     Toolchain(ToolchainError),
+    #[error(transparent)]
+    Identity(IdentityError),
+}
+
+fn identity_text(roost: &RoostStatus) -> String {
+    let mut lines = vec![match &roost.identity {
+        Some(identity) => format!("this roost's identity: {}", identity.words()),
+        None => "this roost has no identity of its own; plumes use the machine's git settings"
+            .to_owned(),
+    }];
+    for plume in &roost.plumes {
+        lines.push(match &plume.identity {
+            Some(chosen) => format!("{:<14} {}", plume.plume.as_str(), chosen.words()),
+            None => format!("{:<14} nobody yet", plume.plume.as_str()),
+        });
+    }
+    if roost.plumes.iter().any(|plume| plume.identity.is_none()) {
+        lines.push(NO_IDENTITY.to_owned());
+    }
+    lines.join("\n") + "\n"
+}
+
+async fn set_identity(
+    roost: &impl RoostControl,
+    plume: Option<PlumeName>,
+    given: Option<(String, String)>,
+    clear: bool,
+) -> Result<String, Refused> {
+    if given.is_none() && !clear {
+        let status = roost.status().await.map_err(Refused::Roost)?;
+        return Ok(identity_text(&status));
+    }
+    let identity = given
+        .map(|(name, email)| GitIdentity::parse(&name, &email))
+        .transpose()
+        .map_err(Refused::Identity)?;
+    roost
+        .set_identity(plume.as_ref(), identity.as_ref())
+        .await
+        .map_err(Refused::Roost)?;
+    let whose = plume.map_or_else(|| "the roost".to_owned(), |plume| plume.to_string());
+    Ok(match identity {
+        Some(identity) => format!(
+            "commits for {whose} carry {}; sessions that are running keep what they started with\n",
+            identity.words()
+        ),
+        None => format!("{whose} has no identity of its own now\n"),
+    })
 }
 
 fn toolchain_text(roost: &RoostStatus) -> String {
@@ -304,6 +362,12 @@ async fn act(
             let removed = roost.remove(&name, unsaved).await.map_err(refused)?;
             Ok(removed_text(&name, &removed))
         }
+        PlumeCommand::Identity {
+            plume,
+            name,
+            email,
+            clear,
+        } => set_identity(roost, plume, name.zip(email), clear).await,
         PlumeCommand::Toolchain {
             paths,
             variables,
@@ -332,14 +396,23 @@ pub async fn run(
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        BoardView, Card, CardState, Doing, GaveUp, PlumeStatus, RemoteAddress, Removed, RepoSource,
-        RoostStatus, Toolchain,
+        BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, IdentitySource,
+        PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
     };
     use plumage_kernel::{ItemKind, ItemName, Title, UnixMillis};
 
     use std::collections::BTreeMap;
 
-    use super::{given_back, plumes_text, reachable_from_anywhere, removed_text, repos_text};
+    use super::{
+        given_back, identity_text, plumes_text, reachable_from_anywhere, removed_text, repos_text,
+    };
+
+    fn chosen(name: &str, email: &str, source: IdentitySource) -> ChosenIdentity {
+        ChosenIdentity {
+            identity: GitIdentity::parse(name, email).unwrap(),
+            source,
+        }
+    }
 
     fn repos() -> Vec<RepoSource> {
         vec![RepoSource {
@@ -370,6 +443,11 @@ mod tests {
                 | Doing::Stopped => Some("plumage".parse().unwrap()),
             },
             doing,
+            identity: match name {
+                "barn" => Some(chosen("Barn", "barn@example.com", IdentitySource::Plume)),
+                "snowy" => Some(chosen("Kit", "kit@example.com", IdentitySource::Machine)),
+                _ => None,
+            },
             notices: notices.iter().map(ToString::to_string).collect(),
         };
         let plumes = vec![
@@ -421,6 +499,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
+            identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: repos(),
         };
         insta::assert_snapshot!(plumes_text(
@@ -433,6 +512,7 @@ mod tests {
             plumes: Vec::new(),
             advice: vec!["no harness is here".to_owned()],
             toolchain: Toolchain::default(),
+            identity: None,
             repos: Vec::new(),
         };
         insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), UnixMillis::new(0)), @r"
@@ -475,6 +555,7 @@ mod tests {
             harness: "claude".to_owned(),
             repo: None,
             doing: Doing::Idle,
+            identity: None,
             notices: Vec::new(),
         };
         let roost = RoostStatus {
@@ -482,12 +563,47 @@ mod tests {
             plumes: vec![idle("kite"), idle("wren")],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            identity: None,
             repos: repos(),
         };
         insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), now), @r"
         kite           claude       -                idle, nothing on the board is for it
+            commits as: nobody yet; `plumage identity` says how to set one
         wren           claude       -                idle, skipping 2 items it gave back
+            commits as: nobody yet; `plumage identity` says how to set one
         ");
+    }
+
+    #[test]
+    fn says_who_each_plume_commits_as_and_how_to_change_it() {
+        let plume = |name: &str, identity| PlumeStatus {
+            plume: name.parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: None,
+            doing: Doing::Idle,
+            identity,
+            notices: Vec::new(),
+        };
+        let roost = |plumes, identity| RoostStatus {
+            paused: None,
+            plumes,
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            identity,
+            repos: Vec::new(),
+        };
+        let own = Some(chosen("Barn", "barn@example.com", IdentitySource::Plume));
+        let machine = Some(chosen("Kit", "kit@example.com", IdentitySource::Machine));
+        let all = roost(vec![plume("barn", own), plume("snowy", machine)], None);
+        insta::assert_snapshot!(identity_text(&all), @r"
+        this roost has no identity of its own; plumes use the machine's git settings
+        barn           Barn <barn@example.com> (set for this plume)
+        snowy          Kit <kit@example.com> (from this machine's git settings)
+        ");
+        let none = roost(vec![plume("tawny", None)], None);
+        let said = identity_text(&none);
+        assert!(said.contains("tawny          nobody yet\n"));
+        assert!(said.ends_with("`plumage identity --plume PLUME --name NAME --email EMAIL`\n"));
     }
 
     #[test]
@@ -501,6 +617,7 @@ mod tests {
                 item: item.map(|item| item.parse().unwrap()),
                 untold: untold.map(ToOwned::to_owned),
             },
+            identity: None,
             notices: Vec::new(),
         };
         let paused = |plumes| RoostStatus {
@@ -508,6 +625,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            identity: None,
             repos: repos(),
         };
         let plumes = vec![
@@ -522,7 +640,9 @@ mod tests {
         insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         snowy          claude       -                paused
+            commits as: nobody yet; `plumage identity` says how to set one
         tawny          claude       plumage          paused, keeping token-rotation; its claim could not be looked after: the server could not be reached
+            commits as: nobody yet; `plumage identity` says how to set one
         ");
         insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), later), @r"
         paused since 2 h ago; carry on with `plumage resume`

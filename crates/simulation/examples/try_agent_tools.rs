@@ -8,7 +8,7 @@ use plumage_backend_testing::{FixedClock, InMemoryItemStore};
 use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
-    Admittance, AgentDoor, AgentSession, BoardApi, Draft, HarnessSession, Harnesses,
+    Admittance, AgentDoor, AgentSession, BoardApi, Draft, GitIdentity, HarnessSession, Harnesses,
     PermissionPolicy, RemoteAddress, RepoSource, Seat, SessionLaunch, ToolKind, Toolchain,
 };
 use plumage_client_domain::{Brief, Links};
@@ -130,6 +130,10 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
         resume: None,
         toolchain: Toolchain::default(),
         builds: true,
+        identity: GitIdentity {
+            name: "Test".to_owned(),
+            email: "test@localhost".to_owned(),
+        },
     };
     let running = AcpHarnesses::default()
         .start(&launch, Arc::new(()))

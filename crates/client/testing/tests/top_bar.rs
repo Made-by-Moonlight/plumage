@@ -24,6 +24,7 @@ mod top_bar {
             harness: "claude".to_owned(),
             repo: Some("plumage".parse().unwrap()),
             doing,
+            identity: None,
             notices: notices.iter().map(ToString::to_string).collect(),
         }
     }

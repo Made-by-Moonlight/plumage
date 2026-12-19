@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use plumage_client_app::{HarnessDefinition, InstructionChannel, Pace, RoostPorts};
+use plumage_client_app::{GitIdentity, HarnessDefinition, InstructionChannel, Pace, RoostPorts};
 
 use crate::{
     FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeHarnesses, FakeRecords, FakeWorkspaces,
@@ -25,6 +25,10 @@ impl Default for FakeRoostPorts {
     fn default() -> Self {
         let clock = FakeClock::default();
         let (door, workspaces) = (FakeDoor::new(), FakeWorkspaces::new());
+        workspaces.set_machine_identity(Some(GitIdentity {
+            name: "Machine".to_owned(),
+            email: "machine@example.com".to_owned(),
+        }));
         let harnesses = FakeHarnesses::with_tools(&clock, &door, &workspaces);
         Self {
             board: FakeBoardApi::leasing(&clock, LEASE),

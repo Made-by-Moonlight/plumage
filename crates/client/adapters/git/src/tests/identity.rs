@@ -12,6 +12,7 @@ use plumage_kernel::CommitId;
 
 use super::bench::{Bench, LIMITS, git, item, of_kind, order_at, plume, repo_at};
 use crate::{GitWorkspaces, Identity};
+use plumage_client_app::GitIdentity;
 
 fn workspaces_with(bench: &Bench, name: &str, email: &str) -> GitWorkspaces {
     GitWorkspaces::new(
@@ -382,4 +383,86 @@ async fn global_git_config_is_never_read_for_identity_or_written() {
     );
     assert_eq!(fs::read_to_string(&global_config).unwrap(), global_text);
     assert_eq!(fs::read_to_string(&home_config).unwrap(), global_text);
+}
+
+#[tokio::test]
+async fn a_plume_told_its_own_identity_commits_with_it_and_others_keep_the_roosts() {
+    let bench = Bench::new();
+    let workspaces = workspaces_with(&bench, "Finch", "finch@example.com");
+    let own = GitIdentity::parse("Wren", "wren@example.com").unwrap();
+    Workspaces::use_identity(&workspaces, &plume("tawny"), &own);
+
+    let opened = Workspaces::open(
+        &workspaces,
+        &Opening {
+            plume: plume("tawny"),
+            repo: bench.repo(),
+            holding: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_local_identity(&opened, "Wren", "wren@example.com");
+    let other = Workspaces::open(
+        &workspaces,
+        &Opening {
+            plume: plume("snowy"),
+            repo: bench.repo(),
+            holding: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_local_identity(&other, "Finch", "finch@example.com");
+
+    let prepared = Workspaces::prepare(&workspaces, &bench.order("first"))
+        .await
+        .unwrap();
+    bench.write(&prepared.path, "feature", "done");
+    let saved = Workspaces::save(&workspaces, &bench.place())
+        .await
+        .unwrap()
+        .commit
+        .unwrap();
+    assert_eq!(
+        commit_identities(&bench.mirror(), saved.as_str()),
+        "Wren <wren@example.com> | Wren <wren@example.com>"
+    );
+
+    let later = GitIdentity::parse("Kite", "kite@example.com").unwrap();
+    Workspaces::use_identity(&workspaces, &plume("tawny"), &later);
+    Workspaces::resume(&workspaces, &bench.place(), &item("first"))
+        .await
+        .unwrap();
+    assert_local_identity(&prepared.path, "Kite", "kite@example.com");
+}
+
+#[tokio::test]
+async fn the_machines_identity_is_what_its_git_settings_say_and_nothing_less() {
+    let bench = Bench::new();
+    let workspaces = workspaces_with(&bench, "Finch", "finch@example.com");
+    let settings = bench.folder.path().join("gitconfig");
+    let nowhere = Path::new("/dev/null");
+    let git = &workspaces.git;
+    let read = async |global: &Path| {
+        let env = [
+            ("GIT_CONFIG_GLOBAL", global),
+            ("GIT_CONFIG_NOSYSTEM", Path::new("1")),
+        ];
+        git.identity_from_git(&env).await
+    };
+
+    assert_eq!(read(nowhere).await, None);
+    fs::write(&settings, "[user]\n\tname = Kit Wren\n").unwrap();
+    assert_eq!(read(&settings).await, None);
+    fs::write(
+        &settings,
+        "[user]\n\tname = Kit Wren\n\temail = kit@example.com\n",
+    )
+    .unwrap();
+    let found = read(&settings).await.unwrap();
+    assert_eq!(
+        (found.name.as_str(), found.email.as_str()),
+        ("Kit Wren", "kit@example.com")
+    );
 }

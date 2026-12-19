@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use plumage_kernel::{Fault, UnixMillis};
 
-use crate::{SaveRecordError, Toolchain};
+use crate::{GitIdentity, SaveRecordError, Toolchain};
 
 /// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
 /// not code.
@@ -184,6 +184,8 @@ pub struct SessionLaunch {
     pub toolchain: Toolchain,
     /// Whether the session builds, and so commits in its workspace.
     pub builds: bool,
+    /// What the harness's commits carry, as `GIT_AUTHOR_*` and `GIT_COMMITTER_*`.
+    pub identity: GitIdentity,
 }
 
 /// What to answer when a harness asks before using a tool that is not always allowed.
