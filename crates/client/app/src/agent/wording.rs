@@ -14,7 +14,7 @@ use super::session::{
     SubmitWorkError, Whoami, WhoamiError, WithdrawError,
 };
 use crate::check::last_of;
-use crate::{BoardApi, Leftovers, ProgressNote, Replies, Reply, SavedKind, Workspaces};
+use crate::{BoardApi, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, Workspaces};
 
 const MOST_NOTES: usize = 20;
 const MOST_LEFTOVER_LINES: usize = 100;
@@ -609,9 +609,10 @@ fn brief(assignment: &Assignment) -> String {
                 branch,
                 beginning,
                 conflicts,
+                unmerged,
             },
             None,
-        ) => build_steps(assignment, branch.as_str(), beginning, conflicts),
+        ) => build_steps(assignment, branch.as_str(), beginning, conflicts, unmerged),
         (
             Job::Verify {
                 commit,
@@ -701,6 +702,7 @@ fn build_steps(
     branch: &str,
     beginning: &Beginning,
     conflicts: &[PathBuf],
+    unmerged: &[Needed],
 ) -> String {
     let start = match beginning {
         Beginning::Fresh => {
@@ -740,14 +742,25 @@ fn build_steps(
     );
     if !conflicts.is_empty() {
         text.push_str(
-            "\nA merge of the default branch is open. Resolve the conflicts in these files and \
-             commit, before anything else:\n",
+            "\nA merge is open, of the default branch or of finished work this item needs. Resolve \
+             the conflicts in these files and commit, before anything else:\n",
         );
         let mut files = Content::default();
         for file in conflicts {
             files.line(file.to_string_lossy().escape_debug());
         }
         text.push_str(&files.0);
+    }
+    if !unmerged.is_empty() {
+        text.push_str(
+            "\nThen merge the finished work this item needs that is not in yet, one at a time, \
+             resolving and committing each:\n",
+        );
+        let mut merges = Content::default();
+        for needed in unmerged {
+            merges.line(format!("git merge {} ({})", needed.commit, needed.item));
+        }
+        text.push_str(&merges.0);
     }
     let steps = format!(
         "\nDo this:\n\

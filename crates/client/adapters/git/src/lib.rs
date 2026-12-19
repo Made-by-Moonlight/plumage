@@ -387,19 +387,35 @@ impl GitWorkspaces {
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
         let start = self.start_of(&mirror, &order.start, &default).await?;
+        for need in &order.needs {
+            let commit = StartFrom::Commit(need.commit.clone());
+            self.start_of(&mirror, &commit, &default).await?;
+        }
         let mut record = self
             .keep_work(&desk, &mirror, &order.plume, Some(&order.item))
             .await?;
 
         let branch = BranchName::for_item(&order.item);
-        let purpose = Purpose::Build(&branch);
+        let purpose = Purpose::Build(&branch, &order.needs);
         self.check_out(&desk, mirror, &order.plume, &start, purpose, &mut record)
             .await?;
         let checkout = self.checkout(&desk);
-        let conflicts = match order.start {
-            StartFrom::Saved(_) => checkout.merge(&default).await?,
+        let mut conflicts = match order.start {
+            StartFrom::Saved(_) => {
+                let message = "Bring in the latest default branch";
+                checkout.merge(&default, message).await?
+            }
             StartFrom::DefaultBranch | StartFrom::Commit(_) => Vec::new(),
         };
+        let mut unmerged = Vec::new();
+        for need in &order.needs {
+            if !conflicts.is_empty() {
+                unmerged.push(need.clone());
+            } else if !checkout.has(&need.commit).await? {
+                let message = format!("Bring in the finished work of {}", need.item);
+                conflicts = checkout.merge(&need.commit, &message).await?;
+            }
+        }
         let commit = checkout.head().await?;
         let held = Held {
             item: order.item.clone(),
@@ -411,6 +427,7 @@ impl GitWorkspaces {
             branch,
             commit,
             conflicts,
+            unmerged,
             leftovers,
         })
     }

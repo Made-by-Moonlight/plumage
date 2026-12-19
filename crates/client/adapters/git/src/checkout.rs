@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+use plumage_client_app::Needed;
 use plumage_kernel::{BranchName, CommitId, PlumeName};
 
 use crate::command::{Call, Git};
@@ -20,7 +21,7 @@ pub struct Checkout<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Purpose<'a> {
-    Build(&'a BranchName),
+    Build(&'a BranchName, &'a [Needed]),
     Review,
     Idle,
 }
@@ -49,7 +50,7 @@ impl<'a> Checkout<'a> {
     ) -> Result<(), Trouble> {
         let repo = self.repo();
         let branch = match purpose {
-            Purpose::Build(branch) => branch.as_str(),
+            Purpose::Build(branch, _) => branch.as_str(),
             Purpose::Review => "plumage-review",
             Purpose::Idle => "plumage-idle",
         };
@@ -66,10 +67,17 @@ impl<'a> Checkout<'a> {
             .arg(mirror.dir())
             .in_repo(&repo);
         let fetch = match purpose {
-            Purpose::Build(branch) => fetch
-                .arg(format!("{offered}:refs/heads/{branch}"))
-                .arg("+refs/remotes/origin/*:refs/remotes/origin/*")
-                .arg("+refs/tags/*:refs/tags/*"),
+            Purpose::Build(branch, needs) => {
+                let mut fetch = fetch
+                    .arg(format!("{offered}:refs/heads/{branch}"))
+                    .arg("+refs/remotes/origin/*:refs/remotes/origin/*")
+                    .arg("+refs/tags/*:refs/tags/*");
+                for need in needs {
+                    let offered = mirror.offer(plume, &need.commit).await?;
+                    fetch = fetch.arg(format!("+{offered}:{}", needed_ref(&need.commit)));
+                }
+                fetch
+            }
             Purpose::Review => fetch
                 .arg(format!("{offered}:refs/plumage/review"))
                 .arg("+refs/plumage/default*:refs/remotes/origin/default*"),
@@ -81,7 +89,7 @@ impl<'a> Checkout<'a> {
         self.git.run(fetch).await?;
 
         match purpose {
-            Purpose::Build(_) => self.follow(mirror, &repo).await,
+            Purpose::Build(..) => self.follow(mirror, &repo).await,
             Purpose::Idle => {
                 self.follow(mirror, &repo).await?;
                 self.detach(commit, &repo).await
@@ -242,10 +250,28 @@ impl<'a> Checkout<'a> {
             .collect())
     }
 
-    pub async fn merge(&self, other: &CommitId) -> Result<Vec<PathBuf>, Trouble> {
+    pub async fn has(&self, other: &CommitId) -> Result<bool, Trouble> {
+        let ancestor = self.call(&["merge-base", "--is-ancestor", other.as_str(), "HEAD"]);
+        let ancestor = self.git.ask(ancestor).await?;
+        match ancestor.code {
+            Some(0) => return Ok(true),
+            Some(1) => {}
+            Some(_) | None => return Err(ancestor.failure()),
+        }
+        let merged = self.call(&["merge-tree", "--write-tree", "--no-messages", "HEAD"]);
+        let merged = self.git.ask(merged.arg(other.as_str())).await?;
+        if !merged.success {
+            return Ok(false);
+        }
+        let ours = self.call(&["rev-parse", "--verify", "HEAD^{tree}"]);
+        let ours = self.git.run(ours).await?;
+        Ok(merged.text().lines().next() == ours.text().lines().next())
+    }
+
+    pub async fn merge(&self, other: &CommitId, message: &str) -> Result<Vec<PathBuf>, Trouble> {
         let merge = self
             .call(&["merge", "--quiet", "--no-edit", "--no-stat", "-m"])
-            .arg("Bring in the latest default branch")
+            .arg(message)
             .arg(other.as_str());
         let merged = self.git.ask(merge).await?;
         if merged.success {
@@ -273,4 +299,8 @@ impl<'a> Checkout<'a> {
             .await?;
         commit_in(head)
     }
+}
+
+fn needed_ref(commit: &CommitId) -> String {
+    format!("refs/remotes/needed/{commit}")
 }

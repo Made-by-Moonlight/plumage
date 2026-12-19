@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 
 use plumage_client_domain::{CardState, Checked, ItemDetail};
+
+use crate::Needed;
 use plumage_kernel::{
     BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question, RepoName,
 };
@@ -41,8 +43,11 @@ pub enum Job {
     Build {
         branch: BranchName,
         beginning: Beginning,
-        /// Files to resolve in a merge with the default branch that was left open.
+        /// Files to resolve in a merge with the default branch or with needed work that was left
+        /// open.
         conflicts: Vec<PathBuf>,
+        /// Needed work to merge once the open merge is finished.
+        unmerged: Vec<Needed>,
     },
     /// Judge finished work, in a checkout nothing is kept from.
     Verify {
