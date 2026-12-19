@@ -4,17 +4,18 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
-    DesignApiError, Draft, Judgement, ProgressNote, Questions, Replies, Reply, Snapshot,
-    Submission,
+    DesignApiError, Draft, Edited, ItemChanges, Judgement, ProgressNote, Questions, Replies, Reply,
+    Snapshot, Submission,
 };
 use plumage_client_domain::{
     AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
     WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, Decision, Fault, ItemKind, ItemName, Message, Opening,
-    PlumeName, Proposal, Prose, Question, QuestionId, ReleaseReason, Remark, ReplyHold, RepoName,
-    Settled, Stage, Step, Thread, ThreadId, UnixMillis, Verdict,
+    AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
+    ItemKind, ItemName, Message, Opening, PlumeName, Proposal, Prose, Question, QuestionId,
+    ReleaseReason, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread, ThreadId, UnixMillis,
+    Verdict, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -39,6 +40,10 @@ fn claimed(plume: &PlumeName, now: UnixMillis, before: &CardState) -> CardState 
         paused: None,
         failed_tries,
     }
+}
+
+fn texts<T: ToString>(values: &[T]) -> Vec<String> {
+    values.iter().map(ToString::to_string).collect()
 }
 
 fn done(plume: &PlumeName, now: UnixMillis, verdict: Option<Verdict>) -> CardState {
@@ -327,6 +332,9 @@ impl FakeBoardApi {
             state: CardState::Open,
             needs_person: false,
             to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            claimed_before: false,
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
@@ -338,8 +346,155 @@ impl FakeBoardApi {
             result: None,
             questions: Vec::new(),
             decision: None,
+            edits: Vec::new(),
         });
         Ok(card)
+    }
+
+    fn unheld(state: &State, name: &ItemName) -> Result<(), BoardApiError> {
+        let item = state
+            .items
+            .iter()
+            .find(|item| &item.card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        match state.as_seen(&item.card).state {
+            CardState::Open => Ok(()),
+            CardState::Waiting(question) => Err(BoardApiError::AwaitsAnswer {
+                question: question.id.clone(),
+            }),
+            CardState::Claimed { plume, .. } => Err(BoardApiError::ClaimedByOther { by: plume }),
+            CardState::Done { .. } => Err(BoardApiError::ItemDone),
+        }
+    }
+
+    fn withdraw_now(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Card, BoardApiError> {
+        let mut state = self.state();
+        state.called("withdraw")?;
+        Self::unheld(&state, name)?;
+        let now = state.clock.now();
+        let card = state
+            .items
+            .iter_mut()
+            .map(|item| &mut item.card)
+            .find(|card| &card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        card.state = CardState::Open;
+        card.withdrawn.get_or_insert_with(|| Withdrawal {
+            by: by.clone(),
+            at: now,
+            reason: reason.clone(),
+        });
+        Ok(card.clone())
+    }
+
+    fn edit_now(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> Result<Edited, BoardApiError> {
+        let mut state = self.state();
+        state.called("edit")?;
+        Self::unheld(&state, name)?;
+        for need in changes.needs.iter().flatten() {
+            if need == name {
+                return Err(BoardApiError::NeedsItself);
+            }
+            if !state.items.iter().any(|item| &item.card.name == need) {
+                return Err(BoardApiError::UnknownLinkedItem(need.clone()));
+            }
+        }
+        let now = state.clock.now();
+        let item = state
+            .items
+            .iter_mut()
+            .find(|item| &item.card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        if let Some(withdrawal) = &item.card.withdrawn {
+            return Err(BoardApiError::Withdrawn {
+                by: withdrawal.by.clone(),
+            });
+        }
+        let mut edited = Vec::new();
+        let mut note = |field, was: Vec<String>, now: Vec<String>| {
+            if was != now {
+                edited.push(FieldChange { field, was });
+            }
+        };
+        if let Some(outcome) = &changes.outcome {
+            let was = item.brief.outcome.replace(outcome.clone());
+            note(
+                ItemField::Outcome,
+                was.iter().map(ToString::to_string).collect(),
+                vec![outcome.to_string()],
+            );
+        }
+        if let Some(checks) = &changes.checks {
+            let was = std::mem::replace(&mut item.brief.checks, checks.clone());
+            note(ItemField::Checks, texts(&was), texts(checks));
+        }
+        if let Some(needs) = &changes.needs {
+            let was = std::mem::replace(&mut item.links.needs, needs.clone());
+            note(ItemField::Needs, texts(&was), texts(needs));
+        }
+        if let Some(paths) = &changes.paths {
+            let was = std::mem::replace(&mut item.brief.paths, paths.clone());
+            note(ItemField::Paths, texts(&was), texts(paths));
+        }
+        if let Some(lines) = &changes.out_of_scope {
+            let was = std::mem::replace(&mut item.brief.out_of_scope, lines.clone());
+            note(ItemField::OutOfScope, texts(&was), texts(lines));
+        }
+        if let Some(tags) = &changes.tags {
+            let was = std::mem::replace(&mut item.card.tags, tags.clone());
+            note(ItemField::Tags, texts(&was), texts(tags));
+        }
+        let edit = (!edited.is_empty()).then(|| ItemEdit {
+            by: by.clone(),
+            at: now,
+            changes: edited,
+        });
+        item.edits.extend(edit.clone());
+        Ok(Edited {
+            card: item.card.clone(),
+            edit,
+        })
+    }
+
+    fn delete_now(&self, names: &[ItemName]) -> Result<(), BoardApiError> {
+        let mut state = self.state();
+        state.called("delete")?;
+        for name in names {
+            let item = state
+                .items
+                .iter()
+                .find(|item| &item.card.name == name)
+                .ok_or(BoardApiError::NotFound)?;
+            if item.card.claimed_before || item.card.state != CardState::Open {
+                return Err(BoardApiError::HasHistory { item: name.clone() });
+            }
+            let by: Vec<ItemName> = state
+                .items
+                .iter()
+                .filter(|other| {
+                    other.links.needs.contains(name) && !names.contains(&other.card.name)
+                })
+                .map(|other| other.card.name.clone())
+                .collect();
+            if !by.is_empty() {
+                return Err(BoardApiError::NeededBy {
+                    item: name.clone(),
+                    by,
+                });
+            }
+        }
+        state.items.retain(|item| !names.contains(&item.card.name));
+        Ok(())
     }
 
     fn change(
@@ -360,6 +515,7 @@ impl FakeBoardApi {
             .find(|card| &card.name == name)
             .ok_or(BoardApiError::NotFound)?;
         card.state = to(now, &card.state);
+        card.claimed_before |= matches!(card.state, CardState::Claimed { .. });
         Ok(card.clone())
     }
 
@@ -390,6 +546,11 @@ impl FakeBoardApi {
             if let Some(question) = item.and_then(|item| item.card.question()) {
                 return Err(BoardApiError::AwaitsAnswer {
                     question: question.id.clone(),
+                });
+            }
+            if let Some(withdrawal) = item.and_then(|item| item.card.withdrawn.as_ref()) {
+                return Err(BoardApiError::Withdrawn {
+                    by: withdrawal.by.clone(),
                 });
             }
             match state.check_hold(name, plume) {
@@ -423,11 +584,13 @@ impl FakeBoardApi {
             .zip(seen)
             .find(|(item, seen)| {
                 seen.state == CardState::Open
+                    && seen.withdrawn.is_none()
                     && item.brief.repo.as_ref() == Some(&assignee.repo)
                     && !given_up.contains(&(seen.name.clone(), plume.clone()))
             })
             .map(|(item, _)| {
                 item.card.state = claimed(plume, now, &item.card.state);
+                item.card.claimed_before = true;
                 item.card.clone()
             }))
     }
@@ -1014,5 +1177,30 @@ impl BoardApi for FakeBoardApi {
     async fn allow(&self, name: &ItemName) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.change("allow", name, |_| Ok(()), |_, state| state.clone())
+    }
+
+    async fn withdraw(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.withdraw_now(name, by, reason)
+    }
+
+    async fn edit(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> Result<Edited, BoardApiError> {
+        self.answering().await;
+        self.edit_now(name, by, changes)
+    }
+
+    async fn delete(&self, names: &[ItemName]) -> Result<(), BoardApiError> {
+        self.answering().await;
+        self.delete_now(names)
     }
 }

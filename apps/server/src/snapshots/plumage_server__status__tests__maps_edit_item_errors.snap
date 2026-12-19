@@ -1,0 +1,15 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"EditItemError::NotFound\",\nsuper::edit_item(&EditItemError::NotFound)),\n(\"EditItemError::HeldBy\",\nsuper::edit_item(&EditItemError::HeldBy { by: tawny() })),\n(\"EditItemError::AwaitsAnswer\",\nsuper::edit_item(&EditItemError::AwaitsAnswer\n{ question: first_question() })),\n(\"EditItemError::AlreadyDone\", super::edit_item(&EditItemError::AlreadyDone)),\n(\"EditItemError::Withdrawn\",\nsuper::edit_item(&EditItemError::Withdrawn { by: tawny() })),\n(\"EditItemError::NeedsItself\", super::edit_item(&EditItemError::NeedsItself)),\n(\"EditItemError::UnknownLinkedItem\",\nsuper::edit_item(&EditItemError::UnknownLinkedItem(ItemName::parse(\"ghost\").unwrap()))),\n(\"EditItemError::ChecksOnVerification\",\nsuper::edit_item(&EditItemError::ChecksOnVerification)),\n(\"EditItemError::OutcomeOnVerification\",\nsuper::edit_item(&EditItemError::OutcomeOnVerification)),\n(\"EditItemError::Contended\", super::edit_item(&EditItemError::Contended)),\n(\"EditItemError::Unavailable\",\nsuper::edit_item(&EditItemError::Unavailable(fault()))),])"
+---
+EditItemError::NotFound                NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+EditItemError::HeldBy                  FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+EditItemError::AwaitsAnswer            FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
+EditItemError::AlreadyDone             FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+EditItemError::Withdrawn               FailedPrecondition   ERROR_REASON_ITEM_WITHDRAWN            [("by", "tawny")]
+EditItemError::NeedsItself             InvalidArgument      ERROR_REASON_NEEDS_ITSELF              []
+EditItemError::UnknownLinkedItem       FailedPrecondition   ERROR_REASON_UNKNOWN_LINKED_ITEM       [("item", "ghost")]
+EditItemError::ChecksOnVerification    InvalidArgument      ERROR_REASON_CHECKS_ON_VERIFICATION    []
+EditItemError::OutcomeOnVerification   InvalidArgument      ERROR_REASON_OUTCOME_ON_VERIFICATION   []
+EditItemError::Contended               Aborted              ERROR_REASON_CONTENDED                 []
+EditItemError::Unavailable             Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

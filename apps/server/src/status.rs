@@ -6,9 +6,9 @@ use plumage_backend_app::{
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
-    AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
-    ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
-    WithdrawQuestionError,
+    AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
+    ListQuestionsError, ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
+    WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -149,6 +149,7 @@ pub fn claim(error: &ClaimItemError) -> Status {
             status(Code::FailedPrecondition, ErrorReason::NeedsPerson, message)
         }
         ClaimItemError::AwaitsAnswer { question } => awaits_answer(question, message),
+        ClaimItemError::Withdrawn { by } => withdrawn_by(by, message),
         ClaimItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ClaimItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -272,6 +273,98 @@ pub fn report_checks(error: &ReportChecksError) -> Status {
         }
         ReportChecksError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ReportChecksError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn withdrawn_by(by: &PlumeName, message: String) -> Status {
+    status_with(
+        Code::FailedPrecondition,
+        ErrorReason::ItemWithdrawn,
+        message,
+        vec![("by".to_owned(), by.to_string())],
+    )
+}
+
+pub fn withdraw_item(error: &WithdrawItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        WithdrawItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        WithdrawItemError::HeldBy { by } => claimed_by(by),
+        WithdrawItemError::AwaitsAnswer { question } => awaits_answer(question, message),
+        WithdrawItemError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        WithdrawItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        WithdrawItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn edit_item(error: &EditItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        EditItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        EditItemError::HeldBy { by } => claimed_by(by),
+        EditItemError::AwaitsAnswer { question } => awaits_answer(question, message),
+        EditItemError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        EditItemError::Withdrawn { by } => withdrawn_by(by, message),
+        EditItemError::NeedsItself => {
+            status(Code::InvalidArgument, ErrorReason::NeedsItself, message)
+        }
+        EditItemError::UnknownLinkedItem(item) => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::UnknownLinkedItem,
+            message,
+            vec![("item".to_owned(), item.to_string())],
+        ),
+        EditItemError::ChecksOnVerification => status(
+            Code::InvalidArgument,
+            ErrorReason::ChecksOnVerification,
+            message,
+        ),
+        EditItemError::OutcomeOnVerification => status(
+            Code::InvalidArgument,
+            ErrorReason::OutcomeOnVerification,
+            message,
+        ),
+        EditItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        EditItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn delete_items(error: &DeleteItemsError) -> Status {
+    let message = error.to_string();
+    match error {
+        DeleteItemsError::NotFound(item) => status_with(
+            Code::NotFound,
+            ErrorReason::ItemNotFound,
+            message,
+            vec![("item".to_owned(), item.to_string())],
+        ),
+        DeleteItemsError::HasHistory { item } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::ItemHasHistory,
+            message,
+            vec![("item".to_owned(), item.to_string())],
+        ),
+        DeleteItemsError::NeededBy { item, by } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::ItemNeeded,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                (
+                    "by".to_owned(),
+                    by.iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                ),
+            ],
+        ),
+        DeleteItemsError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        DeleteItemsError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -689,9 +782,9 @@ mod tests {
     };
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
-        AssignItemError, ClaimItemError, GetItemError, ListBoardError, ListQuestionsError,
-        ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
-        WithdrawQuestionError,
+        AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
+        ListBoardError, ListQuestionsError, ReportChecksError, RequestContextError,
+        SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
@@ -956,6 +1049,10 @@ mod tests {
                 })
             ),
             (
+                "ClaimItemError::Withdrawn",
+                super::claim(&ClaimItemError::Withdrawn { by: tawny() })
+            ),
+            (
                 "ClaimItemError::Contended",
                 super::claim(&ClaimItemError::Contended)
             ),
@@ -1182,6 +1279,122 @@ mod tests {
             (
                 "AllowItemError::Unavailable",
                 super::allow(&AllowItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_withdraw_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "WithdrawItemError::NotFound",
+                super::withdraw_item(&WithdrawItemError::NotFound)
+            ),
+            (
+                "WithdrawItemError::HeldBy",
+                super::withdraw_item(&WithdrawItemError::HeldBy { by: tawny() })
+            ),
+            (
+                "WithdrawItemError::AwaitsAnswer",
+                super::withdraw_item(&WithdrawItemError::AwaitsAnswer {
+                    question: first_question()
+                })
+            ),
+            (
+                "WithdrawItemError::AlreadyDone",
+                super::withdraw_item(&WithdrawItemError::AlreadyDone)
+            ),
+            (
+                "WithdrawItemError::Contended",
+                super::withdraw_item(&WithdrawItemError::Contended)
+            ),
+            (
+                "WithdrawItemError::Unavailable",
+                super::withdraw_item(&WithdrawItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_edit_item_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "EditItemError::NotFound",
+                super::edit_item(&EditItemError::NotFound)
+            ),
+            (
+                "EditItemError::HeldBy",
+                super::edit_item(&EditItemError::HeldBy { by: tawny() })
+            ),
+            (
+                "EditItemError::AwaitsAnswer",
+                super::edit_item(&EditItemError::AwaitsAnswer {
+                    question: first_question()
+                })
+            ),
+            (
+                "EditItemError::AlreadyDone",
+                super::edit_item(&EditItemError::AlreadyDone)
+            ),
+            (
+                "EditItemError::Withdrawn",
+                super::edit_item(&EditItemError::Withdrawn { by: tawny() })
+            ),
+            (
+                "EditItemError::NeedsItself",
+                super::edit_item(&EditItemError::NeedsItself)
+            ),
+            (
+                "EditItemError::UnknownLinkedItem",
+                super::edit_item(&EditItemError::UnknownLinkedItem(
+                    ItemName::parse("ghost").unwrap()
+                ))
+            ),
+            (
+                "EditItemError::ChecksOnVerification",
+                super::edit_item(&EditItemError::ChecksOnVerification)
+            ),
+            (
+                "EditItemError::OutcomeOnVerification",
+                super::edit_item(&EditItemError::OutcomeOnVerification)
+            ),
+            (
+                "EditItemError::Contended",
+                super::edit_item(&EditItemError::Contended)
+            ),
+            (
+                "EditItemError::Unavailable",
+                super::edit_item(&EditItemError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_delete_items_errors() {
+        let name = |raw| ItemName::parse(raw).unwrap();
+        insta::assert_snapshot!(table(&[
+            (
+                "DeleteItemsError::NotFound",
+                super::delete_items(&DeleteItemsError::NotFound(name("ghost")))
+            ),
+            (
+                "DeleteItemsError::HasHistory",
+                super::delete_items(&DeleteItemsError::HasHistory { item: name("x") })
+            ),
+            (
+                "DeleteItemsError::NeededBy",
+                super::delete_items(&DeleteItemsError::NeededBy {
+                    item: name("x"),
+                    by: vec![name("y"), name("z")]
+                })
+            ),
+            (
+                "DeleteItemsError::Contended",
+                super::delete_items(&DeleteItemsError::Contended)
+            ),
+            (
+                "DeleteItemsError::Unavailable",
+                super::delete_items(&DeleteItemsError::Unavailable(fault()))
             ),
         ]));
     }

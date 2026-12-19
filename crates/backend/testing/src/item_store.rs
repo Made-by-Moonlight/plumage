@@ -9,6 +9,7 @@ use plumage_backend_app::{
     TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
+use plumage_kernel::ItemEdit;
 use plumage_kernel::{DesignerSeen, Fault, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
 
 use crate::InjectedFault;
@@ -20,6 +21,7 @@ struct Entry {
     progress: Vec<ProgressEntry>,
     result: Option<WorkResult>,
     questions: Vec<Question>,
+    edits: Vec<ItemEdit>,
 }
 
 impl Entry {
@@ -36,6 +38,7 @@ impl Entry {
             progress: self.progress.clone(),
             result: self.result.clone(),
             questions: self.questions.clone(),
+            edits: self.edits.clone(),
         }
     }
 }
@@ -144,8 +147,31 @@ impl InMemoryItemStore {
                 progress: Vec::new(),
                 result: None,
                 questions: Vec::new(),
+                edits: Vec::new(),
             },
         );
+        Ok(())
+    }
+
+    fn delete_now(&self, doomed: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+        if let Some(fault) = self.fault() {
+            return Err(UpdateError::Unavailable(fault));
+        }
+        if self.take_stale() {
+            return Err(UpdateError::Stale);
+        }
+        let mut items = self.items();
+        let all_there = doomed.iter().all(|(name, revision)| {
+            items
+                .get(name)
+                .is_some_and(|entry| entry.revision == *revision)
+        });
+        if !all_there {
+            return Err(UpdateError::Stale);
+        }
+        for (name, _) in doomed {
+            items.remove(name);
+        }
         Ok(())
     }
 
@@ -244,9 +270,10 @@ fn applied(
         if before.as_ref().map(|entry| entry.revision) != change.expected {
             return Err(UpdateError::Stale);
         }
-        let (progress, result, mut questions) = before.map_or_else(Default::default, |entry| {
-            (entry.progress, entry.result, entry.questions)
-        });
+        let (progress, result, mut questions, edits) = before
+            .map_or_else(Default::default, |entry| {
+                (entry.progress, entry.result, entry.questions, entry.edits)
+            });
         if let Some(question) = &change.question {
             questions.retain(|known| known.id != question.id);
             questions.push(question.clone());
@@ -263,6 +290,7 @@ fn applied(
                     .collect(),
                 result: change.result.clone().or(result),
                 questions,
+                edits: edits.into_iter().chain(change.edit.clone()).collect(),
             },
         );
     }
@@ -369,5 +397,12 @@ impl ItemStore for InMemoryItemStore {
 
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> {
         ready(self.apply_now(changes))
+    }
+
+    fn delete(
+        &self,
+        items: &[(ItemName, Revision)],
+    ) -> impl Future<Output = Result<(), UpdateError>> {
+        ready(self.delete_now(items))
     }
 }

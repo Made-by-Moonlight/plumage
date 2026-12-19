@@ -2,6 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
+import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/questions_screen.dart';
 
@@ -13,6 +14,7 @@ const waitingCard = CardDto(
   when: 'tawny asked 3 min ago',
   tags: [],
   questionId: 'greeting-q1',
+  withdrawn: false,
 );
 
 const columns = [
@@ -28,6 +30,7 @@ const columns = [
         holder: 'ethan-tawny',
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
+        withdrawn: false,
       ),
     ],
   ),
@@ -42,6 +45,7 @@ const columns = [
         status: CardStatus.open,
         when: 'added 2 min ago',
         tags: ['auth'],
+        withdrawn: false,
       ),
     ],
   ),
@@ -152,6 +156,7 @@ PlumageApp app({
   DesignDto? design,
   BoardFailure? designFailure,
   DesignDesk? desk,
+  BoardDesk? boardDesk,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
   String? startFailure,
@@ -167,6 +172,7 @@ PlumageApp app({
     design: design,
     designFailure: designFailure,
     desk: desk ?? FakeDesk(),
+    boardDesk: boardDesk ?? FakeBoardDesk(),
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -374,3 +380,87 @@ DesignDto designWith(List<ThreadDto> threads) => DesignDto(
     (sum, one) => sum + one.openQuestions.length,
   ),
 );
+
+const sampleItem = ItemDto(
+  name: 'verify-token-rotation',
+  title: 'Rotate plume tokens daily',
+  kind: CardKind.work,
+  state: 'unclaimed, added 2 min ago',
+  canChange: true,
+  canDelete: true,
+  current: EditInput(
+    outcome: 'No token lives longer than a day.',
+    checks: 'just test',
+    needs: '',
+    paths: '',
+    outOfScope: '',
+    tags: 'auth',
+  ),
+  sections: [
+    SectionDto(
+      heading: 'Goal',
+      rows: [
+        RowDto(label: 'outcome', value: 'No token lives longer than a day.'),
+      ],
+    ),
+    SectionDto(
+      heading: 'Done when',
+      rows: [RowDto(label: 'checks', value: 'just test')],
+    ),
+    SectionDto(
+      heading: 'Edits',
+      rows: [RowDto(label: 'kit', value: 'changed it 1 min ago')],
+    ),
+  ],
+);
+
+class FakeBoardDesk implements BoardDesk {
+  FakeBoardDesk({this.item = sampleItem, this.failure});
+
+  ItemDto item;
+  CurateFailure? failure;
+  final List<String> calls = [];
+  final List<EditInput> edits = [];
+
+  Future<CurateFailure?> did(String call) async {
+    calls.add(call);
+    final refused = failure;
+    failure = null;
+    return refused;
+  }
+
+  @override
+  Future<Opened> open(String name) async {
+    calls.add('open $name');
+    return (item: item, failure: null);
+  }
+
+  @override
+  Future<CurateFailure?> withdraw(String name, String reason) async {
+    final refused = await did('withdraw $name $reason');
+    if (refused == null) {
+      item = ItemDto(
+        name: item.name,
+        title: item.title,
+        kind: item.kind,
+        state: 'unclaimed, withdrawn by kit 0 s ago',
+        withdrawn: WithdrawnDto(by: 'kit', age: '0 s ago', reason: reason),
+        canChange: false,
+        canDelete: item.canDelete,
+        current: item.current,
+        sections: item.sections,
+      );
+    }
+    return refused;
+  }
+
+  @override
+  Future<CurateFailure?> edit(String name, EditInput changes) {
+    edits.add(changes);
+    return did('edit $name');
+  }
+
+  @override
+  Future<CurateFailure?> delete(List<String> names) =>
+      did('delete ${names.join(' ')}');
+}

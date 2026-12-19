@@ -4,15 +4,16 @@ mod board_actions {
     use plumage_client_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
-        ClaimItemError, Draft, JudgeItemError, Judgement, ListQuestionsError, LoadBoardError,
-        ProgressNote, ReportChecksError, RequestContextError, SaveProgressError, ShowItemError,
-        Submission, SubmitItemError, WithdrawQuestionError,
+        ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
+        Judgement, ListQuestionsError, LoadBoardError, ProgressNote, ReportChecksError,
+        RequestContextError, SaveProgressError, ShowItemError, Submission, SubmitItemError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName, Prose,
-        QuestionId, ReleaseReason, RepoName, Statement, Title, UnixMillis, Verdict,
+        QuestionId, ReleaseReason, Remark, RepoName, Statement, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -102,6 +103,218 @@ mod board_actions {
                 question: question_id(),
             },
         ]
+    }
+
+    fn curation_api_errors() -> Vec<BoardApiError> {
+        vec![
+            BoardApiError::Withdrawn { by: tawny() },
+            BoardApiError::NeedsItself,
+            BoardApiError::OutcomeOnVerification,
+            BoardApiError::HasHistory { item: name("x") },
+            BoardApiError::NeededBy {
+                item: name("x"),
+                by: vec![name("y")],
+            },
+        ]
+    }
+
+    fn all_api_errors() -> Vec<BoardApiError> {
+        every_api_error()
+            .into_iter()
+            .chain(curation_api_errors())
+            .collect()
+    }
+
+    fn kit() -> PlumeName {
+        PlumeName::parse("kit").unwrap()
+    }
+
+    fn reason() -> Remark {
+        "Its checks cannot run on the roost.".parse().unwrap()
+    }
+
+    #[test]
+    fn a_person_withdraws_edits_and_deletes_items_nobody_holds() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        for raw in ["first", "second", "third"] {
+            block_on(actions.add(&draft(raw))).unwrap();
+        }
+        let changes = ItemChanges {
+            checks: Some(vec![CheckCommand::parse("just check").unwrap()]),
+            needs: Some(vec![name("first")]),
+            ..ItemChanges::default()
+        };
+        let edited = block_on(actions.edit(&name("second"), &kit(), &changes)).unwrap();
+        let edit = edited.edit.unwrap();
+        assert_eq!(edit.by, kit());
+        assert_eq!(edit.changes.len(), 2);
+        let again = block_on(actions.edit(&name("second"), &kit(), &changes)).unwrap();
+        assert_eq!(again.edit, None);
+        assert!(matches!(
+            block_on(actions.delete(&[name("first")])),
+            Err(DeleteItemsError::NeededBy { item, by }) if item == name("first") && by == [name("second")]
+        ));
+
+        let withdrawn = block_on(actions.withdraw(&name("third"), &kit(), &reason())).unwrap();
+        assert_eq!(withdrawn.withdrawn.unwrap().reason, reason());
+        assert!(matches!(
+            block_on(actions.claim(&name("third"), &tawny())),
+            Err(ClaimItemError::Withdrawn { by }) if by == kit()
+        ));
+        assert!(matches!(
+            block_on(actions.edit(&name("third"), &kit(), &changes)),
+            Err(EditItemError::Withdrawn { .. })
+        ));
+
+        block_on(actions.claim(&name("first"), &tawny())).unwrap();
+        assert!(matches!(
+            block_on(actions.withdraw(&name("first"), &kit(), &reason())),
+            Err(WithdrawItemError::HeldBy { by }) if by == tawny()
+        ));
+        assert!(matches!(
+            block_on(actions.edit(&name("first"), &kit(), &changes)),
+            Err(EditItemError::HeldBy { .. })
+        ));
+        assert!(matches!(
+            block_on(actions.delete(&[name("first"), name("second")])),
+            Err(DeleteItemsError::HasHistory { item }) if item == name("first")
+        ));
+        block_on(actions.delete(&[name("second"), name("third")])).unwrap();
+        let left = block_on(actions.load()).unwrap().card_count();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn withdrawing_an_item_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in all_api_errors() {
+            api.fail_next(error);
+            match block_on(actions.withdraw(&name("x"), &kit(), &reason())) {
+                Err(WithdrawItemError::NotFound) => placed.push("not found"),
+                Err(WithdrawItemError::HeldBy { .. }) => placed.push("held"),
+                Err(WithdrawItemError::AwaitsAnswer { .. }) => placed.push("awaits an answer"),
+                Err(WithdrawItemError::AlreadyDone) => placed.push("done"),
+                Err(WithdrawItemError::Contended) => placed.push("contended"),
+                Err(WithdrawItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(WithdrawItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(WithdrawItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(WithdrawItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(WithdrawItemError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "held",
+                "done",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "awaits an answer"
+            ]
+        );
+    }
+
+    #[test]
+    fn editing_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in all_api_errors() {
+            api.fail_next(error);
+            match block_on(actions.edit(&name("x"), &kit(), &ItemChanges::default())) {
+                Err(EditItemError::NotFound) => placed.push("not found"),
+                Err(EditItemError::HeldBy { .. }) => placed.push("held"),
+                Err(EditItemError::AwaitsAnswer { .. }) => placed.push("awaits an answer"),
+                Err(EditItemError::AlreadyDone) => placed.push("done"),
+                Err(EditItemError::Withdrawn { .. }) => placed.push("withdrawn"),
+                Err(EditItemError::NeedsItself) => placed.push("needs itself"),
+                Err(EditItemError::UnknownNeed(_)) => placed.push("unknown need"),
+                Err(EditItemError::ChecksOnVerification) => placed.push("checks"),
+                Err(EditItemError::OutcomeOnVerification) => placed.push("outcome"),
+                Err(EditItemError::Contended) => placed.push("contended"),
+                Err(EditItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(EditItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(EditItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(EditItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(EditItemError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "unknown need",
+                "held",
+                "done",
+                "checks",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "awaits an answer",
+                "withdrawn",
+                "needs itself",
+                "outcome"
+            ]
+        );
+    }
+
+    #[test]
+    fn deleting_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in all_api_errors() {
+            api.fail_next(error);
+            match block_on(actions.delete(&[name("x")])) {
+                Err(DeleteItemsError::NotFound) => placed.push("not found"),
+                Err(DeleteItemsError::HasHistory { .. }) => placed.push("history"),
+                Err(DeleteItemsError::NeededBy { .. }) => placed.push("needed"),
+                Err(DeleteItemsError::Contended) => placed.push("contended"),
+                Err(DeleteItemsError::InvalidFields(_)) => placed.push("invalid"),
+                Err(DeleteItemsError::BoardUnavailable) => placed.push("unavailable"),
+                Err(DeleteItemsError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(DeleteItemsError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(DeleteItemsError::ServerMisbehaved(None)) => {}
+                Ok(()) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "history",
+                "needed"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_older_reads_place_curation_errors_as_misplaced() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        for error in curation_api_errors() {
+            api.fail_next(error);
+            assert!(matches!(
+                block_on(actions.load()),
+                Err(LoadBoardError::ServerMisbehaved(None))
+            ));
+        }
     }
 
     #[test]
@@ -361,6 +574,7 @@ mod board_actions {
                 Err(ClaimItemError::OwnWork) => "own work",
                 Err(ClaimItemError::NeedsPerson) => "needs a person",
                 Err(ClaimItemError::AwaitsAnswer { .. }) => "awaits an answer",
+                Err(ClaimItemError::Withdrawn { .. }) => "withdrawn",
                 Err(ClaimItemError::Contended) => "contended",
                 Err(ClaimItemError::InvalidFields(_)) => "invalid",
                 Err(ClaimItemError::ServerUnreachable(_)) => "unreachable",

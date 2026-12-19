@@ -136,6 +136,7 @@ impl<'a> Backlog<'a> {
                 | ClaimError::AlreadyDone
                 | ClaimError::NeedsPerson
                 | ClaimError::AwaitsAnswer { .. }
+                | ClaimError::Withdrawn { .. }
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
@@ -285,6 +286,8 @@ impl<'a> Backlog<'a> {
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
+            withdrawn: None,
+            claimed_before: false,
         }
     }
 
@@ -344,6 +347,8 @@ impl<'a> Backlog<'a> {
             built_by: BTreeSet::new(),
             needs_person: reworks_so_far >= MOST_REWORKS,
             to_explain: None,
+            withdrawn: None,
+            claimed_before: false,
         };
         (rework, entry)
     }

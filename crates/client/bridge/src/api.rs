@@ -5,18 +5,19 @@ use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
     AnswerQuestionError, AskedQuestion, BoardActions, BoardView, Card, CardState, CloseThreadError,
-    Column, ColumnKind, DecideQuestionError, DesignActions, DesignView, Designing,
-    DiscardDraftError, DraftWorkError, EditDecisionError, ListQuestionsError, LoadBoardError,
-    LoadThreadsError, LocalServices, Machine, NewThread, ProposalActionError, QuestionsView,
-    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
-    StartThreadError, SwitchDesignAgentError, ThreadView, age_label, full_reason,
+    Column, ColumnKind, DecideQuestionError, DeleteItemsError, DesignActions, DesignView,
+    Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges, ItemDetail,
+    ListQuestionsError, LoadBoardError, LoadThreadsError, LocalServices, Machine, NewThread,
+    ProposalActionError, QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError,
+    SendDraftsError, ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView, age_label,
+    full_reason,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
-    AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemKind, ItemName, Line, Outcome,
-    PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark, RepoName, Ruling, Stage,
-    Statement, Step, Tag, TextError, ThreadId, Title, Turn, UnixMillis,
+    AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemField, ItemKind, ItemName, Line,
+    NameError, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
+    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadId, Title, Turn, UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -76,6 +77,7 @@ pub struct CardDto {
     pub when: String,
     pub tags: Vec<String>,
     pub question_id: Option<String>,
+    pub withdrawn: bool,
 }
 
 pub struct ColumnDto {
@@ -463,6 +465,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         when: card.when(view.now),
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
+        withdrawn: card.withdrawn.is_some(),
     }
 }
 
@@ -1274,6 +1277,441 @@ fn design_dto(view: &DesignView) -> DesignDto {
             .map(|thread| thread_dto(thread, view))
             .collect(),
         waiting_questions: u32::try_from(view.waiting_questions()).unwrap_or(u32::MAX),
+    }
+}
+
+#[derive(Clone)]
+pub struct RowDto {
+    pub label: String,
+    pub value: String,
+}
+
+pub struct SectionDto {
+    pub heading: String,
+    pub rows: Vec<RowDto>,
+}
+
+pub struct WithdrawnDto {
+    pub by: String,
+    pub age: String,
+    pub reason: String,
+}
+
+pub struct EditInput {
+    pub outcome: Option<String>,
+    pub checks: Option<String>,
+    pub needs: Option<String>,
+    pub paths: Option<String>,
+    pub out_of_scope: Option<String>,
+    pub tags: Option<String>,
+}
+
+pub struct ItemDto {
+    pub name: String,
+    pub title: String,
+    pub kind: CardKind,
+    pub state: String,
+    pub withdrawn: Option<WithdrawnDto>,
+    pub can_change: bool,
+    pub can_delete: bool,
+    pub current: EditInput,
+    pub sections: Vec<SectionDto>,
+}
+
+pub struct CurateFailure {
+    pub reason: String,
+    pub needed_by: Vec<String>,
+}
+
+impl BoardClient {
+    pub fn item(&self, name: &str) -> Result<ItemDto, CurateFailure> {
+        let name = item_name(name)?;
+        let detail = curate_runtime()?
+            .block_on(BoardActions { api: &self.api }.show(&name))
+            .map_err(|error| curate_refused(&error))?;
+        Ok(item_dto(&detail))
+    }
+
+    pub fn withdraw(&self, name: &str, reason: &str) -> Result<(), CurateFailure> {
+        let name = item_name(name)?;
+        let reason =
+            Remark::parse(reason.trim()).map_err(|error| unreadable("the reason", &error))?;
+        curate_runtime()?
+            .block_on(BoardActions { api: &self.api }.withdraw(&name, &person(), &reason))
+            .map(|_card| ())
+            .map_err(|error| curate_refused(&error))
+    }
+
+    pub fn edit_item(&self, name: &str, changes: EditInput) -> Result<bool, CurateFailure> {
+        let name = item_name(name)?;
+        let changes = changes_in(&changes)?;
+        curate_runtime()?
+            .block_on(BoardActions { api: &self.api }.edit(&name, &person(), &changes))
+            .map(|edited| edited.edit.is_some())
+            .map_err(|error| curate_refused(&error))
+    }
+
+    pub fn delete_items(&self, names: Vec<String>) -> Result<(), CurateFailure> {
+        let names = names
+            .iter()
+            .map(|name| item_name(name))
+            .collect::<Result<Vec<_>, _>>()?;
+        let deleted = curate_runtime()?.block_on(BoardActions { api: &self.api }.delete(&names));
+        deleted.map_err(|error| match &error {
+            DeleteItemsError::NeededBy { by, .. } => CurateFailure {
+                reason: full_reason(&error),
+                needed_by: all(by),
+            },
+            DeleteItemsError::NotFound
+            | DeleteItemsError::HasHistory { .. }
+            | DeleteItemsError::Contended
+            | DeleteItemsError::InvalidFields(_)
+            | DeleteItemsError::ServerUnreachable(_)
+            | DeleteItemsError::BoardUnavailable
+            | DeleteItemsError::ServerMisbehaved(_) => curate_refused(&error),
+        })
+    }
+}
+
+fn unreadable(field: &str, error: &impl std::fmt::Display) -> CurateFailure {
+    CurateFailure {
+        reason: format!("{field} cannot be read: {error}"),
+        needed_by: Vec::new(),
+    }
+}
+
+fn curate_refused(error: &dyn std::error::Error) -> CurateFailure {
+    CurateFailure {
+        reason: full_reason(error),
+        needed_by: Vec::new(),
+    }
+}
+
+fn curate_runtime() -> Result<&'static Runtime, CurateFailure> {
+    runtime().map_err(|_unstartable| CurateFailure {
+        reason: "the app has no async runtime".to_owned(),
+        needed_by: Vec::new(),
+    })
+}
+
+fn item_name(raw: &str) -> Result<ItemName, CurateFailure> {
+    ItemName::parse(raw.trim()).map_err(|error| unreadable("the item", &error))
+}
+
+fn listed<T>(
+    raw: Option<&String>,
+    field: &'static str,
+    parse: impl Fn(&str) -> Result<T, TextError>,
+) -> Result<Option<Vec<T>>, CurateFailure> {
+    raw.map(|text| {
+        text.lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(|line| parse(line).map_err(|error| unreadable(field, &error)))
+            .collect()
+    })
+    .transpose()
+}
+
+fn named_words<T>(
+    raw: Option<&String>,
+    field: &'static str,
+    parse: impl Fn(&str) -> Result<T, NameError>,
+) -> Result<Option<Vec<T>>, CurateFailure> {
+    raw.map(|text| {
+        text.split([' ', ',', '\n'])
+            .filter(|word| !word.is_empty())
+            .map(|word| parse(word).map_err(|error| unreadable(field, &error)))
+            .collect()
+    })
+    .transpose()
+}
+
+fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
+    let outcome = input
+        .outcome
+        .as_ref()
+        .map(|text| Outcome::parse(text.trim()).map_err(|error| unreadable("the outcome", &error)))
+        .transpose()?;
+    Ok(ItemChanges {
+        outcome,
+        checks: listed(input.checks.as_ref(), "a check", CheckCommand::parse)?,
+        needs: named_words(input.needs.as_ref(), "needs", ItemName::parse)?,
+        paths: listed(input.paths.as_ref(), "a path", Line::parse)?,
+        out_of_scope: listed(input.out_of_scope.as_ref(), "out of scope", Line::parse)?,
+        tags: named_words(input.tags.as_ref(), "tags", Tag::parse)?,
+    })
+}
+
+fn row(label: &str, value: impl ToString) -> RowDto {
+    RowDto {
+        label: label.to_owned(),
+        value: value.to_string(),
+    }
+}
+
+fn each_row<T: std::fmt::Display>(label: &str, values: &[T]) -> Vec<RowDto> {
+    values
+        .iter()
+        .enumerate()
+        .map(|(at, value)| row(if at == 0 { label } else { "" }, value))
+        .collect()
+}
+
+fn section(heading: &str, rows: Vec<Option<RowDto>>) -> Option<SectionDto> {
+    let rows: Vec<RowDto> = rows.into_iter().flatten().collect();
+    (!rows.is_empty()).then(|| SectionDto {
+        heading: heading.to_owned(),
+        rows,
+    })
+}
+
+fn many(rows: Vec<RowDto>) -> Vec<Option<RowDto>> {
+    rows.into_iter().map(Some).collect()
+}
+
+fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
+    let (brief, card) = (&detail.brief, &detail.card);
+    [
+        section(
+            "Goal",
+            vec![
+                brief.outcome.as_ref().map(|one| row("outcome", one)),
+                brief.why.as_ref().map(|one| row("why", one)),
+            ],
+        ),
+        section(
+            "Scope",
+            [
+                vec![
+                    brief.repo.as_ref().map(|one| row("repo", one)),
+                    brief
+                        .base_commit
+                        .as_ref()
+                        .map(|one| row("base commit", one)),
+                ],
+                many(each_row("tags", &card.tags)),
+                many(each_row("paths", &brief.paths)),
+                many(each_row("out of scope", &brief.out_of_scope)),
+            ]
+            .concat(),
+        ),
+        section(
+            "Done when",
+            [
+                many(each_row("checks", &brief.checks)),
+                many(each_row("judge", &brief.judge)),
+            ]
+            .concat(),
+        ),
+    ]
+}
+
+fn links_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let (links, card) = (&detail.links, &detail.card);
+    let waiting: Vec<String> = card
+        .waits_on_withdrawn
+        .iter()
+        .map(|need| format!("{need}, which is withdrawn"))
+        .collect();
+    section(
+        "Links",
+        [
+            vec![links.parent.as_ref().map(|one| row("parent", one))],
+            many(each_row("needs", &links.needs)),
+            many(each_row("waits on", &waiting)),
+            vec![
+                card.verifies.as_ref().map(|one| row("verifies", one)),
+                links.reworks.as_ref().map(|one| row("reworks", one)),
+                links.decision.as_ref().map(|one| row("decision", one)),
+                links.decided_in.as_ref().map(|one| row("decided in", one)),
+            ],
+        ]
+        .concat(),
+    )
+}
+
+fn decision_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let decision = detail.decision.as_ref()?;
+    let latest = decision.latest();
+    section(
+        &format!("Decided in design thread {}", decision.id.thread()),
+        [
+            vec![
+                Some(row("decided", &latest.ruling.decided)),
+                Some(row("why", &latest.ruling.why)),
+            ],
+            many(each_row("considered", &latest.ruling.considered)),
+            vec![Some(row(
+                "by",
+                format!("{}, {}", latest.by, ago(detail.now, latest.at)),
+            ))],
+        ]
+        .concat(),
+    )
+}
+
+fn claim_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let failed = match &detail.card.state {
+        CardState::Claimed { failed_tries, .. } if *failed_tries > 0 => {
+            Some(row("failed tries", failed_tries))
+        }
+        CardState::Open
+        | CardState::Waiting(_)
+        | CardState::Claimed { .. }
+        | CardState::Done { .. } => None,
+    };
+    let holder = detail.card.holder().map(|plume| row("held by", plume));
+    section("Claim", vec![holder, failed])
+}
+
+fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let rows = detail.questions.iter().flat_map(|question| {
+        let latest = question.turns().last().map(|turn| {
+            let said = match &turn.step {
+                Step::Stated(stated) => stated.question.to_string(),
+                Step::MoreWanted(missing) => missing.as_ref().map_or_else(
+                    || "wants more context".to_owned(),
+                    |missing| format!("wants more context: {missing}"),
+                ),
+                Step::Answered(answer) => format!("answered: {answer}"),
+                Step::Withdrawn(reason) => format!("withdrawn: {reason}"),
+            };
+            row(&format!("  {}", turn.by), said)
+        });
+        let asked = row(
+            question.id.as_str(),
+            format!(
+                "{}, asked by {} {}",
+                question.statement().question,
+                question.asked_by(),
+                ago(detail.now, question.opening.at)
+            ),
+        );
+        [Some(asked), latest]
+    });
+    section("Questions", rows.collect())
+}
+
+fn progress_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let rows = detail.progress.iter().flat_map(|entry| {
+        [
+            Some(row(
+                &format!("{}, {}", entry.plume, ago(detail.now, entry.at)),
+                &entry.done,
+            )),
+            entry.learned.as_ref().map(|one| row("  learned", one)),
+            entry.left.as_ref().map(|one| row("  left", one)),
+            entry.branch.as_ref().map(|one| row("  branch", one)),
+            entry.commit.as_ref().map(|one| row("  commit", one)),
+        ]
+    });
+    section("Progress", rows.collect())
+}
+
+fn result_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let result = detail.result.as_ref()?;
+    let runs = result.checked.iter().flat_map(|checked| &checked.runs);
+    let run_rows = runs.flat_map(|run| {
+        let verdict = if run.passed { "  passed" } else { "  failed" };
+        [
+            Some(row(verdict, &run.command)),
+            run.output
+                .as_ref()
+                .filter(|_| !run.passed)
+                .map(|output| row("    output", output)),
+        ]
+    });
+    section(
+        "Result",
+        [
+            Some(row("summary", &result.summary)),
+            result.final_commit.as_ref().map(|one| row("commit", one)),
+            result
+                .checked
+                .as_ref()
+                .map(|checked| row("checked", ago(detail.now, checked.at))),
+        ]
+        .into_iter()
+        .chain(run_rows)
+        .collect(),
+    )
+}
+
+fn field_label(field: ItemField) -> &'static str {
+    match field {
+        ItemField::Outcome => "outcome was",
+        ItemField::Checks => "checks were",
+        ItemField::Needs => "needs were",
+        ItemField::Paths => "paths were",
+        ItemField::OutOfScope => "out of scope was",
+        ItemField::Tags => "tags were",
+    }
+}
+
+fn edits_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let rows = detail.edits.iter().flat_map(|edit| {
+        let changes = edit.changes.iter().map(|change| {
+            let was = if change.was.is_empty() {
+                "nothing".to_owned()
+            } else {
+                change.was.join("\n")
+            };
+            Some(row(&format!("  {}", field_label(change.field)), was))
+        });
+        std::iter::once(Some(row(
+            &edit.by.to_string(),
+            format!("changed it {}", ago(detail.now, edit.at)),
+        )))
+        .chain(changes)
+        .collect::<Vec<_>>()
+    });
+    section("Edits", rows.collect())
+}
+
+fn joined_lines<T: std::fmt::Display>(values: &[T]) -> String {
+    all(values).join("\n")
+}
+
+fn item_dto(detail: &ItemDetail) -> ItemDto {
+    let card = &detail.card;
+    let [goal, scope, done_when] = goal_and_scope(detail);
+    let sections = [
+        goal,
+        scope,
+        done_when,
+        links_section(detail),
+        decision_section(detail),
+        claim_section(detail),
+        questions_section(detail),
+        progress_section(detail),
+        result_section(detail),
+        edits_section(detail),
+    ];
+    ItemDto {
+        name: card.name.to_string(),
+        title: card.title.as_str().to_owned(),
+        kind: match card.kind {
+            ItemKind::Work => CardKind::Work,
+            ItemKind::Verification => CardKind::Verification,
+        },
+        state: format!("{}, {}", card.hands(), card.when(detail.now)),
+        withdrawn: card.withdrawn.as_ref().map(|withdrawal| WithdrawnDto {
+            by: withdrawal.by.to_string(),
+            age: ago(detail.now, withdrawal.at),
+            reason: withdrawal.reason.to_string(),
+        }),
+        can_change: card.can_change(),
+        can_delete: card.can_delete(),
+        current: EditInput {
+            outcome: detail.brief.outcome.as_ref().map(ToString::to_string),
+            checks: Some(joined_lines(&detail.brief.checks)),
+            needs: Some(all(&detail.links.needs).join(" ")),
+            paths: Some(joined_lines(&detail.brief.paths)),
+            out_of_scope: Some(joined_lines(&detail.brief.out_of_scope)),
+            tags: Some(all(&card.tags).join(" ")),
+        },
+        sections: sections.into_iter().flatten().collect(),
     }
 }
 

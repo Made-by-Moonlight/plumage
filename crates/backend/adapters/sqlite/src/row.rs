@@ -5,9 +5,11 @@ use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
+use plumage_kernel::Withdrawal;
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ItemName, Line, NameError,
-    Outcome, PlumeName, Prose, RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict,
+    Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
+    Verdict,
 };
 
 use crate::question::OpenQuestions;
@@ -45,6 +47,10 @@ pub struct ItemRow {
     needs_person: bool,
     failed_tries: i64,
     verdict: Option<String>,
+    withdrawn_by: Option<String>,
+    withdrawn_at: Option<i64>,
+    withdrawn_reason: Option<String>,
+    claimed_before: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -94,6 +100,8 @@ pub enum CorruptRow {
         #[source]
         source: CheckRunsError,
     },
+    #[error("stored item {row:?} has an edit to an unknown field {field:?}")]
+    EditField { row: String, field: String },
     #[error("stored item {row:?} has a question with an unknown kind of turn {kind:?}")]
     Turn { row: String, kind: String },
     #[error("stored item {row:?} has a question with impossible choices")]
@@ -147,6 +155,10 @@ pub struct Columns<'a> {
     pub needs_person: bool,
     pub failed_tries: i64,
     pub verdict: Option<&'static str>,
+    pub withdrawn_by: Option<&'a str>,
+    pub withdrawn_at: Option<i64>,
+    pub withdrawn_reason: Option<&'a str>,
+    pub claimed_before: bool,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -195,6 +207,10 @@ impl<'a> Columns<'a> {
             needs_person: item.needs_person,
             failed_tries: 0,
             verdict: None,
+            withdrawn_by: item.withdrawn.as_ref().map(|w| w.by.as_str()),
+            withdrawn_at: item.withdrawn.as_ref().map(|w| w.at.get()),
+            withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
+            claimed_before: item.claimed_before,
         };
         match &item.state {
             ItemState::Open | ItemState::Waiting(_) => base,
@@ -311,6 +327,8 @@ impl ItemRow {
                 built_by: plumes(&self.built_by).map_err(bad_name(row, "built_by"))?,
                 needs_person: self.needs_person,
                 to_explain,
+                withdrawn: self.withdrawal()?,
+                claimed_before: self.claimed_before,
             },
             revision: Revision(revision),
         })
@@ -331,6 +349,27 @@ impl ItemRow {
             checks: lines(&self.checks, CheckCommand::parse).map_err(bad_text(row, "checks"))?,
             judge: lines(&self.judge, Line::parse).map_err(bad_text(row, "judge"))?,
         })
+    }
+
+    fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {
+        let row = self.name.as_str();
+        let Some(by) = self.withdrawn_by.as_deref() else {
+            return Ok(None);
+        };
+        let missing = |column| CorruptRow::Missing {
+            row: row.to_owned(),
+            column,
+        };
+        Ok(Some(Withdrawal {
+            by: PlumeName::parse(by).map_err(bad_name(row, "withdrawn_by"))?,
+            at: UnixMillis::new(self.withdrawn_at.ok_or_else(|| missing("withdrawn_at"))?),
+            reason: Remark::parse(
+                self.withdrawn_reason
+                    .as_deref()
+                    .ok_or_else(|| missing("withdrawn_reason"))?,
+            )
+            .map_err(bad_text(row, "withdrawn_reason"))?,
+        }))
     }
 
     fn links(&self) -> Result<Links, CorruptRow> {

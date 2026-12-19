@@ -28,6 +28,7 @@ fn transport(status: Status) -> Answer {
         Code::Unavailable | Code::DeadlineExceeded | Code::Cancelled | Code::Unknown => {
             Answer::Unreachable(status)
         }
+        Code::Unimplemented => Answer::Bad(WireError::Unimplemented),
         Code::Ok
         | Code::InvalidArgument
         | Code::NotFound
@@ -37,7 +38,6 @@ fn transport(status: Status) -> Answer {
         | Code::FailedPrecondition
         | Code::Aborted
         | Code::OutOfRange
-        | Code::Unimplemented
         | Code::Internal
         | Code::DataLoss
         | Code::Unauthenticated => Answer::Bad(WireError::NoReason),
@@ -135,7 +135,12 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         ErrorReason::DraftedTwice => {
             read(named(info, "name", wire::name).map(DesignApiError::DraftedTwice))
         }
-        ErrorReason::ItemNotFound
+        ErrorReason::ItemWithdrawn
+        | ErrorReason::NeedsItself
+        | ErrorReason::OutcomeOnVerification
+        | ErrorReason::ItemHasHistory
+        | ErrorReason::ItemNeeded
+        | ErrorReason::ItemNotFound
         | ErrorReason::UnknownVerifiedItem
         | ErrorReason::VerifiesAVerification
         | ErrorReason::MissingOutcome
@@ -155,6 +160,18 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         | ErrorReason::ChecksDiffer
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired => design_bad(WireError::OtherReason(info.reason.clone())),
+    }
+}
+
+fn needed(info: &ErrorInfo) -> BoardApiError {
+    let needing = info.metadata.get("by").map_or("", String::as_str);
+    let by = needing
+        .split_whitespace()
+        .map(|raw| wire::name("by", raw))
+        .collect::<Result<Vec<_>, _>>();
+    match (named(info, "item", wire::name), by) {
+        (Ok(item), Ok(by)) => BoardApiError::NeededBy { item, by },
+        (Err(error), _) | (_, Err(error)) => bad(error),
     }
 }
 
@@ -229,6 +246,17 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
         ErrorReason::Contended => BoardApiError::Contended,
         ErrorReason::BoardUnavailable => BoardApiError::BoardUnavailable,
+        ErrorReason::ItemWithdrawn => match named(info, "by", wire::plume) {
+            Ok(by) => BoardApiError::Withdrawn { by },
+            Err(error) => bad(error),
+        },
+        ErrorReason::NeedsItself => BoardApiError::NeedsItself,
+        ErrorReason::OutcomeOnVerification => BoardApiError::OutcomeOnVerification,
+        ErrorReason::ItemHasHistory => match named(info, "item", wire::name) {
+            Ok(item) => BoardApiError::HasHistory { item },
+            Err(error) => bad(error),
+        },
+        ErrorReason::ItemNeeded => needed(info),
         ErrorReason::ThreadNotFound
         | ErrorReason::ThreadClosed
         | ErrorReason::DecisionNotFound
@@ -289,6 +317,44 @@ mod tests {
         assert!(matches!(
             into_api_error(with_reason(ErrorReason::ClaimedByOther.as_str_name(), &[])),
             BoardApiError::BadResponse(_)
+        ));
+    }
+
+    #[test]
+    fn reads_who_withdrew_and_what_blocks_a_delete_from_metadata() {
+        let read = |reason: ErrorReason, metadata: &[(&str, &str)]| {
+            into_api_error(with_reason(reason.as_str_name(), metadata))
+        };
+        assert!(matches!(
+            read(ErrorReason::ItemWithdrawn, &[("by", "kit")]),
+            BoardApiError::Withdrawn { by } if by.as_str() == "kit"
+        ));
+        assert!(matches!(
+            read(ErrorReason::NeedsItself, &[]),
+            BoardApiError::NeedsItself
+        ));
+        assert!(matches!(
+            read(ErrorReason::OutcomeOnVerification, &[]),
+            BoardApiError::OutcomeOnVerification
+        ));
+        assert!(matches!(
+            read(ErrorReason::ItemHasHistory, &[("item", "x")]),
+            BoardApiError::HasHistory { item } if item.as_str() == "x"
+        ));
+        assert!(matches!(
+            read(ErrorReason::ItemNeeded, &[("item", "x"), ("by", "y z")]),
+            BoardApiError::NeededBy { item, by } if item.as_str() == "x" && by.len() == 2
+        ));
+        assert!(matches!(
+            read(
+                ErrorReason::ItemNeeded,
+                &[("item", "x"), ("by", "Not a name")]
+            ),
+            BoardApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_api_error(Status::unimplemented("no such method")),
+            BoardApiError::BadResponse(fault) if std::error::Error::source(&fault).is_some_and(|source| source.to_string().contains("older"))
         ));
     }
 

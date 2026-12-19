@@ -17,6 +17,7 @@ use plumage_kernel::{
     ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
     TextError, Title, UnixMillis, Verdict,
 };
+use plumage_kernel::{FieldChange, ItemEdit, ItemField};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("item store contract `{check}` broken: {detail}")]
@@ -240,6 +241,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         progress: Vec::new(),
         result: None,
         questions: Vec::new(),
+        edits: Vec::new(),
     };
     ensure(fresh == untouched, "reads a new item in full", &fresh)?;
 
@@ -308,6 +310,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         progress: vec![first_entry, last_entry],
         result: Some(result),
         questions: Vec::new(),
+        edits: Vec::new(),
     };
     ensure(
         full == expected,
@@ -663,6 +666,29 @@ pub async fn reads_branches_from_before_git_rules<S: ItemStore>(store: &S) -> Re
     ensure(branches == [None, Some("plume/gamma")], check, &detail)
 }
 
+pub async fn knows_which_items_from_before_curation_were_claimed<S: ItemStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "items from before curation were claimed if anything shows it";
+    let listed = must(store.list().await, check)?;
+    let claimed: Vec<(&str, bool)> = listed
+        .iter()
+        .map(|stored| (stored.item.name.as_str(), stored.item.claimed_before))
+        .collect();
+    ensure(
+        claimed
+            == [
+                ("given-back", true),
+                ("never-claimed", false),
+                ("old-claim", true),
+            ],
+        check,
+        &claimed,
+    )?;
+    let ok = listed.iter().all(|stored| stored.item.withdrawn.is_none());
+    ensure(ok, "items from before curation are not withdrawn", &listed)
+}
+
 pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let check = "reads items from before briefs";
     let listed = must(store.list().await, check)?;
@@ -680,6 +706,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
             progress: Vec::new(),
             result: None,
             questions: Vec::new(),
+            edits: Vec::new(),
         };
         ensure(detail == bare, check, &detail)?;
     }
@@ -793,6 +820,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_pauses(store).await?;
     Box::pin(keeps_questions(store)).await?;
     Box::pin(settles_races(store)).await?;
+    Box::pin(withdraws_edits_and_deletes(store)).await?;
 
     let listed = must(store.list().await, "lists")?;
     let names: Vec<&str> = listed.iter().map(|s| s.item.name.as_str()).collect();
@@ -810,6 +838,113 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
             ],
         "lists every item in name order",
         names,
+    )
+}
+
+fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
+    Ok(ItemEdit {
+        by: plume(by)?,
+        at: UnixMillis::new(at),
+        changes: vec![
+            FieldChange {
+                field: ItemField::Checks,
+                was: was.iter().map(|one| (*one).to_owned()).collect(),
+            },
+            FieldChange {
+                field: ItemField::Outcome,
+                was: vec!["Tokens rotate \"daily\".\n".to_owned()],
+            },
+            FieldChange {
+                field: ItemField::Tags,
+                was: Vec::new(),
+            },
+        ],
+    })
+}
+
+async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let (epsilon, zeta) = (
+        item("epsilon", Task::Work, UnixMillis::new(1))?,
+        Item {
+            links: Links {
+                needs: [name("epsilon")?].into(),
+                ..Links::default()
+            },
+            ..item("zeta", Task::Work, UnixMillis::new(2))?
+        },
+    );
+    must(store.insert(&epsilon).await, "inserts")?;
+    must(store.insert(&zeta).await, "inserts")?;
+    let reason = text(Remark::parse(
+        "Its checks cannot run on this machine.\nSee #87.",
+    ))?;
+    let withdrawn = must(
+        epsilon.withdraw_item(&plume("kit")?, UnixMillis::new(3), &reason),
+        "fixture withdrawal",
+    )?;
+    must(
+        store.update(&withdrawn, Revision::FIRST).await,
+        "updates at the expected revision",
+    )?;
+    read_back(
+        store,
+        &withdrawn,
+        "keeps who withdrew an item, when and why",
+    )
+    .await?;
+
+    let edits = [
+        edit("kit", 4, &["just test", "just check"])?,
+        edit("barn", 5, &[])?,
+    ];
+    let mut at = Revision::FIRST;
+    for one in &edits {
+        let change = Change {
+            edit: Some(one.clone()),
+            ..Change::to(zeta.clone(), Some(at))
+        };
+        must(store.apply(&[change]).await, "records an edit")?;
+        at = at.next();
+    }
+    let detail = detail_of(store, &zeta, "keeps edits in order").await?;
+    ensure(detail.edits == edits, "keeps edits in order", &detail)?;
+
+    let stale = store
+        .delete(&[
+            (name("epsilon")?, Revision::FIRST.next()),
+            (name("zeta")?, Revision::FIRST),
+        ])
+        .await;
+    ensure(
+        matches!(stale, Err(UpdateError::Stale)),
+        "deletes nothing if one item moved on",
+        &stale,
+    )?;
+    read_back(store, &withdrawn, "deletes nothing if one item moved on").await?;
+    let check = "deletes items with their edits";
+    must(
+        store
+            .delete(&[
+                (name("epsilon")?, Revision::FIRST.next()),
+                (name("zeta")?, at),
+            ])
+            .await,
+        check,
+    )?;
+    for gone in [&epsilon, &zeta] {
+        let found = must(store.detail(&gone.name).await, check)?;
+        ensure(found.is_none(), check, &found)?;
+    }
+    must(store.insert(&zeta).await, "a deleted name is free")?;
+    let detail = detail_of(store, &zeta, "a new item has no old edits").await?;
+    ensure(
+        detail.edits.is_empty(),
+        "a new item has no old edits",
+        &detail,
+    )?;
+    must(
+        store.delete(&[(name("zeta")?, Revision::FIRST)]).await,
+        check,
     )
 }
 

@@ -19,6 +19,8 @@ pub enum ClaimItemError {
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -61,6 +63,7 @@ impl<S: ItemStore, C: Clock> ClaimItem<'_, S, C> {
                     ClaimError::AwaitsAnswer { question } => {
                         ClaimItemError::AwaitsAnswer { question }
                     }
+                    ClaimError::Withdrawn { by } => ClaimItemError::Withdrawn { by },
                 })?;
             match self.store.update(&claimed, stored.revision).await {
                 Ok(()) => return Ok(claimed),

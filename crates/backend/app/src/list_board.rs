@@ -1,5 +1,7 @@
 use plumage_backend_domain::{Item, ItemState};
-use plumage_kernel::{Fault, UnixMillis};
+use std::collections::{BTreeMap, BTreeSet};
+
+use plumage_kernel::{Fault, ItemName, UnixMillis};
 
 use crate::{Clock, ItemStore, ItemStoreError};
 
@@ -8,6 +10,8 @@ use crate::{Clock, ItemStore, ItemStoreError};
 pub struct Board {
     pub now: UnixMillis,
     pub items: Vec<Item>,
+    /// For each item that needs withdrawn items, those. Such an item waits for good.
+    pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -36,7 +40,27 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
                     ..stored.item
                 }
             })
+            .collect::<Vec<Item>>();
+        let withdrawn: BTreeSet<&ItemName> = items
+            .iter()
+            .filter(|item| item.withdrawn.is_some())
+            .map(|item| &item.name)
             .collect();
-        Ok(Board { now, items })
+        let waits_on_withdrawn = items
+            .iter()
+            .filter_map(|item| {
+                let needs = item.links.needs.iter();
+                let gone: Vec<ItemName> = needs
+                    .filter(|need| withdrawn.contains(need))
+                    .cloned()
+                    .collect();
+                (!gone.is_empty()).then(|| (item.name.clone(), gone))
+            })
+            .collect();
+        Ok(Board {
+            now,
+            items,
+            waits_on_withdrawn,
+        })
     }
 }

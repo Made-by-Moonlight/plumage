@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
-    ClaimItem, Clock, GetItem, ItemStore, ListBoard, ListQuestions, NewItem, ReportChecks,
-    RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawQuestion,
+    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListQuestions, NewItem,
+    ReportChecks, RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawItem,
+    WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -301,7 +303,11 @@ where
         .map_err(|error| status::list(&error))?;
         Ok(Response::new(pb::ListItemsResponse {
             now_ms: board.now.get(),
-            items: board.items.iter().map(wire::item).collect(),
+            items: board
+                .items
+                .iter()
+                .map(|item| wire::waiting(item, board.waits_on_withdrawn.get(&item.name)))
+                .collect(),
         }))
     }
 
@@ -577,5 +583,76 @@ where
         Ok(Response::new(pb::AllowItemResponse {
             item: Some(wire::item(&item)),
         }))
+    }
+
+    async fn withdraw_item(
+        &self,
+        request: Request<pb::WithdrawItemRequest>,
+    ) -> Result<Response<pb::WithdrawItemResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let name = reader.one("name", ItemName::parse(&request.name));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let reason = reader.one("reason", Remark::parse(&request.reason));
+        let (Some(name), Some(by), Some(reason)) = (name, by, reason) else {
+            return Err(status::invalid(&reader.violations));
+        };
+        let item = WithdrawItem {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&name, &by, &reason)
+        .await
+        .map_err(|error| status::withdraw_item(&error))?;
+        Ok(Response::new(pb::WithdrawItemResponse {
+            item: Some(wire::item(&item)),
+        }))
+    }
+
+    async fn edit_item(
+        &self,
+        request: Request<pb::EditItemRequest>,
+    ) -> Result<Response<pb::EditItemResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let name = reader.one("name", ItemName::parse(&request.name));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let changes = reader.changes(request);
+        let (Some(name), Some(by)) = (name, by) else {
+            return Err(status::invalid(&reader.violations));
+        };
+        if !reader.violations.is_empty() {
+            return Err(status::invalid(&reader.violations));
+        }
+        let (item, edit) = EditItem {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&name, &by, &changes)
+        .await
+        .map_err(|error| status::edit_item(&error))?;
+        Ok(Response::new(pb::EditItemResponse {
+            item: Some(wire::item(&item)),
+            edit: edit.as_ref().map(wire::edit),
+        }))
+    }
+
+    async fn delete_items(
+        &self,
+        request: Request<pb::DeleteItemsRequest>,
+    ) -> Result<Response<pb::DeleteItemsResponse>, Status> {
+        let mut reader = Reader::default();
+        let names: BTreeSet<ItemName> =
+            reader.many("names", &request.get_ref().names, ItemName::parse);
+        if !reader.violations.is_empty() {
+            return Err(status::invalid(&reader.violations));
+        }
+        DeleteItems {
+            store: &*self.store,
+        }
+        .run(&names)
+        .await
+        .map_err(|error| status::delete_items(&error))?;
+        Ok(Response::new(pb::DeleteItemsResponse {}))
     }
 }

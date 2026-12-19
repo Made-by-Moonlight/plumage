@@ -1,0 +1,10 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"WithdrawItemError::NotFound\",\nsuper::withdraw_item(&WithdrawItemError::NotFound)),\n(\"WithdrawItemError::HeldBy\",\nsuper::withdraw_item(&WithdrawItemError::HeldBy { by: tawny() })),\n(\"WithdrawItemError::AwaitsAnswer\",\nsuper::withdraw_item(&WithdrawItemError::AwaitsAnswer\n{ question: first_question() })),\n(\"WithdrawItemError::AlreadyDone\",\nsuper::withdraw_item(&WithdrawItemError::AlreadyDone)),\n(\"WithdrawItemError::Contended\",\nsuper::withdraw_item(&WithdrawItemError::Contended)),\n(\"WithdrawItemError::Unavailable\",\nsuper::withdraw_item(&WithdrawItemError::Unavailable(fault()))),])"
+---
+WithdrawItemError::NotFound            NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+WithdrawItemError::HeldBy              FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+WithdrawItemError::AwaitsAnswer        FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
+WithdrawItemError::AlreadyDone         FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+WithdrawItemError::Contended           Aborted              ERROR_REASON_CONTENDED                 []
+WithdrawItemError::Unavailable         Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

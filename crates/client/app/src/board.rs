@@ -5,8 +5,8 @@ use plumage_kernel::{
 };
 
 use crate::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
-    ProgressNote, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
+    ItemChanges, Judgement, ProgressNote, Submission,
 };
 
 /// Loading the board failed.
@@ -73,6 +73,8 @@ pub enum ClaimItemError {
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -267,6 +269,91 @@ pub enum AllowItemError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
+/// Withdrawing an item failed. It is on the board as it was.
+#[derive(Debug, thiserror::Error)]
+pub enum WithdrawItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("{by} holds this item; it can be withdrawn once they give it back")]
+    HeldBy { by: PlumeName },
+    #[error("this item waits for a person to answer {question}; answer it first")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Editing an item failed. It is on the board as it was.
+#[derive(Debug, thiserror::Error)]
+pub enum EditItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("{by} holds this item; it can be edited once they give it back")]
+    HeldBy { by: PlumeName },
+    #[error("this item waits for a person to answer {question}; answer it first")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("{by} withdrew this item, so it is not edited")]
+    Withdrawn { by: PlumeName },
+    #[error("an item cannot need itself")]
+    NeedsItself,
+    #[error("there is no item named {0} to need")]
+    UnknownNeed(ItemName),
+    #[error("a verification is finished by its verdict and has no checks")]
+    ChecksOnVerification,
+    #[error("a verification's outcome comes from the work it verifies")]
+    OutcomeOnVerification,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Deleting items failed. None of them was deleted.
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteItemsError {
+    #[error("there is no item with one of these names")]
+    NotFound,
+    #[error("a plume has claimed {item}, so it can only be withdrawn")]
+    HasHistory { item: ItemName },
+    #[error("{} need {item}; delete them with it, or withdraw it", names(.by))]
+    NeededBy { item: ItemName, by: Vec<ItemName> },
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+fn names(items: &[ItemName]) -> String {
+    items
+        .iter()
+        .map(ItemName::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// Putting a question to a person failed. The plume still holds the item, if it did.
 #[derive(Debug, thiserror::Error)]
 pub enum AskQuestionError {
@@ -418,6 +505,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::AlreadyAnswered { .. }
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
+            | BoardApiError::Withdrawn { .. }
+            | BoardApiError::NeedsItself
+            | BoardApiError::OutcomeOnVerification
+            | BoardApiError::HasHistory { .. }
+            | BoardApiError::NeededBy { .. }
             | BoardApiError::QuestionOpen { .. } => LoadBoardError::ServerMisbehaved(None),
         })?;
         Ok(BoardView::arrange(snapshot.now, snapshot.cards))
@@ -455,6 +547,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::AlreadyAnswered { .. }
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
+            | BoardApiError::Withdrawn { .. }
+            | BoardApiError::NeedsItself
+            | BoardApiError::OutcomeOnVerification
+            | BoardApiError::HasHistory { .. }
+            | BoardApiError::NeededBy { .. }
             | BoardApiError::QuestionOpen { .. } => ShowItemError::ServerMisbehaved(None),
         })
     }
@@ -491,6 +588,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::AlreadyAnswered { .. }
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
+            | BoardApiError::Withdrawn { .. }
+            | BoardApiError::NeedsItself
+            | BoardApiError::OutcomeOnVerification
+            | BoardApiError::HasHistory { .. }
+            | BoardApiError::NeededBy { .. }
             | BoardApiError::QuestionOpen { .. } => AddItemError::ServerMisbehaved(None),
         })
     }
@@ -508,6 +610,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::AwaitsAnswer { question } => {
                     ClaimItemError::AwaitsAnswer { question }
                 }
+                BoardApiError::Withdrawn { by } => ClaimItemError::Withdrawn { by },
                 BoardApiError::Contended => ClaimItemError::Contended,
                 BoardApiError::InvalidFields(fields) => ClaimItemError::InvalidFields(fields),
                 BoardApiError::Unreachable(fault) => ClaimItemError::ServerUnreachable(fault),
@@ -532,6 +635,10 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::QuestionOpen { .. } => ClaimItemError::ServerMisbehaved(None),
             })
     }
@@ -571,6 +678,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::QuestionOpen { .. } => AssignItemError::ServerMisbehaved(None),
             })
     }
@@ -615,6 +727,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::QuestionOpen { .. } => ActOnClaimError::ServerMisbehaved(None),
             })
     }
@@ -661,6 +778,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::QuestionOpen { .. } => SaveProgressError::ServerMisbehaved(None),
             })
     }
@@ -707,6 +829,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionNotFound
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::ContextAlreadyWanted { .. } => {
                     SubmitItemError::ServerMisbehaved(None)
                 }
@@ -755,6 +882,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::QuestionNotFound
                 | BoardApiError::AlreadyAnswered { .. }
                 | BoardApiError::QuestionWithdrawn { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::ContextAlreadyWanted { .. } => {
                     JudgeItemError::ServerMisbehaved(None)
                 }
@@ -842,6 +974,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::ChecksDiffer => AskQuestionError::ServerMisbehaved(None),
             })
     }
@@ -891,6 +1028,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotSubmitted
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::NotClaimed
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::LeaseExpired => AnswerQuestionError::ServerMisbehaved(None),
             })
     }
@@ -942,6 +1084,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NotSubmitted
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::NotClaimed
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::LeaseExpired => RequestContextError::ServerMisbehaved(None),
             })
     }
@@ -997,6 +1144,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
                 | BoardApiError::ChecksDiffer => WithdrawQuestionError::ServerMisbehaved(None),
             })
     }
@@ -1033,9 +1185,43 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
             | BoardApiError::Contended
+            | BoardApiError::Withdrawn { .. }
+            | BoardApiError::NeedsItself
+            | BoardApiError::OutcomeOnVerification
+            | BoardApiError::HasHistory { .. }
+            | BoardApiError::NeededBy { .. }
             | BoardApiError::InvalidFields(_) => ListQuestionsError::ServerMisbehaved(None),
         })?;
         Ok(QuestionsView::arrange(questions.now, questions.asked))
+    }
+
+    /// A person takes an item no plume holds off the work. It stays on the board, and nothing that
+    /// needs it is offered either.
+    pub async fn withdraw(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Card, WithdrawItemError> {
+        self.api
+            .withdraw(name, by, reason)
+            .await
+            .map_err(not_withdrawn)
+    }
+
+    /// A person changes what an item no plume holds asks for.
+    pub async fn edit(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> Result<Edited, EditItemError> {
+        self.api.edit(name, by, changes).await.map_err(not_edited)
+    }
+
+    /// A person deletes items no plume ever claimed, with any that need them, all or none.
+    pub async fn delete(&self, names: &[ItemName]) -> Result<(), DeleteItemsError> {
+        self.api.delete(names).await.map_err(not_deleted)
     }
 
     pub async fn allow(&self, name: &ItemName) -> Result<Card, AllowItemError> {
@@ -1070,8 +1256,136 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::AlreadyAnswered { .. }
             | BoardApiError::QuestionWithdrawn { .. }
             | BoardApiError::ContextAlreadyWanted { .. }
+            | BoardApiError::Withdrawn { .. }
+            | BoardApiError::NeedsItself
+            | BoardApiError::OutcomeOnVerification
+            | BoardApiError::HasHistory { .. }
+            | BoardApiError::NeededBy { .. }
             | BoardApiError::QuestionOpen { .. } => AllowItemError::ServerMisbehaved(None),
         })
+    }
+}
+
+fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
+    match error {
+        BoardApiError::NotFound => WithdrawItemError::NotFound,
+        BoardApiError::ClaimedByOther { by } => WithdrawItemError::HeldBy { by },
+        BoardApiError::AwaitsAnswer { question } => WithdrawItemError::AwaitsAnswer { question },
+        BoardApiError::ItemDone => WithdrawItemError::AlreadyDone,
+        BoardApiError::Contended => WithdrawItemError::Contended,
+        BoardApiError::InvalidFields(fields) => WithdrawItemError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => WithdrawItemError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => WithdrawItemError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => WithdrawItemError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. } => WithdrawItemError::ServerMisbehaved(None),
+    }
+}
+
+fn not_edited(error: BoardApiError) -> EditItemError {
+    match error {
+        BoardApiError::NotFound => EditItemError::NotFound,
+        BoardApiError::ClaimedByOther { by } => EditItemError::HeldBy { by },
+        BoardApiError::AwaitsAnswer { question } => EditItemError::AwaitsAnswer { question },
+        BoardApiError::ItemDone => EditItemError::AlreadyDone,
+        BoardApiError::Withdrawn { by } => EditItemError::Withdrawn { by },
+        BoardApiError::NeedsItself => EditItemError::NeedsItself,
+        BoardApiError::UnknownLinkedItem(item) => EditItemError::UnknownNeed(item),
+        BoardApiError::ChecksOnVerification => EditItemError::ChecksOnVerification,
+        BoardApiError::OutcomeOnVerification => EditItemError::OutcomeOnVerification,
+        BoardApiError::Contended => EditItemError::Contended,
+        BoardApiError::InvalidFields(fields) => EditItemError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => EditItemError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => EditItemError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => EditItemError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. } => EditItemError::ServerMisbehaved(None),
+    }
+}
+
+fn not_deleted(error: BoardApiError) -> DeleteItemsError {
+    match error {
+        BoardApiError::NotFound => DeleteItemsError::NotFound,
+        BoardApiError::HasHistory { item } => DeleteItemsError::HasHistory { item },
+        BoardApiError::NeededBy { item, by } => DeleteItemsError::NeededBy { item, by },
+        BoardApiError::Contended => DeleteItemsError::Contended,
+        BoardApiError::InvalidFields(fields) => DeleteItemsError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => DeleteItemsError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => DeleteItemsError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => DeleteItemsError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::AwaitsAnswer { .. } => DeleteItemsError::ServerMisbehaved(None),
     }
 }
 
@@ -1107,6 +1421,11 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::AlreadyAnswered { .. }
         | BoardApiError::QuestionWithdrawn { .. }
         | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
         | BoardApiError::QuestionOpen { .. } => ReportChecksError::ServerMisbehaved(None),
     }
 }

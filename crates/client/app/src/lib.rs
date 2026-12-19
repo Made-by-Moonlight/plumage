@@ -21,9 +21,9 @@ pub use agent::{
 };
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
-    AssignItemError, BoardActions, ClaimItemError, JudgeItemError, ListQuestionsError,
-    LoadBoardError, ReportChecksError, RequestContextError, SaveProgressError, ShowItemError,
-    SubmitItemError, WithdrawQuestionError,
+    AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
+    ListQuestionsError, LoadBoardError, ReportChecksError, RequestContextError, SaveProgressError,
+    ShowItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{
@@ -48,8 +48,8 @@ pub use plumage_client_domain::{
 };
 pub use port::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
-    DesignApi, DesignApiError, Draft, Judgement, NewThread, ProgressNote, Questions, Replies,
-    Reply, SentDrafts, Snapshot, Submission, Threads,
+    DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread, ProgressNote,
+    Questions, Replies, Reply, SentDrafts, Snapshot, Submission, Threads,
 };
 pub use reason::full_reason;
 pub use roost::{

@@ -7,8 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `close_thread_refused`, `column_dto`, `counted`, `decide_question_refused`, `decision_dto`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `edit_decision_refused`, `field`, `given`, `lines`, `local`, `machine`, `name_in`, `naming`, `not_answered`, `person`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `ruling_in`, `runtime`, `say_in_thread_refused`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `column_dto`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `lines`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
@@ -27,6 +28,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required RulingInput ruling,
   });
 
+  Future<void> deleteItems({required List<String> names});
+
   Future<DesignDto> design();
 
   Future<void> discardDraft({required String thread, required String name});
@@ -39,6 +42,10 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String decision,
     required RulingInput ruling,
   });
+
+  Future<bool> editItem({required String name, required EditInput changes});
+
+  Future<ItemDto> item({required String name});
 
   Future<BoardDto> load();
 
@@ -71,6 +78,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   });
 
   Future<void> switchDesignAgent({required String thread, required bool on_});
+
+  Future<void> withdraw({required String name, required String reason});
 }
 
 class AnswerFailure implements FrbException {
@@ -141,6 +150,7 @@ class CardDto {
   final String when;
   final List<String> tags;
   final String? questionId;
+  final bool withdrawn;
 
   const CardDto({
     required this.name,
@@ -151,6 +161,7 @@ class CardDto {
     required this.when,
     required this.tags,
     this.questionId,
+    required this.withdrawn,
   });
 
   @override
@@ -162,7 +173,8 @@ class CardDto {
       holder.hashCode ^
       when.hashCode ^
       tags.hashCode ^
-      questionId.hashCode;
+      questionId.hashCode ^
+      withdrawn.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -176,7 +188,8 @@ class CardDto {
           holder == other.holder &&
           when == other.when &&
           tags == other.tags &&
-          questionId == other.questionId;
+          questionId == other.questionId &&
+          withdrawn == other.withdrawn;
 }
 
 enum CardKind { work, verification }
@@ -226,6 +239,24 @@ class ColumnDto {
 }
 
 enum ColumnId { waiting, inProgress, open, doneRecently }
+
+class CurateFailure implements FrbException {
+  final String reason;
+  final List<String> neededBy;
+
+  const CurateFailure({required this.reason, required this.neededBy});
+
+  @override
+  int get hashCode => reason.hashCode ^ neededBy.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CurateFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason &&
+          neededBy == other.neededBy;
+}
 
 class DecisionDto {
   final String id;
@@ -455,6 +486,45 @@ class DraftInput {
           needs == other.needs;
 }
 
+class EditInput {
+  final String? outcome;
+  final String? checks;
+  final String? needs;
+  final String? paths;
+  final String? outOfScope;
+  final String? tags;
+
+  const EditInput({
+    this.outcome,
+    this.checks,
+    this.needs,
+    this.paths,
+    this.outOfScope,
+    this.tags,
+  });
+
+  @override
+  int get hashCode =>
+      outcome.hashCode ^
+      checks.hashCode ^
+      needs.hashCode ^
+      paths.hashCode ^
+      outOfScope.hashCode ^
+      tags.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EditInput &&
+          runtimeType == other.runtimeType &&
+          outcome == other.outcome &&
+          checks == other.checks &&
+          needs == other.needs &&
+          paths == other.paths &&
+          outOfScope == other.outOfScope &&
+          tags == other.tags;
+}
+
 class EntryDto {
   final EntryKind kind;
   final MessageDto? message;
@@ -491,6 +561,57 @@ class EntryDto {
 }
 
 enum EntryKind { message, decision, question, proposal }
+
+class ItemDto {
+  final String name;
+  final String title;
+  final CardKind kind;
+  final String state;
+  final WithdrawnDto? withdrawn;
+  final bool canChange;
+  final bool canDelete;
+  final EditInput current;
+  final List<SectionDto> sections;
+
+  const ItemDto({
+    required this.name,
+    required this.title,
+    required this.kind,
+    required this.state,
+    this.withdrawn,
+    required this.canChange,
+    required this.canDelete,
+    required this.current,
+    required this.sections,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      title.hashCode ^
+      kind.hashCode ^
+      state.hashCode ^
+      withdrawn.hashCode ^
+      canChange.hashCode ^
+      canDelete.hashCode ^
+      current.hashCode ^
+      sections.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ItemDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          kind == other.kind &&
+          state == other.state &&
+          withdrawn == other.withdrawn &&
+          canChange == other.canChange &&
+          canDelete == other.canDelete &&
+          current == other.current &&
+          sections == other.sections;
+}
 
 class MessageDto {
   final String by;
@@ -652,6 +773,24 @@ class QuestionsDto {
           settled == other.settled;
 }
 
+class RowDto {
+  final String label;
+  final String value;
+
+  const RowDto({required this.label, required this.value});
+
+  @override
+  int get hashCode => label.hashCode ^ value.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RowDto &&
+          runtimeType == other.runtimeType &&
+          label == other.label &&
+          value == other.value;
+}
+
 class RulingInput {
   final String decided;
   final String why;
@@ -674,6 +813,24 @@ class RulingInput {
           decided == other.decided &&
           why == other.why &&
           considered == other.considered;
+}
+
+class SectionDto {
+  final String heading;
+  final List<RowDto> rows;
+
+  const SectionDto({required this.heading, required this.rows});
+
+  @override
+  int get hashCode => heading.hashCode ^ rows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SectionDto &&
+          runtimeType == other.runtimeType &&
+          heading == other.heading &&
+          rows == other.rows;
 }
 
 class SentDto {
@@ -864,6 +1021,30 @@ class TurnDto {
 }
 
 enum TurnKind { asked, explained, moreWanted, answered, withdrawn }
+
+class WithdrawnDto {
+  final String by;
+  final String age;
+  final String reason;
+
+  const WithdrawnDto({
+    required this.by,
+    required this.age,
+    required this.reason,
+  });
+
+  @override
+  int get hashCode => by.hashCode ^ age.hashCode ^ reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WithdrawnDto &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          age == other.age &&
+          reason == other.reason;
+}
 
 class WordingDto {
   final String by;

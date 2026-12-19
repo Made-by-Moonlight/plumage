@@ -120,6 +120,127 @@ void main() {
     );
   });
 
+  group('an item on the board', () {
+    final card = find.text('verify-token-rotation');
+
+    Future<FakeBoardDesk> openItem(
+      WidgetTester tester, {
+      CurateFailure? failure,
+    }) async {
+      final desk = FakeBoardDesk(failure: failure);
+      await tester.pumpWidget(app(boardDesk: desk));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      return desk;
+    }
+
+    Finder button(String label) => find.widgetWithText(OutlinedButton, label);
+
+    testWidgets('opens with everything known about it', (tester) async {
+      final desk = await openItem(tester);
+      expect(desk.calls, ['open verify-token-rotation']);
+      expect(find.text('Goal'), findsOneWidget);
+      expect(find.text('Done when'), findsOneWidget);
+      expect(find.text('Edits'), findsOneWidget);
+      expect(find.text('unclaimed, added 2 min ago'), findsOneWidget);
+      expect(button('Edit'), findsOneWidget);
+      expect(button('Withdraw'), findsOneWidget);
+      expect(button('Delete'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Goal'), findsNothing);
+    });
+
+    testWidgets('is withdrawn with a reason and says so', (tester) async {
+      final desk = await openItem(tester);
+      await tester.tap(button('Withdraw'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'The plan changed.');
+      await tester.tap(find.widgetWithText(FilledButton, 'Withdraw it'));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls,
+        contains('withdraw verify-token-rotation The plan changed.'),
+      );
+      expect(
+        find.text('Withdrawn by kit 0 s ago: The plan changed.'),
+        findsOneWidget,
+      );
+      expect(button('Withdraw'), findsNothing);
+      expect(button('Edit'), findsNothing);
+    });
+
+    testWidgets('sends only the fields a person changed', (tester) async {
+      final desk = await openItem(tester);
+      await tester.tap(button('Edit'));
+      await tester.pumpAndSettle();
+      final checks = find.widgetWithText(
+        TextField,
+        'Checks, one command per line',
+      );
+      await tester.enterText(checks, 'just check\njust test');
+      await tester.tap(find.widgetWithText(FilledButton, 'Keep the changes'));
+      await tester.pumpAndSettle();
+      final sent = desk.edits.single;
+      expect(sent.checks, 'just check\njust test');
+      expect(sent.outcome, isNull);
+      expect(sent.tags, isNull);
+      expect(find.text('Changed.'), findsOneWidget);
+    });
+
+    testWidgets('a refused delete offers to take what needs it along', (
+      tester,
+    ) async {
+      final desk = await openItem(
+        tester,
+        failure: const CurateFailure(
+          reason: 'second needs verify-token-rotation',
+          neededBy: ['second'],
+        ),
+      );
+      await tester.tap(button('Delete'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('second needs verify-token-rotation'), findsOneWidget);
+      await tester.tap(button('Delete it with second'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
+      await tester.pumpAndSettle();
+      expect(desk.calls.last, 'delete verify-token-rotation second');
+      expect(find.text('Goal'), findsNothing);
+    });
+
+    testWidgets('a withdrawn card says so on the board', (tester) async {
+      await tester.pumpWidget(
+        app(
+          board: BoardDto(
+            waiting: boardWith(const []).waiting,
+            columns: [
+              const ColumnDto(
+                id: ColumnId.open,
+                heading: 'Open',
+                cards: [
+                  CardDto(
+                    name: 'old-plan',
+                    subtitle: 'Withdrawn: The plan changed.',
+                    kind: CardKind.work,
+                    status: CardStatus.open,
+                    when: 'withdrawn by kit 1 min ago',
+                    tags: [],
+                    withdrawn: true,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('withdrawn'), findsOneWidget);
+      expect(find.text('Withdrawn: The plan changed.'), findsOneWidget);
+    });
+  });
+
   testWidgets('keeps the last board when the server is unreachable', (
     tester,
   ) async {

@@ -3,7 +3,9 @@ use std::fmt::Display;
 use plumage_client_app::{
     Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label,
 };
-use plumage_kernel::UnixMillis;
+use plumage_kernel::{ItemEdit, UnixMillis};
+
+use crate::commands::field_word;
 
 use crate::design::decision_text;
 use crate::questions::question_rows;
@@ -103,7 +105,13 @@ pub fn item_text(item: &ItemDetail) -> String {
         result,
         questions,
         decision,
+        edits,
     } = item;
+    let withdrawn_needs: Vec<String> = card
+        .waits_on_withdrawn
+        .iter()
+        .map(|need| format!("{need}, which is withdrawn"))
+        .collect();
     [
         format!(
             "{}: {}\n{}\n",
@@ -111,6 +119,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             card.title.as_str(),
             state(card, *now)
         ),
+        withdrawn_text(card),
         section(
             "Goal",
             [
@@ -137,6 +146,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             [
                 row("parent", links.parent.as_ref()),
                 rows("needs", &links.needs),
+                rows("waits on", &withdrawn_needs),
                 row("verifies", card.verifies.as_ref()),
                 row("reworks", links.reworks.as_ref()),
                 row("decision", links.decision.as_ref()),
@@ -173,8 +183,38 @@ pub fn item_text(item: &ItemDetail) -> String {
             .as_ref()
             .map(|result| result_text(result, card, *now))
             .unwrap_or_default(),
+        section(
+            "Edits",
+            edits.iter().map(|edit| Some(edit_text(edit, *now))),
+        ),
     ]
     .concat()
+}
+
+fn withdrawn_text(card: &Card) -> String {
+    section(
+        "Withdrawn",
+        card.withdrawn.iter().flat_map(|withdrawal| {
+            [
+                row("by", Some(&withdrawal.by)),
+                row("reason", Some(&withdrawal.reason)),
+            ]
+        }),
+    )
+}
+
+fn edit_text(edit: &ItemEdit, now: UnixMillis) -> String {
+    let changes = edit.changes.iter().filter_map(|change| {
+        let was = if change.was.is_empty() {
+            "nothing".to_owned()
+        } else {
+            change.was.join("\n")
+        };
+        row(&format!("  {} was", field_word(change.field)), Some(&was))
+    });
+    std::iter::once(format!("  {}, {} ago\n", edit.by, age_label(now, edit.at)))
+        .chain(changes)
+        .collect()
 }
 
 #[cfg(test)]
@@ -183,7 +223,8 @@ mod tests {
         Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, WorkResult,
     };
     use plumage_kernel::{
-        CommitId, Decision, ItemKind, ItemName, PlumeName, Recorded, Ruling, Tag, Title, UnixMillis,
+        CommitId, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
+        Recorded, Ruling, Tag, Title, UnixMillis, Withdrawal,
     };
 
     use super::item_text;
@@ -202,6 +243,9 @@ mod tests {
                 state: CardState::Open,
                 needs_person: false,
                 to_explain: None,
+                withdrawn: None,
+                waits_on_withdrawn: Vec::new(),
+                claimed_before: false,
             },
             brief: Brief::default(),
             links: Links::default(),
@@ -209,6 +253,7 @@ mod tests {
             result: None,
             questions: Vec::new(),
             decision: None,
+            edits: Vec::new(),
         }
     }
 
@@ -218,6 +263,33 @@ mod tests {
             passed,
             output: Some("2 tests\nran".parse().unwrap()),
         }
+    }
+
+    #[test]
+    fn prints_who_withdrew_an_item_what_waits_on_one_and_each_edit() {
+        let kit = PlumeName::parse("kit").unwrap();
+        let mut item = bare();
+        item.card.withdrawn = Some(Withdrawal {
+            by: kit.clone(),
+            at: UnixMillis::new(60_000),
+            reason: "Its checks cannot run on the roost.".parse().unwrap(),
+        });
+        item.card.waits_on_withdrawn = vec![ItemName::parse("old-plan").unwrap()];
+        item.edits = vec![ItemEdit {
+            by: kit,
+            at: UnixMillis::new(0),
+            changes: vec![
+                FieldChange {
+                    field: ItemField::Checks,
+                    was: vec!["just test".to_owned(), "just lint".to_owned()],
+                },
+                FieldChange {
+                    field: ItemField::Tags,
+                    was: Vec::new(),
+                },
+            ],
+        }];
+        insta::assert_snapshot!(item_text(&item));
     }
 
     #[test]
