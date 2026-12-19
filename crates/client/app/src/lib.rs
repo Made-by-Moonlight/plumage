@@ -2,6 +2,7 @@
 //! what running an agent needs from its harness and its workspace.
 
 mod agent;
+mod atlas;
 mod board;
 mod check;
 mod design;
@@ -18,6 +19,9 @@ pub use agent::{
     FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
     ReadCheckout, SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError,
     WithdrawError, WorkspaceProblem, WriteReplyError,
+};
+pub use atlas::{
+    AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
 };
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -42,9 +46,11 @@ pub use machine::{
     StartPlumageError,
 };
 pub use plumage_client_domain::{
-    AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,
-    DESIGNER_AROUND, DesignView, Designing, ItemDetail, Links, Pausing, ProgressEntry,
-    QuestionsView, ROOST_SILENT, RepoWanted, ThreadView, WorkResult, age_label,
+    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked,
+    Column, ColumnKind, DESIGNER_AROUND, DecisionNode, DesignView, Designing, FOCUS_REACH, Focus,
+    ItemDetail, LineageGraph, Links, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry,
+    QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
+    VerificationNode, WorkNode, WorkResult, age_label,
 };
 pub use port::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
