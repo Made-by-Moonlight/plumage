@@ -248,4 +248,31 @@ mod postgres {
             Ok(())
         );
     }
+
+    #[tokio::test]
+    async fn items_stored_before_curation_know_whether_they_were_claimed() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(8, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO items (name, title, tags, added_at, state, revision, given_up_by) \
+             VALUES ('never-claimed', 'Rotate tokens', '', 5, 'open', 1, ''), \
+             ('given-back', 'Rotate tokens', '', 5, 'open', 3, 'tawny')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::knows_which_items_from_before_curation_were_claimed(&store).await,
+            Ok(())
+        );
+    }
 }

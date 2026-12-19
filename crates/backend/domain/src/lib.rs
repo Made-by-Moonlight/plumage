@@ -1,5 +1,6 @@
 mod backlog;
 mod brief;
+mod curation;
 mod finishing;
 mod history;
 mod item;
@@ -8,6 +9,7 @@ pub mod thread;
 
 pub use backlog::{Assignee, Backlog, MOST_REWORKS, Offer, Rank};
 pub use brief::{Brief, DefaultChecks, Links};
+pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{
     CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, WorkResult,

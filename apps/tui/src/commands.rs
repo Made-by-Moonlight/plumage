@@ -3,15 +3,16 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, DesignActions,
-    DesignApi, Draft, Judgement, Links, Submission,
+    DesignApi, Draft, ItemChanges, Judgement, Links, Submission,
 };
 use plumage_kernel::{
-    AnswerText, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, Ruling, Title,
+    AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
+    Ruling, Title,
 };
 
 use crate::detail::item_text;
 use crate::questions::questions_text;
-use crate::{AddArgs, BoardCommand};
+use crate::{AddArgs, BoardCommand, CurateCommand, EditArgs, Listed};
 
 pub fn report(error: &dyn Error) -> String {
     let mut text = error.to_string();
@@ -285,4 +286,76 @@ pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> Exi
         }
         BoardCommand::Allow { name } => finish(actions.allow(&name).await, "allowed"),
     }
+}
+
+pub async fn curate<A: BoardApi>(api: &A, command: CurateCommand) -> ExitCode {
+    let actions = BoardActions { api };
+    match command {
+        CurateCommand::Withdraw {
+            name,
+            reason,
+            person,
+        } => finish(
+            actions.withdraw(&name, &named(person), &reason).await,
+            "withdrew",
+        ),
+        CurateCommand::Edit(args) => {
+            let (name, person, changes) = changes(*args);
+            say(actions
+                .edit(&name, &named(person), &changes)
+                .await
+                .map(|edited| match edited.edit {
+                    Some(edit) => format!("edited {}: {}", edited.card.name, changed(&edit)),
+                    None => format!("{} already says that; nothing changed", edited.card.name),
+                }))
+        }
+        CurateCommand::Delete { names } => say(actions
+            .delete(&names)
+            .await
+            .map(|()| format!("deleted {}", joined(&names)))),
+    }
+}
+
+fn joined<T: std::fmt::Display>(values: &[T]) -> String {
+    values
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn changed(edit: &ItemEdit) -> String {
+    let fields: Vec<&str> = edit
+        .changes
+        .iter()
+        .map(|change| field_word(change.field))
+        .collect();
+    fields.join(", ")
+}
+
+pub fn field_word(field: ItemField) -> &'static str {
+    match field {
+        ItemField::Outcome => "outcome",
+        ItemField::Checks => "checks",
+        ItemField::Needs => "needs",
+        ItemField::Paths => "paths",
+        ItemField::OutOfScope => "out of scope",
+        ItemField::Tags => "tags",
+    }
+}
+
+fn replaced<T>(values: Vec<T>, cleared: &[Listed], field: Listed) -> Option<Vec<T>> {
+    (cleared.contains(&field) || !values.is_empty()).then_some(values)
+}
+
+fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
+    let changes = ItemChanges {
+        outcome: args.outcome,
+        checks: replaced(args.checks, &args.clear, Listed::Checks),
+        needs: replaced(args.needs, &args.clear, Listed::Needs),
+        paths: replaced(args.paths, &args.clear, Listed::Paths),
+        out_of_scope: replaced(args.out_of_scope, &args.clear, Listed::OutOfScope),
+        tags: replaced(args.tags, &args.clear, Listed::Tags),
+    };
+    (args.name, args.person, changes)
 }

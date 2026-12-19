@@ -6,8 +6,8 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Judgement,
-    ProgressNote, Questions, Snapshot, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
+    ItemChanges, Judgement, ProgressNote, Questions, Snapshot, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -369,6 +369,60 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map_err(status::into_api_error)?;
         card(response.into_inner().item)
+    }
+
+    async fn withdraw(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Card, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .withdraw_item(pb::WithdrawItemRequest {
+                name: name.to_string(),
+                by: by.to_string(),
+                reason: reason.to_string(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        card(response.into_inner().item)
+    }
+
+    async fn edit(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> Result<Edited, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .edit_item(wire::edit_request(name, by, changes))
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        Ok(Edited {
+            card: card(response.item)?,
+            edit: response
+                .edit
+                .as_ref()
+                .map(wire::edit)
+                .transpose()
+                .map_err(unreadable)?,
+        })
+    }
+
+    async fn delete(&self, names: &[ItemName]) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .delete_items(pb::DeleteItemsRequest {
+                names: names.iter().map(ToString::to_string).collect(),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        Ok(())
     }
 }
 

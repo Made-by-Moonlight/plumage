@@ -6,6 +6,7 @@ use plumage_kernel::{
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question};
+use plumage_kernel::Withdrawal;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Task {
@@ -116,6 +117,8 @@ pub struct Item {
     pub built_by: BTreeSet<PlumeName>,
     pub needs_person: bool,
     pub to_explain: Option<Box<Question>>,
+    pub withdrawn: Option<Withdrawal>,
+    pub claimed_before: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -136,6 +139,8 @@ pub enum ClaimError {
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -177,6 +182,8 @@ impl Item {
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
+            withdrawn: None,
+            claimed_before: false,
         })
     }
 
@@ -221,6 +228,11 @@ impl Item {
         lease: Lease,
         builders_of_verified: &BTreeSet<PlumeName>,
     ) -> Result<Item, ClaimError> {
+        if let Some(withdrawal) = &self.withdrawn {
+            return Err(ClaimError::Withdrawn {
+                by: withdrawal.by.clone(),
+            });
+        }
         if builders_of_verified.contains(plume) {
             return Err(ClaimError::OwnWork);
         }
@@ -245,13 +257,16 @@ impl Item {
             }
             ItemState::Done(_) => return Err(ClaimError::AlreadyDone),
         };
-        Ok(self.with_state(ItemState::Claimed(Claim {
-            plume: plume.clone(),
-            claimed_at,
-            renewed_at: now,
-            term: Term::leased(now, lease),
-            failed_tries,
-        })))
+        Ok(Item {
+            claimed_before: true,
+            ..self.with_state(ItemState::Claimed(Claim {
+                plume: plume.clone(),
+                claimed_at,
+                renewed_at: now,
+                term: Term::leased(now, lease),
+                failed_tries,
+            }))
+        })
     }
 
     pub fn renew(
@@ -699,7 +714,7 @@ mod tests {
         };
         assert!(paused.log(&plume("tawny"), at(1_000), note).is_ok());
         let released = paused.release(&plume("tawny"), at(1_000), ReleaseReason::PausedTooLong);
-        assert_eq!(released, Ok(work()));
+        assert_eq!(released, Ok(claimed_once()));
     }
 
     #[test]
@@ -729,6 +744,13 @@ mod tests {
         );
     }
 
+    fn claimed_once() -> Item {
+        Item {
+            claimed_before: true,
+            ..work()
+        }
+    }
+
     #[test]
     fn releasing_reopens_the_item() {
         let claimed = work()
@@ -742,7 +764,10 @@ mod tests {
             ReleaseReason::PausedTooLong,
             ReleaseReason::PlumeRemoved,
         ] {
-            assert_eq!(claimed.release(&plume("tawny"), at(20), reason), Ok(work()));
+            assert_eq!(
+                claimed.release(&plume("tawny"), at(20), reason),
+                Ok(claimed_once())
+            );
         }
     }
 

@@ -10,6 +10,8 @@ pub struct ItemView {
     pub detail: Detail,
     /// The decision the item carries out, as it is worded now, if it came from a design thread.
     pub decision: Option<Decision>,
+    /// The items it needs that were withdrawn, so that it waits for good.
+    pub waits_on_withdrawn: Vec<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -44,9 +46,17 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
                 .and_then(|stored| stored.thread.decision(id).cloned()),
             None => None,
         };
+        let mut waits_on_withdrawn = Vec::new();
+        for need in &detail.item.links.needs {
+            let found = self.store.get(need).await.map_err(unavailable)?;
+            if found.is_some_and(|stored| stored.item.withdrawn.is_some()) {
+                waits_on_withdrawn.push(need.clone());
+            }
+        }
         Ok(ItemView {
             now,
             decision,
+            waits_on_withdrawn,
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),

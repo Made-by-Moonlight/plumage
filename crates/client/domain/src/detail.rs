@@ -1,6 +1,6 @@
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemName, Line, Outcome,
-    PlumeName, Prose, Question, RepoName, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemEdit, ItemName,
+    Line, Outcome, PlumeName, Prose, Question, RepoName, UnixMillis,
 };
 
 use crate::Card;
@@ -67,4 +67,5 @@ pub struct ItemDetail {
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
     pub decision: Option<Decision>,
+    pub edits: Vec<ItemEdit>,
 }

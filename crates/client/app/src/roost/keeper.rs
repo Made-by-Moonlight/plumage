@@ -372,7 +372,8 @@ impl<P: RoostPorts> Keeper<P> {
                 | ClaimItemError::ClaimedByOther { .. }
                 | ClaimItemError::OwnWork
                 | ClaimItemError::NeedsPerson
-                | ClaimItemError::AwaitsAnswer { .. },
+                | ClaimItemError::AwaitsAnswer { .. }
+                | ClaimItemError::Withdrawn { .. },
             ) => Ok(Hold::Lost),
             Err(
                 error @ (ClaimItemError::Contended

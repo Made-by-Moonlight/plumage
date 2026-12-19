@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_shell.dart';
 import 'design_screen.dart';
 import 'failures.dart';
+import 'item_sheet.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, required this.server});
@@ -186,6 +187,7 @@ class _HomePageState extends State<HomePage> {
       design: design,
       designFailure: designFailure,
       desk: ClientDesk(client: () => client, reload: load),
+      boardDesk: ClientBoardDesk(client: () => client, reload: load),
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -322,4 +324,59 @@ class ClientDesk implements DesignDesk {
             ruling: ruling,
           ),
   );
+}
+
+class ClientBoardDesk implements BoardDesk {
+  const ClientBoardDesk({required this.client, required this.reload});
+
+  final BoardClient? Function() client;
+  final Future<void> Function() reload;
+
+  static const away = CurateFailure(
+    reason: 'could not reach the server',
+    neededBy: [],
+  );
+
+  Future<CurateFailure?> call(
+    Future<void> Function(BoardClient client) action,
+  ) async {
+    final current = client();
+    if (current == null) {
+      return away;
+    }
+    try {
+      await action(current);
+    } on CurateFailure catch (failure) {
+      return failure;
+    }
+    unawaited(reload());
+    return null;
+  }
+
+  @override
+  Future<Opened> open(String name) async {
+    final current = client();
+    if (current == null) {
+      return (item: null, failure: away);
+    }
+    try {
+      return (item: await current.item(name: name), failure: null);
+    } on CurateFailure catch (failure) {
+      return (item: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<CurateFailure?> withdraw(String name, String reason) =>
+      call((client) => client.withdraw(name: name, reason: reason));
+
+  @override
+  Future<CurateFailure?> edit(String name, EditInput changes) =>
+      call((client) async {
+        await client.editItem(name: name, changes: changes);
+      });
+
+  @override
+  Future<CurateFailure?> delete(List<String> names) =>
+      call((client) => client.deleteItems(names: names));
 }

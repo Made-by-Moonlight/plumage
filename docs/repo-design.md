@@ -749,3 +749,21 @@ So prose is fixed and small, and enforced by `just check`:
   uses it. For mise that trusts the roost's workspaces folder, which plumes write; their checks
   run what plumes write anyway. Nothing is set until a person says so, and the Homebrew service
   files are unchanged.
+
+### Built in the curation slice
+
+- A person withdraws, edits or deletes an item; a plume holding it cannot, which
+  `backend/domain` `Item::withdraw_item` and `Item::edit` refuse with `TakenError`. Withdrawn is a
+  field of the item, not a state: older clients see it as open. `Backlog` does not offer it, and
+  never counts it finished, so nothing that needs it is offered either. `Item.waits_on_withdrawn` names
+  what holds an item back, and the first reason given stands.
+- Each edit is kept with who made it, when, and what each changed field held before
+  (`kernel` `ItemEdit`), in the `item_edits` table, and comes back with `GetItem`. Sending what is
+  already there changes nothing and records nothing.
+- Only an item that no plume ever claimed can be deleted (`backend/domain` `deletable`,
+  `DeleteError::HasHistory`): `claimed_before` is set by the first claim, and migration 0009 sets
+  it for every older item that shows any sign of work. Items that need, belong to, rework or verify
+  a deleted one must go in the same request, or `DeleteError::NeededBy` names them. All go, or none.
+- The RPCs, fields and error reasons are new and nothing old changed meaning, so older roosts and
+  clients keep working; a new client tells a person when the server is too old for these.
+

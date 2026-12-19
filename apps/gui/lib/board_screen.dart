@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
+import 'item_sheet.dart';
 
 class BoardScreen extends StatelessWidget {
   const BoardScreen({
@@ -11,12 +14,14 @@ class BoardScreen extends StatelessWidget {
     required this.failure,
     required this.offer,
     required this.onOpenQuestion,
+    required this.desk,
   });
 
   final BoardDto? board;
   final BoardFailure? failure;
   final StartOffer offer;
   final ValueChanged<String> onOpenQuestion;
+  final BoardDesk desk;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +58,12 @@ class BoardScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
               ],
-              Expanded(child: BoardColumns(board: shown)),
+              Expanded(
+                child: BoardColumns(
+                  board: shown,
+                  onOpen: (name) => unawaited(showItem(context, desk, name)),
+                ),
+              ),
             ],
           ],
         ),
@@ -194,9 +204,10 @@ class ColumnHeading extends StatelessWidget {
 }
 
 class BoardColumns extends StatelessWidget {
-  const BoardColumns({super.key, required this.board});
+  const BoardColumns({super.key, required this.board, required this.onOpen});
 
   final BoardDto board;
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -205,7 +216,9 @@ class BoardColumns extends StatelessWidget {
       children: [
         for (final (index, column) in board.columns.indexed) ...[
           if (index > 0) const SizedBox(width: 16),
-          Expanded(child: BoardColumn(column: column)),
+          Expanded(
+            child: BoardColumn(column: column, onOpen: onOpen),
+          ),
         ],
       ],
     );
@@ -213,9 +226,10 @@ class BoardColumns extends StatelessWidget {
 }
 
 class BoardColumn extends StatelessWidget {
-  const BoardColumn({super.key, required this.column});
+  const BoardColumn({super.key, required this.column, required this.onOpen});
 
   final ColumnDto column;
+  final ValueChanged<String> onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -229,7 +243,10 @@ class BoardColumn extends StatelessWidget {
           child: ListView.separated(
             itemCount: column.cards.length,
             separatorBuilder: (_, _) => const SizedBox(height: 10),
-            itemBuilder: (_, index) => BoardCard(card: column.cards[index]),
+            itemBuilder: (_, index) {
+              final card = column.cards[index];
+              return BoardCard(card: card, onTap: () => onOpen(card.name));
+            },
           ),
         ),
       ],
@@ -238,9 +255,10 @@ class BoardColumn extends StatelessWidget {
 }
 
 class BoardCard extends StatelessWidget {
-  const BoardCard({super.key, required this.card});
+  const BoardCard({super.key, required this.card, this.onTap});
 
   final CardDto card;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -252,61 +270,102 @@ class BoardCard extends StatelessWidget {
     final holderColor = switch (card.status) {
       CardStatus.inProgress => colors.working,
       CardStatus.done => colors.done,
-      CardStatus.open || CardStatus.waiting => colors.textMuted,
+      CardStatus.open || CardStatus.waiting =>
+        card.withdrawn ? colors.attention : colors.textMuted,
     };
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
+    final holder = card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    return Semantics(
+      button: true,
+      child: Material(
         color: colors.panel,
-        border: Border.all(color: colors.line),
-        borderRadius: BorderRadius.circular(10),
+        shape: RoundedRectangleBorder(
+          side: BorderSide(color: colors.line),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusColor: colors.accent.withValues(alpha: 0.25),
+          onTap: onTap,
+          child: Opacity(
+            opacity: card.withdrawn ? 0.6 : 1,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: CardBody(
+                card: card,
+                shape: shape,
+                kindLabel: kindLabel,
+                holder: holder,
+                holderColor: holderColor,
+              ),
+            ),
+          ),
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              KindMark(shape: shape, label: kindLabel),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  card.name,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontFamily: 'monospace',
-                    fontWeight: FontWeight.w600,
-                  ),
+    );
+  }
+}
+
+class CardBody extends StatelessWidget {
+  const CardBody({
+    super.key,
+    required this.card,
+    required this.shape,
+    required this.kindLabel,
+    required this.holder,
+    required this.holderColor,
+  });
+
+  final CardDto card;
+  final MarkShape shape;
+  final String kindLabel;
+  final String holder;
+  final Color holderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            KindMark(shape: shape, label: kindLabel),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                card.name,
+                style: TextStyle(
+                  color: colors.text,
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(card.subtitle, style: TextStyle(color: colors.text2)),
-          if (card.tags.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [for (final tag in card.tags) TagChip(tag: tag)],
             ),
           ],
+        ),
+        const SizedBox(height: 4),
+        Text(card.subtitle, style: TextStyle(color: colors.text2)),
+        if (card.tags.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
-            spacing: 12,
-            runSpacing: 2,
-            children: [
-              Text(
-                card.holder ?? 'unclaimed',
-                style: TextStyle(color: holderColor, fontSize: 13),
-              ),
-              Text(
-                card.when,
-                style: TextStyle(color: colors.textMuted, fontSize: 13),
-              ),
-            ],
+            spacing: 6,
+            runSpacing: 6,
+            children: [for (final tag in card.tags) TagChip(tag: tag)],
           ),
         ],
-      ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 2,
+          children: [
+            Text(holder, style: TextStyle(color: holderColor, fontSize: 13)),
+            Text(
+              card.when,
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

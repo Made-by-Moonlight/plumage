@@ -374,6 +374,8 @@ enum Command {
     Design(DesignCommand),
     #[command(flatten)]
     Plume(PlumeCommand),
+    #[command(flatten)]
+    Curate(CurateCommand),
 }
 
 #[derive(Debug, Subcommand)]
@@ -494,6 +496,77 @@ enum BoardCommand {
     Allow { name: ItemName },
 }
 
+#[derive(Debug, Subcommand)]
+enum CurateCommand {
+    #[command(
+        about = "Take an item no plume holds off the work. It stays on the board, withdrawn, and \
+                 nothing that needs it is offered."
+    )]
+    Withdraw {
+        name: ItemName,
+        #[arg(long, help = "Why, for whoever reads the board later")]
+        reason: Remark,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Change what an item no plume holds asks for. Only the fields given change; the \
+                 item records who changed what."
+    )]
+    Edit(Box<EditArgs>),
+    #[command(
+        about = "Delete items no plume ever claimed. Items that others need go only with those \
+                 others; all go, or none."
+    )]
+    Delete {
+        #[arg(required = true)]
+        names: Vec<ItemName>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Listed {
+    Checks,
+    Needs,
+    Paths,
+    OutOfScope,
+    Tags,
+}
+
+#[derive(Debug, ClapArgs)]
+struct EditArgs {
+    name: ItemName,
+    #[arg(long, help = "One sentence saying what is true once this is done")]
+    outcome: Option<Outcome>,
+    #[arg(
+        long = "clear",
+        value_enum,
+        help = "Leave this field empty; repeat for more"
+    )]
+    clear: Vec<Listed>,
+    #[arg(
+        long = "check",
+        help = "A command that passes once this is done; replaces them all"
+    )]
+    checks: Vec<CheckCommand>,
+    #[arg(
+        long = "needs",
+        help = "An item to finish before this one; replaces them all"
+    )]
+    needs: Vec<ItemName>,
+    #[arg(long = "path", help = "A path worth reading first; replaces them all")]
+    paths: Vec<Line>,
+    #[arg(
+        long = "out-of-scope",
+        help = "Something to leave alone; replaces them all"
+    )]
+    out_of_scope: Vec<Line>,
+    #[arg(long = "tag", help = "Replaces all its tags")]
+    tags: Vec<Tag>,
+    #[arg(long = "as", help = AS_PERSON)]
+    person: Option<PlumeName>,
+}
+
 #[derive(Debug, thiserror::Error)]
 enum StartError {
     #[error(transparent)]
@@ -524,6 +597,10 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
         Some(Command::Design(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
             return Ok(runtime.block_on(design::run(&api, command)));
+        }
+        Some(Command::Curate(command)) => {
+            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
+            return Ok(runtime.block_on(commands::curate(&api, command)));
         }
         Some(Command::Plume(command)) => {
             let home = args

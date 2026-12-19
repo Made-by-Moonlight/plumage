@@ -609,6 +609,8 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         built_by: BTreeSet::new(),
         needs_person: false,
         to_explain: None,
+        withdrawn: None,
+        claimed_before: false,
     }
 }
 

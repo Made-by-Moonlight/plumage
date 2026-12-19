@@ -84,4 +84,16 @@ enum ErrorReason {
   ERROR_REASON_REPLY_NOT_AWAITED = 39;
   // A designer proposed two drafts with one name. ErrorInfo.metadata["name"] names it.
   ERROR_REASON_DRAFTED_TWICE = 40;
+  // A person withdrew the item. ErrorInfo.metadata["by"] names them.
+  ERROR_REASON_ITEM_WITHDRAWN = 41;
+  // An edit made an item need itself.
+  ERROR_REASON_NEEDS_ITSELF = 42;
+  // An edit gave a verification an outcome, which comes from the work it verifies.
+  ERROR_REASON_OUTCOME_ON_VERIFICATION = 43;
+  // A plume claimed the item at some time, so it can only be withdrawn.
+  // ErrorInfo.metadata["item"] names it.
+  ERROR_REASON_ITEM_HAS_HISTORY = 44;
+  // Other items need the item, and are not deleted with it. ErrorInfo.metadata["item"] names it and
+  // ErrorInfo.metadata["by"] the items that need it, separated by spaces.
+  ERROR_REASON_ITEM_NEEDED = 45;
 }

@@ -109,6 +109,13 @@ impl ItemStore for AnyStore {
             AnyStore::Postgres(store) => store.apply(changes).await,
         }
     }
+
+    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+        match self {
+            AnyStore::Sqlite(store) => store.delete(items).await,
+            AnyStore::Postgres(store) => store.delete(items).await,
+        }
+    }
 }
 
 impl ThreadStore for AnyStore {

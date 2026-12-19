@@ -6,6 +6,7 @@ use plumage_kernel::{
     ItemName, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
     Ruling, Statement, Tag, Thread, ThreadId, Title, UnixMillis, Verdict,
 };
+use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
 /// The board as the server last saw it, with the server's own clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +26,25 @@ pub struct Draft {
     /// The server refuses work whose brief has no outcome.
     pub brief: Brief,
     pub links: Links,
+}
+
+/// What a person changes about an item on the board. A field left `None` stays as it is; an
+/// empty list clears it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemChanges {
+    pub outcome: Option<Outcome>,
+    pub checks: Option<Vec<CheckCommand>>,
+    pub needs: Option<Vec<ItemName>>,
+    pub paths: Option<Vec<Line>>,
+    pub out_of_scope: Option<Vec<Line>>,
+    pub tags: Option<Vec<Tag>>,
+}
+
+/// The item as edited, and what changed; `None` if nothing did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edited {
+    pub card: Card,
+    pub edit: Option<ItemEdit>,
 }
 
 /// The plume to assign an item to, and what it can work on.
@@ -159,6 +179,16 @@ pub enum BoardApiError {
     NotSubmitted,
     #[error("the results are not for exactly the checks this item names")]
     ChecksDiffer,
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
+    #[error("an item cannot need itself")]
+    NeedsItself,
+    #[error("a verification's outcome comes from the work it verifies")]
+    OutcomeOnVerification,
+    #[error("a plume has claimed {item}, so it can only be withdrawn")]
+    HasHistory { item: ItemName },
+    #[error("{} need {item}; delete them with it or withdraw it", names(.by))]
+    NeededBy { item: ItemName, by: Vec<ItemName> },
     #[error("nobody holds this item")]
     NotClaimed,
     #[error("the claim lapsed before it was renewed")]
@@ -285,6 +315,26 @@ pub trait BoardApi: Send + Sync {
 
     /// Lets plumes take an item that waited for a person. Repeating it is safe.
     fn allow(&self, name: &ItemName) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// Takes an item no plume holds off the work, with a reason. It stays on the board. Repeating
+    /// it is safe; the first reason stands.
+    fn withdraw(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// Changes what an item no plume holds asks for. The item records who changed what.
+    fn edit(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> impl Future<Output = Result<Edited, BoardApiError>> + Send;
+
+    /// Deletes items no plume ever claimed, all or none.
+    fn delete(&self, names: &[ItemName]) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 }
 
 /// A design thread to start.
@@ -509,4 +559,12 @@ pub trait Replies: Send + Sync {
         plume: &PlumeName,
         reply: &Reply,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+}
+
+fn names(items: &[ItemName]) -> String {
+    items
+        .iter()
+        .map(ItemName::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
 }

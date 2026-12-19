@@ -1,0 +1,19 @@
+---
+source: apps/tui/src/detail.rs
+expression: item_text(&item)
+---
+token-rotation: Rotate plume tokens daily
+unclaimed, withdrawn by kit 1 min ago
+
+Withdrawn
+  by             kit
+  reason         Its checks cannot run on the roost.
+
+Links
+  waits on       old-plan, which is withdrawn
+
+Edits
+  kit, 2 min ago
+    checks was   just test
+                 just lint
+    tags was     nothing

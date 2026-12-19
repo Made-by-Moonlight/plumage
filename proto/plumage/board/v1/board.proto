@@ -55,6 +55,16 @@ service BoardService {
   rpc ListQuestions(ListQuestionsRequest) returns (ListQuestionsResponse);
   // A person lets plumes take an item that needs one. Safe to repeat.
   rpc AllowItem(AllowItemRequest) returns (AllowItemResponse);
+  // A person takes an item off the work no plume holds, with a reason. It stays on the board,
+  // withdrawn: nobody is offered it, nor any item that needs it. Repeating it is safe; the first
+  // reason stands.
+  rpc WithdrawItem(WithdrawItemRequest) returns (WithdrawItemResponse);
+  // A person changes what an item no plume holds asks for. Only the fields sent change, and the
+  // item keeps a record of who changed what and when. Sending what is already there changes nothing.
+  rpc EditItem(EditItemRequest) returns (EditItemResponse);
+  // A person deletes items no plume ever claimed, all or none. Items that others need are deleted
+  // only with those others in the same request.
+  rpc DeleteItems(DeleteItemsRequest) returns (DeleteItemsResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -77,6 +87,19 @@ message Item {
   // and as needing a person for clients older than questions. If a person wants more context, the
   // item is there to be taken by a plume that explains it.
   Question question = 10;
+  // Set once a person withdrew the item. Older clients see it as open.
+  Withdrawal withdrawn = 11;
+  // The items this one needs that are withdrawn. Until they are not, nobody is offered this one.
+  repeated string waits_on_withdrawn = 12;
+  // Whether a plume ever claimed the item. Only an item none did can be deleted.
+  bool claimed_before = 13;
+}
+
+message Withdrawal {
+  // The name a person goes by.
+  string by = 1;
+  int64 at_ms = 2;
+  string reason = 3;
 }
 
 message Open {}
@@ -264,6 +287,31 @@ message GetItemResponse {
   repeated Question questions = 7;
   // The decision that links.decided_in names, as it is worded now. Not set for other items.
   Decision decision = 8;
+  // Every change people made to the item after it was added, oldest first.
+  repeated ItemEdit edits = 9;
+}
+
+message ItemEdit {
+  string by = 1;
+  int64 at_ms = 2;
+  // Each field changed, with what it held before.
+  repeated FieldChange changes = 3;
+}
+
+enum ItemField {
+  ITEM_FIELD_UNSPECIFIED = 0;
+  ITEM_FIELD_OUTCOME = 1;
+  ITEM_FIELD_CHECKS = 2;
+  ITEM_FIELD_NEEDS = 3;
+  ITEM_FIELD_PATHS = 4;
+  ITEM_FIELD_OUT_OF_SCOPE = 5;
+  ITEM_FIELD_TAGS = 6;
+}
+
+message FieldChange {
+  ItemField field = 1;
+  // What the field held before: one entry per check, need, path, line or tag, or the outcome.
+  repeated string was = 2;
 }
 
 message AddItemRequest {
@@ -473,3 +521,44 @@ message AllowItemRequest {
 message AllowItemResponse {
   Item item = 1;
 }
+
+message WithdrawItemRequest {
+  string name = 1;
+  // The name the person goes by.
+  string by = 2;
+  string reason = 3;
+}
+
+message WithdrawItemResponse {
+  Item item = 1;
+}
+
+// The new value of a field that holds a list. An empty list clears the field.
+message Entries {
+  repeated string entries = 1;
+}
+
+message EditItemRequest {
+  string name = 1;
+  // The name the person goes by.
+  string by = 2;
+  // Each field left unset stays as it is.
+  optional string outcome = 3;
+  Entries checks = 4;
+  Entries needs = 5;
+  Entries paths = 6;
+  Entries out_of_scope = 7;
+  Entries tags = 8;
+}
+
+message EditItemResponse {
+  Item item = 1;
+  // Not set if nothing changed.
+  ItemEdit edit = 2;
+}
+
+message DeleteItemsRequest {
+  repeated string names = 1;
+}
+
+message DeleteItemsResponse {}

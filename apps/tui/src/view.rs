@@ -205,6 +205,9 @@ mod tests {
             state,
             needs_person: false,
             to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            claimed_before: false,
         }
     }
 

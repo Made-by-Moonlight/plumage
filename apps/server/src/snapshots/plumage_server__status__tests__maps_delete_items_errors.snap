@@ -1,0 +1,9 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"DeleteItemsError::NotFound\",\nsuper::delete_items(&DeleteItemsError::NotFound(name(\"ghost\")))),\n(\"DeleteItemsError::HasHistory\",\nsuper::delete_items(&DeleteItemsError::HasHistory { item: name(\"x\") })),\n(\"DeleteItemsError::NeededBy\",\nsuper::delete_items(&DeleteItemsError::NeededBy\n{ item: name(\"x\"), by: vec![name(\"y\"), name(\"z\")] })),\n(\"DeleteItemsError::Contended\",\nsuper::delete_items(&DeleteItemsError::Contended)),\n(\"DeleteItemsError::Unavailable\",\nsuper::delete_items(&DeleteItemsError::Unavailable(fault()))),])"
+---
+DeleteItemsError::NotFound             NotFound             ERROR_REASON_ITEM_NOT_FOUND            [("item", "ghost")]
+DeleteItemsError::HasHistory           FailedPrecondition   ERROR_REASON_ITEM_HAS_HISTORY          [("item", "x")]
+DeleteItemsError::NeededBy             FailedPrecondition   ERROR_REASON_ITEM_NEEDED               [("by", "y z"), ("item", "x")]
+DeleteItemsError::Contended            Aborted              ERROR_REASON_CONTENDED                 []
+DeleteItemsError::Unavailable          Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

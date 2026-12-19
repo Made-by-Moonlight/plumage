@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use plumage_kernel::{ItemKind, ItemName, PlumeName, Question, Tag, Title, UnixMillis, Verdict};
+use plumage_kernel::{
+    ItemKind, ItemName, PlumeName, Question, Tag, Title, UnixMillis, Verdict, Withdrawal,
+};
 
 use crate::age_label;
 
@@ -38,6 +40,9 @@ pub struct Card {
     pub state: CardState,
     pub needs_person: bool,
     pub to_explain: Option<Box<Question>>,
+    pub withdrawn: Option<Withdrawal>,
+    pub waits_on_withdrawn: Vec<ItemName>,
+    pub claimed_before: bool,
 }
 
 impl Card {
@@ -63,7 +68,26 @@ impl Card {
         }
     }
 
+    pub fn can_change(&self) -> bool {
+        matches!(self.state, CardState::Open) && self.withdrawn.is_none()
+    }
+
+    pub fn can_delete(&self) -> bool {
+        matches!(self.state, CardState::Open) && !self.claimed_before
+    }
+
     pub fn subtitle(&self) -> String {
+        if let Some(withdrawal) = &self.withdrawn {
+            return format!("Withdrawn: {}", one_line(withdrawal.reason.as_str()));
+        }
+        if !self.waits_on_withdrawn.is_empty() {
+            let names: Vec<&str> = self
+                .waits_on_withdrawn
+                .iter()
+                .map(ItemName::as_str)
+                .collect();
+            return format!("Waits on withdrawn {}", names.join(", "));
+        }
         if let Some(question) = self.question() {
             return format!("Paused on: {}", in_one_line(question));
         }
@@ -77,6 +101,13 @@ impl Card {
     }
 
     pub fn when(&self, now: UnixMillis) -> String {
+        if let Some(withdrawal) = &self.withdrawn {
+            return format!(
+                "withdrawn by {} {} ago",
+                withdrawal.by,
+                age_label(now, withdrawal.at)
+            );
+        }
         match &self.state {
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
@@ -105,8 +136,11 @@ impl Card {
 }
 
 fn in_one_line(question: &Question) -> String {
-    let asked = question.statement().question.as_str();
-    asked.split_whitespace().collect::<Vec<_>>().join(" ")
+    one_line(question.statement().question.as_str())
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -209,6 +243,8 @@ mod tests {
         UnixMillis, Verdict,
     };
 
+    use plumage_kernel::{Remark, Withdrawal};
+
     use super::{BoardView, Card, CardState, ColumnKind};
 
     const HOUR: i64 = 3_600_000;
@@ -224,7 +260,37 @@ mod tests {
             state,
             needs_person: false,
             to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            claimed_before: false,
         }
+    }
+
+    #[test]
+    fn a_withdrawn_card_says_who_withdrew_it_and_why_and_cannot_be_changed() {
+        let withdrawn = Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(HOUR),
+                reason: Remark::parse("Its checks\ncannot run.").unwrap(),
+            }),
+            ..card("first", 0, CardState::Open)
+        };
+        assert_eq!(withdrawn.subtitle(), "Withdrawn: Its checks cannot run.");
+        assert_eq!(
+            withdrawn.when(UnixMillis::new(3 * HOUR)),
+            "withdrawn by kit 2 h ago"
+        );
+        assert!(!withdrawn.can_change());
+        assert!(withdrawn.can_delete());
+        let waiting = Card {
+            waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
+            claimed_before: true,
+            ..card("second", 0, CardState::Open)
+        };
+        assert_eq!(waiting.subtitle(), "Waits on withdrawn first");
+        assert!(waiting.can_change());
+        assert!(!waiting.can_delete());
     }
 
     fn tawny() -> PlumeName {

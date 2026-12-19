@@ -1,16 +1,16 @@
 use std::fmt::Display;
 
-use plumage_client_app::{Asking, CheckReport, ProgressNote, Questions};
+use plumage_client_app::{Asking, CheckReport, ItemChanges, ProgressNote, Questions};
 use plumage_client_domain::{
     AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
     ProgressEntry, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Decision, DecisionId, ItemKind, ItemName, Line, NameError, Opening, Outcome,
-    PlumeName, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
-    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, Title, TitleError, Turn, UnixMillis,
-    Verdict,
+    CommitIdError, Decision, DecisionId, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
+    Line, NameError, Opening, Outcome, PlumeName, Prose, Question, QuestionId, QuestionText,
+    Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, TextError,
+    Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -64,6 +64,10 @@ pub enum WireError {
     NoWording { decision: String },
     #[error("a draft is missing")]
     MissingDraft,
+    #[error("the server is older than this client and cannot do this")]
+    Unimplemented,
+    #[error("field {0} of an edit is not one this client knows")]
+    UnknownField(i32),
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -236,7 +240,63 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         state,
         needs_person: item.needs_person,
         to_explain,
+        withdrawn: item.withdrawn.as_ref().map(withdrawal).transpose()?,
+        waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
+            name("waits_on_withdrawn", raw)
+        })?,
+        claimed_before: item.claimed_before,
     })
+}
+
+fn withdrawal(sent: &pb::Withdrawal) -> Result<Withdrawal, WireError> {
+    Ok(Withdrawal {
+        by: plume("withdrawn.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        reason: text("withdrawn.reason", Remark::parse)(&sent.reason)?,
+    })
+}
+
+fn field(raw: i32) -> Result<ItemField, WireError> {
+    match pb::ItemField::try_from(raw) {
+        Ok(pb::ItemField::Outcome) => Ok(ItemField::Outcome),
+        Ok(pb::ItemField::Checks) => Ok(ItemField::Checks),
+        Ok(pb::ItemField::Needs) => Ok(ItemField::Needs),
+        Ok(pb::ItemField::Paths) => Ok(ItemField::Paths),
+        Ok(pb::ItemField::OutOfScope) => Ok(ItemField::OutOfScope),
+        Ok(pb::ItemField::Tags) => Ok(ItemField::Tags),
+        Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
+    }
+}
+
+pub fn edit(sent: &pb::ItemEdit) -> Result<ItemEdit, WireError> {
+    Ok(ItemEdit {
+        by: plume("edit.by", &sent.by)?,
+        at: UnixMillis::new(sent.at_ms),
+        changes: sent
+            .changes
+            .iter()
+            .map(|change| {
+                Ok(FieldChange {
+                    field: field(change.field)?,
+                    was: change.was.clone(),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+    })
+}
+
+pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> pb::EditItemRequest {
+    let entries = |values: Vec<String>| pb::Entries { entries: values };
+    pb::EditItemRequest {
+        name: name.to_string(),
+        by: by.to_string(),
+        outcome: changes.outcome.as_ref().map(ToString::to_string),
+        checks: changes.checks.as_deref().map(all_sent).map(entries),
+        needs: changes.needs.as_deref().map(all_sent).map(entries),
+        paths: changes.paths.as_deref().map(all_sent).map(entries),
+        out_of_scope: changes.out_of_scope.as_deref().map(all_sent).map(entries),
+        tags: changes.tags.as_deref().map(all_sent).map(entries),
+    }
 }
 
 pub(crate) fn given<T>(
@@ -347,6 +407,7 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .map(question)
             .collect::<Result<_, _>>()?,
         decision: response.decision.as_ref().map(decision).transpose()?,
+        edits: response.edits.iter().map(edit).collect::<Result<_, _>>()?,
     })
 }
 
@@ -490,7 +551,7 @@ pub fn links_request(links: &Links) -> pb::Links {
 #[cfg(test)]
 mod tests {
     use plumage_client_domain::{Brief, CardState, Links};
-    use plumage_kernel::ItemKind;
+    use plumage_kernel::{ItemField, ItemKind};
     use plumage_protocol::board::v1 as pb;
 
     use super::{WireError, card, detail};
@@ -505,7 +566,46 @@ mod tests {
             state,
             needs_person: false,
             question: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            claimed_before: false,
         }
+    }
+
+    #[test]
+    fn reads_who_withdrew_an_item_and_what_people_changed() {
+        let sent = pb::GetItemResponse {
+            item: Some(pb::Item {
+                withdrawn: Some(pb::Withdrawal {
+                    by: "kit".to_owned(),
+                    at_ms: 4,
+                    reason: "Its checks cannot run.".to_owned(),
+                }),
+                waits_on_withdrawn: vec!["first".to_owned()],
+                claimed_before: true,
+                ..item(Some(pb::item::State::Open(pb::Open {})))
+            }),
+            edits: vec![pb::ItemEdit {
+                by: "kit".to_owned(),
+                at_ms: 5,
+                changes: vec![pb::FieldChange {
+                    field: pb::ItemField::Checks.into(),
+                    was: vec!["just test".to_owned()],
+                }],
+            }],
+            ..pb::GetItemResponse::default()
+        };
+        let read = detail(sent.clone()).unwrap();
+        let withdrawal = read.card.withdrawn.unwrap();
+        assert_eq!((withdrawal.by.as_str(), withdrawal.at.get()), ("kit", 4));
+        assert_eq!(read.card.waits_on_withdrawn[0].as_str(), "first");
+        assert!(read.card.claimed_before);
+        assert_eq!(read.edits[0].changes[0].field, ItemField::Checks);
+        assert_eq!(read.edits[0].changes[0].was, ["just test"]);
+
+        let mut unknown = sent;
+        unknown.edits[0].changes[0].field = 99;
+        assert!(matches!(detail(unknown), Err(WireError::UnknownField(99))));
     }
 
     fn sent_question(turns: Vec<pb::question_turn::Step>) -> pb::Question {
@@ -587,6 +687,7 @@ mod tests {
             result: None,
             questions: Vec::new(),
             decision: None,
+            edits: Vec::new(),
         })
         .unwrap();
 
@@ -621,6 +722,7 @@ mod tests {
             result: None,
             questions: Vec::new(),
             decision: None,
+            edits: Vec::new(),
         };
         let mut bad = full();
         bad.decision = Some(plumage_protocol::board::v1::Decision {

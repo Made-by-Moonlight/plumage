@@ -8,6 +8,7 @@ mod ask_question;
 mod assign_item;
 mod claim_item;
 mod close_thread;
+mod curate_item;
 mod decide_question;
 mod discard_draft;
 mod draft_work;
@@ -39,6 +40,9 @@ pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
 pub use claim_item::{ClaimItem, ClaimItemError};
 pub use close_thread::{CloseThread, CloseThreadError};
+pub use curate_item::{
+    DeleteItems, DeleteItemsError, EditItem, EditItemError, WithdrawItem, WithdrawItemError,
+};
 pub use decide_question::{DecideQuestion, DecideQuestionError, Decided};
 pub use discard_draft::{DiscardDraft, DiscardDraftError};
 pub use draft_work::{DraftWork, DraftWorkError};

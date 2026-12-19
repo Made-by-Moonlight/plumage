@@ -1,4 +1,5 @@
 mod commit_id;
+mod curation;
 mod fault;
 mod item_kind;
 mod name;
@@ -11,6 +12,7 @@ mod title;
 mod verdict;
 
 pub use commit_id::{CommitId, CommitIdError};
+pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
 pub use name::{DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId};

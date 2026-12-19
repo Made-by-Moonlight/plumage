@@ -2,13 +2,14 @@ use std::fmt::Display;
 
 use plumage_backend_app::{AskedQuestion, ItemView, Questions};
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, Item, ItemState, Links, Opening, ProgressEntry, Question,
-    Statement, Step, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, Item, ItemChanges, ItemState, Links, Opening, ProgressEntry,
+    Question, Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
     PlumeName, Prose, QuestionText, ReleaseReason, RepoName, Ruling, Tag, UnixMillis, Verdict,
 };
+use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
 
 pub fn item(item: &Item) -> pb::Item {
@@ -48,6 +49,50 @@ pub fn item(item: &Item) -> pb::Item {
         state: Some(state),
         needs_person: item.needs_person || matches!(item.state, ItemState::Waiting(_)),
         question: item.open_question().map(question),
+        withdrawn: item.withdrawn.as_ref().map(withdrawal),
+        waits_on_withdrawn: Vec::new(),
+        claimed_before: item.claimed_before,
+    }
+}
+
+pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>) -> pb::Item {
+    pb::Item {
+        waits_on_withdrawn: on.map_or_else(Vec::new, texts),
+        ..self::item(item)
+    }
+}
+
+fn withdrawal(withdrawal: &Withdrawal) -> pb::Withdrawal {
+    pb::Withdrawal {
+        by: withdrawal.by.to_string(),
+        at_ms: withdrawal.at.get(),
+        reason: withdrawal.reason.to_string(),
+    }
+}
+
+fn field(field: ItemField) -> pb::ItemField {
+    match field {
+        ItemField::Outcome => pb::ItemField::Outcome,
+        ItemField::Checks => pb::ItemField::Checks,
+        ItemField::Needs => pb::ItemField::Needs,
+        ItemField::Paths => pb::ItemField::Paths,
+        ItemField::OutOfScope => pb::ItemField::OutOfScope,
+        ItemField::Tags => pb::ItemField::Tags,
+    }
+}
+
+pub fn edit(edit: &ItemEdit) -> pb::ItemEdit {
+    pb::ItemEdit {
+        by: edit.by.to_string(),
+        at_ms: edit.at.get(),
+        changes: edit
+            .changes
+            .iter()
+            .map(|change| pb::FieldChange {
+                field: field(change.field).into(),
+                was: change.was.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -207,13 +252,14 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(item(&detail.item)),
+        item: Some(waiting(&detail.item, Some(&view.waits_on_withdrawn))),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links)),
         progress: detail.progress.iter().map(progress).collect(),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
         decision: view.decision.as_ref().map(decision),
+        edits: view.detail.edits.iter().map(edit).collect(),
     }
 }
 
@@ -312,6 +358,35 @@ impl Reader {
             out_of_scope: self.many("out_of_scope", &brief.out_of_scope, Line::parse),
             checks: self.many("checks", &brief.checks, CheckCommand::parse),
             judge: self.many("judge", &brief.judge, Line::parse),
+        }
+    }
+
+    pub fn changes(&mut self, request: &pb::EditItemRequest) -> ItemChanges {
+        ItemChanges {
+            outcome: request
+                .outcome
+                .as_deref()
+                .and_then(|raw| self.one("outcome", Outcome::parse(raw))),
+            checks: request
+                .checks
+                .as_ref()
+                .map(|set| self.many("checks", &set.entries, CheckCommand::parse)),
+            needs: request
+                .needs
+                .as_ref()
+                .map(|set| self.many("needs", &set.entries, ItemName::parse)),
+            paths: request
+                .paths
+                .as_ref()
+                .map(|set| self.many("paths", &set.entries, Line::parse)),
+            out_of_scope: request
+                .out_of_scope
+                .as_ref()
+                .map(|set| self.many("out_of_scope", &set.entries, Line::parse)),
+            tags: request
+                .tags
+                .as_ref()
+                .map(|set| self.many("tags", &set.entries, Tag::parse)),
         }
     }
 

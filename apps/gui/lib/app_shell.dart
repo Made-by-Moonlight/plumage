@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'board_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
+import 'item_sheet.dart';
 import 'questions_screen.dart';
 import 'rail.dart';
 
@@ -19,6 +20,7 @@ class AppShell extends StatefulWidget {
     required this.design,
     required this.designFailure,
     required this.desk,
+    required this.boardDesk,
     required this.offer,
     required this.onReact,
   });
@@ -31,6 +33,7 @@ class AppShell extends StatefulWidget {
   final DesignDto? design;
   final BoardFailure? designFailure;
   final DesignDesk desk;
+  final BoardDesk boardDesk;
   final StartOffer offer;
   final Reactor onReact;
 
@@ -106,6 +109,7 @@ class _AppShellState extends State<AppShell> {
                       failure: widget.boardFailure,
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
+                      desk: widget.boardDesk,
                     ),
                     Section.questions => QuestionsScreen(
                       questions: widget.questions,

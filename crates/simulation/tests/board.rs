@@ -15,14 +15,15 @@ mod board {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction,
-        DesignActions, DesignApi, DesignApiError, Draft, Judgement, NewThread, Replies, Reply,
-        Submission,
+        DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft, EditItemError,
+        ItemChanges, Judgement, NewThread, Replies, Reply, ShowItemError, Submission,
+        WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemName,
-        Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason, Remark,
-        RepoName, Ruling, Stage, Statement, Step, ThreadId, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemField,
+        ItemName, Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason,
+        Remark, RepoName, Ruling, Stage, Statement, Step, ThreadId, Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -101,6 +102,9 @@ mod board {
         }
         async fn apply(&self, changes: &[Change]) -> Result<(), UpdateError> {
             self.store.apply(changes).await
+        }
+        async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+            self.store.delete(items).await
         }
     }
 
@@ -962,6 +966,59 @@ mod board {
         }
     }
 
+    enum Curating {
+        Withdrawn,
+        NeedsItself,
+        Outcome,
+        HasHistory,
+        Needed,
+    }
+
+    async fn curating(world: &World, how: Curating) -> Result<(), BoardApiError> {
+        match how {
+            Curating::Withdrawn => {
+                let reason = "Not now.".parse().unwrap();
+                world
+                    .api
+                    .withdraw(&item("work"), &person(), &reason)
+                    .await
+                    .unwrap();
+                world.claim("work", "tawny").await
+            }
+            Curating::NeedsItself => {
+                let changes = ItemChanges {
+                    needs: Some(vec![item("work")]),
+                    ..ItemChanges::default()
+                };
+                world
+                    .api
+                    .edit(&item("work"), &person(), &changes)
+                    .await
+                    .map(|_| ())
+            }
+            Curating::Outcome => {
+                world.add("verify-work", Some("work")).await.unwrap();
+                let changes = ItemChanges {
+                    outcome: Some("It works.".parse().unwrap()),
+                    ..ItemChanges::default()
+                };
+                let (verification, ana) = (item("verify-work"), person());
+                let edited = world.api.edit(&verification, &ana, &changes);
+                edited.await.map(|_| ())
+            }
+            Curating::HasHistory => {
+                world.claim("work", "tawny").await.unwrap();
+                world.api.delete(&[item("work")]).await
+            }
+            Curating::Needed => {
+                let mut after = draft("after", None);
+                after.links.needs = vec![item("work")];
+                world.api.add(&after).await.unwrap();
+                world.api.delete(&[item("work")]).await
+            }
+        }
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Tried {
         let later = |reason| trigger_while_finishing(world, reason);
         let in_thread = async |reason| Tried::Design(trigger_in_a_thread(world, reason).await);
@@ -1054,7 +1111,60 @@ mod board {
             ErrorReason::ChecksOnVerification => later(FinishingReason::ChecksOnVerification).await,
             ErrorReason::NotSubmitted => later(FinishingReason::NotSubmitted).await,
             ErrorReason::ChecksDiffer => later(FinishingReason::ChecksDiffer).await,
+            ErrorReason::ItemWithdrawn => curating(world, Curating::Withdrawn).await,
+            ErrorReason::NeedsItself => curating(world, Curating::NeedsItself).await,
+            ErrorReason::OutcomeOnVerification => curating(world, Curating::Outcome).await,
+            ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
+            ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
         })
+    }
+
+    fn said(tried: Result<(), BoardApiError>) -> String {
+        match tried {
+            Err(BoardApiError::InvalidFields(fields)) => format!("InvalidFields({fields:?})"),
+            Err(BoardApiError::NotFound) => "NotFound".to_owned(),
+            Err(BoardApiError::AlreadyExists) => "AlreadyExists".to_owned(),
+            Err(BoardApiError::UnknownVerifiedItem) => "UnknownVerifiedItem".to_owned(),
+            Err(BoardApiError::VerifiesAVerification) => "VerifiesAVerification".to_owned(),
+            Err(BoardApiError::MissingOutcome) => "MissingOutcome".to_owned(),
+            Err(BoardApiError::UnknownLinkedItem(item)) => format!("UnknownLinkedItem({item})"),
+            Err(BoardApiError::ClaimedByOther { by }) => format!("ClaimedByOther({by})"),
+            Err(BoardApiError::ItemDone) => "ItemDone".to_owned(),
+            Err(BoardApiError::OwnWork) => "OwnWork".to_owned(),
+            Err(BoardApiError::NeedsPerson) => "NeedsPerson".to_owned(),
+            Err(BoardApiError::AwaitsAnswer { question }) => {
+                format!("AwaitsAnswer({question})")
+            }
+            Err(BoardApiError::QuestionNotFound) => "QuestionNotFound".to_owned(),
+            Err(BoardApiError::AlreadyAnswered { by }) => format!("AlreadyAnswered({by})"),
+            Err(BoardApiError::QuestionWithdrawn { by }) => format!("QuestionWithdrawn({by})"),
+            Err(BoardApiError::ContextAlreadyWanted { by }) => {
+                format!("ContextAlreadyWanted({by})")
+            }
+            Err(BoardApiError::QuestionOpen { question }) => {
+                format!("QuestionOpen({question})")
+            }
+            Err(BoardApiError::MissingVerdict) => "MissingVerdict".to_owned(),
+            Err(BoardApiError::VerdictOnWork) => "VerdictOnWork".to_owned(),
+            Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
+            Err(BoardApiError::WorkNotBuilt) => "WorkNotBuilt".to_owned(),
+            Err(BoardApiError::OtherCommit) => "OtherCommit".to_owned(),
+            Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
+            Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
+            Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
+            Err(BoardApiError::NotClaimed) => "NotClaimed".to_owned(),
+            Err(BoardApiError::LeaseExpired) => "LeaseExpired".to_owned(),
+            Err(BoardApiError::Contended) => "Contended".to_owned(),
+            Err(BoardApiError::BoardUnavailable) => "BoardUnavailable".to_owned(),
+            Err(BoardApiError::Unreachable(fault)) => format!("Unreachable({fault:?})"),
+            Err(BoardApiError::BadResponse(fault)) => format!("BadResponse({fault:?})"),
+            Err(BoardApiError::Withdrawn { by }) => format!("Withdrawn({by})"),
+            Err(BoardApiError::NeedsItself) => "NeedsItself".to_owned(),
+            Err(BoardApiError::OutcomeOnVerification) => "OutcomeOnVerification".to_owned(),
+            Err(BoardApiError::HasHistory { item }) => format!("HasHistory({item})"),
+            Err(BoardApiError::NeededBy { item, by }) => format!("NeededBy({item}, {by:?})"),
+            Ok(()) => "Ok".to_owned(),
+        }
     }
 
     #[tokio::test]
@@ -1072,46 +1182,7 @@ mod board {
                     continue;
                 }
             };
-            let outcome = match tried {
-                Err(BoardApiError::InvalidFields(fields)) => format!("InvalidFields({fields:?})"),
-                Err(BoardApiError::NotFound) => "NotFound".to_owned(),
-                Err(BoardApiError::AlreadyExists) => "AlreadyExists".to_owned(),
-                Err(BoardApiError::UnknownVerifiedItem) => "UnknownVerifiedItem".to_owned(),
-                Err(BoardApiError::VerifiesAVerification) => "VerifiesAVerification".to_owned(),
-                Err(BoardApiError::MissingOutcome) => "MissingOutcome".to_owned(),
-                Err(BoardApiError::UnknownLinkedItem(item)) => format!("UnknownLinkedItem({item})"),
-                Err(BoardApiError::ClaimedByOther { by }) => format!("ClaimedByOther({by})"),
-                Err(BoardApiError::ItemDone) => "ItemDone".to_owned(),
-                Err(BoardApiError::OwnWork) => "OwnWork".to_owned(),
-                Err(BoardApiError::NeedsPerson) => "NeedsPerson".to_owned(),
-                Err(BoardApiError::AwaitsAnswer { question }) => {
-                    format!("AwaitsAnswer({question})")
-                }
-                Err(BoardApiError::QuestionNotFound) => "QuestionNotFound".to_owned(),
-                Err(BoardApiError::AlreadyAnswered { by }) => format!("AlreadyAnswered({by})"),
-                Err(BoardApiError::QuestionWithdrawn { by }) => format!("QuestionWithdrawn({by})"),
-                Err(BoardApiError::ContextAlreadyWanted { by }) => {
-                    format!("ContextAlreadyWanted({by})")
-                }
-                Err(BoardApiError::QuestionOpen { question }) => {
-                    format!("QuestionOpen({question})")
-                }
-                Err(BoardApiError::MissingVerdict) => "MissingVerdict".to_owned(),
-                Err(BoardApiError::VerdictOnWork) => "VerdictOnWork".to_owned(),
-                Err(BoardApiError::MissingCommit) => "MissingCommit".to_owned(),
-                Err(BoardApiError::WorkNotBuilt) => "WorkNotBuilt".to_owned(),
-                Err(BoardApiError::OtherCommit) => "OtherCommit".to_owned(),
-                Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
-                Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
-                Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
-                Err(BoardApiError::NotClaimed) => "NotClaimed".to_owned(),
-                Err(BoardApiError::LeaseExpired) => "LeaseExpired".to_owned(),
-                Err(BoardApiError::Contended) => "Contended".to_owned(),
-                Err(BoardApiError::BoardUnavailable) => "BoardUnavailable".to_owned(),
-                Err(BoardApiError::Unreachable(fault)) => format!("Unreachable({fault:?})"),
-                Err(BoardApiError::BadResponse(fault)) => format!("BadResponse({fault:?})"),
-                Ok(()) => "Ok".to_owned(),
-            };
+            let outcome = said(tried);
             outcomes.push(format!("{} -> {outcome}", reason.as_str_name()));
         }
 
@@ -1158,6 +1229,11 @@ mod board {
                 "ERROR_REASON_ONLY_PROPOSES -> Err(OnlyProposes { by: PlumeName(\"owl\") })",
                 "ERROR_REASON_REPLY_NOT_AWAITED -> Err(ReplyNotAwaited { by: None })",
                 "ERROR_REASON_DRAFTED_TWICE -> Err(DraftedTwice(ItemName(\"rotate\")))",
+                "ERROR_REASON_ITEM_WITHDRAWN -> Withdrawn(ana)",
+                "ERROR_REASON_NEEDS_ITSELF -> NeedsItself",
+                "ERROR_REASON_OUTCOME_ON_VERIFICATION -> OutcomeOnVerification",
+                "ERROR_REASON_ITEM_HAS_HISTORY -> HasHistory(work)",
+                "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
             ]
         );
     }
@@ -1356,6 +1432,88 @@ mod board {
         assert!(matches!(
             api.snapshot().await,
             Err(BoardApiError::Unreachable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_person_withdraws_edits_and_deletes_items_over_the_wire() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        world.add_here("first").await;
+        world.add_here("second").await;
+        world.add_here("third").await;
+        let kit = PlumeName::parse("kit").unwrap();
+        let changes = ItemChanges {
+            checks: Some(vec![CheckCommand::parse("mise exec -- just test").unwrap()]),
+            needs: Some(vec![item("first")]),
+            tags: Some(vec!["atlas".parse().unwrap()]),
+            ..ItemChanges::default()
+        };
+        let edited = actions.edit(&item("second"), &kit, &changes).await.unwrap();
+        assert_eq!(edited.card.tags.len(), 1);
+        let unchanged = actions.edit(&item("second"), &kit, &changes).await.unwrap();
+        assert_eq!(unchanged.edit, None);
+        assert!(matches!(
+            actions
+                .edit(
+                    &item("second"),
+                    &kit,
+                    &ItemChanges {
+                        needs: Some(vec![item("second")]),
+                        ..ItemChanges::default()
+                    }
+                )
+                .await,
+            Err(EditItemError::NeedsItself)
+        ));
+
+        let reason: Remark = "Its plan changed.".parse().unwrap();
+        let withdrawn = actions
+            .withdraw(&item("first"), &kit, &reason)
+            .await
+            .unwrap();
+        assert_eq!(withdrawn.withdrawn.unwrap().by, kit);
+        assert_eq!(world.assign("tawny").await.as_deref(), Some("third"));
+        assert!(matches!(
+            world.claim("first", "snowy").await,
+            Err(BoardApiError::Withdrawn { by }) if by == kit
+        ));
+        assert!(matches!(
+            actions.withdraw(&item("third"), &kit, &reason).await,
+            Err(WithdrawItemError::HeldBy { by }) if by.as_str() == "tawny"
+        ));
+
+        let shown = actions.show(&item("second")).await.unwrap();
+        assert_eq!(shown.card.waits_on_withdrawn, [item("first")]);
+        assert_eq!(shown.brief.checks[0].as_str(), "mise exec -- just test");
+        let edit = &shown.edits[0];
+        assert_eq!(edit.by, kit);
+        let fields: Vec<ItemField> = edit.changes.iter().map(|change| change.field).collect();
+        assert_eq!(
+            fields,
+            [ItemField::Checks, ItemField::Needs, ItemField::Tags]
+        );
+        assert_eq!(edit.changes[0].was, ["just check", "just test"]);
+        let board = actions.load().await.unwrap();
+        let open = &board.columns[1].cards;
+        let first = open.iter().find(|card| card.name == item("first")).unwrap();
+        assert!(first.subtitle().starts_with("Withdrawn"));
+
+        assert!(matches!(
+            actions.delete(&[item("first")]).await,
+            Err(DeleteItemsError::NeededBy { item: needed, by }) if needed == item("first") && by == [item("second")]
+        ));
+        assert!(matches!(
+            actions.delete(&[item("third")]).await,
+            Err(DeleteItemsError::HasHistory { item: held }) if held == item("third")
+        ));
+        actions
+            .delete(&[item("first"), item("second")])
+            .await
+            .unwrap();
+        assert!(matches!(
+            actions.show(&item("first")).await,
+            Err(ShowItemError::NotFound)
         ));
     }
 }

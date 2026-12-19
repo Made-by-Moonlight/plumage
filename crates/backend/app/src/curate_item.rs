@@ -1,0 +1,216 @@
+use std::collections::BTreeSet;
+
+use plumage_backend_domain::{CurateError, DeleteError, Item, ItemChanges, TakenError, deletable};
+use plumage_kernel::ItemEdit;
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, Remark};
+
+use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Revision, UpdateError};
+
+/// An item was not withdrawn.
+#[derive(Debug, thiserror::Error)]
+pub enum WithdrawItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("{by} holds this item; withdraw it once nobody does")]
+    HeldBy { by: PlumeName },
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the board is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// An item was not changed.
+#[derive(Debug, thiserror::Error)]
+pub enum EditItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("{by} holds this item; change it once nobody does")]
+    HeldBy { by: PlumeName },
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
+    #[error("an item cannot need itself")]
+    NeedsItself,
+    #[error("there is no item named {0} to need")]
+    UnknownLinkedItem(ItemName),
+    #[error("a verification is finished by its verdict and has no checks")]
+    ChecksOnVerification,
+    #[error("a verification is judged against the outcome of its work and has none of its own")]
+    OutcomeOnVerification,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the board is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// No item was deleted.
+#[derive(Debug, thiserror::Error)]
+pub enum DeleteItemsError {
+    #[error("there is no item named {0}")]
+    NotFound(ItemName),
+    #[error("{item} was claimed before, so what was done on it would be lost; withdraw it instead")]
+    HasHistory { item: ItemName },
+    #[error("other items need {item}; delete them with it, or withdraw it instead")]
+    NeededBy { item: ItemName, by: Vec<ItemName> },
+    #[error("other plumes kept changing these items; try again")]
+    Contended,
+    #[error("the board is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// A person takes an item that nobody holds off the board, with a reason. It stays to be read,
+/// and whatever needs it waits. Withdrawing it again changes nothing.
+pub struct WithdrawItem<'a, S, C> {
+    pub store: &'a S,
+    pub clock: &'a C,
+}
+
+impl<S: ItemStore, C: Clock> WithdrawItem<'_, S, C> {
+    pub async fn run(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        reason: &Remark,
+    ) -> Result<Item, WithdrawItemError> {
+        let unavailable = |error| match error {
+            ItemStoreError::Unavailable(fault) => WithdrawItemError::Unavailable(fault),
+        };
+        for _ in 0..MAX_ATTEMPTS {
+            let stored = self
+                .store
+                .get(name)
+                .await
+                .map_err(unavailable)?
+                .ok_or(WithdrawItemError::NotFound)?;
+            let withdrawn = stored
+                .item
+                .withdraw_item(by, self.clock.now(), reason)
+                .map_err(|refusal| match refusal {
+                    TakenError::HeldBy { by } => WithdrawItemError::HeldBy { by },
+                    TakenError::AwaitsAnswer { question } => {
+                        WithdrawItemError::AwaitsAnswer { question }
+                    }
+                    TakenError::AlreadyDone => WithdrawItemError::AlreadyDone,
+                })?;
+            if withdrawn == stored.item {
+                return Ok(withdrawn);
+            }
+            match self.store.update(&withdrawn, stored.revision).await {
+                Ok(()) => return Ok(withdrawn),
+                Err(UpdateError::Stale) => {}
+                Err(UpdateError::Unavailable(fault)) => {
+                    return Err(WithdrawItemError::Unavailable(fault));
+                }
+            }
+        }
+        Err(WithdrawItemError::Contended)
+    }
+}
+
+/// A person changes what an item that nobody holds asks for. The change and its record on the
+/// item are one write. Sending the same change again changes nothing.
+pub struct EditItem<'a, S, C> {
+    pub store: &'a S,
+    pub clock: &'a C,
+}
+
+impl<S: ItemStore, C: Clock> EditItem<'_, S, C> {
+    pub async fn run(
+        &self,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> Result<(Item, Option<ItemEdit>), EditItemError> {
+        let unavailable = |error| match error {
+            ItemStoreError::Unavailable(fault) => EditItemError::Unavailable(fault),
+        };
+        for need in changes.needs.iter().flatten().filter(|need| *need != name) {
+            if self.store.get(need).await.map_err(unavailable)?.is_none() {
+                return Err(EditItemError::UnknownLinkedItem(need.clone()));
+            }
+        }
+        for _ in 0..MAX_ATTEMPTS {
+            let stored = self
+                .store
+                .get(name)
+                .await
+                .map_err(unavailable)?
+                .ok_or(EditItemError::NotFound)?;
+            let (edited, edit) = stored.item.edit(by, self.clock.now(), changes).map_err(
+                |refusal| match refusal {
+                    CurateError::Taken(TakenError::HeldBy { by }) => EditItemError::HeldBy { by },
+                    CurateError::Taken(TakenError::AwaitsAnswer { question }) => {
+                        EditItemError::AwaitsAnswer { question }
+                    }
+                    CurateError::Taken(TakenError::AlreadyDone) => EditItemError::AlreadyDone,
+                    CurateError::Withdrawn { by } => EditItemError::Withdrawn { by },
+                    CurateError::NeedsItself => EditItemError::NeedsItself,
+                    CurateError::ChecksOnVerification => EditItemError::ChecksOnVerification,
+                    CurateError::OutcomeOnVerification => EditItemError::OutcomeOnVerification,
+                },
+            )?;
+            let Some(edit) = edit else {
+                return Ok((edited, None));
+            };
+            let change = Change {
+                edit: Some(edit.clone()),
+                ..Change::to(edited.clone(), Some(stored.revision))
+            };
+            match self.store.apply(&[change]).await {
+                Ok(()) => return Ok((edited, Some(edit))),
+                Err(UpdateError::Stale) => {}
+                Err(UpdateError::Unavailable(fault)) => {
+                    return Err(EditItemError::Unavailable(fault));
+                }
+            }
+        }
+        Err(EditItemError::Contended)
+    }
+}
+
+/// A person deletes items that no plume ever claimed, such as ones sent by mistake. Items that
+/// others need go only with those others. All of them go, or none.
+pub struct DeleteItems<'a, S> {
+    pub store: &'a S,
+}
+
+impl<S: ItemStore> DeleteItems<'_, S> {
+    pub async fn run(&self, names: &BTreeSet<ItemName>) -> Result<(), DeleteItemsError> {
+        for _ in 0..MAX_ATTEMPTS {
+            let board = self.store.list().await.map_err(|error| match error {
+                ItemStoreError::Unavailable(fault) => DeleteItemsError::Unavailable(fault),
+            })?;
+            let mut doomed = Vec::new();
+            for name in names {
+                let found = board.iter().find(|stored| &stored.item.name == name);
+                doomed.push(found.ok_or_else(|| DeleteItemsError::NotFound(name.clone()))?);
+            }
+            let items: Vec<&Item> = doomed.iter().map(|stored| &stored.item).collect();
+            deletable(&items, board.iter().map(|stored| &stored.item)).map_err(|refusal| {
+                match refusal {
+                    DeleteError::HasHistory { item } => DeleteItemsError::HasHistory { item },
+                    DeleteError::NeededBy { item, by } => DeleteItemsError::NeededBy { item, by },
+                }
+            })?;
+            let at: Vec<(ItemName, Revision)> = doomed
+                .iter()
+                .map(|stored| (stored.item.name.clone(), stored.revision))
+                .collect();
+            match self.store.delete(&at).await {
+                Ok(()) => return Ok(()),
+                Err(UpdateError::Stale) => {}
+                Err(UpdateError::Unavailable(fault)) => {
+                    return Err(DeleteItemsError::Unavailable(fault));
+                }
+            }
+        }
+        Err(DeleteItemsError::Contended)
+    }
+}

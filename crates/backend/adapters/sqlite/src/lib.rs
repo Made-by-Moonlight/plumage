@@ -1,3 +1,4 @@
+mod edit;
 mod history;
 mod question;
 mod row;
@@ -11,6 +12,7 @@ use plumage_backend_app::{
     TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
+use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, Prose, QuestionId,
     ThreadId, UnixMillis,
@@ -19,6 +21,7 @@ use sqlx::query::Query;
 use sqlx::sqlite::{SqliteArguments, SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use sqlx::{Sqlite, SqliteConnection, SqlitePool, migrate::MigrateError};
 
+use edit::{EditColumns, EditRow, into_edits};
 use history::{CheckRunRow, ProgressRow, ResultRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow};
@@ -52,7 +55,8 @@ macro_rules! select {
             "SELECT name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
-             needs_person, failed_tries, verdict, decided_in FROM items ",
+             needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
+             withdrawn_reason, claimed_before FROM items ",
             $rest
         )
     };
@@ -156,6 +160,10 @@ fn bind<'q>(
         .bind(c.failed_tries)
         .bind(c.verdict)
         .bind(c.decided_in)
+        .bind(c.withdrawn_by)
+        .bind(c.withdrawn_at)
+        .bind(c.withdrawn_reason)
+        .bind(c.claimed_before)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments> {
@@ -166,6 +174,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Sqlite, SqliteArguments
                  reworks = ?15, decision = ?16, added_at = ?17, state = ?18, plume = ?19, claimed_at = ?20, \
                  renewed_at = ?21, expires_at = ?22, done_at = ?23, given_up_by = ?25, paused_at = ?26, \
                  built_by = ?27, needs_person = ?28, failed_tries = ?29, verdict = ?30, decided_in = ?31, \
+                 withdrawn_by = ?32, withdrawn_at = ?33, withdrawn_reason = ?34, claimed_before = ?35, \
                  revision = revision + 1 \
                  WHERE name = ?1 AND revision = ?24",
         ),
@@ -180,9 +189,10 @@ fn add(item: &Item) -> Query<'_, Sqlite, SqliteArguments> {
             "INSERT INTO items (name, title, verifies, tags, outcome, why, repo, base_commit, paths, out_of_scope, checks, \
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
-                 built_by, needs_person, failed_tries, verdict, decided_in) \
+                 built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
+                 withdrawn_reason, claimed_before) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, \
-                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31)",
+                 ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35)",
         ),
         item,
         Revision::FIRST,
@@ -372,6 +382,14 @@ impl ItemStore for SqliteItemStore {
                 .fetch_all(&mut *snapshot)
                 .await
                 .map_err(unreadable)?;
+        let edits: Vec<EditRow> = sqlx::query_as(
+            "SELECT item, number, by_name, at, field, was FROM item_edits WHERE item = ?1 \
+             ORDER BY number, position",
+        )
+        .bind(name.as_str())
+        .fetch_all(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
         snapshot.commit().await.map_err(unreadable)?;
         Ok(Some(Detail {
             item,
@@ -385,6 +403,7 @@ impl ItemStore for SqliteItemStore {
                 .transpose()
                 .map_err(corrupt)?,
             questions: read_questions(questions)?,
+            edits: into_edits(edits).map_err(corrupt)?,
         }))
     }
 
@@ -494,6 +513,16 @@ impl ItemStore for SqliteItemStore {
         apply_in(&mut transaction, changes).await?;
         transaction.commit().await.map_err(unwritable)
     }
+
+    async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unwritable)?;
+        delete_in(&mut transaction, items).await?;
+        transaction.commit().await.map_err(unwritable)
+    }
 }
 
 async fn apply_in(
@@ -519,6 +548,70 @@ async fn apply_in(
                 .await
                 .map_err(unwritable)?;
         }
+        if let Some(edit) = &change.edit {
+            write_edit(connection, name, edit)
+                .await
+                .map_err(unwritable)?;
+        }
+    }
+    Ok(())
+}
+
+async fn write_edit(
+    connection: &mut SqliteConnection,
+    name: &ItemName,
+    edit: &ItemEdit,
+) -> Result<(), sqlx::Error> {
+    let number: i64 =
+        sqlx::query_scalar("SELECT COALESCE(MAX(number) + 1, 0) FROM item_edits WHERE item = ?1")
+            .bind(name.as_str())
+            .fetch_one(&mut *connection)
+            .await?;
+    for change in EditColumns::of(edit) {
+        sqlx::query(
+            "INSERT INTO item_edits (item, number, position, by_name, at, field, was) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        )
+        .bind(name.as_str())
+        .bind(number)
+        .bind(change.position)
+        .bind(change.by)
+        .bind(change.at)
+        .bind(change.field)
+        .bind(change.was)
+        .execute(&mut *connection)
+        .await?;
+    }
+    Ok(())
+}
+
+async fn delete_in(
+    connection: &mut SqliteConnection,
+    doomed: &[(ItemName, Revision)],
+) -> Result<(), UpdateError> {
+    let mut in_order: Vec<&(ItemName, Revision)> = doomed.iter().collect();
+    in_order.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, revision) in in_order {
+        for statement in [
+            "DELETE FROM item_edits WHERE item = ?1",
+            "DELETE FROM item_progress WHERE item = ?1",
+            "DELETE FROM item_check_runs WHERE item = ?1",
+            "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = ?1)",
+            "DELETE FROM questions WHERE item = ?1",
+        ] {
+            sqlx::query(statement)
+                .bind(name.as_str())
+                .execute(&mut *connection)
+                .await
+                .map_err(unwritable)?;
+        }
+        let deleted = sqlx::query("DELETE FROM items WHERE name = ?1 AND revision = ?2")
+            .bind(name.as_str())
+            .bind(row::revision_column(*revision))
+            .execute(&mut *connection)
+            .await
+            .map_err(unwritable)?;
+        applied(deleted.rows_affected())?;
     }
     Ok(())
 }

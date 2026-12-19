@@ -1,6 +1,6 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"ClaimItemError::NotFound\", super::claim(&ClaimItemError::NotFound)),\n(\"ClaimItemError::ClaimedByOther\",\nsuper::claim(&ClaimItemError::ClaimedByOther { by: tawny() }),),\n(\"ClaimItemError::AlreadyDone\", super::claim(&ClaimItemError::AlreadyDone)),\n(\"ClaimItemError::OwnWork\", super::claim(&ClaimItemError::OwnWork)),\n(\"ClaimItemError::NeedsPerson\", super::claim(&ClaimItemError::NeedsPerson)),\n(\"ClaimItemError::AwaitsAnswer\",\nsuper::claim(&ClaimItemError::AwaitsAnswer { question: first_question() })),\n(\"ClaimItemError::Contended\", super::claim(&ClaimItemError::Contended)),\n(\"ClaimItemError::Unavailable\",\nsuper::claim(&ClaimItemError::Unavailable(fault()))),])"
+expression: "table(&[(\"ClaimItemError::NotFound\", super::claim(&ClaimItemError::NotFound)),\n(\"ClaimItemError::ClaimedByOther\",\nsuper::claim(&ClaimItemError::ClaimedByOther { by: tawny() }),),\n(\"ClaimItemError::AlreadyDone\", super::claim(&ClaimItemError::AlreadyDone)),\n(\"ClaimItemError::OwnWork\", super::claim(&ClaimItemError::OwnWork)),\n(\"ClaimItemError::NeedsPerson\", super::claim(&ClaimItemError::NeedsPerson)),\n(\"ClaimItemError::AwaitsAnswer\",\nsuper::claim(&ClaimItemError::AwaitsAnswer { question: first_question() })),\n(\"ClaimItemError::Withdrawn\",\nsuper::claim(&ClaimItemError::Withdrawn { by: tawny() })),\n(\"ClaimItemError::Contended\", super::claim(&ClaimItemError::Contended)),\n(\"ClaimItemError::Unavailable\",\nsuper::claim(&ClaimItemError::Unavailable(fault()))),])"
 ---
 ClaimItemError::NotFound               NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 ClaimItemError::ClaimedByOther         FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
@@ -8,5 +8,6 @@ ClaimItemError::AlreadyDone            FailedPrecondition   ERROR_REASON_ITEM_DO
 ClaimItemError::OwnWork                PermissionDenied     ERROR_REASON_OWN_WORK                  []
 ClaimItemError::NeedsPerson            FailedPrecondition   ERROR_REASON_NEEDS_PERSON              []
 ClaimItemError::AwaitsAnswer           FailedPrecondition   ERROR_REASON_NEEDS_PERSON              [("question", "x-q1")]
+ClaimItemError::Withdrawn              FailedPrecondition   ERROR_REASON_ITEM_WITHDRAWN            [("by", "tawny")]
 ClaimItemError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
 ClaimItemError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

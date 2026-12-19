@@ -1,0 +1,502 @@
+use std::collections::BTreeSet;
+
+use plumage_kernel::{
+    CheckCommand, FieldChange, ItemEdit, ItemField, ItemName, Line, Outcome, PlumeName, QuestionId,
+    Remark, Tag, UnixMillis, Withdrawal,
+};
+
+use crate::{Item, ItemState, Task};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemChanges {
+    pub outcome: Option<Outcome>,
+    pub checks: Option<Vec<CheckCommand>>,
+    pub needs: Option<BTreeSet<ItemName>>,
+    pub paths: Option<Vec<Line>>,
+    pub out_of_scope: Option<Vec<Line>>,
+    pub tags: Option<BTreeSet<Tag>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TakenError {
+    #[error("{by} holds this item; it can be changed once nobody does")]
+    HeldBy { by: PlumeName },
+    #[error("this item waits for a person to answer {question}")]
+    AwaitsAnswer { question: QuestionId },
+    #[error("this item is done")]
+    AlreadyDone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CurateError {
+    #[error(transparent)]
+    Taken(TakenError),
+    #[error("{by} withdrew this item")]
+    Withdrawn { by: PlumeName },
+    #[error("an item cannot need itself")]
+    NeedsItself,
+    #[error("a verification is finished by its verdict and has no checks")]
+    ChecksOnVerification,
+    #[error("a verification is judged against the outcome of its work and has none of its own")]
+    OutcomeOnVerification,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DeleteError {
+    #[error("{item} was claimed before, so what was done on it would be lost; withdraw it instead")]
+    HasHistory { item: ItemName },
+    #[error("{} need {item}; delete them with it, or withdraw it instead", names(.by))]
+    NeededBy { item: ItemName, by: Vec<ItemName> },
+}
+
+fn names(items: &[ItemName]) -> String {
+    let names: Vec<&str> = items.iter().map(ItemName::as_str).collect();
+    names.join(", ")
+}
+
+impl Item {
+    fn unheld(&self, now: UnixMillis) -> Result<(), TakenError> {
+        match self.state_at(now) {
+            ItemState::Open => Ok(()),
+            ItemState::Waiting(question) => Err(TakenError::AwaitsAnswer {
+                question: question.id,
+            }),
+            ItemState::Claimed(claim) => Err(TakenError::HeldBy { by: claim.plume }),
+            ItemState::Done(_) => Err(TakenError::AlreadyDone),
+        }
+    }
+
+    pub fn withdraw_item(
+        &self,
+        by: &PlumeName,
+        now: UnixMillis,
+        reason: &Remark,
+    ) -> Result<Item, TakenError> {
+        if self.withdrawn.is_some() {
+            return Ok(self.clone());
+        }
+        self.unheld(now)?;
+        Ok(Item {
+            withdrawn: Some(Withdrawal {
+                by: by.clone(),
+                at: now,
+                reason: reason.clone(),
+            }),
+            ..self.with_state(ItemState::Open)
+        })
+    }
+
+    pub fn edit(
+        &self,
+        by: &PlumeName,
+        now: UnixMillis,
+        changes: &ItemChanges,
+    ) -> Result<(Item, Option<ItemEdit>), CurateError> {
+        if let Some(withdrawal) = &self.withdrawn {
+            return Err(CurateError::Withdrawn {
+                by: withdrawal.by.clone(),
+            });
+        }
+        self.unheld(now).map_err(CurateError::Taken)?;
+        if changes
+            .needs
+            .as_ref()
+            .is_some_and(|needs| needs.contains(&self.name))
+        {
+            return Err(CurateError::NeedsItself);
+        }
+        let verifies = matches!(self.task, Task::Verify(_));
+        if verifies
+            && changes
+                .checks
+                .as_ref()
+                .is_some_and(|checks| !checks.is_empty())
+        {
+            return Err(CurateError::ChecksOnVerification);
+        }
+        if verifies && changes.outcome.is_some() {
+            return Err(CurateError::OutcomeOnVerification);
+        }
+        let mut item = self.clone();
+        let mut made = Vec::new();
+        let mut note = |field, was: Vec<String>| made.push(FieldChange { field, was });
+        if let Some(outcome) = changes
+            .outcome
+            .as_ref()
+            .filter(|new| item.brief.outcome.as_ref() != Some(*new))
+        {
+            let was = item.brief.outcome.replace(outcome.clone());
+            note(
+                ItemField::Outcome,
+                was.iter().map(|one| one.as_str().to_owned()).collect(),
+            );
+        }
+        if let Some(checks) = changes
+            .checks
+            .as_ref()
+            .filter(|new| **new != item.brief.checks)
+        {
+            let was = std::mem::replace(&mut item.brief.checks, checks.clone());
+            note(
+                ItemField::Checks,
+                texts(was.iter().map(CheckCommand::as_str)),
+            );
+        }
+        if let Some(needs) = changes
+            .needs
+            .as_ref()
+            .filter(|new| **new != item.links.needs)
+        {
+            let was = std::mem::replace(&mut item.links.needs, needs.clone());
+            note(ItemField::Needs, texts(was.iter().map(ItemName::as_str)));
+        }
+        if let Some(paths) = changes
+            .paths
+            .as_ref()
+            .filter(|new| **new != item.brief.paths)
+        {
+            let was = std::mem::replace(&mut item.brief.paths, paths.clone());
+            note(ItemField::Paths, texts(was.iter().map(Line::as_str)));
+        }
+        if let Some(lines) = changes
+            .out_of_scope
+            .as_ref()
+            .filter(|new| **new != item.brief.out_of_scope)
+        {
+            let was = std::mem::replace(&mut item.brief.out_of_scope, lines.clone());
+            note(ItemField::OutOfScope, texts(was.iter().map(Line::as_str)));
+        }
+        if let Some(tags) = changes.tags.as_ref().filter(|new| **new != item.tags) {
+            let was = std::mem::replace(&mut item.tags, tags.clone());
+            note(ItemField::Tags, texts(was.iter().map(Tag::as_str)));
+        }
+        if made.is_empty() {
+            return Ok((self.clone(), None));
+        }
+        let edit = ItemEdit {
+            by: by.clone(),
+            at: now,
+            changes: made,
+        };
+        Ok((item.with_state(ItemState::Open), Some(edit)))
+    }
+
+    pub fn has_history(&self) -> bool {
+        self.claimed_before
+            || !self.built_by.is_empty()
+            || !self.given_up_by.is_empty()
+            || self.to_explain.is_some()
+            || !matches!(self.state, ItemState::Open)
+    }
+
+    fn links_to(&self, other: &ItemName) -> bool {
+        let verifies = match &self.task {
+            Task::Verify(work) => Some(work),
+            Task::Work => None,
+        };
+        self.links
+            .items()
+            .chain(verifies)
+            .any(|linked| linked == other)
+    }
+}
+
+fn texts<'a>(all: impl Iterator<Item = &'a str>) -> Vec<String> {
+    all.map(ToOwned::to_owned).collect()
+}
+
+pub fn deletable<'a>(
+    doomed: &[&'a Item],
+    board: impl IntoIterator<Item = &'a Item>,
+) -> Result<(), DeleteError> {
+    if let Some(item) = doomed.iter().find(|item| item.has_history()) {
+        return Err(DeleteError::HasHistory {
+            item: item.name.clone(),
+        });
+    }
+    let going: BTreeSet<&ItemName> = doomed.iter().map(|item| &item.name).collect();
+    let staying: Vec<&Item> = board
+        .into_iter()
+        .filter(|item| !going.contains(&item.name))
+        .collect();
+    for item in doomed {
+        let by: Vec<ItemName> = staying
+            .iter()
+            .filter(|other| other.links_to(&item.name))
+            .map(|other| other.name.clone())
+            .collect();
+        if !by.is_empty() {
+            return Err(DeleteError::NeededBy {
+                item: item.name.clone(),
+                by,
+            });
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::time::Duration;
+
+    use plumage_kernel::{
+        CheckCommand, ItemName, Line, Opening, Outcome, PlumeName, Question, QuestionId,
+        ReleaseReason, Remark, Statement, Title, UnixMillis,
+    };
+
+    use super::{
+        CurateError, DeleteError, FieldChange, ItemChanges, ItemField, TakenError, deletable,
+    };
+    use crate::{
+        Assignee, Backlog, Brief, ClaimError, Completion, Item, ItemState, Lease, Links, Task,
+    };
+
+    const LEASE: Lease = Lease {
+        ttl: Duration::from_secs(60),
+    };
+    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
+
+    fn at(secs: i64) -> UnixMillis {
+        UnixMillis::new(secs * 1000)
+    }
+
+    fn plume(raw: &str) -> PlumeName {
+        raw.parse().unwrap()
+    }
+
+    fn name(raw: &str) -> ItemName {
+        raw.parse().unwrap()
+    }
+
+    fn reason() -> Remark {
+        "Its checks cannot run here.".parse().unwrap()
+    }
+
+    fn work(raw: &str, needs: &[&str]) -> Item {
+        Item::new(
+            name(raw),
+            Title::parse("Greet the reader").unwrap(),
+            Task::Work,
+            BTreeSet::new(),
+            Brief {
+                outcome: Some(Outcome::parse("The greeting exists.").unwrap()),
+                repo: Some("plumage".parse().unwrap()),
+                checks: vec![CheckCommand::parse("just test").unwrap()],
+                ..Brief::default()
+            },
+            Links {
+                needs: needs.iter().map(|need| name(need)).collect(),
+                ..Links::default()
+            },
+            at(0),
+        )
+        .unwrap()
+    }
+
+    fn claimed(item: &Item) -> Item {
+        item.claim(&plume("tawny"), at(1), LEASE, &NOBODY).unwrap()
+    }
+
+    fn waiting(item: &Item) -> Item {
+        let question = Question {
+            id: QuestionId::of(&item.name, 1),
+            item: item.name.clone(),
+            opening: Opening {
+                by: plume("tawny"),
+                at: at(1),
+                statement: Statement {
+                    question: "Hello or hi?".parse().unwrap(),
+                    why_it_matters: "It shows first.".parse().unwrap(),
+                    facts: "Both are used.".parse().unwrap(),
+                    choices: plumage_kernel::Choices::new(Vec::new()).unwrap(),
+                },
+            },
+            later: Vec::new(),
+        };
+        item.with_state(ItemState::Waiting(Box::new(question)))
+    }
+
+    fn done(item: &Item) -> Item {
+        item.with_state(ItemState::Done(Completion {
+            by: plume("tawny"),
+            at: at(2),
+            verdict: None,
+        }))
+    }
+
+    #[test]
+    fn nobody_may_withdraw_or_edit_an_item_that_is_held_waits_or_is_done() {
+        let open = work("greet", &[]);
+        let changes = ItemChanges {
+            tags: Some(["web".parse().unwrap()].into()),
+            ..ItemChanges::default()
+        };
+        let question = QuestionId::of(&open.name, 1);
+        for (item, refusal) in [
+            (claimed(&open), TakenError::HeldBy { by: plume("tawny") }),
+            (waiting(&open), TakenError::AwaitsAnswer { question }),
+            (done(&open), TakenError::AlreadyDone),
+        ] {
+            let by_holder = item.withdraw_item(&plume("tawny"), at(2), &reason());
+            assert_eq!(by_holder, Err(refusal.clone()));
+            let edited = item
+                .edit(&plume("kit"), at(2), &changes)
+                .map(|(item, _)| item);
+            assert_eq!(edited, Err(CurateError::Taken(refusal)));
+        }
+        let lapsed = claimed(&open);
+        assert!(
+            lapsed
+                .withdraw_item(&plume("kit"), at(120), &reason())
+                .is_ok()
+        );
+        let given_back = claimed(&open)
+            .release(&plume("tawny"), at(2), ReleaseReason::GaveUp)
+            .unwrap();
+        let withdrawn = given_back
+            .withdraw_item(&plume("kit"), at(3), &reason())
+            .unwrap();
+        assert_eq!(withdrawn.state, ItemState::Open);
+        assert_eq!(withdrawn.withdrawn.as_ref().unwrap().by, plume("kit"));
+    }
+
+    #[test]
+    fn a_withdrawn_item_stays_and_nobody_is_offered_it_or_what_needs_it() {
+        let first = work("first", &[]);
+        let second = work("second", &["first"]);
+        let withdrawn = first
+            .withdraw_item(&plume("kit"), at(2), &reason())
+            .unwrap();
+        let again = withdrawn
+            .withdraw_item(&plume("snowy"), at(3), &"Other.".parse().unwrap())
+            .unwrap();
+        assert_eq!(again, withdrawn, "the first reason stands");
+        assert_eq!(
+            withdrawn.claim(&plume("tawny"), at(3), LEASE, &NOBODY),
+            Err(ClaimError::Withdrawn { by: plume("kit") })
+        );
+        let assignee = Assignee {
+            plume: plume("tawny"),
+            repo: "plumage".parse().unwrap(),
+            tags: BTreeSet::new(),
+            explains_questions: true,
+        };
+        let board = [withdrawn.clone(), second.clone()];
+        let backlog = Backlog::new(&board, at(3));
+        assert_eq!(backlog.offer(&withdrawn, &assignee, LEASE), None);
+        assert_eq!(backlog.offer(&second, &assignee, LEASE), None);
+        assert!(!backlog.is_finished(&withdrawn.name));
+        assert_eq!(
+            withdrawn.edit(&plume("kit"), at(4), &ItemChanges::default()),
+            Err(CurateError::Withdrawn { by: plume("kit") })
+        );
+    }
+
+    #[test]
+    fn an_edit_records_what_each_changed_field_said_before() {
+        let item = waiting(&work("greet", &["old"])).with_state(ItemState::Open);
+        let changes = ItemChanges {
+            outcome: Some(Outcome::parse("Readers are greeted.").unwrap()),
+            checks: Some(vec![CheckCommand::parse("mise exec -- just test").unwrap()]),
+            needs: Some(BTreeSet::new()),
+            paths: Some(vec![Line::parse("README.md").unwrap()]),
+            out_of_scope: Some(vec![Line::parse("the footer").unwrap()]),
+            tags: Some(["docs".parse().unwrap()].into()),
+        };
+        let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
+        let edit = edit.unwrap();
+        assert_eq!((edit.by.as_str(), edit.at), ("kit", at(5)));
+        let was = |field, was: &[&str]| FieldChange {
+            field,
+            was: was.iter().map(|one| (*one).to_owned()).collect(),
+        };
+        assert_eq!(
+            edit.changes,
+            [
+                was(ItemField::Outcome, &["The greeting exists."]),
+                was(ItemField::Checks, &["just test"]),
+                was(ItemField::Needs, &["old"]),
+                was(ItemField::Paths, &[]),
+                was(ItemField::OutOfScope, &[]),
+                was(ItemField::Tags, &[]),
+            ]
+        );
+        assert_eq!(edited.brief.checks, changes.checks.clone().unwrap());
+        assert_eq!(edited.links.needs, BTreeSet::new());
+        let (same, none) = edited.edit(&plume("kit"), at(6), &changes).unwrap();
+        assert_eq!(
+            (same, none),
+            (edited, None),
+            "sending it again changes nothing"
+        );
+    }
+
+    #[test]
+    fn an_edit_keeps_an_item_from_needing_itself_and_a_verification_without_checks() {
+        let item = work("greet", &[]);
+        let needs_itself = ItemChanges {
+            needs: Some([name("greet")].into()),
+            ..ItemChanges::default()
+        };
+        assert_eq!(
+            item.edit(&plume("kit"), at(1), &needs_itself),
+            Err(CurateError::NeedsItself)
+        );
+        let verification = Item {
+            task: Task::Verify(name("other")),
+            ..item
+        };
+        let checks = ItemChanges {
+            checks: Some(vec![CheckCommand::parse("just test").unwrap()]),
+            ..ItemChanges::default()
+        };
+        assert_eq!(
+            verification.edit(&plume("kit"), at(1), &checks),
+            Err(CurateError::ChecksOnVerification)
+        );
+        let outcome = ItemChanges {
+            outcome: Some(Outcome::parse("Something.").unwrap()),
+            ..ItemChanges::default()
+        };
+        assert_eq!(
+            verification.edit(&plume("kit"), at(1), &outcome),
+            Err(CurateError::OutcomeOnVerification)
+        );
+    }
+
+    #[test]
+    fn only_items_never_claimed_and_needed_by_nothing_else_go() {
+        let first = work("first", &[]);
+        let second = work("second", &["first"]);
+        let board = [first.clone(), second.clone()];
+        assert_eq!(
+            deletable(&[&first], &board),
+            Err(DeleteError::NeededBy {
+                item: name("first"),
+                by: vec![name("second")],
+            })
+        );
+        assert_eq!(deletable(&[&first, &second], &board), Ok(()));
+        assert_eq!(deletable(&[&second], &board), Ok(()));
+        let given_back = claimed(&second)
+            .release(&plume("tawny"), at(2), ReleaseReason::WorkspaceFailed)
+            .unwrap();
+        assert_eq!(given_back.state, ItemState::Open);
+        assert_eq!(
+            deletable(&[&given_back], &board),
+            Err(DeleteError::HasHistory {
+                item: name("second"),
+            })
+        );
+        let verification = Item {
+            task: Task::Verify(name("first")),
+            ..work("verify-first", &[])
+        };
+        let checked = [first.clone(), verification];
+        assert!(matches!(
+            deletable(&[&first], &checked),
+            Err(DeleteError::NeededBy { .. })
+        ));
+    }
+}

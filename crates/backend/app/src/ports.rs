@@ -1,6 +1,7 @@
 use std::future::Future;
 
 use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
+use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     DesignerSeen, Fault, ItemName, PlumeName, QuestionId, Thread, ThreadId, UnixMillis,
 };
@@ -39,6 +40,8 @@ pub struct Detail {
     pub result: Option<WorkResult>,
     /// Oldest first. Only the last one may be open.
     pub questions: Vec<Question>,
+    /// What people changed in it, oldest first.
+    pub edits: Vec<ItemEdit>,
 }
 
 /// One of the writes [`ItemStore::apply`] makes together.
@@ -54,6 +57,8 @@ pub struct Change {
     /// Takes the place of the item's question with this id, or is a new one. Turns are only ever
     /// added to a question.
     pub question: Option<Question>,
+    /// Goes at the end of the item's edits. Nothing changes or removes an edit.
+    pub edit: Option<ItemEdit>,
 }
 
 impl Change {
@@ -64,6 +69,7 @@ impl Change {
             progress: None,
             result: None,
             question: None,
+            edit: None,
         }
     }
 }
@@ -171,6 +177,13 @@ pub trait ItemStore: Send + Sync {
     /// nobody ever sees some of the changes without the others. An item is read with its
     /// open question, if it has one, and as waiting exactly while that awaits a person.
     fn apply(&self, changes: &[Change]) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Deletes every item with everything recorded about it, or none of them if any is no longer
+    /// at its revision.
+    fn delete(
+        &self,
+        items: &[(ItemName, Revision)],
+    ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 }
 
 /// A design thread as the store holds it, with the revision a write must name.
