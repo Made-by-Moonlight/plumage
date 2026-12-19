@@ -135,6 +135,8 @@ class DesignScreen extends StatefulWidget {
     required this.offer,
     required this.texts,
     required this.selected,
+    required this.discussTag,
+    required this.onDiscussStarted,
     required this.onSelect,
     required this.desk,
   });
@@ -144,6 +146,8 @@ class DesignScreen extends StatefulWidget {
   final StartOffer offer;
   final DesignTexts texts;
   final String? selected;
+  final String? discussTag;
+  final VoidCallback onDiscussStarted;
   final ValueChanged<String> onSelect;
   final DesignDesk desk;
 
@@ -156,7 +160,36 @@ class _DesignScreenState extends State<DesignScreen> {
   String? news;
   bool isBusy = false;
   bool showsPlan = false;
+  bool isDiscussionPending = false;
   final startsWithAgent = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    openRequestedDiscussion();
+  }
+
+  @override
+  void didUpdateWidget(DesignScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    openRequestedDiscussion();
+  }
+
+  void openRequestedDiscussion() {
+    final tag = widget.discussTag;
+    if (tag == null || isDiscussionPending) {
+      return;
+    }
+    isDiscussionPending = true;
+    widget.texts.of('new/tags').text = tag;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        isDiscussionPending = false;
+        widget.onDiscussStarted();
+        unawaited(startThread());
+      }
+    });
+  }
 
   @override
   void dispose() {

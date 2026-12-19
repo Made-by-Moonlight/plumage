@@ -1083,10 +1083,7 @@ void main() {
         find.text('Everything one area touches, two steps out'),
         findsOneWidget,
       );
-      expect(
-        find.text('1 neighbouring area within two steps.'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('focus-node-sessions')), findsOneWidget);
 
       await tester.tap(find.text('Lineage'));
       await tester.pumpAndSettle();

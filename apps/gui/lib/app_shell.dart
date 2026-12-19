@@ -6,6 +6,7 @@ import 'atlas_screen.dart';
 import 'board_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
+import 'focus_view.dart';
 import 'item_sheet.dart';
 import 'questions_screen.dart';
 import 'rail.dart';
@@ -56,12 +57,30 @@ class _AppShellState extends State<AppShell> {
   String? thread;
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
+  String? discussTag;
 
   @override
   void dispose() {
     drafts.dispose();
     texts.dispose();
     super.dispose();
+  }
+
+  void discuss(String tag) {
+    final design = widget.design;
+    if (design == null) {
+      return;
+    }
+    final existing = threadFor(design, tag);
+    setState(() {
+      section = Section.design;
+      if (existing == null) {
+        discussTag = tag;
+      } else {
+        discussTag = null;
+        thread = existing.id;
+      }
+    });
   }
 
   void openQuestion(String id) => setState(() {
@@ -113,6 +132,8 @@ class _AppShellState extends State<AppShell> {
                       onSelectView: (chosen) =>
                           setState(() => atlasView = chosen),
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
+                      board: widget.board,
+                      onDiscuss: discuss,
                       desk: widget.atlasDesk,
                     ),
                     Section.design => DesignScreen(
@@ -121,6 +142,8 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       texts: texts,
                       selected: thread,
+                      discussTag: discussTag,
+                      onDiscussStarted: () => setState(() => discussTag = null),
                       onSelect: (id) => setState(() => thread = id),
                       desk: widget.desk,
                     ),
