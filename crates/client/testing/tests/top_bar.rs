@@ -14,6 +14,7 @@ mod top_bar {
     use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
 
     const SERVER: &str = "plumage.test:7777";
+    const VERSION: &str = "0.7.2";
 
     type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock, FakeServices>;
 
@@ -87,6 +88,7 @@ mod top_bar {
             clock.clone(),
             SERVER.to_owned(),
             Some(known),
+            VERSION,
         );
         bar.can_open(Some(Window::App));
         Scene {
@@ -106,6 +108,7 @@ mod top_bar {
             FakeClock::default(),
             SERVER.to_owned(),
             None,
+            VERSION,
         )
     }
 
@@ -171,6 +174,7 @@ mod top_bar {
                 "snowy: working, Building token-rotation",
                 "tawny: verifying, Checking token-rotation",
                 "--",
+                "Plumage 0.7.2",
                 "[Pause all 3 on this computer]",
                 "[Open Plumage]",
                 "[Quit Plumage]",
@@ -307,6 +311,7 @@ mod top_bar {
                 "On this computer",
                 "tawny: working, Building token-rotation",
                 "--",
+                "Plumage 0.7.2",
                 "[Retry now]",
                 "[Open Plumage]",
                 "[Quit Plumage]",
@@ -344,6 +349,7 @@ mod top_bar {
                 "Plumage",
                 "Plumage running, nothing here",
                 "--",
+                "Plumage 0.7.2",
                 "[Open Plumage]",
                 "[Quit Plumage]",
             ]
@@ -361,6 +367,7 @@ mod top_bar {
                 "--",
                 "Board server: asking…",
                 "--",
+                "Plumage 0.7.2",
                 "[Open Plumage]",
                 "[Quit Plumage]",
             ]
@@ -382,6 +389,7 @@ mod top_bar {
                 "--",
                 "Board server: connected",
                 "--",
+                "Plumage 0.7.2",
                 "[Open Plumage]",
                 "[Quit Plumage]",
             ]
@@ -605,6 +613,22 @@ mod top_bar {
     }
 
     #[test]
+    fn names_the_version_of_plumage_that_runs_whatever_else_is_away() {
+        let roost = FakeRoostControl::default();
+        roost.leave();
+        let bar: Bar = TopBar::new(
+            roost,
+            FakeBoardApi::default(),
+            FakeClock::default(),
+            SERVER.to_owned(),
+            None,
+            "1.2.3",
+        );
+        block_on(bar.ask_roost());
+        assert!(has(&bar.panel(), "Plumage 1.2.3"));
+    }
+
+    #[test]
     fn a_machine_without_plumes_harness_or_window_still_has_a_menu() {
         let roost = FakeRoostControl::default();
         roost.advise("no harness is installed on this machine");
@@ -618,6 +642,7 @@ mod top_bar {
                 "Plumage running, nothing here",
                 "This machine needs setting up: see `plumage plumes`",
                 "--",
+                "Plumage 0.7.2",
                 "[Quit this icon]",
             ]
         );
