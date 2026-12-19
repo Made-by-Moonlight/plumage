@@ -130,6 +130,7 @@ mod tests {
         ItemDetail {
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
+                given_up: Vec::new(),
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,

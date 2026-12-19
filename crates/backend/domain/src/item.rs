@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
@@ -113,7 +113,7 @@ pub struct Item {
     pub links: Links,
     pub added_at: UnixMillis,
     pub state: ItemState,
-    pub given_up_by: BTreeSet<PlumeName>,
+    pub given_up_by: BTreeMap<PlumeName, UnixMillis>,
     pub built_by: BTreeSet<PlumeName>,
     pub needs_person: bool,
     pub to_explain: Option<Box<Question>>,
@@ -178,7 +178,7 @@ impl Item {
             links,
             added_at,
             state: ItemState::Open,
-            given_up_by: BTreeSet::new(),
+            given_up_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -217,8 +217,13 @@ impl Item {
     pub fn allowed(&self) -> Item {
         Item {
             needs_person: false,
+            given_up_by: BTreeMap::new(),
             ..self.clone()
         }
+    }
+
+    pub fn is_allowed(&self) -> bool {
+        !self.needs_person && self.given_up_by.is_empty()
     }
 
     pub fn claim(
@@ -312,7 +317,7 @@ impl Item {
         self.held_by(plume, now)?;
         let mut released = self.with_state(ItemState::Open);
         if reason.is_giving_up() {
-            released.given_up_by.insert(plume.clone());
+            released.given_up_by.insert(plume.clone(), now);
         }
         Ok(released)
     }
@@ -782,6 +787,9 @@ mod tests {
         }
 
         assert_eq!(item.state, ItemState::Open);
-        assert_eq!(item.given_up_by, [plume("snowy"), plume("tawny")].into());
+        assert_eq!(
+            item.given_up_by,
+            [(plume("snowy"), at(20)), (plume("tawny"), at(20))].into()
+        );
     }
 }

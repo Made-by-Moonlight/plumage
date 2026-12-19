@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, Handled, ItemName, Message, PlumeName,
@@ -112,6 +112,10 @@ pub enum SendError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error(
+        "{item} names no checks and the server has no default checks for {repo}; name its checks"
+    )]
+    NoChecks { item: ItemName, repo: RepoName },
 }
 
 fn open(thread: &Thread) -> Result<(), Closed> {
@@ -439,6 +443,14 @@ pub fn close(thread: &Thread, by: &PlumeName, at: UnixMillis) -> Thread {
     }
 }
 
+pub fn read(thread: &Thread, reads: BTreeSet<RepoName>) -> Result<Thread, Closed> {
+    open(thread)?;
+    Ok(Thread {
+        reads,
+        ..thread.clone()
+    })
+}
+
 pub fn reopen(thread: &Thread) -> Thread {
     Thread {
         closed: None,
@@ -565,7 +577,19 @@ pub fn send(
         {
             return Err(SendError::UnknownNeed(unknown.clone()));
         }
-        items.push(item_from(thread, draft, at, defaults));
+        let item = item_from(thread, draft, at, defaults);
+        if let Some(repo) = item
+            .brief
+            .repo
+            .as_ref()
+            .filter(|_| item.brief.checks.is_empty())
+        {
+            return Err(SendError::NoChecks {
+                item: item.name.clone(),
+                repo: repo.clone(),
+            });
+        }
+        items.push(item);
     }
     let mut sent = thread.clone();
     sent.sent
@@ -590,7 +614,11 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         checks: draft.checks.clone(),
         paths: draft.paths.clone(),
         out_of_scope: draft.out_of_scope.clone(),
-        reads: draft.reads.clone(),
+        reads: if draft.reads.is_empty() {
+            thread.reads.clone()
+        } else {
+            draft.reads.clone()
+        },
         ..Brief::default()
     });
     Item {
@@ -606,7 +634,7 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         },
         added_at: at,
         state: ItemState::Open,
-        given_up_by: BTreeSet::new(),
+        given_up_by: BTreeMap::new(),
         built_by: BTreeSet::new(),
         needs_person: false,
         to_explain: None,
@@ -690,6 +718,7 @@ mod tests {
             title: Title::parse("Tokens").unwrap(),
             tags: [Tag::parse("auth").unwrap()].into(),
             repo: Some(RepoName::parse("plumage").unwrap()),
+            reads: BTreeSet::default(),
             started_by: ethan(),
             started_at: at(1),
             messages: Vec::new(),
@@ -785,6 +814,52 @@ mod tests {
                 both.next_decision()
             )))
         );
+    }
+
+    #[test]
+    fn drafts_read_the_threads_repos_unless_they_name_their_own() {
+        let design = RepoName::parse("design").unwrap();
+        let notes = RepoName::parse("notes").unwrap();
+        let reading = super::read(&thread(), [design.clone()].into()).unwrap();
+        assert_eq!(reading.reads, [design.clone()].into());
+        let closed = close(&reading, &ethan(), at(2));
+        assert_eq!(
+            super::read(&closed, BTreeSet::new()),
+            Err(Closed { by: ethan() })
+        );
+        let (decided, _) = decide(&reading, &ethan(), at(2), ruling("Daily"), None).unwrap();
+        let board = BTreeSet::new();
+        let checked = |raw| DraftItem {
+            checks: vec![CheckCommand::parse("just check").unwrap()],
+            ..drafted(raw, &decided, &[])
+        };
+        let plain = draft(&decided, checked("plain"), &board).unwrap();
+        let own = DraftItem {
+            reads: [notes.clone()].into(),
+            ..checked("own")
+        };
+        let both = draft(&plain, own, &board).unwrap();
+        let defaults = DefaultChecks::default();
+        let (_, items) = send(&both, &ethan(), at(3), &board, &defaults).unwrap();
+        assert_eq!(items[0].brief.reads, [design].into());
+        assert_eq!(items[1].brief.reads, [notes].into());
+    }
+
+    #[test]
+    fn a_draft_for_a_repo_with_no_checks_and_no_defaults_is_not_sent() {
+        let (decided, _) = decide(&thread(), &ethan(), at(2), ruling("Daily"), None).unwrap();
+        let board = BTreeSet::new();
+        let bare = draft(&decided, drafted("bare", &decided, &[]), &board).unwrap();
+        assert_eq!(
+            send(&bare, &ethan(), at(3), &board, &DefaultChecks::default()).map(|(t, _)| t),
+            Err(SendError::NoChecks {
+                item: name("bare"),
+                repo: RepoName::parse("plumage").unwrap(),
+            })
+        );
+        let nowhere = Thread { repo: None, ..bare };
+        let sent = send(&nowhere, &ethan(), at(3), &board, &DefaultChecks::default());
+        assert_eq!(sent.unwrap().1[0].brief.checks, Vec::new());
     }
 
     #[test]

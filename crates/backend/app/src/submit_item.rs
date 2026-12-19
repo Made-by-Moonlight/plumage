@@ -1,10 +1,11 @@
 use plumage_backend_domain::{
-    Backlog, HoldError, JudgeError, Judgement, Reviewed, SubmitError, Task,
+    Backlog, FailedVerdict, HoldError, JudgeError, Judgement, Reviewed, SubmitError, Task,
 };
 use plumage_kernel::{
     CommitId, Fault, ItemName, PlumeName, Prose, QuestionId, UnixMillis, Verdict,
 };
 
+use crate::ports::Recorded as _;
 use crate::report_checks::find;
 use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, Stored, UpdateError};
 
@@ -55,9 +56,12 @@ pub enum SubmitItemError {
 /// A plume hands in the item it holds.
 ///
 /// Work is recorded, in place of any earlier submission, and stays claimed: it is not done until
-/// [`crate::ReportChecks`] says its checks passed. A verification is closed at once by its verdict,
-/// and a failing one opens the rework in the same step. Giving the same verdict again changes
-/// nothing. The answer names that rework.
+/// [`crate::ReportChecks`] says its checks passed. A rework handed in at the very commit it started
+/// from is not checked or verified again: the plume's claim ends and the item waits for a person,
+/// with the plume's summary as its question. A verification is closed at once by its verdict, and
+/// a failing one opens the rework in the same step. When the work it failed was itself a rework,
+/// that next rework waits for a person, with both verdicts side by side, until something new is
+/// known. Giving the same verdict again changes nothing. The answer names that rework.
 pub struct SubmitItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -79,7 +83,7 @@ impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
                 .ok_or(SubmitItemError::NotFound)?;
             let now = self.clock.now();
             let (changes, rework) = match submission.verdict {
-                None => (handed_in(&stored, plume, now, submission)?, None),
+                None => (self.handed_in(&stored, plume, now, submission).await?, None),
                 Some(verdict) => {
                     let judgement = Judgement {
                         verdict,
@@ -142,11 +146,35 @@ impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
         let mut changes = Vec::new();
         let mut rework = None;
         if judgement.verdict == Verdict::Fail {
-            let (item, entry) = backlog.rework_for(&work.item, name, &result, plume);
+            let earlier = match backlog
+                .reworked_by(verified)
+                .and_then(|before| backlog.latest_verification_of(before))
+            {
+                Some(before) => self
+                    .store
+                    .detail(before)
+                    .await
+                    .map_err(unavailable)?
+                    .and_then(|detail| detail.result)
+                    .map(|result| (before.clone(), result.summary)),
+                None => None,
+            };
+            let earlier = earlier
+                .as_ref()
+                .map(|(verification, reasons)| FailedVerdict {
+                    verification,
+                    reasons,
+                });
+            let (item, entry) = backlog.rework_for(&work.item, name, earlier, &result, plume);
             rework = Some(item.name.clone());
             let revision = find(&all, &item.name).map(|stored| stored.revision);
+            let question = match revision {
+                None => item.open_question().cloned(),
+                Some(_) => None,
+            };
             changes.push(Change {
                 progress: Some(entry),
+                question,
                 ..Change::to(item, revision)
             });
         }
@@ -168,7 +196,35 @@ enum Judged {
     },
 }
 
-fn handed_in(
+impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
+    async fn handed_in(
+        &self,
+        stored: &Stored,
+        plume: &PlumeName,
+        now: UnixMillis,
+        submission: &Submission,
+    ) -> Result<Vec<Change>, SubmitItemError> {
+        let changes = recorded(stored, plume, now, submission)?;
+        let commit = submission.final_commit.as_ref();
+        let Some(commit) = commit.filter(|_| stored.item.hands_in_unchanged(commit)) else {
+            return Ok(changes);
+        };
+        let asked_before = self
+            .store
+            .detail(&stored.item.name)
+            .await
+            .map_err(unavailable)?
+            .map_or(0, |detail| detail.questions.len());
+        let handed_in = (commit, &submission.summary);
+        let noted = stored
+            .item
+            .wait_unchanged(plume, now, handed_in, asked_before)
+            .map_err(not_held)?;
+        Ok(vec![noted.change(stored.revision)])
+    }
+}
+
+fn recorded(
     stored: &Stored,
     plume: &PlumeName,
     now: UnixMillis,

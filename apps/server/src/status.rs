@@ -1,14 +1,14 @@
 use plumage_backend_app::{
     AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
     DiscardProposalError, DraftWorkError, EditDecisionError, KeepReplyError, ListThreadsError,
-    RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError, StartThreadError,
-    SwitchDesignAgentError, TakeReplyError,
+    RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
+    SetThreadReadsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
-    ListPlumesError, ListQuestionsError, ReportChecksError, RequestContextError, SaveProgressError,
-    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ListPlumesError, ListQuestionsError, OfferAgainError, ReportChecksError, RequestContextError,
+    SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -95,6 +95,15 @@ pub fn invalid(violations: &[FieldViolation]) -> Status {
 pub fn list(error: &ListBoardError) -> Status {
     match error {
         ListBoardError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn offer_again(error: &OfferAgainError) -> Status {
+    match error {
+        OfferAgainError::Contended => {
+            status(Code::Aborted, ErrorReason::Contended, error.to_string())
+        }
+        OfferAgainError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -378,7 +387,9 @@ pub fn allow(error: &AllowItemError) -> Status {
     let message = error.to_string();
     match error {
         AllowItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
-        AllowItemError::AwaitsAnswer { question } => awaits_answer(question, message),
+        AllowItemError::AwaitsAnswer { question } | AllowItemError::NothingNew { question } => {
+            awaits_answer(question, message)
+        }
         AllowItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         AllowItemError::Unavailable(fault) => unavailable(fault),
     }
@@ -557,6 +568,16 @@ pub fn close_thread(error: &CloseThreadError) -> Status {
     }
 }
 
+pub fn set_thread_reads(error: &SetThreadReadsError) -> Status {
+    let message = error.to_string();
+    match error {
+        SetThreadReadsError::NotFound => no_thread(message),
+        SetThreadReadsError::Closed { by } => closed(by, message),
+        SetThreadReadsError::Contended => contended(message),
+        SetThreadReadsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn record_decision(error: &RecordDecisionError) -> Status {
     let message = error.to_string();
     match error {
@@ -631,6 +652,15 @@ pub fn send_drafts(error: &SendDraftsError) -> Status {
         ),
         SendDraftsError::NameTaken(item) => name_taken(item, message),
         SendDraftsError::UnknownNeed(item) => unknown_need(item, message),
+        SendDraftsError::NoChecks { item, repo } => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::NoChecks,
+            message,
+            vec![
+                ("item".to_owned(), item.to_string()),
+                ("repo".to_owned(), repo.to_string()),
+            ],
+        ),
         SendDraftsError::Contended => contended(message),
         SendDraftsError::Unavailable(fault) => unavailable(fault),
     }
@@ -784,12 +814,12 @@ mod tests {
         AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
         DiscardProposalError, DraftWorkError, EditDecisionError, KeepReplyError, ListThreadsError,
         RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
-        StartThreadError, SwitchDesignAgentError, TakeReplyError,
+        SetThreadReadsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
     };
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
-        ListBoardError, ListPlumesError, ListQuestionsError, ReportChecksError,
+        ListBoardError, ListPlumesError, ListQuestionsError, OfferAgainError, ReportChecksError,
         RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
         WithdrawQuestionError,
     };
@@ -971,6 +1001,14 @@ mod tests {
             (
                 "ListPlumesError::Unavailable",
                 super::list_plumes(&ListPlumesError::Unavailable(fault())),
+            ),
+            (
+                "OfferAgainError::Contended",
+                super::offer_again(&OfferAgainError::Contended),
+            ),
+            (
+                "OfferAgainError::Unavailable",
+                super::offer_again(&OfferAgainError::Unavailable(fault())),
             ),
             (
                 "invalid fields",
@@ -1280,6 +1318,12 @@ mod tests {
             (
                 "AllowItemError::AwaitsAnswer",
                 super::allow(&AllowItemError::AwaitsAnswer {
+                    question: first_question()
+                })
+            ),
+            (
+                "AllowItemError::NothingNew",
+                super::allow(&AllowItemError::NothingNew {
                     question: first_question()
                 })
             ),
@@ -1596,8 +1640,31 @@ mod tests {
                 super::send_drafts(&SendDraftsError::UnknownNeed(item()))
             ),
             (
+                "SendDraftsError::NoChecks",
+                super::send_drafts(&SendDraftsError::NoChecks {
+                    item: item(),
+                    repo: "plumage".parse().unwrap(),
+                })
+            ),
+            (
                 "SendDraftsError::Contended",
                 super::send_drafts(&SendDraftsError::Contended)
+            ),
+            (
+                "SetThreadReadsError::NotFound",
+                super::set_thread_reads(&SetThreadReadsError::NotFound)
+            ),
+            (
+                "SetThreadReadsError::Closed",
+                super::set_thread_reads(&SetThreadReadsError::Closed { by: tawny() })
+            ),
+            (
+                "SetThreadReadsError::Contended",
+                super::set_thread_reads(&SetThreadReadsError::Contended)
+            ),
+            (
+                "SetThreadReadsError::Unavailable",
+                super::set_thread_reads(&SetThreadReadsError::Unavailable(fault()))
             ),
             (
                 "SendDraftsError::Unavailable",

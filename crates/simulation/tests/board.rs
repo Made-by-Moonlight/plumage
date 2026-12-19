@@ -15,10 +15,10 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport, ClaimAction,
-        DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft, EditItemError,
-        ItemChanges, Judgement, NewThread, Replies, Reply, ShowItemError, Submission,
-        WithdrawItemError,
+        AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
+        ClaimAction, DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft,
+        EditItemError, ItemChanges, Judgement, NewThread, Replies, Reply, ShowItemError,
+        Submission, WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
@@ -326,6 +326,7 @@ mod board {
                 title: Title::parse(title).unwrap(),
                 tags: vec!["auth".parse().unwrap()],
                 repo: Some(RepoName::parse("plumage").unwrap()),
+                reads: Vec::new(),
                 by: person(),
                 first: Some(prose("How long should a token live?")),
                 design_agent: true,
@@ -541,7 +542,7 @@ mod board {
             brief: Brief {
                 why: Some("Tokens leak.\nShort lives limit it.".parse().unwrap()),
                 repo: Some(RepoName::parse("plumage").unwrap()),
-                base_commit: Some(commit.clone()),
+                base_commit: Some(CommitId::parse(&"b2".repeat(20)).unwrap()),
                 paths: vec!["crates/auth".parse().unwrap()],
                 out_of_scope: vec!["The login page".parse().unwrap()],
                 checks: vec!["make, then = check".parse().unwrap()],
@@ -815,14 +816,23 @@ mod board {
 
     async fn fail_until_a_person_is_needed(world: &World) -> String {
         let mut work = "work".to_owned();
-        for number in 1..=4 {
+        for (number, verifier) in [(1, "snowy"), (2, "barn")] {
             let verification = world.build(&work, "tawny").await;
-            world.claim(&verification, "snowy").await.unwrap();
-            let judged = world.judge(&verification, "snowy", Verdict::Fail).await;
+            world.claim(&verification, verifier).await.unwrap();
+            let judged = world.judge(&verification, verifier, Verdict::Fail).await;
             work = judged.unwrap().unwrap();
             assert_eq!(work, format!("work-rework-{number}"));
         }
         work
+    }
+
+    async fn held_back_by_hand(world: &World) {
+        let stored = world.store.get(&item("work")).await.unwrap().unwrap();
+        let held = Item {
+            needs_person: true,
+            ..stored.item
+        };
+        world.store.update(&held, stored.revision).await.unwrap();
     }
 
     async fn trigger_while_finishing(
@@ -859,8 +869,8 @@ mod board {
                 world.submit("work", "tawny", None).await
             }
             FinishingReason::NeedsPerson => {
-                let stuck = fail_until_a_person_is_needed(world).await;
-                world.claim(&stuck, "tawny").await
+                held_back_by_hand(world).await;
+                world.claim("work", "tawny").await
             }
             FinishingReason::MissingVerdict => {
                 let verification = world.build("work", "tawny").await;
@@ -950,6 +960,7 @@ mod board {
         OnlyProposes,
         ReplyNotAwaited,
         DraftedTwice,
+        NoChecks,
     }
 
     fn owl() -> PlumeName {
@@ -1056,6 +1067,25 @@ mod board {
             InThread::DraftedTwice => {
                 designer_replies(world, id, &proposing("Twice.", &["rotate", "rotate"])).await
             }
+            InThread::NoChecks => {
+                let decision = world.decide_and_draft(id, "rotate", &[]).await;
+                let elsewhere = DraftItem {
+                    name: item("unchecked"),
+                    title: Title::parse("Rotate plume tokens daily").unwrap(),
+                    decision,
+                    tags: std::collections::BTreeSet::new(),
+                    outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
+                    why: None,
+                    repo: Some(RepoName::parse("ninox").unwrap()),
+                    checks: Vec::new(),
+                    paths: Vec::new(),
+                    out_of_scope: Vec::new(),
+                    reads: std::collections::BTreeSet::new(),
+                    needs: std::collections::BTreeSet::new(),
+                };
+                world.api.draft(id, &elsewhere).await.unwrap();
+                world.api.send(id, &ana).await.map(|_| ())
+            }
             InThread::NotFromAThread => {
                 world.claim("work", "tawny").await.unwrap();
                 world.ask("work", "tawny").await.unwrap();
@@ -1138,6 +1168,7 @@ mod board {
             ErrorReason::OnlyProposes => return in_thread(InThread::OnlyProposes).await,
             ErrorReason::ReplyNotAwaited => return in_thread(InThread::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_thread(InThread::DraftedTwice).await,
+            ErrorReason::NoChecks => return in_thread(InThread::NoChecks).await,
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => {
                 let mut raw = BoardServiceClient::connect(world.url.clone())
@@ -1336,6 +1367,7 @@ mod board {
                 "ERROR_REASON_OUTCOME_ON_VERIFICATION -> OutcomeOnVerification",
                 "ERROR_REASON_ITEM_HAS_HISTORY -> HasHistory(work)",
                 "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
+                "ERROR_REASON_NO_CHECKS -> Err(NoChecks { item: ItemName(\"unchecked\"), repo: RepoName(\"ninox\") })",
             ]
         );
     }
@@ -1513,19 +1545,44 @@ mod board {
         let actions = BoardActions { api: &world.api };
         let on_the_board = async || {
             let view = actions.load().await.unwrap();
-            let card = &view.columns[1].cards[0];
-            assert_eq!(card.name.as_str(), stuck);
+            let card = view
+                .waiting
+                .cards
+                .iter()
+                .chain(&view.columns[1].cards)
+                .find(|card| card.name.as_str() == stuck)
+                .unwrap()
+                .clone();
             (card.needs_person, card.when(view.now))
         };
         assert_eq!(
             on_the_board().await,
-            (true, "waits for a person to allow it".to_owned())
+            (true, "barn asked 0 s ago".to_owned())
         );
+        let question = format!("{stuck}-q1");
+        assert!(matches!(
+            actions.allow(&item(&stuck)).await,
+            Err(AllowItemError::AwaitsAnswer { question: asked }) if asked.as_str() == question
+        ));
 
-        actions.allow(&item(&stuck)).await.unwrap();
+        world
+            .answer(&question, "Rotate hourly instead.")
+            .await
+            .unwrap();
 
         assert!(!on_the_board().await.0);
-        world.claim(&stuck, "tawny").await.unwrap();
+        world.claim(&stuck, "heron").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_item_held_back_by_hand_is_taken_once_a_person_allows_it() {
+        let world = World::start();
+        world.add("work", None).await.unwrap();
+        held_back_by_hand(&world).await;
+        let actions = BoardActions { api: &world.api };
+        let card = actions.allow(&item("work")).await.unwrap();
+        assert!(!card.needs_person);
+        world.claim("work", "tawny").await.unwrap();
     }
 
     #[tokio::test]

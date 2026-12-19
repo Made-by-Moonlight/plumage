@@ -8,7 +8,7 @@ mod question;
 
 pub use age::age_label;
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
-pub use board::{BoardView, Card, CardState, Column, ColumnKind, Pausing};
+pub use board::{BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
 pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted,

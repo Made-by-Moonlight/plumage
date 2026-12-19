@@ -12,6 +12,8 @@ pub struct NewThread {
     pub title: Title,
     pub tags: BTreeSet<Tag>,
     pub repo: Option<RepoName>,
+    /// Other repos that work drafted in it reads.
+    pub reads: BTreeSet<RepoName>,
     pub by: PlumeName,
     /// What they say first, if anything.
     pub first: Option<Prose>,
@@ -64,6 +66,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                     && thread.started_by == new.by
                     && thread.tags == new.tags
                     && thread.repo == new.repo
+                    && thread.reads == new.reads
                     && thread.design_agent == new.design_agent
                     && thread.decisions.is_empty()
                     && said(&thread);
@@ -77,6 +80,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 title: new.title.clone(),
                 tags: new.tags.clone(),
                 repo: new.repo.clone(),
+                reads: new.reads.clone(),
                 started_by: new.by.clone(),
                 started_at: now,
                 messages: messages.clone(),

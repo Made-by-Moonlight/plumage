@@ -346,6 +346,7 @@ mod tests {
 
     fn work_card(name: &str, state: CardState) -> Card {
         Card {
+            given_up: Vec::new(),
             name: item(name),
             title: Title::parse("Rotate tokens").unwrap(),
             kind: ItemKind::Work,

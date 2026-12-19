@@ -11,8 +11,9 @@ mod threads {
         EditDecision, EditDecisionError, GetItem, KeepReply, KeepReplyError, ListThreads,
         ListThreadsError, NewItem, NewThread, RecordDecision, RecordDecisionError, ReplyInThread,
         ReplyInThreadError, RequestContext, SayInThread, SayInThreadError, SendDrafts,
-        SendDraftsError, SentDrafts, StartThread, StartThreadError, SwitchDesignAgent,
-        SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
+        SendDraftsError, SentDrafts, SetThreadReads, SetThreadReadsError, StartThread,
+        StartThreadError, SwitchDesignAgent, SwitchDesignAgentError, TakeReply, TakeReplyError,
+        WithdrawQuestion,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Proposed, Statement, Task,
@@ -73,6 +74,7 @@ mod threads {
                 title: Title::parse(title).unwrap(),
                 tags: [Tag::parse("auth").unwrap()].into(),
                 repo: Some(RepoName::parse("plumage").unwrap()),
+                reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: Some(Prose::parse("Plumes keep one token for life.").unwrap()),
                 design_agent: title.starts_with("Designed"),
@@ -607,6 +609,85 @@ mod threads {
             world.send(&thread.id),
             Err(SendDraftsError::UnknownNeed(need)) if need == name("rotate")
         ));
+    }
+
+    #[test]
+    fn drafts_read_the_repos_their_thread_reads_unless_they_name_their_own() {
+        let world = World::new();
+        let thread = world.start("Tokens").unwrap();
+        let reads: BTreeSet<RepoName> = [RepoName::parse("design").unwrap()].into();
+        let set = SetThreadReads {
+            store: &world.store,
+        };
+        assert_eq!(block_on(set.run(&thread.id, &reads)).unwrap().reads, reads);
+        assert_eq!(block_on(set.run(&thread.id, &reads)).unwrap().reads, reads);
+        let decision = world.decide(&thread.id, "Daily").unwrap().id;
+        world
+            .draft(&thread.id, &drafted("rotate", &decision, &[]))
+            .unwrap();
+        let own = DraftItem {
+            reads: [RepoName::parse("notes").unwrap()].into(),
+            ..drafted("frame", &decision, &[])
+        };
+        world.draft(&thread.id, &own).unwrap();
+        world.send(&thread.id).unwrap();
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let read = |raw: &str| {
+            block_on(get.run(&name(raw)))
+                .unwrap()
+                .detail
+                .item
+                .brief
+                .reads
+        };
+        assert_eq!(read("rotate"), reads);
+        assert_eq!(read("frame"), own.reads);
+
+        assert!(matches!(
+            block_on(set.run(&ThreadId::parse("ghost").unwrap(), &reads)),
+            Err(SetThreadReadsError::NotFound)
+        ));
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            block_on(set.run(&thread.id, &BTreeSet::new())),
+            Err(SetThreadReadsError::Contended)
+        ));
+        world.close(&thread.id, true).unwrap();
+        assert!(matches!(
+            block_on(set.run(&thread.id, &BTreeSet::new())),
+            Err(SetThreadReadsError::Closed { by }) if by == plume("ethan")
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            block_on(set.run(&thread.id, &BTreeSet::new())),
+            Err(SetThreadReadsError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn sending_refuses_a_draft_for_a_repo_without_checks_or_defaults() {
+        let world = World::new();
+        let thread = world.start("Tokens").unwrap();
+        let decision = world.decide(&thread.id, "Daily").unwrap().id;
+        let elsewhere = DraftItem {
+            repo: Some(RepoName::parse("ninox").unwrap()),
+            ..drafted("rotate", &decision, &[])
+        };
+        world.draft(&thread.id, &elsewhere).unwrap();
+        assert!(matches!(
+            world.send(&thread.id),
+            Err(SendDraftsError::NoChecks { item, repo })
+                if item == name("rotate") && repo.as_str() == "ninox"
+        ));
+        let checked = DraftItem {
+            checks: vec![CheckCommand::parse("cargo test").unwrap()],
+            ..elsewhere
+        };
+        world.draft(&thread.id, &checked).unwrap();
+        world.send(&thread.id).unwrap();
     }
 
     fn sent_and_asked() -> (World, Thread, Question) {

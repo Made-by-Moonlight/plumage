@@ -166,6 +166,8 @@ pub struct Thread {
     pub title: Title,
     pub tags: BTreeSet<Tag>,
     pub repo: Option<RepoName>,
+    /// Other repos that work drafted in it reads, unless a draft names its own.
+    pub reads: BTreeSet<RepoName>,
     pub started_by: PlumeName,
     pub started_at: UnixMillis,
     /// Oldest first.
@@ -256,6 +258,7 @@ mod tests {
             title: Title::parse("Tokens").unwrap(),
             tags: BTreeSet::new(),
             repo: None,
+            reads: BTreeSet::default(),
             started_by: PlumeName::parse("ethan").unwrap(),
             started_at: UnixMillis::new(1),
             messages: vec![Message {

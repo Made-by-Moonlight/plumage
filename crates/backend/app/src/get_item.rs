@@ -1,9 +1,10 @@
-use plumage_backend_domain::{Item, Task};
+use plumage_backend_domain::{Backlog, Item, Task};
 use plumage_kernel::{Decision, Fault, ItemName, RepoName, UnixMillis};
 
 use crate::{Clock, Detail, ItemStore, ItemStoreError, ThreadStore};
 
-/// Everything known about one item, with its state as of `now`: a lapsed claim reads as open.
+/// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
+/// only the plumes it is still not offered to as having given it up.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemView {
     pub now: UnixMillis,
@@ -89,6 +90,9 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
                 repo,
             })
             .collect();
+        let listed = self.store.list().await.map_err(unavailable)?;
+        let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
+        let skipping = backlog.as_skipping(&detail.item);
         Ok(ItemView {
             now,
             decision,
@@ -97,7 +101,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),
-                    ..detail.item
+                    ..skipping
                 },
                 ..detail
             },

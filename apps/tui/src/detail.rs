@@ -108,7 +108,6 @@ pub fn item_text(item: &ItemDetail) -> String {
         edits,
         repos: _,
     } = item;
-    let waits = item.waits_for_repos();
     let withdrawn_needs: Vec<String> = card
         .waits_on_withdrawn
         .iter()
@@ -122,7 +121,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             state(card, *now)
         ),
         withdrawn_text(card),
-        section("Waiting", [row("why", waits.as_ref())]),
+        waiting_text(item),
         section(
             "Goal",
             [
@@ -195,6 +194,30 @@ pub fn item_text(item: &ItemDetail) -> String {
     .concat()
 }
 
+fn waiting_text(item: &ItemDetail) -> String {
+    let waits = item.waits_for_repos();
+    section(
+        "Waiting",
+        [
+            row("why", waits.as_ref()),
+            rows("given back", &given_back(&item.card, item.now)),
+        ],
+    )
+}
+
+fn given_back(card: &Card, now: UnixMillis) -> Vec<String> {
+    card.given_up
+        .iter()
+        .map(|gave_up| {
+            format!(
+                "{} is not offered it for {} more, unless it changes first",
+                gave_up.plume,
+                age_label(gave_up.until, now)
+            )
+        })
+        .collect()
+}
+
 fn withdrawn_text(card: &Card) -> String {
     section(
         "Withdrawn",
@@ -224,8 +247,8 @@ fn edit_text(edit: &ItemEdit, now: UnixMillis) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, RepoWanted,
-        WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, ProgressEntry,
+        RepoWanted, WorkResult,
     };
     use plumage_kernel::{
         CommitId, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
@@ -239,6 +262,7 @@ mod tests {
         ItemDetail {
             now: UnixMillis::new(120_000),
             card: Card {
+                given_up: Vec::new(),
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -296,6 +320,22 @@ mod tests {
             ],
         }];
         insta::assert_snapshot!(item_text(&item));
+    }
+
+    #[test]
+    fn says_who_gave_an_item_back_and_for_how_long_they_are_skipped() {
+        let mut item = bare();
+        item.card.given_up = vec![GaveUp {
+            plume: PlumeName::parse("wren").unwrap(),
+            until: UnixMillis::new(120_000 + 30 * 60_000),
+        }];
+        insta::assert_snapshot!(item_text(&item), @r"
+        token-rotation: Rotate plume tokens daily
+        unclaimed, added 2 min ago
+
+        Waiting
+          given back     wren is not offered it for 30 min more, unless it changes first
+        ");
     }
 
     #[test]

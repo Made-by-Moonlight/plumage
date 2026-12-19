@@ -3,8 +3,8 @@ use std::sync::Arc;
 use plumage_backend_app::{
     AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
     EditDecision, ItemStore, KeepReply, ListThreads, NewThread, PresenceStore, RecordDecision,
-    ReplyInThread, SayInThread, SendDrafts, StartThread, SwitchDesignAgent, TakeReply, ThreadStore,
-    ThreadView,
+    ReplyInThread, SayInThread, SendDrafts, SetThreadReads, StartThread, SwitchDesignAgent,
+    TakeReply, ThreadStore, ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
@@ -59,6 +59,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         title: thread.title.as_str().to_owned(),
         tags: texts(&thread.tags),
         repo: text(thread.repo.as_ref()),
+        reads: texts(&thread.reads),
         started_by: thread.started_by.to_string(),
         started_at_ms: thread.started_at.get(),
         messages: thread
@@ -138,6 +139,7 @@ fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
     let title = reader.one("title", Title::parse(&request.title));
     let tags = reader.many("tags", &request.tags, Tag::parse);
     let repo = reader.optional("repo", &request.repo, RepoName::parse);
+    let reads = reader.many("reads", &request.reads, RepoName::parse);
     let by = reader.one("by", PlumeName::parse(&request.by));
     let first = reader.optional("text", &request.text, Prose::parse);
     match (title, by) {
@@ -145,6 +147,7 @@ fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
             title,
             tags,
             repo,
+            reads,
             by,
             first,
             design_agent: request.design_agent,
@@ -283,6 +286,28 @@ where
         .await
         .map_err(|error| status::close_thread(&error))?;
         Ok(Response::new(pb::CloseThreadResponse {
+            thread: Some(thread(&changed)),
+        }))
+    }
+
+    async fn set_thread_reads(
+        &self,
+        request: Request<pb::SetThreadReadsRequest>,
+    ) -> Result<Response<pb::SetThreadReadsResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let reads = reader.many("reads", &request.reads, RepoName::parse);
+        let Some(id) = id.filter(|_| reader.violations.is_empty()) else {
+            return Err(invalid(&reader));
+        };
+        let changed = SetThreadReads {
+            store: &*self.store,
+        }
+        .run(&id, &reads)
+        .await
+        .map_err(|error| status::set_thread_reads(&error))?;
+        Ok(Response::new(pb::SetThreadReadsResponse {
             thread: Some(thread(&changed)),
         }))
     }

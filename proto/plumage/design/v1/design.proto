@@ -26,7 +26,9 @@ service DesignService {
   // Takes a draft that is not sent out of a thread.
   rpc DiscardDraft(DiscardDraftRequest) returns (DiscardDraftResponse);
   // Puts every draft of the thread on the board as open work, each linked to its decision, or none of
-  // them. Drafts are kept as sent, so sending again adds nothing.
+  // them. Drafts are kept as sent, so sending again adds nothing. A draft for a repo with no checks of
+  // its own and no default checks on the server is refused. A draft that reads no repos reads the
+  // thread's.
   rpc SendDrafts(SendDraftsRequest) returns (SendDraftsResponse);
   // Answers a question about an item from a thread, and records the answer as a decision of that
   // thread, in one step. AnswerQuestion stays as it is and records no decision.
@@ -46,6 +48,8 @@ service DesignService {
   rpc AcceptProposal(AcceptProposalRequest) returns (AcceptProposalResponse);
   // Puts a proposal aside. Safe to repeat.
   rpc DiscardProposal(DiscardProposalRequest) returns (DiscardProposalResponse);
+  // Sets the repos that work drafted in an open thread reads, in place of those it had. Safe to repeat.
+  rpc SetThreadReads(SetThreadReadsRequest) returns (SetThreadReadsResponse);
 }
 
 message Message {
@@ -146,6 +150,8 @@ message Thread {
   Awaited awaited = 13;
   // In the order they were made.
   repeated Proposal proposals = 14;
+  // Other repos that work drafted in it reads, unless a draft names its own.
+  repeated string reads = 15;
 }
 
 message ThreadView {
@@ -172,6 +178,8 @@ message StartThreadRequest {
   string text = 5;
   // Whether a designer plume answers in it.
   bool design_agent = 6;
+  // Other repos that work drafted in it reads.
+  repeated string reads = 7;
 }
 
 message StartThreadResponse {
@@ -332,5 +340,15 @@ message DiscardProposalRequest {
 }
 
 message DiscardProposalResponse {
+  Thread thread = 1;
+}
+
+message SetThreadReadsRequest {
+  string id = 1;
+  // Empty to read none.
+  repeated string reads = 2;
+}
+
+message SetThreadReadsResponse {
   Thread thread = 1;
 }

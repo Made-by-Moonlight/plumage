@@ -321,6 +321,12 @@ enum DesignCommand {
         tags: Vec<Tag>,
         #[arg(long, help = "The repo the work drafted in it is for")]
         repo: Option<RepoName>,
+        #[arg(
+            long = "read",
+            help = "Another repo the work drafted in it reads, unless a draft names its own; repeat \
+                    for more"
+        )]
+        reads: Vec<RepoName>,
         #[arg(long = "say", help = "What you say first")]
         text: Option<Prose>,
         #[arg(long = "as", help = AS_PERSON)]
@@ -397,6 +403,21 @@ enum DesignCommand {
         thread: ThreadId,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Set the repos that work drafted in a design thread reads, unless a draft names \
+                 its own; drafts sent before keep theirs."
+    )]
+    EditThread {
+        thread: ThreadId,
+        #[arg(
+            long = "read",
+            required_unless_present = "no_reads",
+            help = "Another repo to read; replaces them all; repeat for more"
+        )]
+        reads: Vec<RepoName>,
+        #[arg(long, conflicts_with = "reads", help = "Read no other repos")]
+        no_reads: bool,
     },
     #[command(about = "Close a design thread, or open it again.")]
     CloseThread {
@@ -655,7 +676,9 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
                 .home
                 .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
                 .ok_or(StartError::NoHome)?;
-            return Ok(runtime.block_on(plumes::run(&RoostSocket::of(&home), command)));
+            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
+            let roost = RoostSocket::of(&home);
+            return Ok(runtime.block_on(plumes::run(&roost, &api, command)));
         }
     };
     let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

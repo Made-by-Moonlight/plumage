@@ -185,6 +185,15 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
     text
 }
 
+fn reads_text(thread: &Thread) -> String {
+    let reads: Vec<String> = thread.reads.iter().map(ToString::to_string).collect();
+    if reads.is_empty() {
+        format!("work drafted in {} reads no other repos", thread.id)
+    } else {
+        format!("work drafted in {} reads {}", thread.id, reads.join(", "))
+    }
+}
+
 pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
     let now = design.now;
     let Thread {
@@ -192,6 +201,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         title,
         tags,
         repo,
+        reads,
         started_by,
         started_at,
         messages,
@@ -221,6 +231,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
             )),
         ),
         row("repo", repo.as_ref()),
+        rows("reads", &reads.iter().collect::<Vec<_>>()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
         designing_text(&design.designing(view)),
     ];
@@ -419,6 +430,7 @@ async fn with_designer<A: DesignApi>(
         | DesignCommand::Draft(_)
         | DesignCommand::Discard { .. }
         | DesignCommand::Send { .. }
+        | DesignCommand::EditThread { .. }
         | DesignCommand::CloseThread { .. } => ExitCode::FAILURE,
     }
 }
@@ -432,6 +444,7 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
             title,
             tags,
             repo,
+            reads,
             text,
             person,
             design_agent,
@@ -440,6 +453,7 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
                 title,
                 tags,
                 repo,
+                reads,
                 by: named(person),
                 first: text,
                 design_agent,
@@ -485,6 +499,14 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
             say(discarded.map(|thread| format!("discarded {name} from {}", thread.id)))
         }
         DesignCommand::Send { thread, person } => send(&actions, &thread, person).await,
+        DesignCommand::EditThread {
+            thread,
+            reads,
+            no_reads: _,
+        } => {
+            let changed = actions.set_reads(&thread, &reads).await;
+            say(changed.map(|thread| reads_text(&thread)))
+        }
         DesignCommand::CloseThread {
             thread,
             reopen,
@@ -554,6 +576,7 @@ mod tests {
         };
         ThreadView {
             thread: Thread {
+                reads: std::collections::BTreeSet::default(),
                 id: ThreadId::parse("token-lives").unwrap(),
                 title: Title::parse("Token lives").unwrap(),
                 tags: BTreeSet::from(["auth".parse().unwrap()]),

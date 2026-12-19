@@ -10,14 +10,21 @@ pub enum AllowItemError {
     /// Only an answer frees the item.
     #[error("this item waits for a person to answer {question}")]
     AwaitsAnswer { question: QuestionId },
+    /// The item waits because its reworks failed with nothing new to go on.
+    #[error(
+        "nothing new is known since this item's last rework failed: answer {question}, edit the \
+         item, or reword its decision, and plumes may take it again"
+    )]
+    NothingNew { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
     Unavailable(#[source] Fault),
 }
 
-/// A person lets plumes take an item that was held back for them, such as the next rework after
-/// too many failed ones. Allowing an item that was not held back changes nothing.
+/// A person lets plumes take an item that was held back for them, and offers it again to the plumes
+/// that gave it back. A rework that waits for something new to be known is not freed this way.
+/// Allowing an item that was not held back changes nothing.
 pub struct AllowItem<'a, S> {
     pub store: &'a S,
 }
@@ -34,11 +41,14 @@ impl<S: ItemStore> AllowItem<'_, S> {
                 })?
                 .ok_or(AllowItemError::NotFound)?;
             if let ItemState::Waiting(question) = stored.item.state {
-                return Err(AllowItemError::AwaitsAnswer {
-                    question: question.id,
+                let question = question.id;
+                return Err(if stored.item.needs_person {
+                    AllowItemError::NothingNew { question }
+                } else {
+                    AllowItemError::AwaitsAnswer { question }
                 });
             }
-            if !stored.item.needs_person {
+            if stored.item.is_allowed() {
                 return Ok(stored.item);
             }
             let allowed = stored.item.allowed();

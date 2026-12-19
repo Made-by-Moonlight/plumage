@@ -61,6 +61,7 @@ mod designer {
             title: Title::parse("Tokens").unwrap(),
             tags: BTreeSet::new(),
             repo: Some(repo()),
+            reads: std::collections::BTreeSet::new(),
             started_by: PlumeName::parse("ana").unwrap(),
             started_at: at,
             messages: vec![Message {

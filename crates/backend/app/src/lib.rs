@@ -18,6 +18,7 @@ mod list_board;
 mod list_plumes;
 mod list_questions;
 mod list_threads;
+mod offer_again;
 mod on_question;
 mod ports;
 mod proposals;
@@ -29,6 +30,7 @@ mod rewrite;
 mod save_progress;
 mod say_in_thread;
 mod send_drafts;
+mod set_thread_reads;
 mod start_thread;
 mod submit_item;
 mod withdraw_question;
@@ -53,6 +55,7 @@ pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
+pub use offer_again::{OfferAgain, OfferAgainError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
@@ -68,6 +71,7 @@ pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use say_in_thread::{SayInThread, SayInThreadError};
 pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
+pub use set_thread_reads::{SetThreadReads, SetThreadReadsError};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};

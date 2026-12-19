@@ -340,6 +340,12 @@ pub trait BoardApi: Send + Sync {
 
     /// Every plume that asked for work, builders and designers alike, ordered by name.
     fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, BoardApiError>> + Send;
+
+    /// Has every item the plume gave back offered to it again, and names them. Safe to repeat.
+    fn offer_again(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Vec<ItemName>, BoardApiError>> + Send;
 }
 
 /// A design thread to start.
@@ -349,6 +355,8 @@ pub struct NewThread {
     pub tags: Vec<Tag>,
     /// Where the work drafted in it goes, unless a draft names another repo.
     pub repo: Option<RepoName>,
+    /// Other repos the work drafted in it reads, unless a draft names its own.
+    pub reads: Vec<RepoName>,
     pub by: PlumeName,
     /// What they say first.
     pub first: Option<Prose>,
@@ -421,6 +429,8 @@ pub enum DesignApiError {
     ReplyNotAwaited { by: Option<PlumeName> },
     #[error("{0} is proposed twice")]
     DraftedTwice(ItemName),
+    #[error("{item} names no checks and the server has no default checks for {repo}")]
+    NoChecks { item: ItemName, repo: RepoName },
     #[error("others kept changing this thread")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -458,6 +468,13 @@ pub trait DesignApi: Send + Sync {
         id: &ThreadId,
         by: &PlumeName,
         reopen: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Sets the repos that work drafted in an open thread reads, in place of those it had.
+    fn set_reads(
+        &self,
+        id: &ThreadId,
+        reads: &[RepoName],
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
     /// Recording the very same decision again returns the first.

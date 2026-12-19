@@ -188,7 +188,7 @@ impl Item {
             at: now,
             changes: made,
         };
-        Ok((item.with_state(ItemState::Open), Some(edit)))
+        Ok((item.with_state(ItemState::Open).allowed(), Some(edit)))
     }
 
     pub fn has_history(&self) -> bool {
@@ -401,6 +401,27 @@ mod tests {
             withdrawn.edit(&plume("kit"), at(4), &ItemChanges::default()),
             Err(CurateError::Withdrawn { by: plume("kit") })
         );
+    }
+
+    #[test]
+    fn an_edit_is_something_new_so_the_item_is_offered_to_all_again() {
+        let given_back = claimed(&work("greet", &[]))
+            .release(&plume("tawny"), at(2), ReleaseReason::GaveUp)
+            .unwrap();
+        let held = Item {
+            needs_person: true,
+            ..given_back
+        };
+        let changes = ItemChanges {
+            paths: Some(vec![Line::parse("README.md").unwrap()]),
+            ..ItemChanges::default()
+        };
+        let (edited, _) = held.edit(&plume("kit"), at(5), &changes).unwrap();
+        assert!(edited.is_allowed());
+        let (unchanged, edit) = held
+            .edit(&plume("kit"), at(5), &ItemChanges::default())
+            .unwrap();
+        assert_eq!((unchanged, edit), (held, None));
     }
 
     #[test]

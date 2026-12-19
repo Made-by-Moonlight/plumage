@@ -1,14 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use plumage_kernel::{
     CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{
-    Brief, ClaimError, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote, Task, WorkResult,
+    Brief, ClaimError, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, ProgressNote,
+    Task, WorkResult,
 };
 
-pub const MOST_REWORKS: usize = 3;
+pub const REWORKS_WITHOUT_NEWS: usize = 1;
+
+pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
@@ -117,7 +121,7 @@ impl<'a> Backlog<'a> {
             || !in_reach
             || waiting
             || (item.to_explain.is_some() && !assignee.explains_questions)
-            || item.given_up_by.contains(&assignee.plume)
+            || self.skips_until(item, &assignee.plume).is_some()
             || self.has_judged_chain_of(item, &assignee.plume)
         {
             return None;
@@ -137,6 +141,42 @@ impl<'a> Backlog<'a> {
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
+    }
+
+    pub fn skips_until(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
+        let gave_up_at = *item.given_up_by.get(plume)?;
+        let until = gave_up_at.plus(GIVING_UP_LASTS);
+        let needs_moved = item
+            .links
+            .needs
+            .iter()
+            .any(|need| self.moved_since(need, gave_up_at));
+        (self.now < until && !needs_moved).then_some(until)
+    }
+
+    #[must_use]
+    pub fn as_skipping(&self, item: &Item) -> Item {
+        let mut given_up_by = item.given_up_by.clone();
+        given_up_by.retain(|plume, _| self.skips_until(item, plume).is_some());
+        Item {
+            given_up_by,
+            ..item.clone()
+        }
+    }
+
+    fn moved_since(&self, need: &ItemName, since: UnixMillis) -> bool {
+        let Some(need) = self.items.get(need).copied() else {
+            return false;
+        };
+        let first = self.first_in_chain(need);
+        let in_chain = |work: &'a Item| self.first_in_chain(work) == first;
+        self.items.values().copied().any(|item| {
+            let ours = match &item.task {
+                Task::Work => in_chain(item),
+                Task::Verify(work) => self.items.get(work).is_some_and(|work| in_chain(work)),
+            };
+            ours && matches!(&item.state, ItemState::Done(done) if done.at > since)
+        })
     }
 
     pub fn repo_of(&self, item: &'a Item) -> Option<&'a RepoName> {
@@ -293,7 +333,7 @@ impl<'a> Backlog<'a> {
             links: Links::default(),
             added_at: self.now,
             state: ItemState::Open,
-            given_up_by: BTreeSet::new(),
+            given_up_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -302,10 +342,16 @@ impl<'a> Backlog<'a> {
         }
     }
 
+    pub fn reworked_by(&self, rework: &ItemName) -> Option<&'a ItemName> {
+        let rework = self.items.get(rework).copied()?;
+        self.work_put_right_by(rework).map(|work| &work.name)
+    }
+
     pub fn rework_for(
         &self,
         failed: &Item,
         verification: &ItemName,
+        earlier: Option<FailedVerdict<'_>>,
         judged: &WorkResult,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
@@ -354,14 +400,25 @@ impl<'a> Backlog<'a> {
             },
             added_at: self.now,
             state: ItemState::Open,
-            given_up_by: BTreeSet::new(),
+            given_up_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
-            needs_person: reworks_so_far >= MOST_REWORKS,
+            needs_person: false,
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
         };
-        (rework, entry)
+        if reworks_so_far < REWORKS_WITHOUT_NEWS {
+            return (rework, entry);
+        }
+        let verdicts = match earlier {
+            Some(earlier) => Prose::side_by_side(
+                (earlier.verification, earlier.reasons),
+                (verification, &judged.summary),
+            ),
+            None => judged.summary.clone(),
+        };
+        let waiting = rework.waiting_for_news(by, self.now, &first.name, verdicts);
+        (waiting, entry)
     }
 }
 
@@ -382,13 +439,14 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Title, UnixMillis,
-        Verdict,
+        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Settled, Stage,
+        Title, UnixMillis, Verdict,
     };
 
-    use super::{Assignee, Backlog, MOST_REWORKS};
+    use super::{Assignee, Backlog, GIVING_UP_LASTS, REWORKS_WITHOUT_NEWS};
     use crate::{
-        Brief, Completion, Item, ItemState, Lease, Links, ProgressEntry, Task, WorkResult,
+        Brief, Completion, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, Task,
+        WorkResult,
     };
 
     const LEASE: Lease = Lease {
@@ -836,7 +894,18 @@ mod tests {
             final_commit: Some(commit()),
             checked: None,
         };
-        Backlog::new(items, NOW).rework_for(failed, &name("verify-it"), &judged, &plume("barn"))
+        let earlier = Prose::parse("The tokens never rotate.").unwrap();
+        let earlier = FailedVerdict {
+            verification: &name("verify-before"),
+            reasons: &earlier,
+        };
+        Backlog::new(items, NOW).rework_for(
+            failed,
+            &name("verify-it"),
+            Some(earlier),
+            &judged,
+            &plume("barn"),
+        )
     }
 
     #[test]
@@ -882,22 +951,187 @@ mod tests {
     }
 
     #[test]
-    fn a_chain_of_reworks_ends_with_a_person() {
+    fn a_rework_whose_own_verification_failed_waits_for_something_new() {
         let mut items = vec![done(&work("x", 0), "snowy")];
-        let mut last = name("x");
-        for number in 1..=MOST_REWORKS + 2 {
-            let (rework, _) = failing(&items, last.as_str());
-            assert_eq!(rework.name, name(&format!("x-rework-{number}")));
-            assert_eq!(rework.needs_person, number > MOST_REWORKS);
-            let alone = std::slice::from_ref(&rework);
-            assert_eq!(
-                offered(alone, &assignee(&[])).is_empty(),
-                rework.needs_person
-            );
-            assert_eq!(offered(&[rework.allowed()], &assignee(&[])).len(), 1);
-            last = rework.name.clone();
-            items.push(done(&rework, "snowy"));
-        }
+        let (first, _) = failing(&items, "x");
+        assert!(!first.needs_person);
+        assert_eq!(first.state, ItemState::Open);
+        items.push(done(&first, "snowy"));
+
+        let (second, _) = failing(&items, "x-rework-1");
+        assert_eq!(second.name, name("x-rework-2"));
+        assert_eq!(REWORKS_WITHOUT_NEWS, 1);
+        assert!(second.is_waiting_for_news());
+        let question = second.open_question().unwrap();
+        assert_eq!(
+            (&question.opening.by, question.opening.at),
+            (&plume("barn"), NOW)
+        );
+        assert_eq!(question.item, name("x-rework-2"));
+        let facts = question.opening.statement.facts.as_str();
+        assert!(facts.contains("verify-before said:\nThe tokens never rotate."));
+        assert!(facts.contains("verify-it said:\nOld tokens still work."));
+        assert_eq!(
+            offered(std::slice::from_ref(&second), &assignee(&[])),
+            Vec::<String>::new()
+        );
+
+        let answered = second
+            .answer(
+                question,
+                &plume("ethan"),
+                NOW,
+                &"Rotate hourly.".parse().unwrap(),
+            )
+            .unwrap();
+        assert_eq!(offered(&[answered.item], &assignee(&[])).len(), 1);
+    }
+
+    #[test]
+    fn a_waiting_rework_is_offered_again_once_something_new_is_known() {
+        let items = [
+            done(&work("x", 0), "snowy"),
+            done(&rework("x-rework-1", "x"), "snowy"),
+        ];
+        let (waiting, _) = failing(&items, "x-rework-1");
+        let edited = "The item was edited.".parse().unwrap();
+        let learned = waiting.learned(&plume("ethan"), NOW, &edited).unwrap();
+        assert_eq!(learned.item.state, ItemState::Open);
+        assert!(!learned.item.needs_person);
+        assert_eq!(
+            learned.question.stage(),
+            Stage::Settled(Settled::Withdrawn { by: plume("ethan") })
+        );
+        assert_eq!(
+            offered(std::slice::from_ref(&learned.item), &assignee(&[])).len(),
+            1
+        );
+        assert_eq!(learned.item.learned(&plume("ethan"), NOW, &edited), None);
+        assert_eq!(work("y", 0).learned(&plume("ethan"), NOW, &edited), None);
+    }
+
+    #[test]
+    fn a_rework_handed_in_at_its_starting_commit_waits_for_a_person() {
+        let rework = Item {
+            brief: Brief {
+                base_commit: Some(commit()),
+                ..rework("x-rework-1", "x").brief
+            },
+            ..rework("x-rework-1", "x")
+        };
+        let other = CommitId::parse(&"d".repeat(40)).unwrap();
+        assert!(rework.hands_in_unchanged(Some(&commit())));
+        assert!(!rework.hands_in_unchanged(Some(&other)));
+        assert!(!rework.hands_in_unchanged(None));
+        let fresh = Item {
+            links: Links::default(),
+            ..rework.clone()
+        };
+        assert!(!fresh.hands_in_unchanged(Some(&commit())));
+
+        let held = held(&rework, "tawny", NOW.get());
+        let summary = Prose::parse("It was right already.").unwrap();
+        let noted = held
+            .wait_unchanged(&plume("tawny"), NOW, (&commit(), &summary), 0)
+            .unwrap();
+        assert!(noted.item.is_waiting_for_news());
+        assert_eq!(noted.question.opening.statement.facts, summary);
+        assert_eq!(noted.question.id.as_str(), "x-rework-1-q1");
+        assert_eq!(offered(&[noted.item], &assignee(&[])), Vec::<String>::new());
+    }
+
+    fn given_back(raw: &str, who: &str, at: UnixMillis) -> Item {
+        held(&work(raw, 0), who, at.get())
+            .release(&plume(who), at, ReleaseReason::GaveUp)
+            .unwrap()
+    }
+
+    #[test]
+    fn giving_an_item_back_lapses_after_a_while() {
+        let gave_up = UnixMillis::new(NOW.get() - 1_000);
+        let items = [given_back("a", "tawny", gave_up)];
+        let backlog = Backlog::new(&items, NOW);
+        let until = gave_up.plus(GIVING_UP_LASTS);
+        assert_eq!(backlog.skips_until(&items[0], &plume("tawny")), Some(until));
+        assert_eq!(backlog.skips_until(&items[0], &plume("snowy")), None);
+        assert_eq!(
+            backlog.as_skipping(&items[0]).given_up_by,
+            [(plume("tawny"), gave_up)].into()
+        );
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+
+        let later = Backlog::new(&items, until);
+        assert_eq!(later.skips_until(&items[0], &plume("tawny")), None);
+        assert!(later.as_skipping(&items[0]).given_up_by.is_empty());
+        let assignee = assignee(&[]);
+        assert!(later.offer(&items[0], &assignee, LEASE).is_some());
+    }
+
+    #[test]
+    fn giving_an_item_back_lapses_when_what_it_needs_moves() {
+        let gave_up = UnixMillis::new(NOW.get() - 1_000);
+        let needs = Item {
+            links: Links {
+                needs: [name("dep")].into(),
+                ..Links::default()
+            },
+            ..given_back("a", "tawny", gave_up)
+        };
+        let finished_at = |at: UnixMillis, item: Item| Item {
+            state: ItemState::Done(Completion {
+                by: plume("snowy"),
+                at,
+                verdict: None,
+            }),
+            ..item
+        };
+        let before = finished_at(UnixMillis::new(gave_up.get() - 1), work("dep", 0));
+        let unmoved = [needs.clone(), before.clone()];
+        assert!(
+            Backlog::new(&unmoved, NOW)
+                .skips_until(&needs, &plume("tawny"))
+                .is_some()
+        );
+
+        let after = UnixMillis::new(gave_up.get() + 1);
+        let finished = [needs.clone(), finished_at(after, work("dep", 0))];
+        assert_eq!(
+            Backlog::new(&finished, NOW).skips_until(&needs, &plume("tawny")),
+            None
+        );
+        let verified = [
+            needs.clone(),
+            before.clone(),
+            finished_at(after, check_of("dep-verify-1", "dep", 1)),
+        ];
+        assert_eq!(
+            Backlog::new(&verified, NOW).skips_until(&needs, &plume("tawny")),
+            None
+        );
+        let reworked = [
+            needs.clone(),
+            before,
+            finished_at(after, rework("dep-rework-1", "dep")),
+        ];
+        assert_eq!(
+            Backlog::new(&reworked, NOW).skips_until(&needs, &plume("tawny")),
+            None
+        );
+        let unknown = [needs.clone()];
+        assert!(
+            Backlog::new(&unknown, NOW)
+                .skips_until(&needs, &plume("tawny"))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn a_person_allowing_an_item_offers_it_again_to_whoever_gave_it_back() {
+        let item = given_back("a", "tawny", NOW);
+        assert!(!item.is_allowed());
+        let allowed = item.allowed();
+        assert!(allowed.is_allowed());
+        assert_eq!(offered(&[allowed], &assignee(&[])), ["a"]);
     }
 
     #[test]

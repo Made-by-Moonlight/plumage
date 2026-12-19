@@ -103,6 +103,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::NameTaken(_)
             | DesignApiError::UnknownNeed(_)
             | DesignApiError::DraftedTwice(_)
+            | DesignApiError::NoChecks { .. }
             | DesignApiError::InvalidFields(_) => Err(WriteReplyError::Refused(error)),
             DesignApiError::Contended
             | DesignApiError::BoardUnavailable

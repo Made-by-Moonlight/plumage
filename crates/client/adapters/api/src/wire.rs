@@ -2,7 +2,7 @@ use std::fmt::Display;
 
 use plumage_client_app::{Asking, Assignee, CheckReport, ItemChanges, ProgressNote, Questions};
 use plumage_client_domain::{
-    AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
+    AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, Pausing,
     ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
@@ -87,6 +87,10 @@ fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
         Ok(pb::Verdict::Fail) => Ok(Some(Verdict::Fail)),
         Err(_unknown) => Err(WireError::UnknownVerdict(raw)),
     }
+}
+
+pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
+    text(field, RepoName::parse)(raw)
 }
 
 pub fn question_id(field: &'static str, raw: &str) -> Result<QuestionId, WireError> {
@@ -247,6 +251,16 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
             name("waits_on_withdrawn", raw)
         })?,
         claimed_before: item.claimed_before,
+        given_up: item
+            .given_up
+            .iter()
+            .map(|gave_up| {
+                Ok(GaveUp {
+                    plume: plume("given_up.plume", &gave_up.plume)?,
+                    until: UnixMillis::new(gave_up.until_ms),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
     })
 }
 
@@ -632,6 +646,7 @@ mod tests {
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
             claimed_before: false,
+            given_up: Vec::new(),
         }
     }
 
