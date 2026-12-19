@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="690" viewBox="0 0 880 690" role="img" aria-labelledby="t d">
+<title id="t">The pieces</title>
+<desc id="d">One server, over gRPC, keeps the board and design threads in SQLite or Postgres, and can run on another machine. Each machine has one roost. The app, the TUI and the top bar icon talk to the server over gRPC and to this machine's roost over its socket. The roost talks to the server over gRPC and runs plumes as harness processes over ACP: Claude, Codex, Antigravity and opencode. Each harness starts plumage-relay, the MCP server for the plume's tools, which passes calls to the roost over a Unix socket. The roost keeps finished work in its own copy of the repo.</desc>
+<style>
+text { font-family: Geologica, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+.bg { fill: #F4F3F8; stroke: #E2DFEC; }
+.panel { fill: #FFFFFF; }
+.group { fill: #ECEAF3; stroke: #D6D2E4; }
+.groupdash { fill: none; stroke: #BDB7D1; stroke-dasharray: 5 5; }
+.line { stroke: #8C86A6; fill: none; stroke-width: 1.5; }
+.dashline { stroke: #8C86A6; fill: none; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.head { fill: #8C86A6; }
+.pill { fill: #F4F3F8; }
+.title { fill: #1B1730; font-size: 20px; font-weight: 650; }
+.subtitle { fill: #6B6585; font-size: 13px; }
+.name { fill: #1B1730; font-size: 14px; font-weight: 600; }
+.sub { fill: #4A4462; font-size: 12px; }
+.code { fill: #5B46E0; font-size: 11.5px; }
+.label { fill: #6B6585; font-size: 11px; font-weight: 500; }
+.lane { fill: #6B6585; font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; }
+.k-neutral { stroke: #CFCADF; }
+.k-accent { stroke: #5B46E0; }
+.k-decision { stroke: #6550DC; }
+.k-work { stroke: #1A88A1; }
+.k-verify { stroke: #1F8C5A; }
+.k-attention { stroke: #B7791F; }
+.f-neutral { fill: #9A94B5; }
+.f-accent { fill: #5B46E0; }
+.f-decision { fill: #6550DC; }
+.f-work { fill: #1A88A1; }
+.f-verify { fill: #1F8C5A; }
+.f-attention { fill: #B7791F; }
+.t-attention { fill: #9A6418; }
+@media (prefers-color-scheme: dark) {
+  .bg { fill: #13111E; stroke: #2F2A45; }
+  .panel { fill: #1B1829; }
+  .group { fill: #181526; stroke: #2F2A45; }
+  .groupdash { stroke: #4A4366; }
+  .line, .dashline { stroke: #8C86AA; }
+  .head { fill: #8C86AA; }
+  .pill { fill: #13111E; }
+  .title { fill: #EEEBF7; }
+  .subtitle { fill: #9A94B5; }
+  .name { fill: #EEEBF7; }
+  .sub { fill: #C8C3DC; }
+  .code { fill: #A396FF; }
+  .label { fill: #9A94B5; }
+  .lane { fill: #9A94B5; }
+  .k-neutral { stroke: #3A3454; }
+  .k-accent { stroke: #A396FF; }
+  .k-decision { stroke: #A08CFF; }
+  .k-work { stroke: #5CC8E0; }
+  .k-verify { stroke: #6FD6A6; }
+  .k-attention { stroke: #F5C451; }
+  .f-neutral { fill: #6E6890; }
+  .f-accent { fill: #A396FF; }
+  .f-decision { fill: #A08CFF; }
+  .f-work { fill: #5CC8E0; }
+  .f-verify { fill: #6FD6A6; }
+  .f-attention { fill: #F5C451; }
+  .t-attention { fill: #F5C451; }
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="879" height="689" rx="18"/>
+<text x="40" y="46" class="title">The pieces</text>
+<text x="40" y="68" class="subtitle">Who talks to whom; arrows point from the side that calls</text>
+<g>
+<rect class="panel k-accent" x="280" y="92" width="320" height="84" rx="12" stroke-width="1.25"/>
+<rect class="f-accent" x="294" y="105" width="20" height="3" rx="1.5"/>
+<text x="294" y="128" class="name">plumage-server</text>
+<text x="294" y="147" class="sub">gRPC; keeps the board and design</text>
+<text x="294" y="163" class="sub">threads in SQLite or Postgres</text>
+</g>
+<text x="616" y="128" class="sub">may run on</text>
+<text x="616" y="144" class="sub">another machine</text>
+<rect class="groupdash" x="36" y="216" width="812" height="420" rx="14"/>
+<rect class="groupdash" x="30" y="210" width="812" height="420" rx="14"/>
+<rect class="group" x="24" y="204" width="812" height="420" rx="14"/>
+<text x="820" y="226" class="lane" text-anchor="end">ONE ROOST PER MACHINE</text>
+<rect class="group" x="36" y="244" width="216" height="222" rx="14"/>
+<text x="52" y="266" class="lane">YOU USE</text>
+<rect class="panel k-neutral" x="48" y="274" width="192" height="52" rx="9" stroke-width="1.25"/>
+<circle class="f-neutral" cx="63" cy="292" r="3.5"/>
+<text x="74" y="296" class="name">App</text>
+<text x="62" y="314" class="code mono">plumage-desktop</text>
+<rect class="panel k-neutral" x="48" y="334" width="192" height="52" rx="9" stroke-width="1.25"/>
+<circle class="f-neutral" cx="63" cy="352" r="3.5"/>
+<text x="74" y="356" class="name">TUI</text>
+<text x="62" y="374" class="code mono">plumage</text>
+<rect class="panel k-neutral" x="48" y="394" width="192" height="52" rx="9" stroke-width="1.25"/>
+<circle class="f-neutral" cx="63" cy="412" r="3.5"/>
+<text x="74" y="416" class="name">Top bar icon</text>
+<text x="62" y="434" class="code mono">plumage-tray</text>
+<g>
+<rect class="panel k-work" x="304" y="252" width="224" height="104" rx="12" stroke-width="1.25"/>
+<rect class="f-work" x="318" y="265" width="20" height="3" rx="1.5"/>
+<text x="318" y="288" class="name">plumage-roost</text>
+<text x="318" y="307" class="sub">finds each plume work,</text>
+<text x="318" y="323" class="sub">runs its sessions and its</text>
+<text x="318" y="339" class="sub">checks, keeps its claims</text>
+</g>
+<rect class="group" x="576" y="244" width="244" height="244" rx="14"/>
+<text x="592" y="266" class="lane">PLUMES, HARNESS PROCESSES</text>
+<rect class="panel k-work" x="590" y="274" width="216" height="46" rx="9" stroke-width="1.25"/>
+<circle class="f-work" cx="605" cy="292" r="3.5"/>
+<text x="616" y="296" class="name">Claude</text>
+<text x="604" y="314" class="code mono">plumage-claude</text>
+<rect class="panel k-work" x="590" y="326" width="216" height="46" rx="9" stroke-width="1.25"/>
+<circle class="f-work" cx="605" cy="344" r="3.5"/>
+<text x="616" y="348" class="name">Codex</text>
+<text x="604" y="366" class="code mono">plumage-codex</text>
+<rect class="panel k-work" x="590" y="378" width="216" height="46" rx="9" stroke-width="1.25"/>
+<circle class="f-work" cx="605" cy="396" r="3.5"/>
+<text x="616" y="400" class="name">Antigravity</text>
+<text x="604" y="418" class="code mono">antigravity-cli</text>
+<rect class="panel k-work" x="590" y="430" width="216" height="46" rx="9" stroke-width="1.25"/>
+<circle class="f-work" cx="605" cy="448" r="3.5"/>
+<text x="616" y="452" class="name">opencode</text>
+<text x="604" y="470" class="code mono">opencode</text>
+<g>
+<rect class="panel k-work" x="576" y="512" width="244" height="76" rx="12" stroke-width="1.25"/>
+<rect class="f-work" x="590" y="525" width="20" height="3" rx="1.5"/>
+<text x="590" y="548" class="name">plumage-relay</text>
+<text x="590" y="567" class="sub">the MCP server that each</text>
+<text x="590" y="583" class="sub">harness starts for its tools</text>
+</g>
+<g>
+<rect class="panel k-neutral" x="36" y="496" width="216" height="112" rx="12" stroke-width="1.25"/>
+<rect class="f-neutral" x="50" y="509" width="20" height="3" rx="1.5"/>
+<text x="50" y="532" class="name">Its copy of the repo</text>
+<text x="50" y="551" class="sub">a mirror and a workspace</text>
+<text x="50" y="567" class="sub">per plume: finished work</text>
+<text x="50" y="583" class="sub">stays here, as nothing</text>
+<text x="50" y="599" class="sub">pushes yet</text>
+</g>
+<path class="line" d="M416 252 L416 176"/>
+<path class="head" d="M416.0 176.0 L411.5 185.0 L420.5 185.0 Z"/>
+<rect class="pill" x="396.03" y="208" width="39.94" height="18" rx="6"/>
+<text x="416" y="220" class="label" text-anchor="middle">gRPC</text>
+<path class="line" d="M144 244 L144 144 Q144 134 154 134 L280 134"/>
+<path class="head" d="M280.0 134.0 L271.0 129.5 L271.0 138.5 Z"/>
+<rect class="pill" x="124.03" y="178" width="39.94" height="18" rx="6"/>
+<text x="144" y="190" class="label" text-anchor="middle">gRPC</text>
+<path class="line" d="M252 304 L304 304"/>
+<path class="head" d="M304.0 304.0 L295.0 299.5 L295.0 308.5 Z"/>
+<rect class="pill" x="254.73" y="284" width="46.54" height="18" rx="6"/>
+<text x="278" y="296" class="label" text-anchor="middle">socket</text>
+<path class="line" d="M528 304 L590 304"/>
+<path class="head" d="M590.0 304.0 L581.0 299.5 L581.0 308.5 Z"/>
+<rect class="pill" x="539.11" y="284" width="33.78" height="18" rx="6"/>
+<text x="556" y="296" class="label" text-anchor="middle">ACP</text>
+<path class="line" d="M698 488 L698 512"/>
+<path class="head" d="M698.0 512.0 L702.5 503.0 L693.5 503.0 Z"/>
+<rect class="pill" x="706" y="492" width="35.98" height="18" rx="6"/>
+<text x="712" y="504" class="label">MCP</text>
+<path class="line" d="M576 550 L480 550 Q470 550 470 540 L470 356"/>
+<path class="head" d="M470.0 356.0 L465.5 365.0 L474.5 365.0 Z"/>
+<rect class="pill" x="486.2" y="526" width="73.6" height="34" rx="6"/>
+<text x="523" y="538" class="label" text-anchor="middle">tool calls,</text>
+<text x="523" y="554" class="label" text-anchor="middle">Unix socket</text>
+<path class="line" d="M360 356 L360 542 Q360 552 350 552 L252 552"/>
+<path class="head" d="M252.0 552.0 L261.0 556.5 L261.0 547.5 Z"/>
+<rect class="pill" x="347.18" y="440" width="25.64" height="18" rx="6"/>
+<text x="360" y="452" class="label" text-anchor="middle">git</text>
+<text x="40" y="664" class="label">Under each harness, the Homebrew package that installs it; Plumage ships the Claude and Codex ones.</text>
+</svg>
