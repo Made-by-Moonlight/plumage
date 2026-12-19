@@ -11,3 +11,5 @@ pubspec_overrides.yaml
 *.db
 *.db-shm
 *.db-wal
+*.pending-snap
+*.snap.new
