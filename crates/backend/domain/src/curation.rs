@@ -45,13 +45,14 @@ pub enum CurateError {
 pub enum DeleteError {
     #[error("{item} was claimed before, so what was done on it would be lost; withdraw it instead")]
     HasHistory { item: ItemName },
-    #[error("{} need {item}; delete them with it, or withdraw it instead", names(.by))]
+    #[error("{} {item}; delete them together, or withdraw it instead", needing(.by))]
     NeededBy { item: ItemName, by: Vec<ItemName> },
 }
 
-fn names(items: &[ItemName]) -> String {
-    let names: Vec<&str> = items.iter().map(ItemName::as_str).collect();
-    names.join(", ")
+fn needing(items: &[ItemName]) -> String {
+    let named: Vec<&str> = items.iter().map(ItemName::as_str).collect();
+    let verb = if named.len() == 1 { "needs" } else { "need" };
+    format!("{} {verb}", named.join(", "))
 }
 
 impl Item {
