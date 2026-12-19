@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:plumage_gui/atlas_lineage.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
@@ -1092,10 +1093,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.calls, ['focus auth', 'lineage']);
       expect(find.text('From decisions to verified work'), findsOneWidget);
-      expect(
-        find.text('1 decision, 1 work item, 1 verification'),
-        findsOneWidget,
-      );
+      expect(find.text('Decisions'), findsOneWidget);
+      expect(find.text('Work'), findsOneWidget);
+      expect(find.text('Verification'), findsOneWidget);
+      expect(find.text('Rotate plume tokens daily'), findsNWidgets(2));
+      expect(find.text('token-rotation'), findsNWidgets(2));
+      expect(find.text('verify-token-rotation'), findsNWidgets(2));
 
       await tester.tap(rail(Section.board));
       await tester.pump();
@@ -1142,5 +1145,347 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+
+    testWidgets(
+      'lineage links decisions, work, verifications and dashed rework with inspector panel',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final desk = FakeAtlasDesk(
+          clustersData: sampleClusters,
+          lineageData: reworkLineage,
+        );
+        await tester.pumpWidget(
+          app(
+            clusters: sampleClusters,
+            design: designWith([thread(), brainsThread()]),
+            open: [first],
+            atlasDesk: desk,
+          ),
+        );
+        await openAtlas(tester);
+        await tester.tap(find.text('Lineage'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const Key('lineage-decision-plume-identity-d1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lineage-decision-brains-d1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lineage-work-token-rotation')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lineage-work-token-rotation-rework-1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('lineage-verification-verify-token-rotation')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(
+            const Key('lineage-verification-verify-token-rotation-rework-1'),
+          ),
+          findsOneWidget,
+        );
+
+        final edgePaint = tester.widget<CustomPaint>(
+          find.byKey(const Key('atlas-lineage-edges')),
+        );
+        final painter = edgePaint.painter! as LineageEdgesPainter;
+        expect(
+          painter.edges.where(
+            (edge) =>
+                edge.kind == LineageEdgeKind.decisionToWork &&
+                !edge.isDashed &&
+                edge.fromId == 'plume-identity-d1' &&
+                edge.toId == 'token-rotation',
+          ),
+          hasLength(1),
+        );
+        expect(
+          painter.edges.where(
+            (edge) =>
+                edge.kind == LineageEdgeKind.workToVerification &&
+                !edge.isDashed &&
+                edge.fromId == 'token-rotation' &&
+                edge.toId == 'verify-token-rotation',
+          ),
+          hasLength(1),
+        );
+        expect(
+          painter.edges.where(
+            (edge) =>
+                edge.kind == LineageEdgeKind.rework &&
+                edge.isDashed &&
+                edge.fromId == 'token-rotation' &&
+                edge.toId == 'token-rotation-rework-1',
+          ),
+          hasLength(1),
+        );
+
+        expect(find.text('Dashed line shows rework'), findsOneWidget);
+        expect(find.text('plume-identity-d1'), findsOneWidget);
+        expect(
+          find.text('Worded by ana, 2 min ago (first by ana, 5 min ago)'),
+          findsOneWidget,
+        );
+        expect(find.text('it limits a leaked token to a day.'), findsOneWidget);
+        expect(
+          find.text('Considered: Hourly rotation; Lifetime tokens'),
+          findsOneWidget,
+        );
+        expect(find.text('What came from it'), findsOneWidget);
+        expect(find.text('rework of token-rotation'), findsOneWidget);
+        expect(find.text('Questions it raised'), findsOneWidget);
+        expect(
+          find.text('Should a rejoining plume keep a rotated token?'),
+          findsOneWidget,
+        );
+        expect(
+          find.widgetWithText(FilledButton, 'Open in design'),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.byKey(const Key('lineage-work-token-rotation-rework-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Work · waiting'), findsOneWidget);
+        expect(find.text('Fix token rotation on rejoin'), findsOneWidget);
+        expect(find.text('reworks'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const Key('lineage-verification-verify-token-rotation')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Verification · done'), findsOneWidget);
+        expect(find.text('verifies'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('lineage-decision-brains-d1')));
+        await tester.pumpAndSettle();
+        expect(find.text('Decided by bob, 1 min ago'), findsOneWidget);
+        expect(
+          find.text('Local storage keeps every plume fast offline.'),
+          findsOneWidget,
+        );
+        expect(find.text('No questions raised.'), findsOneWidget);
+
+        await tapOn(
+          tester,
+          find.widgetWithText(FilledButton, 'Open in design'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Where brains live'), findsWidgets);
+        expect(
+          find.text('Decision recorded: Store brains in SQLite locally'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'lineage raised question opens in Questions and zoom controls work',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final desk = FakeAtlasDesk(
+          clustersData: sampleClusters,
+          lineageData: reworkLineage,
+        );
+        await tester.pumpWidget(
+          app(
+            clusters: sampleClusters,
+            design: designWith([thread(), brainsThread()]),
+            open: [first],
+            atlasDesk: desk,
+          ),
+        );
+        await openAtlas(tester);
+        await tester.tap(find.text('Lineage'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.bySemanticsLabel('Zoom in'));
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('Zoom out'));
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('Fit graph'));
+        await tester.pump();
+
+        await tapOn(
+          tester,
+          find.text('Should a rejoining plume keep a rotated token?'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('tawny asked 3 min ago'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final size in [const Size(1280, 800), const Size(800, 800)]) {
+      testWidgets(
+        'lineage fits ${size.width.toInt()}x${size.height.toInt()} with panel placement',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final desk = FakeAtlasDesk(
+            clustersData: sampleClusters,
+            lineageData: reworkLineage,
+          );
+          await tester.pumpWidget(
+            app(
+              clusters: sampleClusters,
+              design: designWith([thread(), brainsThread()]),
+              atlasDesk: desk,
+            ),
+          );
+          await openAtlas(tester);
+          await tester.tap(
+            find.descendant(of: viewSwitch, matching: find.text('Lineage')),
+          );
+          await tester.pumpAndSettle();
+
+          final graphRect = tester.getRect(graph);
+          final panelRect = tester.getRect(sidePanel);
+          if (size.width >= 1200) {
+            expect(panelRect.left, greaterThanOrEqualTo(graphRect.right - 0.5));
+          } else {
+            expect(graphRect.width, closeTo(size.width - 76, 0.5));
+            expect(panelRect.top, greaterThanOrEqualTo(graphRect.bottom - 0.5));
+          }
+          expect(
+            find.text('Worded by ana, 2 min ago (first by ana, 5 min ago)'),
+            findsOneWidget,
+          );
+          expect(
+            find.text('Should a rejoining plume keep a rotated token?'),
+            findsOneWidget,
+          );
+          expect(
+            find.widgetWithText(FilledButton, 'Open in design'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
+    testWidgets(
+      'lineage handles missing design details and standalone work honestly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final desk = FakeAtlasDesk(
+          clustersData: sampleClusters,
+          lineageData: sampleLineage,
+        );
+        await tester.pumpWidget(app(clusters: sampleClusters, atlasDesk: desk));
+        await openAtlas(tester);
+        await tester.tap(
+          find.descendant(of: viewSwitch, matching: find.text('Lineage')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Wording author unavailable'), findsOneWidget);
+        expect(
+          find.widgetWithText(FilledButton, 'Open in design'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'lineage layout handles rework cycles and question-to-decision links',
+      () {
+        const cyclic = LineageDto(
+          decisions: [
+            LineageDecisionDto(
+              id: 'auth-d2',
+              decided: 'Revoke on rejoin',
+              work: [],
+            ),
+          ],
+          work: [
+            LineageItemDto(
+              name: 'first',
+              title: 'First',
+              status: CardStatus.open,
+              reworks: 'second',
+              verifications: [],
+              questions: ['first-q1'],
+            ),
+            LineageItemDto(
+              name: 'second',
+              title: 'Second',
+              status: CardStatus.open,
+              reworks: 'first',
+              verifications: [],
+              questions: [],
+            ),
+          ],
+          verifications: [
+            LineageItemDto(
+              name: 'verify-orphan',
+              title: 'Checks orphan',
+              status: CardStatus.open,
+              verifies: 'orphan',
+              verifications: [],
+              questions: [],
+            ),
+          ],
+          questions: [
+            LineageQuestionDto(
+              id: 'first-q1',
+              item: 'first',
+              asked: 'Revoke on rejoin?',
+              answeredBy: 'auth-d2',
+            ),
+          ],
+          reworks: [
+            ReworkDto(work: 'second', rework: 'first'),
+            ReworkDto(work: 'first', rework: 'second'),
+          ],
+        );
+
+        final layout = LineageLayout.compute(
+          cyclic,
+          availableWidth: 800,
+          availableHeight: 500,
+        );
+        expect(layout.decisions, hasLength(1));
+        expect(layout.work, hasLength(2));
+        expect(layout.verifications, hasLength(1));
+        expect(
+          layout.edges.where(
+            (edge) => edge.kind == LineageEdgeKind.rework && edge.isDashed,
+          ),
+          hasLength(2),
+        );
+        expect(
+          layout.edges.where(
+            (edge) =>
+                edge.kind == LineageEdgeKind.questionToDecision &&
+                edge.isDashed,
+          ),
+          hasLength(1),
+        );
+        expect(threadIdOfDecision('auth-d2', null), 'auth');
+        expect(threadIdOfDecision('not-a-decision', null), isNull);
+      },
+    );
   });
 }

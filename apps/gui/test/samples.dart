@@ -565,6 +565,117 @@ const sampleLineage = LineageDto(
   reworks: [],
 );
 
+const brainsDecision = DecisionDto(
+  id: 'brains-d1',
+  firstBy: 'bob',
+  firstAge: '1 min ago',
+  now: WordingDto(
+    by: 'bob',
+    age: '1 min ago',
+    decided: 'Store brains in SQLite locally',
+    why: 'Local storage keeps every plume fast offline.',
+    considered: ['Remote object store'],
+  ),
+  earlier: [],
+);
+
+ThreadDto brainsThread() => const ThreadDto(
+  id: 'brains',
+  title: 'Where brains live',
+  tags: ['brains'],
+  repo: 'plumage',
+  startedBy: 'bob',
+  active: '1 min ago',
+  summary: '1 decision',
+  entries: [EntryDto(kind: EntryKind.decision, decision: brainsDecision)],
+  decisions: [brainsDecision],
+  openQuestions: [],
+  drafts: [],
+  sent: [],
+  designAgent: false,
+  designing: DesigningKind.off,
+  openProposals: [],
+);
+
+const reworkLineage = LineageDto(
+  decisions: [
+    LineageDecisionDto(
+      id: 'plume-identity-d1',
+      decided: 'Rotate plume tokens daily',
+      work: ['token-rotation', 'token-rotation-rework-1'],
+    ),
+    LineageDecisionDto(
+      id: 'brains-d1',
+      decided: 'Store brains in SQLite locally',
+      work: ['brain-export'],
+    ),
+  ],
+  work: [
+    LineageItemDto(
+      name: 'token-rotation',
+      title: 'Rotate plume tokens daily',
+      status: CardStatus.done,
+      decision: 'plume-identity-d1',
+      verifications: ['verify-token-rotation'],
+      questions: [],
+    ),
+    LineageItemDto(
+      name: 'token-rotation-rework-1',
+      title: 'Fix token rotation on rejoin',
+      status: CardStatus.waiting,
+      decision: 'plume-identity-d1',
+      reworks: 'token-rotation',
+      verifications: ['verify-token-rotation-rework-1'],
+      questions: ['greeting-q1'],
+      waitingOn: 'greeting-q1',
+    ),
+    LineageItemDto(
+      name: 'brain-export',
+      title: 'Export local brains',
+      status: CardStatus.inProgress,
+      decision: 'brains-d1',
+      verifications: ['verify-brain-export'],
+      questions: [],
+    ),
+  ],
+  verifications: [
+    LineageItemDto(
+      name: 'verify-token-rotation',
+      title: 'Checks token-rotation',
+      status: CardStatus.done,
+      verifies: 'token-rotation',
+      verifications: [],
+      questions: [],
+    ),
+    LineageItemDto(
+      name: 'verify-token-rotation-rework-1',
+      title: 'Checks token-rotation-rework-1',
+      status: CardStatus.open,
+      verifies: 'token-rotation-rework-1',
+      verifications: [],
+      questions: [],
+    ),
+    LineageItemDto(
+      name: 'verify-brain-export',
+      title: 'Checks brain-export',
+      status: CardStatus.open,
+      verifies: 'brain-export',
+      verifications: [],
+      questions: [],
+    ),
+  ],
+  questions: [
+    LineageQuestionDto(
+      id: 'greeting-q1',
+      item: 'token-rotation-rework-1',
+      asked: 'Should a rejoining plume keep a rotated token?',
+    ),
+  ],
+  reworks: [
+    ReworkDto(work: 'token-rotation', rework: 'token-rotation-rework-1'),
+  ],
+);
+
 class FakeAtlasDesk implements AtlasDesk {
   FakeAtlasDesk({
     this.clustersData = emptyClusters,

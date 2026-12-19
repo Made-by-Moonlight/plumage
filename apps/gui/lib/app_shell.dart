@@ -69,6 +69,11 @@ class _AppShellState extends State<AppShell> {
     selected = id;
   });
 
+  void openDesign(String id) => setState(() {
+    section = Section.design;
+    thread = id;
+  });
+
   Future<void> react(Reaction reaction, QuestionDto question) async {
     final sending = drafts.start(question.id);
     setState(() {});
@@ -114,6 +119,9 @@ class _AppShellState extends State<AppShell> {
                           setState(() => atlasView = chosen),
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
                       desk: widget.atlasDesk,
+                      design: widget.design,
+                      onOpenDesign: openDesign,
+                      onOpenQuestion: openQuestion,
                     ),
                     Section.design => DesignScreen(
                       design: widget.design,

@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'atlas_lineage.dart';
 import 'failures.dart';
 
 enum AtlasView {
@@ -79,6 +80,9 @@ class AtlasScreen extends StatefulWidget {
     required this.onSelectView,
     required this.onSelectArea,
     required this.desk,
+    this.design,
+    this.onOpenDesign,
+    this.onOpenQuestion,
   });
 
   final ClustersDto? clusters;
@@ -89,6 +93,9 @@ class AtlasScreen extends StatefulWidget {
   final ValueChanged<AtlasView> onSelectView;
   final ValueChanged<String> onSelectArea;
   final AtlasDesk desk;
+  final DesignDto? design;
+  final ValueChanged<String>? onOpenDesign;
+  final ValueChanged<String>? onOpenQuestion;
 
   @override
   State<AtlasScreen> createState() => _AtlasScreenState();
@@ -102,6 +109,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
   int _focusRequest = 0;
 
   LineageDto? _lineage;
+  LineageSelection? _lineageSelection;
   AtlasFailure? _lineageFailure;
   bool _loadingLineage = false;
   int _lineageRequest = 0;
@@ -190,6 +198,10 @@ class _AtlasScreenState extends State<AtlasScreen> {
       _loadingLineage = false;
       if (result.lineage != null) {
         _lineage = result.lineage;
+        _lineageSelection = normalizeLineageSelection(
+          result.lineage!,
+          _lineageSelection,
+        );
       }
       _lineageFailure = result.failure;
     });
@@ -291,7 +303,11 @@ class _AtlasScreenState extends State<AtlasScreen> {
             detail: 'Decisions, work items, verifications and questions appear here once they exist.',
           );
         }
-        return _LineageCanvasSummary(lineage: lineage);
+        return LineageGraphCanvas(
+          lineage: lineage,
+          selection: normalizeLineageSelection(lineage, _lineageSelection),
+          onSelect: (chosen) => setState(() => _lineageSelection = chosen),
+        );
     }
   }
 
@@ -337,7 +353,14 @@ class _AtlasScreenState extends State<AtlasScreen> {
         if (_isLineageEmpty(lineage)) {
           return const _EmptyInspector(subtitle: 'No items yet');
         }
-        return _LineageInspector(lineage: lineage);
+        return LineageInspectorPanel(
+          lineage: lineage,
+          design: widget.design,
+          selection: normalizeLineageSelection(lineage, _lineageSelection),
+          onSelect: (chosen) => setState(() => _lineageSelection = chosen),
+          onOpenDesign: widget.onOpenDesign,
+          onOpenQuestion: widget.onOpenQuestion,
+        );
     }
   }
 
@@ -871,37 +894,6 @@ class _FocusCanvasSummary extends StatelessWidget {
   }
 }
 
-class _LineageCanvasSummary extends StatelessWidget {
-  const _LineageCanvasSummary({required this.lineage});
-
-  final LineageDto lineage;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: colors.panel,
-            borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
-            border: Border.all(color: colors.line),
-          ),
-          child: Text(
-            '${_counted(lineage.decisions.length, 'decision', 'decisions')}, '
-            '${_counted(lineage.work.length, 'work item', 'work items')}, '
-            '${_counted(lineage.verifications.length, 'verification', 'verifications')}',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colors.text2, fontSize: 14),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ClustersInspector extends StatelessWidget {
   const _ClustersInspector({required this.clusters, required this.plumes});
 
@@ -995,71 +987,6 @@ class _FocusInspector extends StatelessWidget {
         _MetricTile(
           value: plumes == null ? 'Not available' : '${plumes.length}',
           label: 'plumes present',
-        ),
-      ],
-    );
-  }
-}
-
-class _LineageInspector extends StatelessWidget {
-  const _LineageInspector({required this.lineage});
-
-  final LineageDto lineage;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Lineage',
-          style: TextStyle(
-            color: colors.text,
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Decisions, work and verification',
-          style: TextStyle(color: colors.textMuted, fontSize: 13),
-        ),
-        const SizedBox(height: AtlasSpacing.inspectorGap),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(
-                value: '${lineage.decisions.length}',
-                label: 'decisions',
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricTile(
-                value: '${lineage.work.length}',
-                label: 'work',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(
-                value: '${lineage.verifications.length}',
-                label: 'verifications',
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricTile(
-                value: '${lineage.questions.length}',
-                label: 'questions',
-              ),
-            ),
-          ],
         ),
       ],
     );
