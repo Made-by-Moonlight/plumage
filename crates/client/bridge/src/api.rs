@@ -4,13 +4,14 @@ use std::sync::OnceLock;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
-    AnswerQuestionError, AskedQuestion, BoardActions, BoardView, Card, CardState, CloseThreadError,
-    Column, ColumnKind, DecideQuestionError, DeleteItemsError, DesignActions, DesignView,
-    Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges, ItemDetail,
-    ListQuestionsError, LoadBoardError, LoadThreadsError, LocalServices, Machine, NewThread,
-    ProposalActionError, QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError,
-    SendDraftsError, ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView, age_label,
-    full_reason,
+    AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion, AtlasActions, BoardActions,
+    BoardView, Card, CardState, CloseThreadError, Clusters, Column, ColumnKind,
+    DecideQuestionError, DeleteItemsError, DesignActions, DesignView, Designing, DiscardDraftError,
+    DraftWorkError, EditDecisionError, ItemChanges, ItemDetail, LineageGraph, ListQuestionsError,
+    LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError,
+    LocalServices, Machine, NewThread, ProposalActionError, QuestionsView, RecordDecisionError,
+    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
+    SwitchDesignAgentError, ThreadView, age_label, full_reason,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1718,6 +1719,274 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             tags: Some(all(&card.tags).join(" ")),
         },
         sections: sections.into_iter().flatten().collect(),
+    }
+}
+
+pub enum AtlasProblem {
+    UnknownArea,
+    RuntimeUnavailable,
+    ServerUnreachable,
+    BoardUnavailable,
+    ServerMisbehaved,
+}
+
+pub struct AtlasFailure {
+    pub problem: AtlasProblem,
+}
+
+pub struct AreaDto {
+    pub tag: String,
+    pub items: u32,
+    pub open: u32,
+    pub waiting: u32,
+    pub plumes: Option<Vec<String>>,
+}
+
+pub struct AreaLinkDto {
+    pub first: String,
+    pub second: String,
+    pub shared: u32,
+}
+
+pub struct ClustersDto {
+    pub areas: Vec<AreaDto>,
+    pub links: Vec<AreaLinkDto>,
+}
+
+pub struct NeighbourDto {
+    pub area: AreaDto,
+    pub steps: u32,
+}
+
+pub struct FocusDto {
+    pub area: AreaDto,
+    pub neighbours: Vec<NeighbourDto>,
+    pub links: Vec<AreaLinkDto>,
+}
+
+pub struct LineageDecisionDto {
+    pub id: String,
+    pub decided: Option<String>,
+    pub work: Vec<String>,
+}
+
+pub struct LineageItemDto {
+    pub name: String,
+    pub title: String,
+    pub status: CardStatus,
+    pub decision: Option<String>,
+    pub reworks: Option<String>,
+    pub verifies: Option<String>,
+    pub verifications: Vec<String>,
+    pub questions: Vec<String>,
+    pub waiting_on: Option<String>,
+}
+
+pub struct LineageQuestionDto {
+    pub id: String,
+    pub item: String,
+    pub asked: String,
+    pub answered_by: Option<String>,
+}
+
+pub struct ReworkDto {
+    pub work: String,
+    pub rework: String,
+}
+
+pub struct LineageDto {
+    pub decisions: Vec<LineageDecisionDto>,
+    pub work: Vec<LineageItemDto>,
+    pub verifications: Vec<LineageItemDto>,
+    pub questions: Vec<LineageQuestionDto>,
+    pub reworks: Vec<ReworkDto>,
+}
+
+fn atlas_runtime() -> Result<&'static Runtime, AtlasFailure> {
+    runtime().map_err(|_unstartable| atlas_failed(AtlasProblem::RuntimeUnavailable))
+}
+
+fn atlas_failed(problem: AtlasProblem) -> AtlasFailure {
+    AtlasFailure { problem }
+}
+
+fn count(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+fn status_of(card: &Card) -> CardStatus {
+    match card.state {
+        CardState::Open => CardStatus::Open,
+        CardState::Waiting(_) => CardStatus::Waiting,
+        CardState::Claimed { .. } => CardStatus::InProgress,
+        CardState::Done { .. } => CardStatus::Done,
+    }
+}
+
+fn area_dto(area: &Area, plumes_known: bool) -> AreaDto {
+    AreaDto {
+        tag: area.tag.to_string(),
+        items: count(area.items),
+        open: count(area.open),
+        waiting: count(area.waiting),
+        plumes: plumes_known.then(|| all(&area.plumes)),
+    }
+}
+
+fn link_dto(link: &AreaLink) -> AreaLinkDto {
+    AreaLinkDto {
+        first: link.first.to_string(),
+        second: link.second.to_string(),
+        shared: count(link.shared),
+    }
+}
+
+fn clusters_dto(clusters: &Clusters) -> ClustersDto {
+    ClustersDto {
+        areas: clusters
+            .graph
+            .areas
+            .iter()
+            .map(|area| area_dto(area, clusters.plumes_known))
+            .collect(),
+        links: clusters.graph.links.iter().map(link_dto).collect(),
+    }
+}
+
+fn focus_dto(focus: &AreaFocus) -> FocusDto {
+    FocusDto {
+        area: area_dto(&focus.focus.area, focus.plumes_known),
+        neighbours: focus
+            .focus
+            .neighbours
+            .iter()
+            .map(|neighbour| NeighbourDto {
+                area: area_dto(&neighbour.area, focus.plumes_known),
+                steps: count(neighbour.steps),
+            })
+            .collect(),
+        links: focus.focus.links.iter().map(link_dto).collect(),
+    }
+}
+
+fn lineage_dto(graph: &LineageGraph) -> LineageDto {
+    LineageDto {
+        decisions: graph
+            .decisions
+            .iter()
+            .map(|node| LineageDecisionDto {
+                id: node.id.to_string(),
+                decided: node
+                    .decision
+                    .as_ref()
+                    .map(|decision| decision.latest().ruling.decided.to_string()),
+                work: all(&node.work),
+            })
+            .collect(),
+        work: graph
+            .work
+            .iter()
+            .map(|node| LineageItemDto {
+                name: node.card.name.to_string(),
+                title: node.card.title.as_str().to_owned(),
+                status: status_of(&node.card),
+                decision: node.decision.as_ref().map(ToString::to_string),
+                reworks: node.reworks.as_ref().map(ToString::to_string),
+                verifies: None,
+                verifications: all(&node.verifications),
+                questions: all(&node.questions),
+                waiting_on: node.waiting_on.as_ref().map(ToString::to_string),
+            })
+            .collect(),
+        verifications: graph
+            .verifications
+            .iter()
+            .map(|node| LineageItemDto {
+                name: node.card.name.to_string(),
+                title: node.card.title.as_str().to_owned(),
+                status: status_of(&node.card),
+                decision: None,
+                reworks: None,
+                verifies: Some(node.verifies.to_string()),
+                verifications: Vec::new(),
+                questions: all(&node.questions),
+                waiting_on: node.waiting_on.as_ref().map(ToString::to_string),
+            })
+            .collect(),
+        questions: graph
+            .questions
+            .iter()
+            .map(|node| LineageQuestionDto {
+                id: node.question.id.to_string(),
+                item: node.question.item.to_string(),
+                asked: node.question.opening.statement.question.to_string(),
+                answered_by: node.answered_by.as_ref().map(ToString::to_string),
+            })
+            .collect(),
+        reworks: graph
+            .reworks
+            .iter()
+            .map(|link| ReworkDto {
+                work: link.work.to_string(),
+                rework: link.rework.to_string(),
+            })
+            .collect(),
+    }
+}
+
+impl BoardClient {
+    pub fn atlas_clusters(&self) -> Result<ClustersDto, AtlasFailure> {
+        let actions = AtlasActions {
+            board: &self.api,
+            design: &self.api,
+        };
+        let clusters = atlas_runtime()?
+            .block_on(actions.clusters())
+            .map_err(|error| {
+                atlas_failed(match error {
+                    LoadClustersError::ServerUnreachable(_) => AtlasProblem::ServerUnreachable,
+                    LoadClustersError::BoardUnavailable => AtlasProblem::BoardUnavailable,
+                    LoadClustersError::ServerMisbehaved(_) => AtlasProblem::ServerMisbehaved,
+                })
+            })?;
+        Ok(clusters_dto(&clusters))
+    }
+
+    pub fn atlas_focus(&self, tag: &str) -> Result<FocusDto, AtlasFailure> {
+        let tag = Tag::parse(tag.trim())
+            .map_err(|_unreadable| atlas_failed(AtlasProblem::UnknownArea))?;
+        let actions = AtlasActions {
+            board: &self.api,
+            design: &self.api,
+        };
+        let focus = atlas_runtime()?
+            .block_on(actions.focus(&tag))
+            .map_err(|error| {
+                atlas_failed(match error {
+                    LoadFocusError::UnknownArea(_) => AtlasProblem::UnknownArea,
+                    LoadFocusError::ServerUnreachable(_) => AtlasProblem::ServerUnreachable,
+                    LoadFocusError::BoardUnavailable => AtlasProblem::BoardUnavailable,
+                    LoadFocusError::ServerMisbehaved(_) => AtlasProblem::ServerMisbehaved,
+                })
+            })?;
+        Ok(focus_dto(&focus))
+    }
+
+    pub fn atlas_lineage(&self) -> Result<LineageDto, AtlasFailure> {
+        let actions = AtlasActions {
+            board: &self.api,
+            design: &self.api,
+        };
+        let graph = atlas_runtime()?
+            .block_on(actions.lineage())
+            .map_err(|error| {
+                atlas_failed(match error {
+                    LoadLineageError::ServerUnreachable(_) => AtlasProblem::ServerUnreachable,
+                    LoadLineageError::BoardUnavailable => AtlasProblem::BoardUnavailable,
+                    LoadLineageError::ServerMisbehaved(_) => AtlasProblem::ServerMisbehaved,
+                })
+            })?;
+        Ok(lineage_dto(&graph))
     }
 }
 

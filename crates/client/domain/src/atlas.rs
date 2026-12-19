@@ -28,7 +28,75 @@ pub struct AreaGraph {
     pub links: Vec<AreaLink>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Neighbour {
+    pub area: Area,
+    pub steps: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Focus {
+    pub area: Area,
+    pub neighbours: Vec<Neighbour>,
+    pub links: Vec<AreaLink>,
+}
+
+pub const FOCUS_REACH: usize = 2;
+
+pub const PLUME_PRESENT: Duration = Duration::from_secs(90);
+
 impl AreaGraph {
+    pub fn focus(&self, tag: &Tag) -> Option<Focus> {
+        let area = self.areas.iter().find(|area| &area.tag == tag)?.clone();
+        let mut steps: BTreeMap<&Tag, usize> = BTreeMap::new();
+        steps.insert(tag, 0);
+        let mut frontier = vec![tag];
+        for step in 1..=FOCUS_REACH {
+            let mut next = Vec::new();
+            for from in frontier {
+                for link in &self.links {
+                    let other = if &link.first == from {
+                        &link.second
+                    } else if &link.second == from {
+                        &link.first
+                    } else {
+                        continue;
+                    };
+                    if !steps.contains_key(other) {
+                        steps.insert(other, step);
+                        next.push(other);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        let mut neighbours: Vec<Neighbour> = self
+            .areas
+            .iter()
+            .filter_map(|other| {
+                let reached = *steps.get(&other.tag)?;
+                (reached > 0).then(|| Neighbour {
+                    area: other.clone(),
+                    steps: reached,
+                })
+            })
+            .collect();
+        neighbours.sort_by(|first, second| {
+            (first.steps, &first.area.tag).cmp(&(second.steps, &second.area.tag))
+        });
+        let links = self
+            .links
+            .iter()
+            .filter(|link| steps.contains_key(&link.first) && steps.contains_key(&link.second))
+            .cloned()
+            .collect();
+        Some(Focus {
+            area,
+            neighbours,
+            links,
+        })
+    }
+
     pub fn of(
         cards: &[Card],
         presence: &[PlumePresence],
@@ -101,7 +169,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::time::Duration;
 
-    use super::AreaGraph;
+    use super::{AreaGraph, FOCUS_REACH};
     use crate::{Card, CardState};
 
     fn card(name: &str, tags: &[&str], state: CardState) -> Card {
@@ -282,5 +350,76 @@ mod tests {
         ];
         let graph = AreaGraph::of(&cards, &seen, NOW, WINDOW);
         assert_eq!(present(&graph), [("auth", vec![])]);
+    }
+
+    fn reached(graph: &AreaGraph, tag: &str) -> Vec<(String, usize)> {
+        graph
+            .focus(&Tag::parse(tag).unwrap())
+            .unwrap()
+            .neighbours
+            .iter()
+            .map(|neighbour| (neighbour.area.tag.to_string(), neighbour.steps))
+            .collect()
+    }
+
+    fn chain() -> AreaGraph {
+        graph_of(&[
+            card("a", &["one", "two"], CardState::Open),
+            card("b", &["two", "three"], CardState::Open),
+            card("c", &["three", "four"], CardState::Open),
+            card("d", &["four", "five"], CardState::Open),
+            card("e", &["lone"], CardState::Open),
+        ])
+    }
+
+    #[test]
+    fn focus_reaches_neighbours_two_steps_out_and_no_further() {
+        assert_eq!(FOCUS_REACH, 2);
+        assert_eq!(
+            reached(&chain(), "two"),
+            [
+                ("one".to_owned(), 1),
+                ("three".to_owned(), 1),
+                ("four".to_owned(), 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_neighbour_is_as_near_as_its_shortest_way() {
+        let graph = graph_of(&[
+            card("a", &["x", "y"], CardState::Open),
+            card("b", &["y", "z"], CardState::Open),
+            card("c", &["x", "z"], CardState::Open),
+        ]);
+        assert_eq!(
+            reached(&graph, "x"),
+            [("y".to_owned(), 1), ("z".to_owned(), 1)]
+        );
+    }
+
+    #[test]
+    fn focus_keeps_only_links_between_the_areas_it_shows() {
+        let focus = chain().focus(&Tag::parse("two").unwrap()).unwrap();
+        assert_eq!(
+            links(&AreaGraph {
+                areas: Vec::new(),
+                links: focus.links,
+            }),
+            [("four", "three", 1), ("one", "two", 1), ("three", "two", 1)]
+        );
+    }
+
+    #[test]
+    fn focus_on_an_area_alone_has_no_neighbours() {
+        let focus = chain().focus(&Tag::parse("lone").unwrap()).unwrap();
+        assert_eq!(focus.area.items, 1);
+        assert_eq!(focus.neighbours, Vec::new());
+        assert_eq!(focus.links, Vec::new());
+    }
+
+    #[test]
+    fn focus_on_an_unknown_area_is_nothing() {
+        assert_eq!(chain().focus(&Tag::parse("missing").unwrap()), None);
     }
 }

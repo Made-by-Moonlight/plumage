@@ -96,6 +96,7 @@ struct State {
     reply_failures: VecDeque<DesignApiError>,
     asked: BTreeMap<RepoName, UnixMillis>,
     plumes: BTreeMap<PlumeName, PlumePresence>,
+    plumes_lost: bool,
 }
 
 impl State {
@@ -277,6 +278,10 @@ impl FakeBoardApi {
 
     pub fn fail_next_reply(&self, error: DesignApiError) {
         self.state().reply_failures.push_back(error);
+    }
+
+    pub fn lose_plumes(&self, lost: bool) {
+        self.state().plumes_lost = lost;
     }
 
     pub fn note_plume(&self, presence: PlumePresence) {
@@ -902,6 +907,9 @@ impl FakeBoardApi {
     fn plumes_now(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
         let mut state = self.state();
         state.called("plumes")?;
+        if state.plumes_lost {
+            return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        }
         Ok(state.plumes.values().cloned().collect())
     }
 }
