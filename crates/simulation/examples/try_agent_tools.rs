@@ -129,6 +129,7 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
         ]),
         resume: None,
         toolchain: Toolchain::default(),
+        builds: true,
     };
     let running = AcpHarnesses::default()
         .start(&launch, Arc::new(()))

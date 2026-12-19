@@ -503,6 +503,7 @@ impl<P: RoostPorts> Keeper<P> {
             let why = format!("this roost knows no harness called {}", setup.harness);
             return self.give_up_on_plume(why);
         };
+        let builds = self.read(&item).await?.card.verifies.is_none();
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
         let conversation = conversation.filter(|earlier| earlier.item == item);
@@ -517,6 +518,7 @@ impl<P: RoostPorts> Keeper<P> {
             permissions: permissions(),
             resume: conversation.map(|earlier| earlier.session),
             toolchain: self.toolchain(),
+            builds,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item });
