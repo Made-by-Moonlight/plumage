@@ -6,7 +6,7 @@ use std::time::Duration;
 use plumage_client_app::{
     HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses, LoginNeeded,
     PromptError, SessionId, SessionLaunch, SessionTrace, SessionWitness, StartSessionError,
-    StopSessionError, TurnEnd,
+    StopSessionError, Toolchain, TurnEnd,
 };
 use plumage_kernel::{Fault, UnixMillis};
 use serde_json::{Value, json};
@@ -231,8 +231,12 @@ fn refused(error: wire::RpcError, login: &LoginNeeded) -> StartSessionError {
 impl Harnesses for AcpHarnesses {
     type Session = AcpSession;
 
-    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing> {
-        self.programs.find(harness).map(drop)
+    fn look_for(
+        &self,
+        harness: &HarnessDefinition,
+        toolchain: &Toolchain,
+    ) -> Result<(), HarnessMissing> {
+        self.programs.find(harness, toolchain).map(drop)
     }
 
     async fn start(
@@ -244,7 +248,7 @@ impl Harnesses for AcpHarnesses {
         let limit = self.limits.start_up_call;
         let Program { command, login } = self
             .programs
-            .find(&launch.harness)
+            .find(&launch.harness, &launch.toolchain)
             .map_err(StartSessionError::Missing)?;
         let login = LoginNeeded {
             harness: launch.harness.name.clone(),

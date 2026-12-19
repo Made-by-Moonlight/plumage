@@ -80,11 +80,11 @@ impl<P: RoostPorts> Roost<P> {
             let known = definitions.iter().map(|known| known.name.clone()).collect();
             return Err(RoostControlError::UnknownHarness { known });
         };
+        let mut known = self.known();
         self.ports
             .harnesses()
-            .look_for(harness)
+            .look_for(harness, &known.toolchain)
             .map_err(RoostControlError::HarnessMissing)?;
-        let mut known = self.known();
         let paused = known.paused.is_some();
         let plumes = &mut known.plumes;
         if let Some(here) = plumes.get(&setup.plume) {

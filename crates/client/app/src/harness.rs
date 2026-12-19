@@ -319,8 +319,13 @@ pub enum StopSessionError {
 pub trait Harnesses: Send + Sync {
     type Session: HarnessSession;
 
-    /// Whether the harness is on this machine now. It may be installed or removed at any time.
-    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing>;
+    /// Whether the harness is on this machine now, where a session with this toolchain would find
+    /// it. It may be installed or removed at any time.
+    fn look_for(
+        &self,
+        harness: &HarnessDefinition,
+        toolchain: &Toolchain,
+    ) -> Result<(), HarnessMissing>;
 
     /// Starts a new harness process for one session. If this fails or is dropped, everything it
     /// started is killed.

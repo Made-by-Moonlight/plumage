@@ -71,9 +71,9 @@ impl Running {
                 paused,
                 plumes: now,
                 advice: _,
-                toolchain: _,
+                toolchain,
             } = self.status_here();
-            let harnesses_now = self.surroundings.harnesses();
+            let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
                 for line in &harnesses_now {
                     eprintln!("plumage-roost: {line}");
