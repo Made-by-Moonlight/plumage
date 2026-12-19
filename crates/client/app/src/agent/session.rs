@@ -332,6 +332,7 @@ pub(super) enum Stage {
 }
 
 const MOST_EARLIER_WORK: usize = 5;
+const MOST_REWORKS: u32 = 16;
 
 enum NoItem {
     Yet,
@@ -518,7 +519,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let mut needs = Vec::new();
         for needed in &item.links.needs {
             let needed = self.read(needed).await?;
-            needs.extend(self.needed_here(&item, &needed));
+            let latest = self.latest_rework(&needed).await?;
+            needs.extend(self.needed_here(&item, latest.as_ref().unwrap_or(&needed)));
             finished.extend(Finished::of(needed));
         }
         let (answered, decision) = self.answers_about(&item).await?;
@@ -655,6 +657,43 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             work: Box::new(work),
             checked,
         })
+    }
+
+    /// The last finished item that put the work right, following reworks of reworks. Reworks are
+    /// found by their names, `x-rework-1` and on, as the board gives them.
+    async fn latest_rework(&self, work: &ItemDetail) -> Result<Option<ItemDetail>, WhoamiError> {
+        let mut chain = vec![work.card.name.clone()];
+        let mut latest = None;
+        for number in 1..=MOST_REWORKS {
+            let name = ItemName::for_rework(&work.card.name, number);
+            let rework = match (BoardActions { api: &self.board }).show(&name).await {
+                Ok(rework) => rework,
+                Err(ShowItemError::NotFound) => break,
+                Err(
+                    error @ (ShowItemError::InvalidFields(_)
+                    | ShowItemError::ServerUnreachable(_)
+                    | ShowItemError::BoardUnavailable
+                    | ShowItemError::ServerMisbehaved(_)),
+                ) => return Err(WhoamiError::Reading(error)),
+            };
+            if !rework
+                .links
+                .reworks
+                .as_ref()
+                .is_some_and(|of| chain.contains(of))
+            {
+                continue;
+            }
+            chain.push(rework.card.name.clone());
+            let finished = rework
+                .result
+                .as_ref()
+                .is_some_and(|result| result.final_commit.is_some());
+            if finished && matches!(rework.card.state, CardState::Done { .. }) {
+                latest = Some(rework);
+            }
+        }
+        Ok(latest)
     }
 
     /// The finished commit of a needed item, if it is in the same repo as the item.
