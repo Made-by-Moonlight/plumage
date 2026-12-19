@@ -7,8 +7,8 @@ use plumage_backend_app::{
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
-    ListQuestionsError, ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
-    WithdrawItemError, WithdrawQuestionError,
+    ListPlumesError, ListQuestionsError, ReportChecksError, RequestContextError, SaveProgressError,
+    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -95,6 +95,12 @@ pub fn invalid(violations: &[FieldViolation]) -> Status {
 pub fn list(error: &ListBoardError) -> Status {
     match error {
         ListBoardError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_plumes(error: &ListPlumesError) -> Status {
+    match error {
+        ListPlumesError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -783,8 +789,9 @@ mod tests {
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
-        ListBoardError, ListQuestionsError, ReportChecksError, RequestContextError,
-        SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        ListBoardError, ListPlumesError, ListQuestionsError, ReportChecksError,
+        RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
+        WithdrawQuestionError,
     };
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
@@ -960,6 +967,10 @@ mod tests {
             (
                 "ListBoardError::Unavailable",
                 super::list(&ListBoardError::Unavailable(fault())),
+            ),
+            (
+                "ListPlumesError::Unavailable",
+                super::list_plumes(&ListPlumesError::Unavailable(fault())),
             ),
             (
                 "invalid fields",

@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
-    EditDecision, ItemStore, KeepReply, ListThreads, NewThread, RecordDecision, ReplyInThread,
-    SayInThread, SendDrafts, StartThread, SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
+    EditDecision, ItemStore, KeepReply, ListThreads, NewThread, PresenceStore, RecordDecision,
+    ReplyInThread, SayInThread, SendDrafts, StartThread, SwitchDesignAgent, TakeReply, ThreadStore,
+    ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
@@ -204,7 +205,7 @@ fn proposed_draft(
 #[tonic::async_trait]
 impl<S, C> DesignService for DesignHandler<S, C>
 where
-    S: ItemStore + ThreadStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + 'static,
     C: Clock + 'static,
 {
     async fn list_threads(
@@ -468,15 +469,19 @@ where
         let mut reader = Reader::default();
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
         let repos = reader.repos(&request.repo, &request.repos);
+        let tags = reader.many("tags", &request.tags, Tag::parse);
         let Some(plume) = plume.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));
         };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
         let taken = TakeReply {
             store: &*self.store,
             clock: &*self.clock,
             lease: &self.lease,
         }
-        .run(&plume, &repos)
+        .run(&plume, &repos, &tags)
         .await
         .map_err(|error| status::take_reply(&error))?;
         Ok(Response::new(pb::TakeReplyResponse {

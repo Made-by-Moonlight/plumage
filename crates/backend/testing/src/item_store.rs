@@ -5,13 +5,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
     TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, RepoName, ThreadId, UnixMillis,
+    DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, ThreadId, UnixMillis,
 };
 
 use crate::InjectedFault;
@@ -51,6 +51,7 @@ pub struct InMemoryItemStore {
     threads: Mutex<BTreeMap<ThreadId, StoredThread>>,
     designers: Mutex<BTreeMap<(PlumeName, RepoName), DesignerSeen>>,
     asked: Mutex<BTreeMap<RepoName, UnixMillis>>,
+    plumes: Mutex<BTreeMap<PlumeName, PlumePresence>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -342,6 +343,29 @@ impl ThreadStore for InMemoryItemStore {
             designers.values().cloned().collect()
         });
         ready(seen)
+    }
+}
+
+impl PresenceStore for InMemoryItemStore {
+    fn note_plume(
+        &self,
+        presence: &PlumePresence,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let noted = self.threads_now().map(|_| {
+            self.plumes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(presence.plume.clone(), presence.clone());
+        });
+        ready(noted)
+    }
+
+    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, ItemStoreError>> {
+        let noted = self.threads_now().map(|_| {
+            let plumes = self.plumes.lock().unwrap_or_else(PoisonError::into_inner);
+            plumes.values().cloned().collect()
+        });
+        ready(noted)
     }
 }
 

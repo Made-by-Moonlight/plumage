@@ -2,13 +2,15 @@ use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Closed, Lease, Proposed, ReplyError, UnknownDecision, thread};
 use plumage_kernel::{
-    DecisionId, DesignerSeen, Fault, ItemName, PlumeName, Prose, RepoName, Thread, ThreadId,
+    DecisionId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, PlumeRole, Prose,
+    RepoName, Tag, Thread, ThreadId,
 };
 
 use crate::draft_work::on_board;
 use crate::rewrite::{Failed, Rewrite, rewrite};
 use crate::{
-    Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, ThreadChange, ThreadStore, UpdateError,
+    Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, ThreadChange, ThreadStore,
+    UpdateError,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -64,11 +66,12 @@ pub struct TakeReply<'a, S, C> {
     pub lease: &'a Lease,
 }
 
-impl<S: ThreadStore, C: Clock> TakeReply<'_, S, C> {
+impl<S: ThreadStore + PresenceStore, C: Clock> TakeReply<'_, S, C> {
     pub async fn run(
         &self,
         plume: &PlumeName,
         repos: &BTreeSet<RepoName>,
+        tags: &BTreeSet<Tag>,
     ) -> Result<Option<Thread>, TakeReplyError> {
         let now = self.clock.now();
         for repo in repos {
@@ -82,6 +85,17 @@ impl<S: ThreadStore, C: Clock> TakeReply<'_, S, C> {
                 .await
                 .map_err(take_unavailable)?;
         }
+        let presence = PlumePresence {
+            plume: plume.clone(),
+            role: PlumeRole::Designer,
+            repos: repos.clone(),
+            tags: tags.clone(),
+            asked_at: now,
+        };
+        self.store
+            .note_plume(&presence)
+            .await
+            .map_err(take_unavailable)?;
         for _ in 0..MAX_ATTEMPTS {
             let stored = self.store.threads().await.map_err(take_unavailable)?;
             let threads: Vec<Thread> = stored.iter().map(|it| it.thread.clone()).collect();

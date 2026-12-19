@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
-    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListQuestions, NewItem,
-    ReportChecks, RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawItem,
-    WithdrawQuestion,
+    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumes,
+    ListQuestions, NewItem, PresenceStore, ReportChecks, RequestContext, SaveProgress, Submission,
+    SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -266,7 +266,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C> BoardHandler<S, C>
 where
-    S: ItemStore + ThreadStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + 'static,
     C: Clock + 'static,
 {
     async fn act(&self, name: &str, plume: &str, action: ClaimAction) -> Result<Item, Status> {
@@ -286,7 +286,7 @@ where
 #[tonic::async_trait]
 impl<S, C> BoardService for BoardHandler<S, C>
 where
-    S: ItemStore + ThreadStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + 'static,
     C: Clock + 'static,
 {
     async fn list_items(
@@ -378,6 +378,21 @@ where
         .map_err(|error| status::assign_item(&error))?;
         Ok(Response::new(pb::AssignItemResponse {
             item: item.as_ref().map(wire::item),
+        }))
+    }
+
+    async fn list_plumes(
+        &self,
+        _request: Request<pb::ListPlumesRequest>,
+    ) -> Result<Response<pb::ListPlumesResponse>, Status> {
+        let plumes = ListPlumes {
+            store: &*self.store,
+        }
+        .run()
+        .await
+        .map_err(|error| status::list_plumes(&error))?;
+        Ok(Response::new(pb::ListPlumesResponse {
+            plumes: plumes.iter().map(wire::presence).collect(),
         }))
     }
 

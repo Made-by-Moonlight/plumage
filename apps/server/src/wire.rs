@@ -8,7 +8,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
-    PlumeName, Prose, QuestionText, ReleaseReason, RepoName, Ruling, Tag, UnixMillis, Verdict,
+    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, Ruling, Tag,
+    UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -182,6 +183,20 @@ fn links(links: &Links) -> pb::Links {
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+    }
+}
+
+pub fn presence(presence: &PlumePresence) -> pb::Plume {
+    let role = match presence.role {
+        PlumeRole::Builder => pb::PlumeRole::Builder,
+        PlumeRole::Designer => pb::PlumeRole::Designer,
+    };
+    pb::Plume {
+        plume: presence.plume.to_string(),
+        role: role.into(),
+        repos: presence.repos.iter().map(RepoName::to_string).collect(),
+        tags: presence.tags.iter().map(Tag::to_string).collect(),
+        asked_ms: presence.asked_at.get(),
     }
 }
 

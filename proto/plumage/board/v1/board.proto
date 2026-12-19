@@ -65,6 +65,8 @@ service BoardService {
   // A person deletes items no plume ever claimed, all or none. Items that others need are deleted
   // only with those others in the same request.
   rpc DeleteItems(DeleteItemsRequest) returns (DeleteItemsResponse);
+  // Every plume that asked for work, builders and designers alike, with what it last asked with.
+  rpc ListPlumes(ListPlumesRequest) returns (ListPlumesResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -582,3 +584,27 @@ message DeleteItemsRequest {
 }
 
 message DeleteItemsResponse {}
+
+enum PlumeRole {
+  PLUME_ROLE_UNSPECIFIED = 0;
+  // Works on items of the board; noted when AssignItem asks.
+  PLUME_ROLE_BUILDER = 1;
+  // Writes replies in design threads; noted when TakeReply asks.
+  PLUME_ROLE_DESIGNER = 2;
+}
+
+// A plume as of the last time it asked for work.
+message Plume {
+  string plume = 1;
+  PlumeRole role = 2;
+  repeated string repos = 3;
+  repeated string tags = 4;
+  int64 asked_ms = 5;
+}
+
+message ListPlumesRequest {}
+
+message ListPlumesResponse {
+  // Ordered by name.
+  repeated Plume plumes = 1;
+}

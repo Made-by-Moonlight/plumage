@@ -6,13 +6,13 @@ mod thread;
 
 use plumage_backend_app::WorkAsked;
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
 use plumage_kernel::{
-    BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, Prose, QuestionId,
-    ThreadId, UnixMillis,
+    BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence,
+    Prose, QuestionId, Tag, ThreadId, UnixMillis,
 };
 use plumage_kernel::{ItemEdit, RepoName};
 use sqlx::postgres::{PgArguments, PgPoolOptions};
@@ -22,7 +22,7 @@ use sqlx::{PgConnection, PgPool, Postgres, Transaction, migrate::MigrateError};
 use edit::{EditColumns, EditRow, into_edits};
 use history::{CheckRunRow, ProgressRow, ResultRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
-use row::{Columns, CorruptRow, ItemRow};
+use row::{Columns, CorruptRow, ItemRow, PresenceRow};
 use thread::{
     DesignerRow, DraftColumns, MessageRow, ProposalColumns, ProposalRow, ProposedDraftRow,
     ThreadColumns, ThreadRow, ThreadRows, WordingRow, considered,
@@ -895,6 +895,38 @@ async fn read_thread(
         proposed,
     };
     rows.into_stored().map(Some).map_err(corrupt)
+}
+
+impl PresenceStore for PgItemStore {
+    async fn note_plume(&self, presence: &PlumePresence) -> Result<(), ItemStoreError> {
+        let tags = row::joined(presence.tags.iter().map(Tag::as_str), " ");
+        sqlx::query(
+            "INSERT INTO plumes (plume, role, repos, tags, asked_at) VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (plume) DO UPDATE SET role = excluded.role, repos = excluded.repos, \
+             tags = excluded.tags, asked_at = excluded.asked_at",
+        )
+        .bind(presence.plume.as_str())
+        .bind(presence.role.as_str())
+        .bind(row::joined(presence.repos.iter().map(RepoName::as_str), " "))
+        .bind(tags)
+        .bind(presence.asked_at.get())
+        .execute(&self.pool)
+        .await
+        .map(|_| ())
+        .map_err(unreadable)
+    }
+
+    async fn plumes(&self) -> Result<Vec<PlumePresence>, ItemStoreError> {
+        let rows: Vec<PresenceRow> =
+            sqlx::query_as("SELECT plume, role, repos, tags, asked_at FROM plumes ORDER BY plume")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(unreadable)?;
+        rows.into_iter()
+            .map(PresenceRow::into_presence)
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
 }
 
 impl ThreadStore for PgItemStore {

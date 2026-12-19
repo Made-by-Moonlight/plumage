@@ -1,7 +1,7 @@
 use plumage_backend_domain::{Assignee, Backlog, Item, Lease};
-use plumage_kernel::Fault;
+use plumage_kernel::{Fault, PlumePresence, PlumeRole};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, TakeError, WorkAsked};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore, TakeError, WorkAsked};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssignItemError {
@@ -16,15 +16,15 @@ pub enum AssignItemError {
 /// The roost asks on the plume's behalf when a fresh agent session calls `whoami`. A plume that
 /// already holds an item gets that one back, its lease left as it was, so asking again is always
 /// safe. One session works on one item; the roost enforces that, not this use case. `None` means
-/// nothing on the board is for this plume now. Asking is also how people see which repos some roost
-/// has, so the assignee's repos are noted every time.
+/// nothing on the board is for this plume now. Asking is also how people see which plumes are
+/// around and which repos some roost has, so the plume and its repos are noted every time.
 pub struct AssignItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
     pub lease: Lease,
 }
 
-impl<S: ItemStore, C: Clock> AssignItem<'_, S, C> {
+impl<S: ItemStore + PresenceStore, C: Clock> AssignItem<'_, S, C> {
     pub async fn run(&self, assignee: &Assignee) -> Result<Option<Item>, AssignItemError> {
         let at = self.clock.now();
         let asked: Vec<WorkAsked> = assignee
@@ -35,6 +35,17 @@ impl<S: ItemStore, C: Clock> AssignItem<'_, S, C> {
                 at,
             })
             .collect();
+        let presence = PlumePresence {
+            plume: assignee.plume.clone(),
+            role: PlumeRole::Builder,
+            repos: assignee.repos.clone(),
+            tags: assignee.tags.clone(),
+            asked_at: at,
+        };
+        self.store
+            .note_plume(&presence)
+            .await
+            .map_err(|ItemStoreError::Unavailable(fault)| AssignItemError::Unavailable(fault))?;
         self.store
             .asked_for_work(&asked)
             .await
