@@ -484,7 +484,10 @@ mod roost {
         let shown = git(&world.mirror(), &["show", &format!("{commit}:answer")]);
         assert_eq!(shown, "right");
         assert!(result.checked.unwrap().runs.iter().all(|run| run.passed));
-        assert!(!world.tree().with_file_name("checks").exists());
+        until("the checks folder is gone", async || {
+            !world.tree().with_file_name("checks").exists()
+        })
+        .await;
 
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert_eq!(

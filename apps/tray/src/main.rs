@@ -140,7 +140,7 @@ fn start(args: Args) -> Result<(), StartError> {
         return runtime.block_on(start_plumage(&roost, &board, &services));
     }
     let ready = Ready {
-        bar: TopBar::new(roost, board, SystemClock, services),
+        bar: TopBar::new(roost, board, SystemClock, server, services),
         surroundings,
         icons: Icons::load().map_err(StartError::Icons)?,
     };

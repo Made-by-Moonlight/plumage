@@ -30,6 +30,8 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
+    /// Asks the board's server again, now.
+    Retry,
     /// Stops all of Plumage on this machine. Plumes are paused or running as a person last left
     /// them, also after the next login, so quitting must not pause them.
     Quit,
@@ -146,17 +148,26 @@ pub struct TopBar<R, B, C, S> {
     roost: R,
     board: B,
     clock: C,
+    server: String,
     services: Option<LocalServices<S>>,
     seen: Mutex<Seen>,
 }
 
 impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, S> {
-    /// Without `services` nothing tells which programs are Plumage's own, so only the icon can go.
-    pub fn new(roost: R, board: B, clock: C, services: Option<LocalServices<S>>) -> Self {
+    /// `server` is how the board's server is named in the menu. Without `services` nothing tells
+    /// which programs are Plumage's own, so only the icon can go.
+    pub fn new(
+        roost: R,
+        board: B,
+        clock: C,
+        server: String,
+        services: Option<LocalServices<S>>,
+    ) -> Self {
         Self {
             roost,
             board,
             clock,
+            server,
             services,
             seen: Mutex::default(),
         }
@@ -241,7 +252,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                 seen.did_not_quit = None;
                 return true;
             }
-            Choice::Open | Choice::Leave => return true,
+            Choice::Open | Choice::Retry | Choice::Leave => return true,
         };
         if seen.busy.is_some() {
             return false;
@@ -257,6 +268,11 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         let done = match choice {
             Choice::Open => return Next::Open,
             Choice::Leave => return Next::Leave,
+            Choice::Retry => {
+                self.ask_server().await;
+                self.ask_roost().await;
+                return Next::Stay;
+            }
             Choice::Quit => return self.quit().await,
             Choice::Pause => self.roost.pause().await,
             Choice::Resume => self.roost.resume().await,
@@ -311,15 +327,24 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub fn panel(&self) -> Panel {
         let now = self.clock.now();
         let seen = self.seen();
-        let (look, at_work, mut headline) = overview(seen.roost.as_ref(), now);
+        let (look, at_work, mood) = overview(&seen);
+        let mut headline = headline(mood, &seen, now);
         let mut menu = vec![Entry::Text(headline.clone())];
-        if let Some(waiting) = waiting_questions(seen.questions) {
-            headline = format!("{headline}; {waiting}");
-            menu.push(Entry::Text(waiting));
-        }
+        let mut plume_count = 0;
         if let Some(Ok(roost)) = &seen.roost {
-            let plumes = roost.plumes.iter();
-            menu.extend(plumes.map(|plume| text(&plume_line(plume, now))));
+            plume_count = roost.plumes.len();
+            menu.extend(self.beneath_headline(mood, roost, &seen));
+            if matches!(
+                mood,
+                Mood::Busy | Mood::NeedsYou | Mood::Paused | Mood::Unreachable
+            ) {
+                if !roost.plumes.is_empty() {
+                    menu.push(text("On this computer"));
+                }
+                let paused = mood == Mood::Paused;
+                let plumes = roost.plumes.iter();
+                menu.extend(plumes.map(|plume| text(&plume_line(plume, paused, now))));
+            }
             if !roost.advice.is_empty() {
                 menu.push(text("This machine needs setting up: see `plumage plumes`"));
             }
@@ -341,14 +366,22 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         if seen.is_quitting {
             headline = String::from("Quitting Plumage…");
         }
+        if mood == Mood::Away {
+            menu.push(Entry::Line);
+            menu.push(text(&match &seen.server {
+                None => "Board server: asking…".to_owned(),
+                Some(Ok(())) => "Board server: connected".to_owned(),
+                Some(Err(trouble)) => format!("Board server: {}", trouble.words()),
+            }));
+        }
         menu.push(Entry::Line);
-        menu.push(text(&match &seen.server {
-            None => "Board server: asking…".to_owned(),
-            Some(Ok(())) => "Board server: connected".to_owned(),
-            Some(Err(trouble)) => format!("Board server: {}", trouble.words()),
-        }));
-        menu.push(Entry::Line);
-        menu.extend(choices(&seen, self.services.is_some(), can_leave));
+        let ways = Ways {
+            mood,
+            plumes: plume_count,
+            can_quit: self.services.is_some(),
+            can_leave,
+        };
+        menu.extend(choices(&seen, ways));
         Panel {
             look,
             at_work,
@@ -357,73 +390,208 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
             menu,
         }
     }
+
+    fn beneath_headline(&self, mood: Mood, roost: &RoostStatus, seen: &Seen) -> Vec<Entry> {
+        let server = &self.server;
+        let mut lines = Vec::new();
+        match mood {
+            Mood::Away => {}
+            Mood::Unreachable => {
+                lines.push(text(&format!("Retrying {server}")));
+                if let Some(words) = keeps_its_work(roost) {
+                    lines.push(text(&words));
+                }
+            }
+            Mood::Empty => {
+                lines.push(text("Plumage running, nothing here"));
+            }
+            Mood::Paused | Mood::Busy | Mood::NeedsYou => {
+                match &seen.server {
+                    None => {}
+                    Some(Ok(())) => lines.push(text(&format!("Connected to {server}"))),
+                    Some(Err(trouble)) => {
+                        lines.push(text(&format!("{server} {}", trouble.words())));
+                    }
+                }
+                if mood == Mood::Paused {
+                    lines.push(text(
+                        "Your plumes keep their claims and will pick up where they stopped.",
+                    ));
+                }
+                if let Some(waiting) = waiting_questions(seen.questions) {
+                    lines.push(text(&waiting));
+                }
+            }
+        }
+        lines
+    }
 }
 
-fn overview(roost: Option<&Result<RoostStatus, Absent>>, now: UnixMillis) -> (Look, usize, String) {
-    let absent = |why: &str| (Look::NoRoost, 0, why.to_owned());
-    let roost = match roost {
-        None => return absent("Asking the roost…"),
-        Some(Err(Absent::NotRunning)) => return absent("The roost is not running"),
-        Some(Err(Absent::Silent)) => return absent("The roost does not answer"),
+/// Which of the design's states the menu is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mood {
+    /// There is no roost to ask, or it has not answered.
+    Away,
+    Paused,
+    Unreachable,
+    Empty,
+    /// Plumes are at work, or waiting to be.
+    Busy,
+    /// As `Busy`, and a person has a question to answer.
+    NeedsYou,
+}
+
+fn overview(seen: &Seen) -> (Look, usize, Mood) {
+    let roost = match &seen.roost {
+        None | Some(Err(_)) => return (Look::NoRoost, 0, Mood::Away),
         Some(Ok(roost)) => roost,
     };
-    let all = roost.plumes.len();
-    let plumes = if all == 1 { "plume" } else { "plumes" };
-    if let Some(since) = roost.paused {
-        let age = age_label(now, since);
-        let headline = if all == 0 {
-            format!("Paused for {age}, no plumes on this machine")
-        } else {
-            format!("{all} {plumes}, paused for {age}")
-        };
-        return (Look::Paused, 0, headline);
+    if roost.paused.is_some() {
+        return (Look::Paused, 0, Mood::Paused);
     }
     let doing = || roost.plumes.iter().map(|plume| &plume.doing);
     let at_work = doing().filter(|doing| doing.is_at_work()).count();
     let is_fine = roost.advice.is_empty() && !doing().any(Doing::is_in_trouble);
     let look = if is_fine { Look::Fine } else { Look::Problem };
-    let headline = if all == 0 {
-        "No plumes on this machine".to_owned()
+    let mood = if seen.server == Some(Err(ServerTrouble::Unreachable)) {
+        Mood::Unreachable
+    } else if roost.plumes.is_empty() {
+        Mood::Empty
     } else {
-        format!("{at_work} of {all} {plumes} at work")
+        Mood::Busy
     };
-    (look, at_work, headline)
+    let mood = if mood == Mood::Busy && seen.questions > 0 {
+        Mood::NeedsYou
+    } else {
+        mood
+    };
+    (look, at_work, mood)
+}
+
+fn headline(mood: Mood, seen: &Seen, now: UnixMillis) -> String {
+    match (mood, &seen.roost) {
+        (Mood::Away, None) => "Asking the roost…".to_owned(),
+        (Mood::Away, Some(Err(Absent::NotRunning))) => "The roost is not running".to_owned(),
+        (Mood::Away, _) => "The roost does not answer".to_owned(),
+        (
+            Mood::Paused,
+            Some(Ok(RoostStatus {
+                paused: Some(since),
+                ..
+            })),
+        ) => {
+            format!("Paused for {}", age_label(now, *since))
+        }
+        (Mood::Unreachable, _) => "Server unreachable".to_owned(),
+        (Mood::Paused | Mood::Empty | Mood::Busy | Mood::NeedsYou, _) => "Plumage".to_owned(),
+    }
+}
+
+fn keeps_its_work(roost: &RoostStatus) -> Option<String> {
+    let all = roost.plumes.len();
+    let is_stuck = roost
+        .plumes
+        .iter()
+        .any(|plume| matches!(plume.doing, Doing::Faulty { .. }));
+    if all == 0 || is_stuck {
+        return None;
+    }
+    Some(if all == 1 {
+        "Your 1 plume keeps its work and sends it when the server is back.".to_owned()
+    } else {
+        format!("Your {all} plumes keep their work and send it when the server is back.")
+    })
 }
 
 fn waiting_questions(count: usize) -> Option<String> {
     match count {
         0 => None,
-        1 => Some("1 question waits for your answer".to_owned()),
-        many => Some(format!("{many} questions wait for your answer")),
+        1 => Some("1 design question waiting for you".to_owned()),
+        many => Some(format!("{many} design questions waiting for you")),
     }
 }
 
-fn plume_line(plume: &PlumeStatus, now: UnixMillis) -> String {
-    let notes = match plume.notices.len() {
-        0 => String::new(),
-        1 => " (1 note)".to_owned(),
-        notes => format!(" ({notes} notes)"),
+fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis) -> String {
+    let (state, doing) = if is_paused {
+        let stopped = if let Doing::Paused {
+            item: Some(item), ..
+        } = &plume.doing
+        {
+            Some(format!("Stopped mid {item}"))
+        } else {
+            None
+        };
+        ("paused", stopped)
+    } else {
+        state_and_doing(&plume.doing, now)
     };
-    let doing = plume.doing.short_words(now);
-    format!("{}: {doing}{notes}", plume.plume)
+    match doing {
+        Some(doing) => format!("{}: {state}, {doing}", plume.plume),
+        None => format!("{}: {state}", plume.plume),
+    }
 }
 
-fn choices(seen: &Seen, can_quit: bool, can_leave: bool) -> Vec<Entry> {
+fn state_and_doing(doing: &Doing, now: UnixMillis) -> (&'static str, Option<String>) {
+    match doing {
+        Doing::ClearingUp => ("working", Some("Ending its last session".to_owned())),
+        Doing::Starting { item } | Doing::Working { item } => {
+            ("working", Some(format!("Building {item}")))
+        }
+        Doing::Replying { thread } => ("working", Some(format!("Replying in {thread}"))),
+        Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
+            ("verifying", Some(format!("Checking {item}")))
+        }
+        Doing::LookingForWork => ("idle", Some("Looking for work".to_owned())),
+        Doing::Idle => ("idle", None),
+        Doing::Held { until, .. } => (
+            "idle",
+            Some(format!("Next try in {}", age_label(*until, now))),
+        ),
+        Doing::Faulty { why } => ("waiting on you", Some(why.clone())),
+        Doing::Paused {
+            item: Some(item), ..
+        } => ("paused", Some(format!("Stopped mid {item}"))),
+        Doing::Paused { item: None, .. } => ("paused", None),
+        Doing::Removing { .. } => ("idle", Some("Being removed".to_owned())),
+        Doing::Stopped => ("idle", Some("Stopped".to_owned())),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Ways {
+    mood: Mood,
+    plumes: usize,
+    can_quit: bool,
+    can_leave: bool,
+}
+
+fn choices(seen: &Seen, ways: Ways) -> Vec<Entry> {
     let entry = |choice, label: &str, enabled: bool| Entry::Choice {
         choice,
         label: label.to_owned(),
         enabled: enabled && !seen.is_quitting,
     };
+    let Ways {
+        mood,
+        plumes,
+        can_quit,
+        can_leave,
+    } = ways;
     let mut choices = Vec::new();
-    let mut runs_plumes = false;
-    if let Some(Ok(roost)) = &seen.roost {
-        runs_plumes = roost.paused.is_none() && !roost.plumes.is_empty();
-        choices.push(match seen.busy {
-            Some(Busy::Pausing) => entry(Choice::Pause, "Pausing…", false),
-            Some(Busy::Resuming) => entry(Choice::Resume, "Resuming…", false),
-            None if roost.paused.is_some() => entry(Choice::Resume, "Resume", true),
-            None => entry(Choice::Pause, "Pause all plumes", true),
-        });
+    match (mood, seen.busy) {
+        (Mood::Away | Mood::Empty, _) => {}
+        (Mood::Unreachable, _) => choices.push(entry(Choice::Retry, "Retry now", true)),
+        (Mood::Busy | Mood::NeedsYou | Mood::Paused, Some(Busy::Pausing)) => {
+            choices.push(entry(Choice::Pause, "Pausing…", false));
+        }
+        (Mood::Busy | Mood::NeedsYou | Mood::Paused, Some(Busy::Resuming)) => {
+            choices.push(entry(Choice::Resume, "Resuming…", false));
+        }
+        (Mood::Paused, None) => choices.push(entry(Choice::Resume, "Resume", true)),
+        (Mood::Busy | Mood::NeedsYou, None) => {
+            let label = format!("Pause all {plumes} on this computer");
+            choices.push(entry(Choice::Pause, &label, true));
+        }
     }
     if let Some(window) = seen.window {
         let label = match window {
@@ -440,6 +608,7 @@ fn choices(seen: &Seen, can_quit: bool, can_leave: bool) -> Vec<Entry> {
         };
         choices.push(entry(Choice::Quit, label, true));
     }
+    let runs_plumes = matches!(mood, Mood::Busy | Mood::NeedsYou);
     let leave = match (can_quit, runs_plumes) {
         (true, _) => "Quit this icon only",
         (false, true) => "Quit this icon; plumes carry on",

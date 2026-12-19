@@ -159,7 +159,13 @@ mod tests {
             manager: manager.clone(),
             server_is_here: true,
         };
-        let bar = TopBar::new(roost.clone(), board, SystemClock, Some(services));
+        let bar = TopBar::new(
+            roost.clone(),
+            board,
+            SystemClock,
+            "the server".to_owned(),
+            Some(services),
+        );
         let (choose, choices) = mpsc::unbounded_channel();
         let (show, mut shown) = mpsc::unbounded_channel();
         let kept = tokio::spawn(keep(bar, Surroundings::default(), choices, move |panel| {
