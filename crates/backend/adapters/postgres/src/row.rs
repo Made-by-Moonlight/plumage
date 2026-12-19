@@ -5,12 +5,12 @@ use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
-use plumage_kernel::Withdrawal;
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ItemName, Line, NameError,
     Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
     Verdict,
 };
+use plumage_kernel::{PlumePresence, PlumeRole, Withdrawal};
 
 use crate::question::OpenQuestions;
 
@@ -117,6 +117,8 @@ pub enum CorruptRow {
         #[source]
         source: TryFromIntError,
     },
+    #[error("stored plume {row:?} has an unknown role {role:?}")]
+    Role { row: String, role: String },
     #[error("stored item {row:?} has a negative revision")]
     Revision {
         row: String,
@@ -458,5 +460,41 @@ impl ItemRow {
                 state: other.to_owned(),
             }),
         }
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct PresenceRow {
+    plume: String,
+    role: String,
+    repos: String,
+    tags: String,
+    asked_at: i64,
+}
+
+impl PresenceRow {
+    pub fn into_presence(self) -> Result<PlumePresence, CorruptRow> {
+        let row = self.plume.clone();
+        let role = PlumeRole::parse(&self.role).ok_or_else(|| CorruptRow::Role {
+            row: row.clone(),
+            role: self.role.clone(),
+        })?;
+        Ok(PlumePresence {
+            plume: PlumeName::parse(&self.plume).map_err(bad_name(&row, "plume"))?,
+            role,
+            repos: self
+                .repos
+                .split_whitespace()
+                .map(RepoName::parse)
+                .collect::<Result<BTreeSet<_>, _>>()
+                .map_err(bad_text(&row, "repos"))?,
+            tags: self
+                .tags
+                .split_whitespace()
+                .map(Tag::parse)
+                .collect::<Result<BTreeSet<_>, _>>()
+                .map_err(bad_name(&row, "tags"))?,
+            asked_at: UnixMillis::new(self.asked_at),
+        })
     }
 }

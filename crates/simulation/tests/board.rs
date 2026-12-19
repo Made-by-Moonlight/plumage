@@ -5,7 +5,7 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored,
+        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
         StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
     };
     use plumage_backend_domain::{
@@ -22,11 +22,14 @@ mod board {
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemField,
-        ItemName, Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, ReleaseReason,
-        Remark, RepoName, Ruling, Stage, Statement, Step, ThreadId, Title, UnixMillis, Verdict,
+        ItemName, Outcome, PlumeName, PlumePresence, ProposalId, Prose, Question, QuestionId,
+        ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, ThreadId, Title,
+        UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+    use plumage_protocol::design::v1::TakeReplyRequest;
+    use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
     use plumage_protocol::errors::v1::ErrorReason;
     use tokio::sync::Barrier;
     use tonic::transport::server::TcpIncoming;
@@ -133,6 +136,15 @@ mod board {
         }
         async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
             self.store.designers().await
+        }
+    }
+
+    impl PresenceStore for SharedStore {
+        async fn note_plume(&self, presence: &PlumePresence) -> Result<(), ItemStoreError> {
+            self.store.note_plume(presence).await
+        }
+        async fn plumes(&self) -> Result<Vec<PlumePresence>, ItemStoreError> {
+            self.store.plumes().await
         }
     }
 
@@ -472,6 +484,57 @@ mod board {
                 .cards
                 .iter()
                 .all(|card| matches!(card.state, CardState::Done { .. }))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_builder_and_a_designer_are_listed_with_their_tags() {
+        let world = World::start();
+        world.assign("wren").await;
+        world.clock.advance(Duration::from_secs(5));
+        let mut designs = DesignServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        designs
+            .take_reply(TakeReplyRequest {
+                plume: "kite".to_owned(),
+                repo: "plumage".to_owned(),
+                tags: vec!["ui".to_owned()],
+            })
+            .await
+            .unwrap();
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+
+        let listed = raw.list_plumes(pb::ListPlumesRequest {}).await.unwrap();
+
+        let seen: Vec<_> = listed
+            .into_inner()
+            .plumes
+            .into_iter()
+            .map(|it| (it.plume, it.role, it.repos, it.tags, it.asked_ms))
+            .collect();
+        let designer = pb::PlumeRole::Designer.into();
+        let builder = pb::PlumeRole::Builder.into();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "kite".to_owned(),
+                    designer,
+                    vec!["plumage".to_owned()],
+                    vec!["ui".to_owned()],
+                    1_005_000
+                ),
+                (
+                    "wren".to_owned(),
+                    builder,
+                    vec!["plumage".to_owned()],
+                    vec!["auth".to_owned()],
+                    1_000_000
+                ),
+            ]
         );
     }
 

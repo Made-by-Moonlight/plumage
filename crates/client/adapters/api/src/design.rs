@@ -232,6 +232,7 @@ impl Replies for GrpcBoardApi {
                 plume: plume.to_string(),
                 repo: repos.first().map(ToString::to_string).unwrap_or_default(),
                 repos: repos.iter().map(ToString::to_string).collect(),
+                tags: Vec::new(),
             })
             .await
             .map_err(into_design_error)?;

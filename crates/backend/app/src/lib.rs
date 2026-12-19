@@ -15,6 +15,7 @@ mod draft_work;
 mod edit_decision;
 mod get_item;
 mod list_board;
+mod list_plumes;
 mod list_questions;
 mod list_threads;
 mod on_question;
@@ -49,10 +50,11 @@ pub use draft_work::{DraftWork, DraftWorkError};
 pub use edit_decision::{EditDecision, EditDecisionError};
 pub use get_item::{GetItem, GetItemError, ItemView, RepoWanted};
 pub use list_board::{Board, ListBoard, ListBoardError};
+pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use ports::{
-    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
     TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};

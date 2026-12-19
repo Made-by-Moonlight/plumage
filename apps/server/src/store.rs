@@ -1,11 +1,13 @@
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
     TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
-use plumage_kernel::{DesignerSeen, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
+use plumage_kernel::{
+    DesignerSeen, ItemName, PlumeName, PlumePresence, QuestionId, ThreadId, UnixMillis,
+};
 
 pub enum AnyStore {
     Sqlite(SqliteItemStore),
@@ -128,6 +130,22 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.work_asked().await,
             AnyStore::Postgres(store) => store.work_asked().await,
+        }
+    }
+}
+
+impl PresenceStore for AnyStore {
+    async fn note_plume(&self, presence: &PlumePresence) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.note_plume(presence).await,
+            AnyStore::Postgres(store) => store.note_plume(presence).await,
+        }
+    }
+
+    async fn plumes(&self) -> Result<Vec<PlumePresence>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.plumes().await,
+            AnyStore::Postgres(store) => store.plumes().await,
         }
     }
 }

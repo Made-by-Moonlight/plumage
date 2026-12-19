@@ -217,7 +217,11 @@ mod threads {
                 clock: &self.clock,
                 lease: &LEASE,
             };
-            block_on(take.run(&plume(who), &[RepoName::parse("plumage").unwrap()].into()))
+            block_on(take.run(
+                &plume(who),
+                &[RepoName::parse("plumage").unwrap()].into(),
+                &BTreeSet::new(),
+            ))
         }
 
         fn keep(&self, id: &ThreadId, who: &str, let_go: bool) -> Result<Thread, KeepReplyError> {

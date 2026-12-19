@@ -7,7 +7,7 @@ mod wire;
 
 use std::sync::Arc;
 
-use plumage_backend_app::{Clock, ItemStore, ThreadStore};
+use plumage_backend_app::{Clock, ItemStore, PresenceStore, ThreadStore};
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
@@ -26,7 +26,7 @@ pub async fn serve<S, C>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ThreadStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + 'static,
     C: Clock + 'static,
 {
     let (store, clock) = (Arc::new(store), Arc::new(clock));

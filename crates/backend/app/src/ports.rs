@@ -3,7 +3,7 @@ use std::future::Future;
 use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, RepoName, Thread, ThreadId, UnixMillis,
+    DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, Thread, ThreadId, UnixMillis,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -247,4 +247,16 @@ pub trait ThreadStore: Send + Sync {
 
     /// Every designer plume noted, once for each repo it asked in, ordered by name and then repo.
     fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> + Send;
+}
+
+/// Remembers which plumes asked for work.
+pub trait PresenceStore: Send + Sync {
+    /// Notes that a plume asked for work, in the place of what was noted of it before.
+    fn note_plume(
+        &self,
+        presence: &PlumePresence,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every plume noted, ordered by name.
+    fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, ItemStoreError>> + Send;
 }

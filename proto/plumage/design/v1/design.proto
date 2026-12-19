@@ -281,6 +281,8 @@ message TakeReplyRequest {
   string repo = 2;
   // Every repo the plume's roost has.
   repeated string repos = 3;
+  // What the plume is good at, noted with the ask so people can see it. May be left out.
+  repeated string tags = 4;
 }
 
 message TakeReplyResponse {
