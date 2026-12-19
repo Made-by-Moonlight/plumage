@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
 
-use crate::{HarnessMissing, PlumeSetup, Toolchain, UnsavedWork, age_label};
+use crate::{HarnessMissing, PlumeSetup, RepoSource, Toolchain, UnsavedWork, age_label};
 
 /// What a plume is busy with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -166,7 +166,8 @@ impl Doing {
 pub struct PlumeStatus {
     pub plume: PlumeName,
     pub harness: String,
-    pub repo: RepoName,
+    /// The repo of the item it holds, if it holds one.
+    pub repo: Option<RepoName>,
     pub doing: Doing,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
@@ -182,6 +183,8 @@ pub struct RoostStatus {
     pub advice: Vec<String>,
     /// What sessions and checks find first on `PATH`.
     pub toolchain: Toolchain,
+    /// Where plumes here take work from, in the order they were added.
+    pub repos: Vec<RepoSource>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -219,8 +222,13 @@ pub enum RoostControlError {
     #[error(transparent)]
     HarnessMissing(HarnessMissing),
     /// Plumes on one repo share this machine's copy of it.
-    #[error("another plume here reaches this repo at a different address")]
+    #[error("this roost reaches a repo of this name at a different address")]
     OtherAddress,
+    #[error("this roost has no repo of this name")]
+    UnknownRepo,
+    /// Its workspace needs the repo until the item is behind it.
+    #[error("{} in this repo", holding_words(.holding))]
+    RepoInUse { holding: Vec<(PlumeName, ItemName)> },
     #[error("the roost could not write it down: {0}")]
     NotRecorded(String),
     /// The plume is still known and starts nothing. The roost goes on trying.
@@ -243,13 +251,35 @@ pub enum RoostControlError {
     Unavailable(#[source] Fault),
 }
 
+fn holding_words(holding: &[(PlumeName, ItemName)]) -> String {
+    let each: Vec<String> = holding
+        .iter()
+        .map(|(plume, item)| format!("{plume} holds {item}"))
+        .collect();
+    each.join(", ")
+}
+
 /// What a person can ask of the roost on this machine. The roost does it, and
 /// `client/adapters/control` passes it on from another program.
 pub trait RoostControl: Send + Sync {
-    /// Adds a plume, which starts looking for work straight away.
+    /// Adds a plume, which starts looking for work straight away, in any repo the roost has. The
+    /// repo it brings is added to those first, unless the roost has it.
     fn spawn(
         &self,
         setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Lets plumes here take work from the repo. Adding it again with the same address is fine.
+    fn add_repo(
+        &self,
+        repo: &RepoSource,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Takes no more work from the repo. Refused while a plume here holds an item in it.
+    fn remove_repo(
+        &self,
+        name: &RepoName,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;

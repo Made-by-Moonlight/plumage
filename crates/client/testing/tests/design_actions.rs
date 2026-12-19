@@ -77,6 +77,7 @@ mod design_actions {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
         }
     }

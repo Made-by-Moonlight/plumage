@@ -1,9 +1,11 @@
+use std::time::Duration;
+
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemEdit, ItemName,
     Line, Outcome, PlumeName, Prose, Question, RepoName, UnixMillis,
 };
 
-use crate::Card;
+use crate::{Card, CardState, age_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -15,6 +17,7 @@ pub struct Brief {
     pub out_of_scope: Vec<Line>,
     pub checks: Vec<CheckCommand>,
     pub judge: Vec<Line>,
+    pub reads: Vec<RepoName>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -68,4 +71,128 @@ pub struct ItemDetail {
     pub questions: Vec<Question>,
     pub decision: Option<Decision>,
     pub edits: Vec<ItemEdit>,
+    pub repos: Vec<RepoWanted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoWanted {
+    pub repo: RepoName,
+    pub asked_at: Option<UnixMillis>,
+}
+
+pub const ROOST_SILENT: Duration = Duration::from_mins(10);
+
+impl ItemDetail {
+    pub fn repos_unserved(&self) -> Vec<&RepoWanted> {
+        if !matches!(self.card.state, CardState::Open) || self.card.withdrawn.is_some() {
+            return Vec::new();
+        }
+        self.repos
+            .iter()
+            .filter(|wanted| {
+                wanted
+                    .asked_at
+                    .is_none_or(|at| self.now.since(at) > ROOST_SILENT)
+            })
+            .collect()
+    }
+
+    pub fn waits_for_repos(&self) -> Option<String> {
+        let unserved = self.repos_unserved();
+        if unserved.is_empty() {
+            return None;
+        }
+        let each: Vec<String> = unserved
+            .iter()
+            .map(|wanted| match wanted.asked_at {
+                Some(at) => format!("{} (last {} ago)", wanted.repo, age_label(self.now, at)),
+                None => format!("{} (never)", wanted.repo),
+            })
+            .collect();
+        Some(format!(
+            "it waits for a roost with every repo it needs; none asked for work lately in {}; \
+             add a repo to a roost with `plumage repo add NAME REMOTE`",
+            each.join(" or ")
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_kernel::{ItemKind, ItemName, PlumeName, RepoName, Title, UnixMillis};
+
+    use super::{Brief, ItemDetail, Links, ROOST_SILENT, RepoWanted};
+    use crate::{Card, CardState};
+
+    const MINUTE: i64 = 60_000;
+
+    fn detail(state: CardState, repos: &[(&str, Option<i64>)]) -> ItemDetail {
+        ItemDetail {
+            now: UnixMillis::new(60 * MINUTE),
+            card: Card {
+                name: ItemName::parse("frame").unwrap(),
+                title: Title::parse("Frame the board").unwrap(),
+                kind: ItemKind::Work,
+                verifies: None,
+                tags: Vec::new(),
+                added_at: UnixMillis::new(0),
+                state,
+                needs_person: false,
+                to_explain: None,
+                withdrawn: None,
+                waits_on_withdrawn: Vec::new(),
+                claimed_before: false,
+            },
+            brief: Brief::default(),
+            links: Links::default(),
+            progress: Vec::new(),
+            result: None,
+            questions: Vec::new(),
+            decision: None,
+            edits: Vec::new(),
+            repos: repos
+                .iter()
+                .map(|(repo, at)| RepoWanted {
+                    repo: RepoName::parse(repo).unwrap(),
+                    asked_at: at.map(UnixMillis::new),
+                })
+                .collect(),
+        }
+    }
+
+    fn unserved(detail: &ItemDetail) -> Vec<&str> {
+        let wanted = detail.repos_unserved();
+        wanted.iter().map(|one| one.repo.as_str()).collect()
+    }
+
+    #[test]
+    fn an_open_item_waits_for_repos_no_roost_asked_for_work_in_lately() {
+        let silent = i64::try_from(ROOST_SILENT.as_millis()).unwrap();
+        let open = detail(
+            CardState::Open,
+            &[
+                ("plumage", Some(60 * MINUTE - MINUTE)),
+                ("design", Some(60 * MINUTE - silent - 1)),
+                ("docs", None),
+            ],
+        );
+        assert_eq!(unserved(&open), ["design", "docs"]);
+        let claimed = detail(
+            CardState::Claimed {
+                plume: PlumeName::parse("wren").unwrap(),
+                renewed_at: UnixMillis::new(0),
+                paused: None,
+                failed_tries: 0,
+            },
+            &[("docs", None)],
+        );
+        assert_eq!(unserved(&claimed), Vec::<&str>::new());
+        assert_eq!(claimed.waits_for_repos(), None);
+        assert_eq!(
+            open.waits_for_repos().unwrap(),
+            "it waits for a roost with every repo it needs; none asked for work lately in design \
+             (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
+             REMOTE`"
+        );
+    }
 }

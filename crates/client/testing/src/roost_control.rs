@@ -3,10 +3,10 @@ use std::future::{Ready, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Doing, PlumeSetup, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, UnsavedWork,
+    Doing, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl, RoostControlError,
+    RoostStatus, Toolchain, UnsavedWork,
 };
-use plumage_kernel::{Fault, PlumeName, UnixMillis};
+use plumage_kernel::{Fault, PlumeName, RepoName, UnixMillis};
 
 use crate::InjectedFault;
 
@@ -35,6 +35,7 @@ struct State {
     plumes: Vec<PlumeStatus>,
     advice: Vec<String>,
     toolchain: Toolchain,
+    repos: Vec<RepoSource>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
 }
@@ -87,6 +88,7 @@ impl FakeRoostControl {
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
             toolchain: state.toolchain.clone(),
+            repos: state.repos.clone(),
         })
     }
 
@@ -113,19 +115,52 @@ fn known<'a>(
         .ok_or(RoostControlError::UnknownPlume)
 }
 
+fn add_repo(state: &mut State, repo: &RepoSource) -> Result<(), RoostControlError> {
+    match state.repos.iter().find(|known| known.name == repo.name) {
+        Some(known) if known.remote == repo.remote => Ok(()),
+        Some(_) => Err(RoostControlError::OtherAddress),
+        None => {
+            state.repos.push(repo.clone());
+            Ok(())
+        }
+    }
+}
+
 impl RoostControl for FakeRoostControl {
-    fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
+    fn spawn(
+        &self,
+        setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("spawn", |state| {
             if known(state, &setup.plume).is_ok() {
                 return Err(RoostControlError::AlreadyHere);
             }
+            if let Some(repo) = bringing {
+                add_repo(state, repo)?;
+            }
             state.plumes.push(PlumeStatus {
                 plume: setup.plume.clone(),
                 harness: setup.harness.clone(),
-                repo: setup.repo.name.clone(),
+                repo: None,
                 doing: Doing::LookingForWork,
                 notices: Vec::new(),
             });
+            Ok(())
+        })
+    }
+
+    fn add_repo(&self, repo: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("add_repo", |state| add_repo(state, repo))
+    }
+
+    fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("remove_repo", |state| {
+            let before = state.repos.len();
+            state.repos.retain(|known| known.name != *name);
+            if state.repos.len() == before {
+                return Err(RoostControlError::UnknownRepo);
+            }
             Ok(())
         })
     }

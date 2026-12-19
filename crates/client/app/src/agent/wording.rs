@@ -626,6 +626,22 @@ fn brief(assignment: &Assignment) -> String {
             checked.as_ref(),
         ),
     };
+    if !assignment.reads.is_empty() {
+        text.push_str(
+            "\n\nOther repos to read, each in its own folder at its latest default branch:\n",
+        );
+        for read in &assignment.reads {
+            text.push_str("- ");
+            text.push_str(read.repo.as_str());
+            text.push_str(": ");
+            text.push_str(&read.path.to_string_lossy().escape_debug().to_string());
+            text.push('\n');
+        }
+        text.push_str(
+            "They are for reading only. Nothing you change or commit there is saved or submitted, \
+             and the next session finds them fresh. Make every change in your own folder.",
+        );
+    }
     if assignment.decision.is_some() {
         text.push_str(ABOUT_DECISION);
     }

@@ -71,13 +71,15 @@ mod relay {
         }
 
         async fn admit(&self, door: &Door, who: &str) -> Guest {
+            let source = RepoSource {
+                name: repo(),
+                remote: RemoteAddress::new("fake"),
+            };
             let seat = Seat {
                 plume: PlumeName::parse(who).unwrap(),
                 tags: Vec::new(),
-                repo: RepoSource {
-                    name: repo(),
-                    remote: RemoteAddress::new("fake"),
-                },
+                repo: source.clone(),
+                repos: vec![source],
             };
             let session = AgentSession::open(self.board.clone(), self.files.clone(), seat)
                 .await

@@ -81,7 +81,7 @@ impl<P: RoostPorts> Keeper<P> {
     /// Looks after submitted work while its checks have to wait for something.
     pub(super) async fn news_of_work(&self, order: Order) {
         match self.ledger.record().duty {
-            Duty::Submitted { item } if order == Order::Run => {
+            Duty::Submitted { item, .. } if order == Order::Run => {
                 self.until_settled(&item).await;
             }
             Duty::Submitted { .. } | Duty::Working { .. } | Duty::Free => pending().await,
@@ -90,6 +90,10 @@ impl<P: RoostPorts> Keeper<P> {
 
     async fn run_checks(&self, item: &ItemDetail) -> Result<Vec<CheckRun>, Trouble> {
         let setup = self.ledger.record().setup;
+        let repo = match self.ledger.record().duty.holding() {
+            Some((_, repo)) => self.source(repo)?,
+            None => self.source(&self.repo_of(item).await?)?,
+        };
         let checks = &item.brief.checks;
         let mut runs = Vec::new();
         for (before, command) in checks.iter().enumerate() {
@@ -100,7 +104,7 @@ impl<P: RoostPorts> Keeper<P> {
             };
             let order = CheckoutOrder {
                 plume: setup.plume.clone(),
-                repo: setup.repo.clone(),
+                repo: repo.clone(),
                 commit,
                 keep_ignored: before > 0,
             };
@@ -188,10 +192,13 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// Frees the disk space the checks took. If that fails, the next checks try again.
     async fn clean_up(&self) -> Result<(), Trouble> {
-        let setup = self.ledger.record().setup;
+        let record = self.ledger.record();
+        let Some((_, repo)) = record.duty.holding() else {
+            return Ok(());
+        };
         let place = Place {
-            plume: setup.plume,
-            repo: setup.repo.name,
+            plume: record.setup.plume.clone(),
+            repo: repo.clone(),
         };
         let closing = self.ports.workspaces().close_checkout(&place);
         if let Some(Err(error)) = self.ledger.asks.unless_halted(closing).await {

@@ -43,12 +43,15 @@ mod designer {
             plume: owl(),
             harness: "fake".to_owned(),
             model: None,
-            repo: RepoSource {
-                name: repo(),
-                remote: RemoteAddress::new("fake"),
-            },
             tags: Vec::new(),
             role,
+        }
+    }
+
+    fn source() -> RepoSource {
+        RepoSource {
+            name: repo(),
+            remote: RemoteAddress::new("fake"),
         }
     }
 
@@ -98,6 +101,7 @@ mod designer {
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
             }],
         }
@@ -160,7 +164,7 @@ mod designer {
                 .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
                 .unwrap();
             let (roost, _) = block_on(Roost::open(ports.clone())).unwrap();
-            roost.add(&setup(Role::Designer)).unwrap();
+            roost.add(&setup(Role::Designer), Some(&source())).unwrap();
             let now = ports.clock.now();
             ports.board.thread_waits(waiting(now));
             let draft = Draft {
@@ -284,10 +288,8 @@ mod designer {
         Seat {
             plume: owl(),
             tags: Vec::new(),
-            repo: RepoSource {
-                name: repo(),
-                remote: RemoteAddress::new("fake"),
-            },
+            repo: source(),
+            repos: vec![source()],
         }
     }
 

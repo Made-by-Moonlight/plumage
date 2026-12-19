@@ -29,6 +29,7 @@ pub fn field_column(field: ItemField) -> &'static str {
         ItemField::Paths => "paths",
         ItemField::OutOfScope => "out_of_scope",
         ItemField::Tags => "tags",
+        ItemField::Reads => "reads",
     }
 }
 
@@ -40,6 +41,7 @@ fn field_of(row: &str, raw: &str) -> Result<ItemField, CorruptRow> {
         "paths" => Ok(ItemField::Paths),
         "out_of_scope" => Ok(ItemField::OutOfScope),
         "tags" => Ok(ItemField::Tags),
+        "reads" => Ok(ItemField::Reads),
         other => Err(CorruptRow::EditField {
             row: row.to_owned(),
             field: other.to_owned(),
@@ -60,7 +62,8 @@ impl<'a> EditColumns<'a> {
                     | ItemField::Needs
                     | ItemField::Paths
                     | ItemField::OutOfScope
-                    | ItemField::Tags => change.was.join("\n"),
+                    | ItemField::Tags
+                    | ItemField::Reads => change.was.join("\n"),
                 },
                 by: edit.by.as_str(),
                 at: edit.at.get(),
@@ -78,7 +81,8 @@ fn was_of(field: ItemField, raw: String) -> Vec<String> {
         | ItemField::Needs
         | ItemField::Paths
         | ItemField::OutOfScope
-        | ItemField::Tags => raw.split('\n').map(str::to_owned).collect(),
+        | ItemField::Tags
+        | ItemField::Reads => raw.split('\n').map(str::to_owned).collect(),
     }
 }
 

@@ -122,13 +122,15 @@ mod agent_session {
             )
             .unwrap();
             let remote = self.home.path().join("remote");
+            let source = RepoSource {
+                name: RepoName::parse("greeter").unwrap(),
+                remote: RemoteAddress::new(remote.to_str().unwrap()),
+            };
             let seat = Seat {
                 plume: PlumeName::parse(who).unwrap(),
                 tags: Vec::new(),
-                repo: RepoSource {
-                    name: RepoName::parse("greeter").unwrap(),
-                    remote: RemoteAddress::new(remote.to_str().unwrap()),
-                },
+                repo: source.clone(),
+                repos: vec![source],
             };
             let session = AgentSession::open(self.api.clone(), workspaces, seat)
                 .await

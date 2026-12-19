@@ -14,12 +14,15 @@ fn setup(name: &str) -> Result<PlumeSetup, Breach> {
         plume: must::<_, NameError>(name.parse(), "a plume has a name")?,
         harness: "claude".to_owned(),
         model: Some("haiku".to_owned()),
-        repo: RepoSource {
-            name: must::<_, TextError>("made-by-moonlight/plumage".parse(), "a repo has a name")?,
-            remote: RemoteAddress::new("https://me:s3cret@example.com/repo"),
-        },
         tags: vec![must::<_, NameError>("auth".parse(), "a tag has a name")?],
         role: Role::Builder,
+    })
+}
+
+fn repo(name: &str, remote: &str) -> Result<RepoSource, Breach> {
+    Ok(RepoSource {
+        name: must::<_, TextError>(name.parse(), "a repo has a name")?,
+        remote: RemoteAddress::new(remote),
     })
 }
 
@@ -46,6 +49,7 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
         }),
         duty: Duty::Working {
             item,
+            repo: repo("made-by-moonlight/plumage", "")?.name,
             submitted_before: Some(Offered {
                 work: Submission {
                     summary,
@@ -95,9 +99,10 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
 
     let submitted = PlumeRecord {
         duty: match &snowy.duty {
-            Duty::Working { item, .. } | Duty::Submitted { item } => {
-                Duty::Submitted { item: item.clone() }
-            }
+            Duty::Working { item, repo, .. } | Duty::Submitted { item, repo } => Duty::Submitted {
+                item: item.clone(),
+                repo: repo.clone(),
+            },
             Duty::Free => Duty::Free,
         },
         session: None,
@@ -125,7 +130,34 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     must(records.set_paused(None), "ending it twice is fine")?;
     let paused = must(records.paused_since(), "the end of a pause can be read")?;
     ensure(paused.is_none(), "a pause ends", paused)?;
-    toolchain(records)
+    toolchain(records)?;
+    repos(records)
+}
+
+fn repos<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(records.repos(), "a new roost knows its repos")?;
+    ensure(none.is_empty(), "a new roost has no repos", &none)?;
+    let both = [
+        repo(
+            "made-by-moonlight/plumage",
+            "https://me:s3cret@example.com/repo",
+        )?,
+        repo("design", "/srv/git/design.git")?,
+    ];
+    must(records.set_repos(&both), "repos are written")?;
+    let read = must(records.repos(), "repos can be read")?;
+    ensure(read == both, "repos come back in order", &read)?;
+    let found = must(records.load(), "records can be read beside repos")?;
+    ensure(
+        found
+            .iter()
+            .all(|record| !record.setup.plume.as_str().starts_with('_')),
+        "repos are not plumes",
+        &found,
+    )?;
+    must(records.set_repos(&[]), "repos are cleared")?;
+    let read = must(records.repos(), "no repos can be read")?;
+    ensure(read.is_empty(), "cleared repos are gone", &read)
 }
 
 fn toolchain<R: PlumeRecords>(records: &R) -> Result<(), Breach> {

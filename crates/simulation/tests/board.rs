@@ -6,7 +6,7 @@ mod board {
 
     use plumage_backend_app::{
         Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored,
-        StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError,
+        StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
@@ -105,6 +105,12 @@ mod board {
         }
         async fn delete(&self, items: &[(ItemName, Revision)]) -> Result<(), UpdateError> {
             self.store.delete(items).await
+        }
+        async fn asked_for_work(&self, asked: &[WorkAsked]) -> Result<(), ItemStoreError> {
+            self.store.asked_for_work(asked).await
+        }
+        async fn work_asked(&self) -> Result<Vec<WorkAsked>, ItemStoreError> {
+            self.store.work_asked().await
         }
     }
 
@@ -328,6 +334,7 @@ mod board {
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                reads: std::collections::BTreeSet::new(),
                 needs: needs.iter().map(|need| item(need)).collect(),
             };
             self.api.draft(id, &drafted).await.unwrap();
@@ -343,7 +350,7 @@ mod board {
         async fn assign(&self, plume: &str) -> Option<String> {
             let assignee = Assignee {
                 plume: PlumeName::parse(plume).unwrap(),
-                repo: RepoName::parse("plumage").unwrap(),
+                repos: vec![RepoName::parse("plumage").unwrap()],
                 tags: vec!["auth".parse().unwrap()],
             };
             let card = self.api.assign_item(&assignee).await.unwrap();
@@ -702,6 +709,7 @@ mod board {
                 repo: String::new(),
                 tags: vec!["Not A Tag".to_owned()],
                 explains_questions: false,
+                repos: Vec::new(),
             })
             .await
             .unwrap_err();
@@ -710,6 +718,45 @@ mod board {
             plumage_client_api::status_to_api_error(refused),
             BoardApiError::InvalidFields(fields) if fields == ["plume", "repo", "tags"]
         ));
+    }
+
+    #[tokio::test]
+    async fn roosts_old_and_new_are_given_items_in_any_repo_they_name() {
+        let world = World::start();
+        world.add_here("here").await;
+        world.add_here("also-here").await;
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        let ask = |repo: &str, repos: &[&str], plume: &str| pb::AssignItemRequest {
+            plume: plume.to_owned(),
+            repo: repo.to_owned(),
+            tags: Vec::new(),
+            explains_questions: true,
+            repos: repos.iter().map(ToString::to_string).collect(),
+        };
+        let older = raw.assign_item(ask("plumage", &[], "tawny")).await.unwrap();
+        assert!(older.into_inner().item.is_some());
+        let newer = ask("design", &["design", "plumage"], "snowy");
+        let newer = raw.assign_item(newer).await.unwrap();
+        assert!(newer.into_inner().item.is_some());
+        let elsewhere = ask("design", &["design"], "barn");
+        let elsewhere = raw.assign_item(elsewhere).await.unwrap();
+        assert!(elsewhere.into_inner().item.is_none());
+
+        let mut reading = draft("reading", None);
+        reading.brief.repo = Some(RepoName::parse("plumage").unwrap());
+        reading.brief.reads = vec![RepoName::parse("docs").unwrap()];
+        world.api.add(&reading).await.unwrap();
+        assert_eq!(world.assign("wren").await, None);
+        let detail = world.api.detail(&item("reading")).await.unwrap();
+        let wanted: Vec<(&str, bool)> = detail
+            .repos
+            .iter()
+            .map(|one| (one.repo.as_str(), one.asked_at.is_some()))
+            .collect();
+        assert_eq!(wanted, [("plumage", true), ("docs", false)]);
+        assert!(detail.waits_for_repos().unwrap().contains("docs (never)"));
     }
 
     async fn fail_until_a_person_is_needed(world: &World) -> String {
@@ -867,6 +914,7 @@ mod board {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
         };
         Reply {
@@ -882,7 +930,7 @@ mod board {
         reply: &Reply,
     ) -> Result<(), DesignApiError> {
         let repo = RepoName::parse("plumage").unwrap();
-        let taken = world.api.take_reply(&owl(), &repo).await.unwrap();
+        let taken = world.api.take_reply(&owl(), &[repo]).await.unwrap();
         assert_eq!(taken.map(|thread| thread.id).as_ref(), Some(id));
         world.api.reply(id, &owl(), reply).await.map(|_| ())
     }

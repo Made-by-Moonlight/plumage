@@ -1,7 +1,7 @@
 use plumage_backend_domain::{Assignee, Backlog, Item, Lease};
 use plumage_kernel::Fault;
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, TakeError};
+use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, TakeError, WorkAsked};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AssignItemError {
@@ -16,7 +16,8 @@ pub enum AssignItemError {
 /// The roost asks on the plume's behalf when a fresh agent session calls `whoami`. A plume that
 /// already holds an item gets that one back, its lease left as it was, so asking again is always
 /// safe. One session works on one item; the roost enforces that, not this use case. `None` means
-/// nothing on the board is for this plume now.
+/// nothing on the board is for this plume now. Asking is also how people see which repos some roost
+/// has, so the assignee's repos are noted every time.
 pub struct AssignItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -25,6 +26,19 @@ pub struct AssignItem<'a, S, C> {
 
 impl<S: ItemStore, C: Clock> AssignItem<'_, S, C> {
     pub async fn run(&self, assignee: &Assignee) -> Result<Option<Item>, AssignItemError> {
+        let at = self.clock.now();
+        let asked: Vec<WorkAsked> = assignee
+            .repos
+            .iter()
+            .map(|repo| WorkAsked {
+                repo: repo.clone(),
+                at,
+            })
+            .collect();
+        self.store
+            .asked_for_work(&asked)
+            .await
+            .map_err(|ItemStoreError::Unavailable(fault)| AssignItemError::Unavailable(fault))?;
         for _ in 0..MAX_ATTEMPTS {
             let stored = self.store.list().await.map_err(|error| match error {
                 ItemStoreError::Unavailable(fault) => AssignItemError::Unavailable(fault),

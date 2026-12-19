@@ -462,7 +462,7 @@ fn a_plume_spawned_or_retried_while_paused_stays_paused() {
         .run(async {
             let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
             world.pause_with_keepers_idle(&roost);
-            let snowy = roost.add(&setup("snowy")).unwrap();
+            let snowy = roost.add(&setup("snowy"), Some(&source())).unwrap();
             let person = async {
                 world.wait(HOUR).await;
                 for who in ["snowy", "tawny"] {

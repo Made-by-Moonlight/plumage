@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Thread, ThreadId};
+use plumage_kernel::{RepoName, Thread, ThreadId};
 
 use super::keeper::{Keeper, Rest, Session};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
-    Admittance as _, AgentDoor as _, AgentSession, Doing, HarnessSession as _, Place, ReadingOrder,
-    Replies as _, Reply, RoostPorts, Seat, SessionLaunch, Standing, StartSessionError,
-    Workspaces as _, full_reason,
+    Admittance as _, AgentDoor as _, AgentSession, Clock as _, Doing, HarnessSession as _, Place,
+    ReadingOrder, Replies as _, Reply, RepoSource, RoostPorts, Seat, SessionLaunch, Standing,
+    StartSessionError, Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -19,10 +19,18 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) async fn design(&mut self) -> Result<Rest, Trouble> {
         let setup = self.ledger.record().setup;
         let ledger = Arc::clone(&self.ledger);
-        let taking = self
-            .ports
-            .board()
-            .take_reply(&setup.plume, &setup.repo.name);
+        let repos = self.repos();
+        let Some(first) = repos.first().cloned() else {
+            let wait = self.ask.step();
+            ledger.show(Doing::Held {
+                why: "this roost has no repo to read; add one with `plumage repo add NAME REMOTE`"
+                    .to_owned(),
+                until: self.ports.clock().now().plus(wait),
+            });
+            return Ok(Rest::For(wait));
+        };
+        let names: Vec<RepoName> = repos.iter().map(|one| one.name.clone()).collect();
+        let taking = self.ports.board().take_reply(&setup.plume, &names);
         let Some(taken) = ledger.asks.unless_halted(taking).await else {
             return Ok(Rest::No);
         };
@@ -32,17 +40,21 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::For(self.ask.step()));
         };
         self.ask.reset();
+        let own = thread.repo.as_ref();
+        let repo = own
+            .and_then(|own| repos.iter().find(|one| one.name == *own).cloned())
+            .unwrap_or(first);
         let order = ReadingOrder {
             plume: setup.plume.clone(),
-            repo: setup.repo.clone(),
+            repo: repo.clone(),
         };
         let place = Place {
             plume: setup.plume.clone(),
-            repo: setup.repo.name.clone(),
+            repo: repo.name.clone(),
         };
         let opened = self.ports.workspaces().open_reading(&order).await;
         let replied = match opened {
-            Ok(folder) => self.write_reply(&thread, folder).await,
+            Ok(folder) => self.write_reply(&thread, folder, repo).await,
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
@@ -70,7 +82,12 @@ impl<P: RoostPorts> Keeper<P> {
         drop(self.ledger.asks.unless_halted(letting_go).await);
     }
 
-    async fn write_reply(&mut self, thread: &Thread, folder: PathBuf) -> Result<Rest, Trouble> {
+    async fn write_reply(
+        &mut self,
+        thread: &Thread,
+        folder: PathBuf,
+        repo: RepoSource,
+    ) -> Result<Rest, Trouble> {
         let setup = self.ledger.record().setup;
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
@@ -80,7 +97,8 @@ impl<P: RoostPorts> Keeper<P> {
         let seat = Seat {
             plume: setup.plume,
             tags: setup.tags,
-            repo: setup.repo,
+            repo,
+            repos: self.repos(),
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =

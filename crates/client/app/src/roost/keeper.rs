@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::{CommitId, ItemName, Prose, ThreadId, UnixMillis};
+use plumage_kernel::{CommitId, ItemName, Prose, RepoName, ThreadId, UnixMillis};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
@@ -15,8 +15,8 @@ use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
     GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered,
-    PlumeRecord, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError,
-    Tally, Toolchain, full_reason,
+    Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing,
+    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 
 pub(super) enum Rest {
@@ -31,6 +31,8 @@ pub(super) type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostP
 
 enum Found<P: RoostPorts> {
     Nothing,
+    /// The roost has no repo to take work from.
+    NoRepos,
     /// What the plume has to do changed. Look again.
     Changed,
     ToCheck(Box<ItemDetail>),
@@ -63,7 +65,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) known: Arc<Mutex<Known<P>>>,
     pub(super) ask: Backoff,
     pub(super) retry: Backoff,
-    remote_failed: bool,
+    /// The repo whose remote could not be reached last, to try before taking more work there.
+    remote_failed: Option<RepoSource>,
     /// The server may have given the plume an item that nobody wrote down yet. A roost that was
     /// killed cannot tell, so this starts out true for a plume from before.
     pub(super) may_hold: bool,
@@ -93,11 +96,37 @@ impl<P: RoostPorts> Keeper<P> {
             known,
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
-            remote_failed: false,
+            remote_failed: None,
             may_hold,
             pause_ends: None,
             replying: None,
         }
+    }
+
+    /// Every repo plumes here take work from now.
+    pub(super) fn repos(&self) -> Vec<RepoSource> {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.repos.clone()
+    }
+
+    /// Where the roost reaches the repo, if it has it.
+    pub(super) fn source(&self, repo: &RepoName) -> Result<RepoSource, Trouble> {
+        let found = self.repos().into_iter().find(|one| one.name == *repo);
+        found.ok_or_else(|| {
+            Trouble::Workspace(format!(
+                "this roost has no repo {repo}; add it with `plumage repo add {repo} REMOTE`"
+            ))
+        })
+    }
+
+    /// The repo the item is built or verified in: its own, or that of the work it verifies.
+    pub(super) async fn repo_of(&self, item: &ItemDetail) -> Result<RepoName, Trouble> {
+        let own = match (&item.brief.repo, &item.card.verifies) {
+            (Some(repo), _) => Some(repo.clone()),
+            (None, Some(work)) => self.read(work).await?.brief.repo,
+            (None, None) => None,
+        };
+        own.ok_or_else(|| Trouble::Workspace(format!("{} names no repo", item.card.name)))
     }
 
     /// What sessions and checks started now find first on `PATH`.
@@ -148,7 +177,9 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(unrecorded) => self.hold_off(&unrecorded),
             };
         }
-        self.remote_failed = matches!(trouble, Trouble::Remote(_));
+        if !matches!(trouble, Trouble::Remote(_)) {
+            self.remote_failed = None;
+        }
         let wait = self.retry.step();
         let until = self.ports.clock().now().plus(wait);
         self.ledger.show(Doing::Held { why, until });
@@ -183,12 +214,23 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let found = found?;
-        self.remote_failed = false;
+        self.remote_failed = None;
         match found {
             Found::Nothing => {
                 self.retry.reset();
                 ledger.show(Doing::Idle);
                 Ok(Rest::For(self.ask.step()))
+            }
+            Found::NoRepos => {
+                self.retry.reset();
+                let wait = self.ask.step();
+                ledger.show(Doing::Held {
+                    why: "this roost has no repo to take work from; add one with `plumage repo \
+                          add NAME REMOTE`"
+                        .to_owned(),
+                    until: self.ports.clock().now().plus(wait),
+                });
+                Ok(Rest::For(wait))
             }
             Found::Changed => Ok(Rest::No),
             Found::ToCheck(item) => self.check(&item).await,
@@ -228,7 +270,7 @@ impl<P: RoostPorts> Keeper<P> {
     /// The claim is the server's one atomic step, and `whoami` is answered with the same item.
     async fn find_work(&mut self) -> Result<Found<P>, Trouble> {
         let mut duty = self.ledger.record().duty;
-        if let Duty::Working { item, .. } | Duty::Submitted { item } = &duty {
+        if let Duty::Working { item, .. } | Duty::Submitted { item, .. } = &duty {
             match self.keep_hold(item).await? {
                 Hold::Ours => {}
                 Hold::Done => {
@@ -242,7 +284,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
         }
         match duty {
-            Duty::Submitted { item } => {
+            Duty::Submitted { item, repo } => {
                 let now = self.read(&item).await?;
                 if failed_checks(&now).is_empty() {
                     return Ok(Found::ToCheck(Box::new(now)));
@@ -256,6 +298,7 @@ impl<P: RoostPorts> Keeper<P> {
                     record.tally.failed_checks = tries;
                     record.duty = Duty::Working {
                         item: item.clone(),
+                        repo: repo.clone(),
                         submitted_before: Offered::on(&now),
                     };
                 })?;
@@ -263,11 +306,12 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Duty::Working {
                 item,
+                repo,
                 submitted_before,
             } => {
                 let now = self.read(&item).await?;
                 if Offered::on(&now) == submitted_before {
-                    let session = Box::new(self.open().await?);
+                    let session = Box::new(self.open(&repo).await?);
                     let tries = self.ledger.record().tally.failed_checks;
                     let most = self.ports.pace().failed_checks;
                     let news = (tries > 0 && !failed_checks(&now).is_empty())
@@ -279,19 +323,22 @@ impl<P: RoostPorts> Keeper<P> {
                     });
                 }
                 self.ledger
-                    .change(|record| record.duty = Duty::Submitted { item })?;
+                    .change(|record| record.duty = Duty::Submitted { item, repo })?;
                 Ok(Found::Changed)
             }
             Duty::Free => {
-                let remote_answers = if self.remote_failed {
-                    Some(self.open().await?)
-                } else {
-                    None
+                let remote_answers = match self.remote_failed.clone() {
+                    Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),
+                    None => None,
                 };
+                let repos: Vec<RepoName> = self.repos().into_iter().map(|one| one.name).collect();
+                if repos.is_empty() {
+                    return Ok(Found::NoRepos);
+                }
                 let setup = self.ledger.record().setup;
                 let assignee = Assignee {
                     plume: setup.plume,
-                    repo: setup.repo.name,
+                    repos,
                     tags: setup.tags,
                 };
                 self.may_hold = true;
@@ -300,11 +347,11 @@ impl<P: RoostPorts> Keeper<P> {
                     self.may_hold = false;
                     return Ok(Found::Nothing);
                 };
-                self.begin(&card.name).await?;
+                let repo = self.begin(&card.name).await?;
                 self.may_hold = false;
                 let session = match remote_answers {
-                    Some(session) => session,
-                    None => self.open().await?,
+                    Some((tried, session)) if tried == repo => session,
+                    Some(_) | None => self.open(&repo).await?,
                 };
                 Ok(Found::Work {
                     item: card.name,
@@ -320,9 +367,11 @@ impl<P: RoostPorts> Keeper<P> {
         shown.map_err(|error| Trouble::server(&error))
     }
 
-    /// Notes that the plume works on this item from now on.
-    pub(super) async fn begin(&self, item: &ItemName) -> Result<(), Trouble> {
-        let submitted_before = Offered::on(&self.read(item).await?);
+    /// Notes that the plume works on this item from now on, and returns the repo it is in.
+    pub(super) async fn begin(&self, item: &ItemName) -> Result<RepoName, Trouble> {
+        let detail = self.read(item).await?;
+        let repo = self.repo_of(&detail).await?;
+        let submitted_before = Offered::on(&detail);
         self.ledger.change(|record| {
             record.tally.failed_checks = 0;
             record.tally.unfinished = 0;
@@ -330,21 +379,37 @@ impl<P: RoostPorts> Keeper<P> {
             record.conversation = None;
             record.duty = Duty::Working {
                 item: item.clone(),
+                repo: repo.clone(),
                 submitted_before,
             };
         })?;
-        Ok(())
+        Ok(repo)
     }
 
-    async fn open(&self) -> Result<Session<P>, Trouble> {
+    /// The seat of a session that works in this repo, and reads any other the roost has.
+    pub(super) fn seat(&self, repo: &RepoName) -> Result<Seat, Trouble> {
         let setup = self.ledger.record().setup;
-        let seat = Seat {
+        Ok(Seat {
             plume: setup.plume,
             tags: setup.tags,
-            repo: setup.repo,
-        };
+            repo: self.source(repo)?,
+            repos: self.repos(),
+        })
+    }
+
+    async fn open(&mut self, repo: &RepoName) -> Result<Session<P>, Trouble> {
+        let seat = self.seat(repo)?;
+        let source = seat.repo.clone();
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
-        Ok(AgentSession::open(board, workspaces, seat).await?)
+        let opened = AgentSession::open(board, workspaces, seat).await;
+        let trouble = match opened {
+            Ok(session) => return Ok(session),
+            Err(error) => Trouble::from(error),
+        };
+        if matches!(trouble, Trouble::Remote(_)) {
+            self.remote_failed = Some(source);
+        }
+        Err(trouble)
     }
 
     /// Renews the plume's claim, or takes it again if it lapsed and nobody else has the item.
@@ -477,6 +542,7 @@ impl<P: RoostPorts> Keeper<P> {
         drop(running);
         stopped?;
         ledger.clear_away().await?;
+        self.close_reads().await?;
         if ending.is_some() {
             let conversation = to_carry_on(admitted.standing(), id);
             ledger.change(|record| record.conversation = conversation)?;
@@ -497,6 +563,28 @@ impl<P: RoostPorts> Keeper<P> {
             }
             (Some(ending), First::Left(Some(session))) => self.settle(ending, session).await,
         }
+    }
+
+    /// Throws away what the session did in the repos it read, so that none of it is kept.
+    async fn close_reads(&self) -> Result<(), Trouble> {
+        let record = self.ledger.record();
+        let Some((_, repo)) = record.duty.holding() else {
+            return Ok(());
+        };
+        let place = Place {
+            plume: record.setup.plume.clone(),
+            repo: repo.clone(),
+        };
+        if let Err(error) = self.ports.workspaces().close_reads(&place).await {
+            let why = full_reason(&error);
+            self.ledger.change(|record| {
+                let notice = format!("the repos it read were not removed: {why}");
+                if !record.notices.contains(&notice) {
+                    record.notices.push(notice);
+                }
+            })?;
+        }
+        Ok(())
     }
 
     /// `None` if the roost was asked to pause or stop meanwhile.
@@ -526,7 +614,12 @@ impl<P: RoostPorts> Keeper<P> {
                         lost: record.tally.lost,
                         ..Tally::default()
                     };
-                    record.duty = Duty::Submitted { item };
+                    if let Some((_, repo)) = record.duty.holding() {
+                        record.duty = Duty::Submitted {
+                            item,
+                            repo: repo.clone(),
+                        };
+                    }
                 })?;
                 Ok(Rest::No)
             }

@@ -106,7 +106,9 @@ pub fn item_text(item: &ItemDetail) -> String {
         questions,
         decision,
         edits,
+        repos: _,
     } = item;
+    let waits = item.waits_for_repos();
     let withdrawn_needs: Vec<String> = card
         .waits_on_withdrawn
         .iter()
@@ -120,6 +122,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             state(card, *now)
         ),
         withdrawn_text(card),
+        section("Waiting", [row("why", waits.as_ref())]),
         section(
             "Goal",
             [
@@ -131,6 +134,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Scope",
             [
                 row("repo", brief.repo.as_ref()),
+                rows("reads", &brief.reads),
                 row("base commit", brief.base_commit.as_ref()),
                 rows("tags", &card.tags),
                 rows("paths", &brief.paths),
@@ -220,7 +224,8 @@ fn edit_text(edit: &ItemEdit, now: UnixMillis) -> String {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
-        Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, WorkResult,
+        Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, ProgressEntry, RepoWanted,
+        WorkResult,
     };
     use plumage_kernel::{
         CommitId, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
@@ -254,6 +259,7 @@ mod tests {
             questions: Vec::new(),
             decision: None,
             edits: Vec::new(),
+            repos: Vec::new(),
         }
     }
 
@@ -293,6 +299,34 @@ mod tests {
     }
 
     #[test]
+    fn says_an_open_item_waits_for_a_roost_with_its_repos() {
+        let mut item = bare();
+        item.brief.repo = Some("plumage".parse().unwrap());
+        item.brief.reads = vec!["design".parse().unwrap()];
+        item.repos = vec![
+            RepoWanted {
+                repo: "plumage".parse().unwrap(),
+                asked_at: Some(UnixMillis::new(100_000)),
+            },
+            RepoWanted {
+                repo: "design".parse().unwrap(),
+                asked_at: None,
+            },
+        ];
+        insta::assert_snapshot!(item_text(&item), @r"
+        token-rotation: Rotate plume tokens daily
+        unclaimed, added 2 min ago
+
+        Waiting
+          why            it waits for a roost with every repo it needs; none asked for work lately in design (never); add a repo to a roost with `plumage repo add NAME REMOTE`
+
+        Scope
+          repo           plumage
+          reads          design
+        ");
+    }
+
+    #[test]
     fn prints_an_item_from_before_briefs() {
         insta::assert_snapshot!(item_text(&bare()));
     }
@@ -318,6 +352,7 @@ mod tests {
             out_of_scope: vec!["The login page".parse().unwrap()],
             checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
             judge: vec!["Old tokens stop working".parse().unwrap()],
+            reads: vec!["design".parse().unwrap(), "docs".parse().unwrap()],
         };
         item.links = Links {
             parent: Some("auth-overhaul".parse().unwrap()),

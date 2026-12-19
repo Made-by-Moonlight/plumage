@@ -7,7 +7,7 @@ mod files {
         Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
         RemoteAddress, RepoSource, Role, SaveRecordError, SessionId, Submission, full_reason,
     };
-    use plumage_client_records::{PAUSED, RecordFiles};
+    use plumage_client_records::{PAUSED, REPOS, RecordFiles};
     use plumage_client_testing::records_contract;
     use plumage_kernel::UnixMillis;
     use tempfile::TempDir;
@@ -17,13 +17,20 @@ mod files {
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             model: None,
-            repo: RepoSource {
-                name: "plumage".parse().unwrap(),
-                remote: RemoteAddress::new("https://me:s3cret@example.com/x"),
-            },
             tags: Vec::new(),
             role: Role::Builder,
         })
+    }
+
+    fn repo(name: &str, remote: &str) -> RepoSource {
+        RepoSource {
+            name: name.parse().unwrap(),
+            remote: RemoteAddress::new(remote),
+        }
+    }
+
+    fn plumage() -> RepoSource {
+        repo("plumage", "https://me:s3cret@example.com/x")
     }
 
     #[test]
@@ -54,7 +61,7 @@ mod files {
             (good[..good.len() / 2].to_owned(), "EOF"),
             (String::new(), "EOF"),
             (
-                good.replace("\"version\": 5", "\"version\": 6"),
+                good.replace("\"version\": 6", "\"version\": 7"),
                 "another version",
             ),
             (
@@ -94,6 +101,7 @@ mod files {
         expected.tally.unfinished = 2;
         expected.duty = Duty::Working {
             item: "a".parse().unwrap(),
+            repo: "plumage".parse().unwrap(),
             submitted_before: None,
         };
         assert_eq!(records.load().unwrap(), [expected.clone()]);
@@ -129,6 +137,7 @@ mod files {
                 r#"{ "state": "submitted", "item": "a" }"#,
                 Duty::Submitted {
                     item: "a".parse().unwrap(),
+                    repo: "plumage".parse().unwrap(),
                 },
             ),
             (
@@ -136,6 +145,7 @@ mod files {
                      "submitted_before": { "summary": "Done.", "final_commit": null } }"#,
                 Duty::Working {
                     item: "a".parse().unwrap(),
+                    repo: "plumage".parse().unwrap(),
                     submitted_before: Some(Offered {
                         work: Submission {
                             summary: "Done.".parse().unwrap(),
@@ -175,10 +185,159 @@ mod files {
         expected.notices = vec!["look".to_owned()];
         expected.duty = Duty::Submitted {
             item: "a".parse().unwrap(),
+            repo: "plumage".parse().unwrap(),
         };
         assert_eq!(expected.removal, None);
         let records = RecordFiles::new(home.path());
         assert_eq!(records.load().unwrap(), [expected]);
+    }
+
+    const VERSION_5: &str = r#"{
+      "version": 5, "plume": "PLUME", "harness": "claude", "model": "sonnet", "repo": "REPO",
+      "remote": "REMOTE", "tags": ["auth"], "designer": false,
+      "session": { "marker": "PLUMAGE_SESSION_1", "processes": [{ "id": 4000000, "started": 9 }] },
+      "duty": { "state": "working", "item": "token-rotation",
+                "submitted_before": { "summary": "Done.", "final_commit": null, "checked": true } },
+      "conversation": { "session": "sess-1", "item": "token-rotation", "submitted": true },
+      "tally": { "never_asked": 0, "unfinished": 0, "failed_checks": 0, "broken_off": 0,
+                 "given_back": 0, "lost": 0, "no_files": 0 },
+      "faulty": null, "notices": [], "removal": null
+    }"#;
+
+    fn version_5(plume: &str, repo: &str, remote: &str) -> String {
+        VERSION_5
+            .replace("PLUME", plume)
+            .replace("REPO", repo)
+            .replace("REMOTE", remote)
+    }
+
+    #[test]
+    fn a_version_5_plume_holding_an_item_carries_it_on_and_its_repo_joins_the_roost() {
+        let home = TempDir::new().unwrap();
+        let remote = "https://me:s3cret@example.com/x";
+        fs::write(
+            home.path().join("tawny.json"),
+            version_5("tawny", "plumage", remote),
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("snowy.json"),
+            version_5("snowy", "design", "/srv/design.git"),
+        )
+        .unwrap();
+        fs::write(
+            home.path().join("wren.json"),
+            version_5("wren", "plumage", "/elsewhere.git"),
+        )
+        .unwrap();
+        let records = RecordFiles::new(home.path());
+        records
+            .set_repos(&[repo("atlas", "/srv/atlas.git")])
+            .unwrap();
+
+        let loaded = records.load().unwrap();
+
+        let names: Vec<&str> = loaded.iter().map(|one| one.setup.plume.as_str()).collect();
+        assert_eq!(names, ["snowy", "tawny", "wren"]);
+        let tawny = &loaded[1];
+        assert_eq!(
+            tawny.duty,
+            Duty::Working {
+                item: "token-rotation".parse().unwrap(),
+                repo: "plumage".parse().unwrap(),
+                submitted_before: Some(Offered {
+                    work: Submission {
+                        summary: "Done.".parse().unwrap(),
+                        final_commit: None,
+                    },
+                    checked: true,
+                }),
+            }
+        );
+        assert_eq!(
+            tawny.conversation,
+            Some(Conversation {
+                session: SessionId::new("sess-1"),
+                item: "token-rotation".parse().unwrap(),
+                submitted: true,
+            })
+        );
+        assert_eq!(tawny.setup.model.as_deref(), Some("sonnet"));
+        assert!(tawny.session.is_some());
+        assert_eq!(
+            loaded[0].duty.holding().map(|(_, repo)| repo.as_str()),
+            Some("design")
+        );
+        assert_eq!(
+            records.repos().unwrap(),
+            [
+                repo("atlas", "/srv/atlas.git"),
+                repo("design", "/srv/design.git"),
+                plumage(),
+            ]
+        );
+        let rewritten = fs::read_to_string(home.path().join("tawny.json")).unwrap();
+        assert!(rewritten.contains("\"version\": 6"), "{rewritten}");
+        assert!(!rewritten.contains("s3cret"), "{rewritten}");
+        assert_eq!(records.load().unwrap(), loaded);
+        assert_eq!(records.repos().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_record_that_cannot_say_which_repo_it_holds_is_damaged() {
+        let home = TempDir::new().unwrap();
+        let path = home.path().join("tawny.json");
+        let records = RecordFiles::new(home.path());
+        let old = version_5("tawny", "plumage", "/x.git");
+        for (bad, reason) in [
+            (
+                old.replace("\"version\": 5", "\"version\": 6")
+                    .replace("\"repo\": \"plumage\",\n      \"remote\": \"/x.git\",", ""),
+                "duty.repo",
+            ),
+            (old.replace("\"remote\": \"/x.git\",", ""), "remote"),
+            (
+                old.replace("\"repo\": \"plumage\",", ""),
+                "a remote needs its repo",
+            ),
+            (
+                old.replace("\"repo\": \"plumage\",", "")
+                    .replace("\"remote\": \"/x.git\",", ""),
+                "a record this old names its repo",
+            ),
+        ] {
+            fs::write(&path, &bad).unwrap();
+            let loaded = records.load();
+            let Err(error @ LoadRecordError::Damaged { .. }) = loaded else {
+                panic!("{reason}: {loaded:?}");
+            };
+            assert!(error.to_string().contains(reason), "{reason}: {error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
+        assert_eq!(records.repos().unwrap(), []);
+    }
+
+    #[test]
+    fn damaged_repos_are_named_and_left_alone() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        records.set_repos(&[plumage()]).unwrap();
+        let path = home.path().join(REPOS);
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let good = fs::read_to_string(&path).unwrap();
+        for bad in [
+            String::new(),
+            good.replace("\"version\": 6", "\"version\": 5"),
+            good.replace("\"plumage\"", "\"\""),
+        ] {
+            fs::write(&path, &bad).unwrap();
+            let Err(error @ LoadRecordError::Damaged { .. }) = records.repos() else {
+                panic!("{bad:?} was believed");
+            };
+            assert!(error.to_string().contains(REPOS), "{error}");
+            assert!(records.load().is_ok());
+        }
     }
 
     #[test]
@@ -199,7 +358,7 @@ mod files {
         records.set_paused(Some(UnixMillis::new(7))).unwrap();
         let path = home.path().join(PAUSED);
         let good = fs::read_to_string(&path).unwrap();
-        for bad in [String::new(), good.replace('5', "9"), "{}".to_owned()] {
+        for bad in [String::new(), good.replace('6', "9"), "{}".to_owned()] {
             fs::write(&path, &bad).unwrap();
             let Err(error @ LoadRecordError::Damaged { .. }) = records.paused_since() else {
                 panic!("{bad:?} was believed");

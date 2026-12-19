@@ -1,9 +1,9 @@
 use std::fmt::Display;
 
-use plumage_client_app::{Asking, CheckReport, ItemChanges, ProgressNote, Questions};
+use plumage_client_app::{Asking, Assignee, CheckReport, ItemChanges, ProgressNote, Questions};
 use plumage_client_domain::{
     AskedQuestion, Brief, Card, CardState, CheckRun, Checked, ItemDetail, Links, Pausing,
-    ProgressEntry, WorkResult,
+    ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -264,6 +264,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Paths) => Ok(ItemField::Paths),
         Ok(pb::ItemField::OutOfScope) => Ok(ItemField::OutOfScope),
         Ok(pb::ItemField::Tags) => Ok(ItemField::Tags),
+        Ok(pb::ItemField::Reads) => Ok(ItemField::Reads),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -285,6 +286,20 @@ pub fn edit(sent: &pb::ItemEdit) -> Result<ItemEdit, WireError> {
     })
 }
 
+pub fn assign_request(assignee: &Assignee) -> pb::AssignItemRequest {
+    pb::AssignItemRequest {
+        plume: assignee.plume.to_string(),
+        repo: assignee
+            .repos
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        tags: assignee.tags.iter().map(ToString::to_string).collect(),
+        explains_questions: true,
+        repos: assignee.repos.iter().map(ToString::to_string).collect(),
+    }
+}
+
 pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> pb::EditItemRequest {
     let entries = |values: Vec<String>| pb::Entries { entries: values };
     pb::EditItemRequest {
@@ -296,6 +311,7 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         paths: changes.paths.as_deref().map(all_sent).map(entries),
         out_of_scope: changes.out_of_scope.as_deref().map(all_sent).map(entries),
         tags: changes.tags.as_deref().map(all_sent).map(entries),
+        reads: changes.reads.as_deref().map(all_sent).map(entries),
     }
 }
 
@@ -338,6 +354,7 @@ fn brief(brief: &pb::Brief) -> Result<Brief, WireError> {
         out_of_scope: each(&brief.out_of_scope, text("out_of_scope", Line::parse))?,
         checks: each(&brief.checks, text("checks", CheckCommand::parse))?,
         judge: each(&brief.judge, text("judge", Line::parse))?,
+        reads: each(&brief.reads, text("reads", RepoName::parse))?,
     })
 }
 
@@ -408,6 +425,16 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .collect::<Result<_, _>>()?,
         decision: response.decision.as_ref().map(decision).transpose()?,
         edits: response.edits.iter().map(edit).collect::<Result<_, _>>()?,
+        repos: response
+            .repos
+            .iter()
+            .map(|wanted| {
+                Ok(RepoWanted {
+                    repo: text("repos.repo", RepoName::parse)(&wanted.repo)?,
+                    asked_at: wanted.asked_at_ms.map(UnixMillis::new),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
     })
 }
 
@@ -535,6 +562,7 @@ pub fn brief_request(brief: &Brief) -> pb::Brief {
         out_of_scope: all_sent(&brief.out_of_scope),
         checks: all_sent(&brief.checks),
         judge: all_sent(&brief.judge),
+        reads: all_sent(&brief.reads),
     }
 }
 
@@ -550,11 +578,13 @@ pub fn links_request(links: &Links) -> pb::Links {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_domain::{Brief, CardState, Links};
-    use plumage_kernel::{ItemField, ItemKind};
+    use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
+    use plumage_kernel::{ItemField, ItemKind, RepoName, UnixMillis};
     use plumage_protocol::board::v1 as pb;
 
-    use super::{WireError, card, detail};
+    use plumage_client_app::Assignee;
+
+    use super::{WireError, assign_request, card, detail};
 
     fn item(state: Option<pb::item::State>) -> pb::Item {
         pb::Item {
@@ -688,11 +718,68 @@ mod tests {
             questions: Vec::new(),
             decision: None,
             edits: Vec::new(),
+            repos: Vec::new(),
         })
         .unwrap();
 
         assert_eq!(old.brief, Brief::default());
         assert_eq!(old.links, Links::default());
+        assert_eq!(old.repos, []);
+    }
+
+    #[test]
+    fn a_server_from_before_many_repos_hears_the_first_repo() {
+        let assignee = Assignee {
+            plume: "tawny".parse().unwrap(),
+            repos: vec!["plumage".parse().unwrap(), "design".parse().unwrap()],
+            tags: Vec::new(),
+        };
+        let request = assign_request(&assignee);
+        assert_eq!(request.repo, "plumage");
+        assert_eq!(request.repos, ["plumage", "design"]);
+        let none = assign_request(&Assignee {
+            repos: Vec::new(),
+            ..assignee
+        });
+        assert_eq!((none.repo.as_str(), none.repos.len()), ("", 0));
+    }
+
+    #[test]
+    fn reads_the_repos_an_item_needs() {
+        let read = detail(pb::GetItemResponse {
+            item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
+            brief: Some(pb::Brief {
+                repo: "plumage".to_owned(),
+                reads: vec!["design".to_owned()],
+                ..pb::Brief::default()
+            }),
+            repos: vec![
+                pb::RepoWanted {
+                    repo: "plumage".to_owned(),
+                    asked_at_ms: Some(7),
+                },
+                pb::RepoWanted {
+                    repo: "design".to_owned(),
+                    asked_at_ms: None,
+                },
+            ],
+            ..pb::GetItemResponse::default()
+        })
+        .unwrap();
+        assert_eq!(read.brief.reads, [RepoName::parse("design").unwrap()]);
+        assert_eq!(
+            read.repos,
+            [
+                RepoWanted {
+                    repo: RepoName::parse("plumage").unwrap(),
+                    asked_at: Some(UnixMillis::new(7)),
+                },
+                RepoWanted {
+                    repo: RepoName::parse("design").unwrap(),
+                    asked_at: None,
+                },
+            ]
+        );
     }
 
     #[test]
@@ -723,7 +810,20 @@ mod tests {
             questions: Vec::new(),
             decision: None,
             edits: Vec::new(),
+            repos: Vec::new(),
         };
+        let mut bad = full();
+        bad.repos = vec![pb::RepoWanted {
+            repo: " ".to_owned(),
+            asked_at_ms: None,
+        }];
+        assert!(matches!(
+            detail(bad),
+            Err(WireError::BadText {
+                field: "repos.repo",
+                ..
+            })
+        ));
         let mut bad = full();
         bad.decision = Some(plumage_protocol::board::v1::Decision {
             id: "tokens-d1".to_owned(),

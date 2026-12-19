@@ -3,7 +3,7 @@ use std::future::Future;
 use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, Thread, ThreadId, UnixMillis,
+    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, RepoName, Thread, ThreadId, UnixMillis,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -86,6 +86,13 @@ impl Recorded for Noted {
             ..Change::to(self.item.clone(), Some(read_at))
         }
     }
+}
+
+/// When a roost last asked for work in a repo, which tells whether any roost has that repo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkAsked {
+    pub repo: RepoName,
+    pub at: UnixMillis,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -184,6 +191,16 @@ pub trait ItemStore: Send + Sync {
         &self,
         items: &[(ItemName, Revision)],
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
+
+    /// Notes that a roost asked for work in each of these repos at `at`, in the place of what was
+    /// noted of them before. Other repos are left as they were.
+    fn asked_for_work(
+        &self,
+        asked: &[WorkAsked],
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// When work was last asked for in each repo ever noted, ordered by repo.
+    fn work_asked(&self) -> impl Future<Output = Result<Vec<WorkAsked>, ItemStoreError>> + Send;
 }
 
 /// A design thread as the store holds it, with the revision a write must name.
@@ -221,13 +238,13 @@ pub trait ThreadStore: Send + Sync {
         items: &[Change],
     ) -> impl Future<Output = Result<(), UpdateError>> + Send;
 
-    /// Notes that a designer plume asked for replies to write, in the place of what was noted of
-    /// it before.
+    /// Notes that a designer plume asked for replies to write in a repo, in the place of what was
+    /// noted of it for that repo before.
     fn seen_designer(
         &self,
         seen: &DesignerSeen,
     ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
 
-    /// Every designer plume noted, ordered by name.
+    /// Every designer plume noted, once for each repo it asked in, ordered by name and then repo.
     fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> + Send;
 }

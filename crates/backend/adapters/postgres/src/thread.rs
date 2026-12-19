@@ -96,6 +96,7 @@ pub struct DraftRow {
     checks: String,
     paths: String,
     out_of_scope: String,
+    reads: String,
     needs: String,
     sent_by: Option<String>,
     sent_at: Option<i64>,
@@ -185,6 +186,7 @@ pub struct DraftColumns<'a> {
     pub checks: String,
     pub paths: String,
     pub out_of_scope: String,
+    pub reads: String,
     pub needs: String,
     pub sent_by: Option<&'a str>,
     pub sent_at: Option<i64>,
@@ -203,6 +205,7 @@ impl<'a> DraftColumns<'a> {
             checks: joined(draft.checks.iter().map(CheckCommand::as_str), "\n"),
             paths: joined(draft.paths.iter().map(Line::as_str), "\n"),
             out_of_scope: joined(draft.out_of_scope.iter().map(Line::as_str), "\n"),
+            reads: joined(draft.reads.iter().map(RepoName::as_str), "\n"),
             needs: joined(draft.needs.iter().map(ItemName::as_str), " "),
             sent_by: sent.map(|sent| sent.by.as_str()),
             sent_at: sent.map(|sent| sent.at.get()),
@@ -292,6 +295,10 @@ impl DraftRow {
             paths: lines(&self.paths, Line::parse).map_err(bad_text(row, "paths"))?,
             out_of_scope: lines(&self.out_of_scope, Line::parse)
                 .map_err(bad_text(row, "out_of_scope"))?,
+            reads: lines(&self.reads, RepoName::parse)
+                .map_err(bad_text(row, "reads"))?
+                .into_iter()
+                .collect(),
             needs: self
                 .needs
                 .split_whitespace()

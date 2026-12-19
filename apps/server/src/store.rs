@@ -1,6 +1,6 @@
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError,
+    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
@@ -114,6 +114,20 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.delete(items).await,
             AnyStore::Postgres(store) => store.delete(items).await,
+        }
+    }
+
+    async fn asked_for_work(&self, asked: &[WorkAsked]) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.asked_for_work(asked).await,
+            AnyStore::Postgres(store) => store.asked_for_work(asked).await,
+        }
+    }
+
+    async fn work_asked(&self) -> Result<Vec<WorkAsked>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.work_asked().await,
+            AnyStore::Postgres(store) => store.work_asked().await,
         }
     }
 }

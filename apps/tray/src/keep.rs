@@ -149,7 +149,7 @@ mod tests {
         let roost = FakeRoostControl::with(vec![PlumeStatus {
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: "plumage".parse().unwrap(),
+            repo: None,
             doing: Doing::LookingForWork,
             notices: Vec::new(),
         }]);

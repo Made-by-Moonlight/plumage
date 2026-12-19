@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{CardState, Checked, ItemDetail};
 use plumage_kernel::{
-    BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
+    BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question, RepoName,
 };
 
 /// Everything one agent is told about the one item it works on.
@@ -23,6 +23,15 @@ pub struct Assignment {
     /// or puts right carries out, as it is worded now.
     pub decision: Option<Decision>,
     pub job: Job,
+    /// The other repos the item reads, each checked out fresh beside the workspace.
+    pub reads: Vec<ReadCheckout>,
+}
+
+/// A repo to read, at its latest default branch. Nothing written there is kept or submitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadCheckout {
+    pub repo: RepoName,
+    pub path: PathBuf,
 }
 
 /// What the role asks for. It comes from the item, not from the plume.

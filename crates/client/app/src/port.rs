@@ -38,6 +38,7 @@ pub struct ItemChanges {
     pub paths: Option<Vec<Line>>,
     pub out_of_scope: Option<Vec<Line>>,
     pub tags: Option<Vec<Tag>>,
+    pub reads: Option<Vec<RepoName>>,
 }
 
 /// The item as edited, and what changed; `None` if nothing did.
@@ -51,8 +52,9 @@ pub struct Edited {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
     pub plume: PlumeName,
-    /// Only items in this repo are offered.
-    pub repo: RepoName,
+    /// Every repo the plume's roost has. Only items whose repo, and every repo they read, are among
+    /// these are offered. The first one is all that servers older than many repos look at.
+    pub repos: Vec<RepoName>,
     /// Items sharing any of these come first.
     pub tags: Vec<Tag>,
 }
@@ -536,12 +538,13 @@ pub struct Reply {
 /// The design threads as a designer plume sees them: the one reply it writes, held on a lease.
 /// Implemented over gRPC in `client/adapters/api`. It can only ever propose.
 pub trait Replies: Send + Sync {
-    /// The thread whose reply the plume writes now, held for it, or `None` if none waits. Asking
-    /// also tells people that the plume is around.
+    /// The thread whose reply the plume writes now, held for it, or `None` if none waits in any of
+    /// these repos or in none. Asking also tells people that the plume is around. The first repo
+    /// is all that servers older than many repos look at.
     fn take_reply(
         &self,
         plume: &PlumeName,
-        repo: &RepoName,
+        repos: &[RepoName],
     ) -> impl Future<Output = Result<Option<Thread>, DesignApiError>> + Send;
 
     /// Renews the plume's hold on the reply, or lets go of it.

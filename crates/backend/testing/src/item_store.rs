@@ -6,11 +6,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError,
+    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
 use plumage_kernel::ItemEdit;
-use plumage_kernel::{DesignerSeen, Fault, ItemName, PlumeName, QuestionId, ThreadId, UnixMillis};
+use plumage_kernel::{
+    DesignerSeen, Fault, ItemName, PlumeName, QuestionId, RepoName, ThreadId, UnixMillis,
+};
 
 use crate::InjectedFault;
 
@@ -47,7 +49,8 @@ impl Entry {
 pub struct InMemoryItemStore {
     items: Mutex<BTreeMap<ItemName, Entry>>,
     threads: Mutex<BTreeMap<ThreadId, StoredThread>>,
-    designers: Mutex<BTreeMap<PlumeName, DesignerSeen>>,
+    designers: Mutex<BTreeMap<(PlumeName, RepoName), DesignerSeen>>,
+    asked: Mutex<BTreeMap<RepoName, UnixMillis>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -325,7 +328,7 @@ impl ThreadStore for InMemoryItemStore {
             self.designers
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .insert(seen.plume.clone(), seen.clone());
+                .insert((seen.plume.clone(), seen.repo.clone()), seen.clone());
         });
         ready(noted)
     }
@@ -404,5 +407,32 @@ impl ItemStore for InMemoryItemStore {
         items: &[(ItemName, Revision)],
     ) -> impl Future<Output = Result<(), UpdateError>> {
         ready(self.delete_now(items))
+    }
+
+    fn asked_for_work(
+        &self,
+        asked: &[WorkAsked],
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let noted = self.threads_now().map(|_| {
+            let mut known = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            for one in asked {
+                known.insert(one.repo.clone(), one.at);
+            }
+        });
+        ready(noted)
+    }
+
+    fn work_asked(&self) -> impl Future<Output = Result<Vec<WorkAsked>, ItemStoreError>> {
+        let seen = self.threads_now().map(|_| {
+            let known = self.asked.lock().unwrap_or_else(PoisonError::into_inner);
+            known
+                .iter()
+                .map(|(repo, at)| WorkAsked {
+                    repo: repo.clone(),
+                    at: *at,
+                })
+                .collect()
+        });
+        ready(seen)
     }
 }

@@ -237,7 +237,7 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Working { item, .. } if item == *given => {}
             Duty::Working { .. } | Duty::Free | Duty::Submitted { .. } => {
                 match self.begin(given).await {
-                    Ok(()) | Err(_) => {}
+                    Ok(_) | Err(_) => {}
                 }
             }
         }

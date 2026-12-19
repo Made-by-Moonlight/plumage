@@ -365,7 +365,7 @@ mod board_actions {
     fn assignee() -> Assignee {
         Assignee {
             plume: tawny(),
-            repo: RepoName::parse("plumage").unwrap(),
+            repos: vec![RepoName::parse("plumage").unwrap()],
             tags: Vec::new(),
         }
     }
@@ -378,7 +378,7 @@ mod board_actions {
         assert_eq!(block_on(actions.assign_item(&assignee())).unwrap(), None);
 
         let mut here = draft("here");
-        here.brief.repo = Some(assignee().repo);
+        here.brief.repo = Some(RepoName::parse("plumage").unwrap());
         block_on(actions.add(&here)).unwrap();
         let card = block_on(actions.assign_item(&assignee())).unwrap().unwrap();
 

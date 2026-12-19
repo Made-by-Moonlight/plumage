@@ -3,12 +3,12 @@ mod agent_session {
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AskPersonError, AskQuestionError,
-        AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, ClaimAction,
-        Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError, LoadBoardError,
-        OpenSessionError, PrepareError, ProgressNote, RemoteAddress, RepoSource, ResumeError,
-        ReviewError, SaveError, SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing,
-        Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
-        WithdrawQuestionError, WorkspaceProblem,
+        AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, CheckoutError,
+        ClaimAction, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError,
+        LoadBoardError, OpenSessionError, PrepareError, ProgressNote, RemoteAddress, RepoSource,
+        ResumeError, ReviewError, SaveError, SaveHandoffError, SaveProgressError, Seat,
+        ShowItemError, Standing, Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError,
+        WithdrawError, WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -33,6 +33,10 @@ mod agent_session {
 
     fn prose(raw: &str) -> Prose {
         Prose::parse(raw).unwrap()
+    }
+
+    fn design() -> RepoName {
+        RepoName::parse("design").unwrap()
     }
 
     fn unreachable() -> BoardApiError {
@@ -168,14 +172,22 @@ mod agent_session {
         }
 
         fn seat(&self, who: &str) -> Seat {
+            let source = |name: &RepoName| RepoSource {
+                name: name.clone(),
+                remote: RemoteAddress::new("fake"),
+            };
             Seat {
                 plume: plume(who),
                 tags: Vec::new(),
-                repo: RepoSource {
-                    name: self.repo.clone(),
-                    remote: RemoteAddress::new("fake"),
-                },
+                repo: source(&self.repo),
+                repos: vec![source(&self.repo), source(&design())],
             }
+        }
+
+        fn add_reading(&self, raw: &str, reads: &[RepoName]) {
+            let mut draft = self.draft(raw, None, Links::default());
+            draft.brief.reads = reads.to_vec();
+            block_on(self.board.add(&draft)).unwrap();
         }
 
         fn try_open(&self, who: &str) -> Result<Session, OpenSessionError> {
@@ -743,6 +755,15 @@ mod agent_session {
                 WorkspaceProblem::NotReviewable(ReviewError::Busy)
             }
             WorkspaceProblem::NothingToReview => WorkspaceProblem::NothingToReview,
+            WorkspaceProblem::OtherRepo { repo, holds } => WorkspaceProblem::OtherRepo {
+                repo: repo.clone(),
+                holds: holds.clone(),
+            },
+            WorkspaceProblem::UnknownRepo(repo) => WorkspaceProblem::UnknownRepo(repo.clone()),
+            WorkspaceProblem::NotReadable { repo, .. } => WorkspaceProblem::NotReadable {
+                repo: repo.clone(),
+                source: CheckoutError::Busy,
+            },
         };
         (session, problem)
     }
@@ -773,6 +794,81 @@ mod agent_session {
         world.files.fail_next_prepare(PrepareError::Busy);
         let (_, problem) = assert_workspace_failed(&world, "a");
         assert!(matches!(problem, WorkspaceProblem::NotPrepared(_)));
+    }
+
+    #[test]
+    fn an_item_names_repos_to_read_and_whoami_says_where_each_is_and_that_none_is_kept() {
+        let world = World::new();
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        world.add_reading("a", &[design()]);
+        let mut session = world.open("tawny");
+
+        let assignment = assigned(&mut session);
+
+        let [read] = assignment.reads.as_slice() else {
+            panic!("{:?}", assignment.reads);
+        };
+        assert_eq!(read.repo, design());
+        assert!(!read.path.starts_with(session.folder()));
+        assert_eq!(
+            world.files.read(&read.path, "spec").as_deref(),
+            Some("tokens live a day")
+        );
+        let text = say(&mut session, AgentCall::Whoami).text;
+        for part in [
+            "Other repos to read, each in its own folder at its latest default branch:",
+            &format!("- design: {}\n", read.path.display()),
+            "Nothing you change or commit there is saved or submitted",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+    }
+
+    #[test]
+    fn an_item_in_another_repo_or_one_to_read_that_fails_is_given_back() {
+        let world = World::new();
+        let mut draft = world.draft("a", None, Links::default());
+        draft.brief.repo = Some(design());
+        block_on(world.board.add(&draft)).unwrap();
+        let (_, problem) = assert_workspace_failed(&world, "a");
+        assert!(matches!(
+            problem,
+            WorkspaceProblem::OtherRepo { repo, holds } if repo == design() && holds == world.repo
+        ));
+
+        let world = World::new();
+        world.add_reading("a", &[design()]);
+        world.files.fail_next_checkout(CheckoutError::Busy);
+        let (_, problem) = assert_workspace_failed(&world, "a");
+        assert!(matches!(
+            problem,
+            WorkspaceProblem::NotReadable { repo, .. } if repo == design()
+        ));
+        let unreachable = WorkspaceProblem::NotReadable {
+            repo: design(),
+            source: CheckoutError::RemoteUnreachable("down".to_owned()),
+        };
+        assert_eq!(unreachable.unreachable_remote(), Some("down"));
+
+        let world = World::new();
+        world.add_reading("a", &[design()]);
+        assigned(&mut world.open("tawny"));
+        let mut seat = world.seat("tawny");
+        seat.repos.retain(|repo| repo.name != design());
+        let opened = AgentSession::open(world.board.clone(), world.files.clone(), seat);
+        let mut session = block_on(opened).unwrap();
+        assert!(matches!(
+            block_on(session.whoami()),
+            Ok(Whoami::WorkspaceFailed(_))
+        ));
+        let Standing::WorkspaceFailed { problem, .. } = session.standing() else {
+            panic!("{:?}", session.standing());
+        };
+        assert!(matches!(&*problem, WorkspaceProblem::UnknownRepo(repo) if *repo == design()));
+        assert_eq!(world.item("a").card.state, CardState::Open);
     }
 
     #[test]
@@ -996,7 +1092,7 @@ mod agent_session {
         assert!(matches!(block_on(snowy.whoami()), Ok(Whoami::NoWork)));
         let assignee = Assignee {
             plume: plume("snowy"),
-            repo: world.repo.clone(),
+            repos: vec![world.repo.clone()],
             tags: Vec::new(),
         };
         assert_eq!(block_on(world.board.assign_item(&assignee)).unwrap(), None);

@@ -50,6 +50,11 @@ fn draft(name: &str, decision: &DecisionId) -> Result<DraftItem, Breach> {
         ],
         paths: vec![line("crates/auth src")?, line("docs/auth.md")?],
         out_of_scope: vec![line("The login page")?],
+        reads: [
+            valid(RepoName::parse("made-by-moonlight/design"))?,
+            valid(RepoName::parse("docs"))?,
+        ]
+        .into(),
         needs: [valid(ItemName::parse("alpha"))?].into(),
     })
 }
@@ -374,20 +379,48 @@ async fn lists_threads<S: ThreadStore>(store: &S) -> Result<(), Breach> {
 }
 
 async fn notes_designers<S: ThreadStore>(store: &S) -> Result<(), Breach> {
-    let check = "keeps the last sighting of each designer, ordered by name";
-    let seen = |name: &str, at: i64| -> Result<DesignerSeen, Breach> {
+    let check = "keeps the last sighting of each designer in each repo, ordered by name and repo";
+    let seen = |name: &str, repo: &str, at: i64| -> Result<DesignerSeen, Breach> {
         Ok(DesignerSeen {
             plume: plume(name)?,
-            repo: valid(RepoName::parse("made-by-moonlight/plumage"))?,
+            repo: valid(RepoName::parse(repo))?,
             at: UnixMillis::new(at),
         })
     };
-    for sighting in [seen("tawny", 5)?, seen("barn", 6)?, seen("tawny", 9)?] {
+    for sighting in [
+        seen("tawny", "plumage", 5)?,
+        seen("barn", "plumage", 6)?,
+        seen("tawny", "design", 7)?,
+        seen("tawny", "plumage", 9)?,
+    ] {
         must(store.seen_designer(&sighting).await, check)?;
     }
     let designers = must(store.designers().await, check)?;
     ensure(
-        designers == [seen("barn", 6)?, seen("tawny", 9)?],
+        designers
+            == [
+                seen("barn", "plumage", 6)?,
+                seen("tawny", "design", 7)?,
+                seen("tawny", "plumage", 9)?,
+            ],
+        check,
+        &designers,
+    )
+}
+
+pub async fn reads_designers_from_before_repos<S: ThreadStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps designers noted before repos, and notes them in more repos";
+    let seen = |repo: &str, at: i64| -> Result<DesignerSeen, Breach> {
+        Ok(DesignerSeen {
+            plume: plume("tawny")?,
+            repo: valid(RepoName::parse(repo))?,
+            at: UnixMillis::new(at),
+        })
+    };
+    must(store.seen_designer(&seen("design", 8)?).await, check)?;
+    let designers = must(store.designers().await, check)?;
+    ensure(
+        designers == [seen("design", 8)?, seen("plumage", 5)?],
         check,
         &designers,
     )

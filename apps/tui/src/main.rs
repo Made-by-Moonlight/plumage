@@ -60,6 +60,11 @@ struct AddArgs {
         help = "The repo it is about, named as the server's default checks name it"
     )]
     repo: Option<RepoName>,
+    #[arg(
+        long = "read",
+        help = "Another repo to read beside it, checked out apart; repeat for more"
+    )]
+    reads: Vec<RepoName>,
     #[arg(long = "base", help = "The full id of the commit to start from")]
     base_commit: Option<CommitId>,
     #[arg(long = "tag")]
@@ -132,10 +137,19 @@ struct SpawnArgs {
         help = "The model, as its harness names it; the harness's own choice if left out"
     )]
     model: Option<String>,
-    #[arg(long, help = "The repo it works on, named as items name it")]
-    repo: RepoName,
-    #[arg(long, help = "Where git fetches that repo from and pushes to")]
-    remote: String,
+    #[arg(
+        long,
+        requires = "remote",
+        help = "A repo to add to this machine's roost first, unless it is there; plumes work on \
+                every repo the roost has"
+    )]
+    repo: Option<RepoName>,
+    #[arg(
+        long,
+        requires = "repo",
+        help = "Where git fetches that repo from and pushes to"
+    )]
+    remote: Option<String>,
     #[arg(
         long = "tag",
         help = "It is given items with this tag first; repeat for more"
@@ -202,6 +216,29 @@ enum PlumeCommand {
         )]
         clear: bool,
     },
+    #[command(
+        subcommand,
+        about = "List, add or remove the repos plumes on this machine work on."
+    )]
+    Repo(RepoCommand),
+}
+
+#[derive(Debug, Subcommand)]
+enum RepoCommand {
+    #[command(about = "Let plumes on this machine take work from a repo, and read it.")]
+    Add {
+        #[arg(help = "The repo, named as items name it")]
+        name: RepoName,
+        #[arg(help = "Where git fetches it from and pushes to")]
+        remote: String,
+    },
+    #[command(about = "Print the repos plumes on this machine work on.")]
+    List,
+    #[command(
+        about = "Take no more work from a repo; refused while a plume holds an item in it. Its \
+                 files stay on disk."
+    )]
+    Remove { name: RepoName },
 }
 
 #[derive(Debug, ClapArgs)]
@@ -236,6 +273,11 @@ struct DraftArgs {
     why: Option<Prose>,
     #[arg(long, help = "The repo it is about; the thread's if left out")]
     repo: Option<RepoName>,
+    #[arg(
+        long = "read",
+        help = "Another repo to read beside it, checked out apart; repeat for more"
+    )]
+    reads: Vec<RepoName>,
     #[arg(long = "tag", help = "Left out, the item gets the thread's tags")]
     tags: Vec<Tag>,
     #[arg(long = "path", help = "A path worth reading first")]
@@ -531,6 +573,7 @@ enum Listed {
     Paths,
     OutOfScope,
     Tags,
+    Reads,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -563,6 +606,11 @@ struct EditArgs {
     out_of_scope: Vec<Line>,
     #[arg(long = "tag", help = "Replaces all its tags")]
     tags: Vec<Tag>,
+    #[arg(
+        long = "read",
+        help = "Another repo to read beside it; replaces them all"
+    )]
+    reads: Vec<RepoName>,
     #[arg(long = "as", help = AS_PERSON)]
     person: Option<PlumeName>,
 }

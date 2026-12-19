@@ -317,7 +317,7 @@ mod tests {
             assert_eq!(item.pause(&who, later, limit), Err(HoldError::NotClaimed));
             let assignee = Assignee {
                 plume: who,
-                repo: "plumage".parse().unwrap(),
+                repos: ["plumage".parse().unwrap()].into(),
                 tags: BTreeSet::new(),
                 explains_questions: true,
             };
@@ -559,7 +559,7 @@ mod tests {
         let offer = |item: &Item, who, explains_questions| {
             let assignee = Assignee {
                 plume: plume(who),
-                repo: "plumage".parse().unwrap(),
+                repos: ["plumage".parse().unwrap()].into(),
                 tags: BTreeSet::new(),
                 explains_questions,
             };

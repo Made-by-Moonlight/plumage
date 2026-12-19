@@ -10,7 +10,7 @@ use plumage_client_app::{
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 const OLDEST: u32 = 1;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -32,8 +32,10 @@ pub struct Stored {
     plume: String,
     harness: String,
     model: Option<String>,
-    repo: String,
-    remote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<String>,
     tags: Vec<String>,
     #[serde(default)]
     designer: bool,
@@ -74,10 +76,14 @@ enum StoredDuty {
     Free {},
     Working {
         item: String,
+        #[serde(default)]
+        repo: Option<String>,
         submitted_before: Option<StoredSubmission>,
     },
     Submitted {
         item: String,
+        #[serde(default)]
+        repo: Option<String>,
     },
 }
 
@@ -138,29 +144,43 @@ impl StoredDuty {
             Duty::Free => Self::Free {},
             Duty::Working {
                 item,
+                repo,
                 submitted_before,
             } => Self::Working {
                 item: item.to_string(),
+                repo: Some(repo.to_string()),
                 submitted_before: submitted_before.as_ref().map(|before| StoredSubmission {
                     summary: before.work.summary.to_string(),
                     final_commit: before.work.final_commit.as_ref().map(ToString::to_string),
                     checked: before.checked,
                 }),
             },
-            Duty::Submitted { item } => Self::Submitted {
+            Duty::Submitted { item, repo } => Self::Submitted {
                 item: item.to_string(),
+                repo: Some(repo.to_string()),
             },
         }
     }
 
-    fn parse(self) -> Result<Duty, Nonsense> {
+    fn parse(self, legacy: Option<&RepoSource>) -> Result<Duty, Nonsense> {
+        let repo_of = |repo: Option<String>| match (repo, legacy) {
+            (Some(repo), _) => parse("duty.repo", &repo),
+            (None, Some(legacy)) => Ok(legacy.name.clone()),
+            (None, None) => Err(Nonsense::Field {
+                field: "duty.repo",
+                text: String::new(),
+                why: "a held item needs its repo".to_owned(),
+            }),
+        };
         Ok(match self {
             Self::Free {} => Duty::Free,
             Self::Working {
                 item,
+                repo,
                 submitted_before,
             } => Duty::Working {
                 item: parse("item", &item)?,
+                repo: repo_of(repo)?,
                 submitted_before: match submitted_before {
                     None => None,
                     Some(before) => Some(Offered {
@@ -175,8 +195,9 @@ impl StoredDuty {
                     }),
                 },
             },
-            Self::Submitted { item } => Duty::Submitted {
+            Self::Submitted { item, repo } => Duty::Submitted {
                 item: parse("item", &item)?,
+                repo: repo_of(repo)?,
             },
         })
     }
@@ -270,8 +291,8 @@ impl Stored {
             plume: setup.plume.to_string(),
             harness: setup.harness.clone(),
             model: setup.model.clone(),
-            repo: setup.repo.name.to_string(),
-            remote: setup.repo.remote.as_str().to_owned(),
+            repo: None,
+            remote: None,
             tags: setup.tags.iter().map(ToString::to_string).collect(),
             designer: setup.role == Role::Designer,
             session: session.as_ref().map(|session| StoredSession {
@@ -308,19 +329,43 @@ impl Stored {
         }
     }
 
-    pub fn parse(self) -> Result<PlumeRecord, Nonsense> {
+    pub fn parse(self) -> Result<Loaded, Nonsense> {
         if !(OLDEST..=VERSION).contains(&self.version) {
             return Err(Nonsense::Version(self.version));
         }
-        Ok(PlumeRecord {
+        let legacy = match (self.repo, self.remote) {
+            (Some(repo), Some(remote)) => Some(RepoSource {
+                name: parse("repo", &repo)?,
+                remote: RemoteAddress::new(remote),
+            }),
+            (None, None) => None,
+            (Some(repo), None) => {
+                return Err(Nonsense::Field {
+                    field: "remote",
+                    text: repo,
+                    why: "a repo needs its remote".to_owned(),
+                });
+            }
+            (None, Some(remote)) => {
+                return Err(Nonsense::Field {
+                    field: "repo",
+                    text: remote,
+                    why: "a remote needs its repo".to_owned(),
+                });
+            }
+        };
+        if legacy.is_none() && self.version < VERSION {
+            return Err(Nonsense::Field {
+                field: "repo",
+                text: String::new(),
+                why: "a record this old names its repo".to_owned(),
+            });
+        }
+        let record = PlumeRecord {
             setup: PlumeSetup {
                 plume: parse("plume", &self.plume)?,
                 harness: self.harness,
                 model: self.model,
-                repo: RepoSource {
-                    name: parse("repo", &self.repo)?,
-                    remote: RemoteAddress::new(self.remote),
-                },
                 tags: self
                     .tags
                     .iter()
@@ -343,7 +388,7 @@ impl Stored {
                     })
                     .collect(),
             }),
-            duty: self.duty.parse()?,
+            duty: self.duty.parse(legacy.as_ref())?,
             conversation: match self.conversation {
                 None => None,
                 Some(cut_short) => Some(Conversation {
@@ -370,6 +415,56 @@ impl Stored {
                     UnsavedWork::Keep
                 },
             }),
-        })
+        };
+        Ok(Loaded { record, legacy })
+    }
+}
+
+pub struct Loaded {
+    pub record: PlumeRecord,
+    pub legacy: Option<RepoSource>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRepos {
+    version: u32,
+    repos: Vec<StoredRepo>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredRepo {
+    name: String,
+    remote: String,
+}
+
+impl StoredRepos {
+    pub fn of(repos: &[RepoSource]) -> Self {
+        Self {
+            version: VERSION,
+            repos: repos
+                .iter()
+                .map(|repo| StoredRepo {
+                    name: repo.name.to_string(),
+                    remote: repo.remote.as_str().to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn parse(self) -> Result<Vec<RepoSource>, Nonsense> {
+        if self.version != VERSION {
+            return Err(Nonsense::Version(self.version));
+        }
+        self.repos
+            .into_iter()
+            .map(|repo| {
+                Ok(RepoSource {
+                    name: parse("repos.name", &repo.name)?,
+                    remote: RemoteAddress::new(repo.remote),
+                })
+            })
+            .collect()
     }
 }

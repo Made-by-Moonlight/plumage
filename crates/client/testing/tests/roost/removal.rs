@@ -97,7 +97,7 @@ fn a_working_plume_is_stopped_saved_and_its_item_is_open_at_once() {
         assert!(notes[0].contains(branch.as_str()), "{notes:?}");
         assert!(notes[1].contains("/mirrors/plumage"), "{notes:?}");
 
-        let again = roost.add(&setup("tawny")).unwrap();
+        let again = roost.add(&setup("tawny"), Some(&source())).unwrap();
         assert_eq!(world.record().tally, Tally::default());
         let person = async {
             world.wait(MINUTE).await;
@@ -230,7 +230,7 @@ fn without_the_server_the_plume_is_stopped_and_saved_and_the_rest_follows_by_its
         assert_eq!(world.0.workspaces.desks(), 1, "nothing is deleted yet");
 
         assert!(matches!(
-            roost.add(&setup("tawny")).map(|_| ()),
+            roost.add(&setup("tawny"), Some(&source())).map(|_| ()),
             Err(RoostControlError::BeingRemoved)
         ));
         roost.retry(&tawny()).unwrap();

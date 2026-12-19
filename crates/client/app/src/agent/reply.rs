@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{DecisionId, PlumeName, Thread, ThreadId};
+use plumage_kernel::{DecisionId, PlumeName, RepoName, Thread, ThreadId};
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
 use crate::{BoardApi, DesignApiError, Replies, Reply, Workspaces, full_reason};
@@ -37,10 +37,8 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Ok(Whoami::Done);
         }
-        let taken = self
-            .board
-            .take_reply(&self.seat.plume, &self.seat.repo.name)
-            .await;
+        let repos: Vec<RepoName> = self.seat.repos.iter().map(|one| one.name.clone()).collect();
+        let taken = self.board.take_reply(&self.seat.plume, &repos).await;
         match taken {
             Ok(Some(held)) if &held.id == thread => {
                 self.stage = Stage::Waiting(Standing::Designing {

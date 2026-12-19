@@ -5,26 +5,31 @@ use std::sync::Arc;
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BranchName, CommitId, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
-    ReleaseReason, Remark, Settled, Stage as QuestionStage, Statement, Tag, ThreadId, Verdict,
+    ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage, Statement, Tag, ThreadId,
+    Verdict,
 };
 
-use super::assignment::{Assignment, Beginning, Finished, Job, Parent};
+use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
 use super::reply::DesignJob;
 use super::wording;
 use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
-    ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers, LoadBoardError, Opening,
-    Place, PrepareError, Prepared, ProgressNote, RepoSource, ResumeError, ReviewError, ReviewOrder,
-    SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, Submission,
-    SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
+    CheckoutError, ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers,
+    LoadBoardError, Opening, Place, PrepareError, Prepared, ProgressNote, ReadOrder, RepoSource,
+    ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork,
+    ShowItemError, StartFrom, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder,
+    Workspaces, full_reason,
 };
 
-/// The plume a session is for, and the repo it works in.
+/// The plume a session is for, the repo it works in, and every repo its roost has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seat {
     pub plume: PlumeName,
     pub tags: Vec<Tag>,
+    /// The repo of the item the roost took for the plume, which the workspace holds.
     pub repo: RepoSource,
+    /// Where items may come from, and what they may read.
+    pub repos: Vec<RepoSource>,
 }
 
 /// How a session stands, for whoever runs it.
@@ -108,6 +113,17 @@ pub enum WorkspaceProblem {
     NotReviewable(#[source] ReviewError),
     #[error("the work to verify has no final commit")]
     NothingToReview,
+    /// The roost made the workspace ready for another repo.
+    #[error("the item is in {repo}, and this session's workspace holds {holds}")]
+    OtherRepo { repo: RepoName, holds: RepoName },
+    #[error("this roost has no repo {0} to read")]
+    UnknownRepo(RepoName),
+    #[error("{repo} could not be checked out to read")]
+    NotReadable {
+        repo: RepoName,
+        #[source]
+        source: CheckoutError,
+    },
 }
 
 impl WorkspaceProblem {
@@ -115,11 +131,18 @@ impl WorkspaceProblem {
     pub fn unreachable_remote(&self) -> Option<&str> {
         match self {
             Self::NotPrepared(PrepareError::RemoteUnreachable(why))
-            | Self::NotReviewable(ReviewError::RemoteUnreachable(why)) => Some(why),
+            | Self::NotReviewable(ReviewError::RemoteUnreachable(why))
+            | Self::NotReadable {
+                source: CheckoutError::RemoteUnreachable(why),
+                ..
+            } => Some(why),
             Self::NotPrepared(_)
             | Self::NotReviewable(_)
             | Self::NotResumed(_)
-            | Self::NothingToReview => None,
+            | Self::NotReadable { .. }
+            | Self::NothingToReview
+            | Self::OtherRepo { .. }
+            | Self::UnknownRepo(_) => None,
         }
     }
 
@@ -132,7 +155,10 @@ impl WorkspaceProblem {
             Self::NotResumed(_)
             | Self::NotPrepared(_)
             | Self::NotReviewable(_)
-            | Self::NothingToReview => None,
+            | Self::NothingToReview
+            | Self::OtherRepo { .. }
+            | Self::UnknownRepo(_)
+            | Self::NotReadable { .. } => None,
         }
     }
 }
@@ -469,7 +495,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     async fn take_item(&mut self) -> Result<Whoami, WhoamiError> {
         let assignee = Assignee {
             plume: self.seat.plume.clone(),
-            repo: self.seat.repo.name.clone(),
+            repos: self.seat.repos.iter().map(|one| one.name.clone()).collect(),
             tags: self.seat.tags.clone(),
         };
         let card = BoardActions { api: &self.board }
@@ -498,8 +524,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             None => self.set_up_work(&item).await,
         };
-        let job = match ready {
-            Ok(job) => job,
+        let ready = match ready {
+            Ok(job) => self.open_reads(&item).await.map(|reads| (job, reads)),
+            Err(problem) => Err(problem),
+        };
+        let (job, beside) = match ready {
+            Ok(ready) => ready,
             Err(problem) => {
                 return Ok(match problem.unreachable_remote() {
                     Some(why) => {
@@ -521,6 +551,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             answered,
             decision,
             job,
+            reads: beside,
         });
         self.stage = Stage::Working {
             assignment: assignment.clone(),
@@ -596,6 +627,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .clone()
             .or_else(|| submitted.and_then(|result| result.final_commit.clone()))
             .ok_or(WorkspaceProblem::NothingToReview)?;
+        self.in_seat_repo(item.brief.repo.as_ref().or(work.brief.repo.as_ref()))?;
         let order = ReviewOrder {
             plume: self.seat.plume.clone(),
             repo: self.seat.repo.clone(),
@@ -621,6 +653,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     async fn set_up_work(&mut self, item: &ItemDetail) -> Result<Job, WorkspaceProblem> {
+        self.in_seat_repo(item.brief.repo.as_ref())?;
         let resumed = self.workspaces.resume(&self.place(), &item.card.name).await;
         match resumed {
             Ok(resumed) => {
@@ -650,6 +683,41 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 | ResumeError::Unavailable(_)),
             ) => Err(WorkspaceProblem::NotResumed(error)),
         }
+    }
+
+    /// An item that names no repo is worked on in the seat's.
+    fn in_seat_repo(&self, repo: Option<&RepoName>) -> Result<(), WorkspaceProblem> {
+        match repo {
+            Some(repo) if *repo != self.seat.repo.name => Err(WorkspaceProblem::OtherRepo {
+                repo: repo.clone(),
+                holds: self.seat.repo.name.clone(),
+            }),
+            Some(_) | None => Ok(()),
+        }
+    }
+
+    async fn open_reads(&self, item: &ItemDetail) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {
+        let mut reads = Vec::new();
+        for repo in &item.brief.reads {
+            let source = self.seat.repos.iter().find(|one| one.name == *repo);
+            let source = source.ok_or_else(|| WorkspaceProblem::UnknownRepo(repo.clone()))?;
+            let order = ReadOrder {
+                plume: self.seat.plume.clone(),
+                beside: self.seat.repo.name.clone(),
+                repo: source.clone(),
+            };
+            let path = self.workspaces.open_read(&order).await.map_err(|source| {
+                WorkspaceProblem::NotReadable {
+                    repo: repo.clone(),
+                    source,
+                }
+            })?;
+            reads.push(ReadCheckout {
+                repo: repo.clone(),
+                path,
+            });
+        }
+        Ok(reads)
     }
 
     async fn prepare(&self, item: &ItemDetail) -> Result<(Prepared, Beginning), PrepareError> {

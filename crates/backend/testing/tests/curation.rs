@@ -111,7 +111,7 @@ mod curation {
             };
             let assignee = Assignee {
                 plume: plume(who),
-                repo: RepoName::parse("plumage").unwrap(),
+                repos: [RepoName::parse("plumage").unwrap()].into(),
                 tags: BTreeSet::new(),
                 explains_questions: true,
             };

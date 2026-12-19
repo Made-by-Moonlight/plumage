@@ -12,6 +12,8 @@ Goal
 
 Scope
   repo           made-by-moonlight/plumage
+  reads          design
+                 docs
   base commit    a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
   tags           auth
   paths          crates/auth

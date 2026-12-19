@@ -179,6 +179,8 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     | RoostControlError::UnknownHarness { .. }
                     | RoostControlError::HarnessMissing(_)
                     | RoostControlError::OtherAddress
+                    | RoostControlError::UnknownRepo
+                    | RoostControlError::RepoInUse { .. }
                     | RoostControlError::NotRecorded(_)
                     | RoostControlError::NotEnded(_)
                     | RoostControlError::NotSaved(_)

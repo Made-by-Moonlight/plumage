@@ -9,9 +9,9 @@ mod socket {
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
-    use plumage_kernel::{Fault, ItemName, PlumeName, UnixMillis};
+    use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, UnixMillis};
     use tempfile::TempDir;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{UnixListener, UnixStream};
 
     #[derive(Default)]
@@ -70,10 +70,11 @@ mod socket {
             Doing::Stopped,
         ]
         .into_iter()
-        .map(|doing| PlumeStatus {
+        .enumerate()
+        .map(|(number, doing)| PlumeStatus {
             plume: "tawny".parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: "plumage".parse().unwrap(),
+            repo: (number % 2 == 0).then(|| "plumage".parse().unwrap()),
             doing,
             notices: vec!["look".to_owned()],
         })
@@ -83,7 +84,19 @@ mod socket {
             plumes,
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
+            repos: vec![plumage(), repo("design", "/srv/design.git")],
         }
+    }
+
+    fn repo(name: &str, remote: &str) -> RepoSource {
+        RepoSource {
+            name: name.parse().unwrap(),
+            remote: RemoteAddress::new(remote),
+        }
+    }
+
+    fn plumage() -> RepoSource {
+        repo("plumage", "git@example.com:a/b")
     }
 
     fn toolchain() -> Toolchain {
@@ -95,9 +108,28 @@ mod socket {
     }
 
     impl RoostControl for Scripted {
-        fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
-            let remote = setup.repo.remote.as_str();
-            ready(self.answer(format!("{setup:?} {remote}"), ()))
+        fn spawn(
+            &self,
+            setup: &PlumeSetup,
+            bringing: Option<&RepoSource>,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            let remote = bringing.map(|repo| repo.remote.as_str());
+            ready(self.answer(format!("{setup:?} {bringing:?} {remote:?}"), ()))
+        }
+
+        fn add_repo(
+            &self,
+            repo: &RepoSource,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            let said = format!("add {} {}", repo.name, repo.remote.as_str());
+            ready(self.answer(said, ()))
+        }
+
+        fn remove_repo(
+            &self,
+            name: &RepoName,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("remove repo {name}"), ()))
         }
 
         fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
@@ -161,19 +193,23 @@ mod socket {
             plume: tawny.clone(),
             harness: "claude".to_owned(),
             model: Some("small".to_owned()),
-            repo: RepoSource {
-                name: "plumage".parse().unwrap(),
-                remote: RemoteAddress::new("git@example.com:a/b"),
-            },
             tags: vec!["rust".parse().unwrap()],
             role: Role::Builder,
         };
-        socket.spawn(&setup).await.unwrap();
+        socket.spawn(&setup, Some(&plumage())).await.unwrap();
         let designer = PlumeSetup {
             role: Role::Designer,
             ..setup.clone()
         };
-        socket.spawn(&designer).await.unwrap();
+        socket.spawn(&designer, None).await.unwrap();
+        socket
+            .add_repo(&repo("design", "/srv/design.git"))
+            .await
+            .unwrap();
+        socket
+            .remove_repo(&"design".parse().unwrap())
+            .await
+            .unwrap();
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
@@ -187,8 +223,13 @@ mod socket {
         assert_eq!(
             *roost.asked.lock().unwrap(),
             [
-                format!("{setup:?} git@example.com:a/b"),
-                format!("{designer:?} git@example.com:a/b"),
+                format!(
+                    "{setup:?} {:?} Some(\"git@example.com:a/b\")",
+                    Some(plumage())
+                ),
+                format!("{designer:?} None None"),
+                "add design /srv/design.git".to_owned(),
+                "remove repo design".to_owned(),
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),
@@ -218,13 +259,17 @@ mod socket {
                 })
             },
             || RoostControlError::OtherAddress,
+            || RoostControlError::UnknownRepo,
+            || RoostControlError::RepoInUse {
+                holding: vec![("tawny".parse().unwrap(), "a".parse().unwrap())],
+            },
             || RoostControlError::NotRecorded("disk full".to_owned()),
             || RoostControlError::NotEnded("[7]".to_owned()),
             || RoostControlError::NotSaved("no space".to_owned()),
             || RoostControlError::StillRunning("tawny: [7]".to_owned()),
             || RoostControlError::ResumedMeanwhile,
             || RoostControlError::Stopping,
-        ] as [fn() -> RoostControlError; 12]
+        ] as [fn() -> RoostControlError; 14]
         {
             *roost.refusal.lock().unwrap() = Some(refusal());
             let error = socket.retry(&"tawny".parse().unwrap()).await.unwrap_err();
@@ -262,6 +307,53 @@ mod socket {
             socket.status().await,
             Err(RoostControlError::Unavailable(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn an_older_roost_and_an_older_command_line_are_understood() {
+        let (home, roost, socket) = start();
+        let path = run_folder(home.path()).join(SOCKET);
+        let ask = |line: &'static str| {
+            let path = path.clone();
+            async move {
+                let mut stream = UnixStream::connect(&path).await.unwrap();
+                stream.write_all(line.as_bytes()).await.unwrap();
+                let mut answer = String::new();
+                stream.read_to_string(&mut answer).await.unwrap();
+                answer
+            }
+        };
+        let older_spawn = concat!(
+            "{\"ask\":\"spawn\",\"plume\":\"tawny\",\"harness\":\"claude\",",
+            "\"model\":null,\"repo\":\"plumage\",\"remote\":\"git@example.com:a/b\",",
+            "\"tags\":[]}\n"
+        );
+        assert!(ask(older_spawn).await.contains("done"));
+        let asked = roost.asked.lock().unwrap().clone();
+        assert!(asked[0].contains("git@example.com:a/b"), "{asked:?}");
+        let half = "{\"ask\":\"spawn\",\"plume\":\"tawny\",\"harness\":\"claude\",\"model\":null,\"repo\":\"plumage\",\"tags\":[]}\n";
+        assert!(ask(half).await.contains("come together"));
+        drop(socket);
+        let older_status = concat!(
+            "{\"answer\":\"plumes\",\"paused\":null,\"plumes\":[{\"name\":\"tawny\",",
+            "\"harness\":\"claude\",\"repo\":\"plumage\",\"doing\":\"idle\",",
+            "\"notices\":[]}]}"
+        );
+        let older_roost = home.path().join("older");
+        std::fs::create_dir_all(run_folder(&older_roost)).unwrap();
+        let listener = UnixListener::bind(run_folder(&older_roost).join(SOCKET)).unwrap();
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut asked = String::new();
+            let mut reader = BufReader::new(&mut stream);
+            reader.read_line(&mut asked).await.unwrap();
+            assert!(asked.contains("plumes"), "{asked}");
+            stream.write_all(older_status.as_bytes()).await.unwrap();
+            stream.write_all(b"\n").await.unwrap();
+        });
+        let status = RoostSocket::of(&older_roost).status().await.unwrap();
+        assert_eq!(status.repos, []);
+        assert_eq!(status.plumes[0].repo, Some("plumage".parse().unwrap()));
     }
 
     #[tokio::test]

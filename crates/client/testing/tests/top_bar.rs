@@ -19,7 +19,7 @@ mod top_bar {
         PlumeStatus {
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: "plumage".parse().unwrap(),
+            repo: Some("plumage".parse().unwrap()),
             doing,
             notices: notices.iter().map(ToString::to_string).collect(),
         }

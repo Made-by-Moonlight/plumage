@@ -275,4 +275,26 @@ mod postgres {
             Ok(())
         );
     }
+
+    #[tokio::test]
+    async fn designers_noted_before_repos_still_load() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(9, &pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO designers (plume, repo, seen_at) VALUES ('tawny', 'plumage', 5)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            thread_store_contract::reads_designers_from_before_repos(&store).await,
+            Ok(())
+        );
+    }
 }

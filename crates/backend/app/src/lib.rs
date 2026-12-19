@@ -47,13 +47,13 @@ pub use decide_question::{DecideQuestion, DecideQuestionError, Decided};
 pub use discard_draft::{DiscardDraft, DiscardDraftError};
 pub use draft_work::{DraftWork, DraftWorkError};
 pub use edit_decision::{EditDecision, EditDecisionError};
-pub use get_item::{GetItem, GetItemError, ItemView};
+pub use get_item::{GetItem, GetItemError, ItemView, RepoWanted};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError,
+    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};
 pub use record_decision::{RecordDecision, RecordDecisionError};

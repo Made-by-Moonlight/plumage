@@ -11,8 +11,7 @@ use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, RepoName,
-    Tag, Title,
+    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, Tag, Title,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -85,12 +84,12 @@ fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
 fn assignee(request: &pb::AssignItemRequest) -> Result<Assignee, Status> {
     let mut reader = Reader::default();
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
-    let repo = reader.one("repo", RepoName::parse(&request.repo));
+    let repos = reader.repos(&request.repo, &request.repos);
     let tags = reader.many("tags", &request.tags, Tag::parse);
-    match (plume, repo) {
-        (Some(plume), Some(repo)) if reader.violations.is_empty() => Ok(Assignee {
+    match plume {
+        Some(plume) if reader.violations.is_empty() => Ok(Assignee {
             plume,
-            repo,
+            repos,
             tags,
             explains_questions: request.explains_questions,
         }),

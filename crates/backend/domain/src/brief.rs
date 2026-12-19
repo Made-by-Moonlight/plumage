@@ -14,6 +14,7 @@ pub struct Brief {
     pub out_of_scope: Vec<Line>,
     pub checks: Vec<CheckCommand>,
     pub judge: Vec<Line>,
+    pub reads: BTreeSet<RepoName>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
