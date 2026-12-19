@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'clusters_view.dart';
 import 'failures.dart';
+import 'focus_view.dart';
 
 enum AtlasView {
   clusters('Clusters'),
@@ -79,6 +80,8 @@ class AtlasScreen extends StatefulWidget {
     required this.focusedArea,
     required this.onSelectView,
     required this.onSelectArea,
+    required this.board,
+    required this.onDiscuss,
     required this.desk,
   });
 
@@ -89,6 +92,8 @@ class AtlasScreen extends StatefulWidget {
   final String? focusedArea;
   final ValueChanged<AtlasView> onSelectView;
   final ValueChanged<String> onSelectArea;
+  final BoardDto? board;
+  final ValueChanged<String> onDiscuss;
   final AtlasDesk desk;
 
   @override
@@ -101,7 +106,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
 
   FocusDto? _focus;
   AtlasFailure? _focusFailure;
-  bool _loadingFocus = false;
+  String? _loadingFocusTag;
   String? _loadedFocusTag;
   int _focusRequest = 0;
 
@@ -174,7 +179,8 @@ class _AtlasScreenState extends State<AtlasScreen> {
 
   void _focusArea(String tag) {
     widget.onSelectArea(tag);
-    _selectView(AtlasView.focus);
+    widget.onSelectView(AtlasView.focus);
+    unawaited(_loadFocus(tag));
   }
 
   void _syncViewData() {
@@ -183,7 +189,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
         return;
       case AtlasView.focus:
         final tag = _targetFocusTag;
-        if (tag != null && tag != _loadedFocusTag && !_loadingFocus) {
+        if (tag != null && tag != _loadedFocusTag && tag != _loadingFocusTag) {
           unawaited(_loadFocus(tag));
         }
       case AtlasView.lineage:
@@ -196,7 +202,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
   Future<void> _loadFocus(String tag) async {
     final request = ++_focusRequest;
     setState(() {
-      _loadingFocus = true;
+      _loadingFocusTag = tag;
       _focusFailure = null;
     });
     final result = await widget.desk.focus(tag);
@@ -204,7 +210,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
       return;
     }
     setState(() {
-      _loadingFocus = false;
+      _loadingFocusTag = null;
       _loadedFocusTag = tag;
       if (result.focus != null) {
         _focus = result.focus;
@@ -313,7 +319,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
             message: _focusFailure == null ? 'Loading area focus…' : '',
           );
         }
-        return _FocusCanvasSummary(focus: focus);
+        return FocusCanvas(focus: focus, onSelectArea: _focusArea);
       case AtlasView.lineage:
         final lineage = _lineage;
         if (lineage == null) {
@@ -368,7 +374,12 @@ class _AtlasScreenState extends State<AtlasScreen> {
                 : 'Area focus unavailable',
           );
         }
-        return _FocusInspector(focus: focus);
+        return FocusInspector(
+          focus: focus,
+          board: widget.board,
+          onSelectArea: _focusArea,
+          onDiscuss: widget.onDiscuss,
+        );
       case AtlasView.lineage:
         final lineage = _lineage;
         if (lineage == null) {
@@ -773,52 +784,6 @@ class _MetricTile extends StatelessWidget {
   }
 }
 
-class _FocusCanvasSummary extends StatelessWidget {
-  const _FocusCanvasSummary({required this.focus});
-
-  final FocusDto focus;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final neighbours = focus.neighbours;
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: colors.panel,
-            borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
-            border: Border.all(color: colors.line),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                focus.area.tag,
-                style: TextStyle(
-                  color: colors.text,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                neighbours.isEmpty
-                    ? 'No neighbouring areas share tags with ${focus.area.tag}.'
-                    : '${_counted(neighbours.length, 'neighbouring area', 'neighbouring areas')} within two steps.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: colors.textMuted, fontSize: 13),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _LineageCanvasSummary extends StatelessWidget {
   const _LineageCanvasSummary({required this.lineage});
 
@@ -846,54 +811,6 @@ class _LineageCanvasSummary extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _FocusInspector extends StatelessWidget {
-  const _FocusInspector({required this.focus});
-
-  final FocusDto focus;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final area = focus.area;
-    final plumes = area.plumes;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          area.tag,
-          style: TextStyle(
-            color: colors.text,
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          _counted(area.items, 'item', 'items'),
-          style: TextStyle(color: colors.textMuted, fontSize: 13),
-        ),
-        const SizedBox(height: AtlasSpacing.inspectorGap),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(value: '${area.open}', label: 'open'),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricTile(value: '${area.waiting}', label: 'waiting'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _MetricTile(
-          value: plumes == null ? 'Not available' : '${plumes.length}',
-          label: 'plumes present',
-        ),
-      ],
     );
   }
 }
