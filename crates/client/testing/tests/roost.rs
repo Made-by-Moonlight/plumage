@@ -392,6 +392,14 @@ mod roost {
             let status = world.doing_after(HOUR);
             world.has_finished("b", &status.doing);
             assert_eq!(world.sessions(), 2);
+            let builds: Vec<bool> = world
+                .0
+                .harnesses
+                .launches()
+                .iter()
+                .map(|launch| launch.builds)
+                .collect();
+            assert_eq!(builds, [false, true], "only the builder may commit");
         }
     }
 

@@ -19,6 +19,7 @@ tested = true
 bundle = "plumage-codex"
 install = "brew install made-by-moonlight/tap/plumage-codex"
 login = "codex login"
+build_env = { CODEX_CONFIG = '{"sandbox_workspace_write":{"writable_roots":[".git"]}}' }
 
 [[harness]]
 name = "opencode"
