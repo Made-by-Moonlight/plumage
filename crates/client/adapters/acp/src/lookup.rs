@@ -2,7 +2,7 @@ use std::env::{split_paths, var_os};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{HarnessDefinition, HarnessMissing};
+use plumage_client_app::{HarnessDefinition, HarnessMissing, Toolchain};
 use rustix::fs::{Access, access};
 
 const PRIVATE_FOLDER: &str = "libexec";
@@ -24,8 +24,13 @@ impl Programs {
         Self { packages }
     }
 
-    pub fn find(&self, harness: &HarnessDefinition) -> Result<Program, HarnessMissing> {
-        self.find_with(harness, &var_os("PATH").unwrap_or_default())
+    pub fn find(
+        &self,
+        harness: &HarnessDefinition,
+        toolchain: &Toolchain,
+    ) -> Result<Program, HarnessMissing> {
+        let path = toolchain.path_before(&var_os("PATH").unwrap_or_default());
+        self.find_with(harness, &path)
     }
 
     fn find_with(
@@ -74,7 +79,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
-    use plumage_client_app::HarnessDefinition;
+    use plumage_client_app::{HarnessDefinition, Toolchain};
 
     use super::{Program, Programs};
     use crate::shipped_definitions;
@@ -124,6 +129,22 @@ mod tests {
 
         remove_dir_all(&packages).unwrap();
         assert_eq!(look().command, Path::new("claude-agent-acp"));
+    }
+
+    #[test]
+    fn looks_in_the_toolchain_folders_before_the_roosts_own_path() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("tools");
+        let harness = HarnessDefinition {
+            command: "plumage-harness-only-in-a-toolchain".to_owned(),
+            ..claude()
+        };
+        let programs = Programs::default();
+        put(&folder.join(&harness.command), 0o755);
+        let toolchain = Toolchain::new([home.path().join("empty"), folder]).unwrap();
+        let found = programs.find(&harness, &toolchain).unwrap();
+        assert_eq!(found.command, Path::new(&harness.command));
+        programs.find(&harness, &Toolchain::default()).unwrap_err();
     }
 
     #[test]

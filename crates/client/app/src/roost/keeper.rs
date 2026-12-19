@@ -210,7 +210,10 @@ impl<P: RoostPorts> Keeper<P> {
         let mut definitions = self.ports.definitions().iter();
         let harness = definitions.find(|known| known.name == setup.harness)?;
         match duty {
-            Duty::Free => self.ports.harnesses().look_for(harness).err(),
+            Duty::Free => {
+                let toolchain = self.toolchain();
+                self.ports.harnesses().look_for(harness, &toolchain).err()
+            }
             Duty::Working { .. } | Duty::Submitted { .. } => None,
         }
     }

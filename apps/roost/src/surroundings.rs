@@ -21,13 +21,13 @@ pub fn variable(name: &str) -> Option<PathBuf> {
 }
 
 impl Surroundings {
-    pub fn harnesses(&self) -> Vec<String> {
+    pub fn harnesses(&self, toolchain: &Toolchain) -> Vec<String> {
         let (found, missing): (Vec<_>, Vec<_>) = self
             .definitions
             .iter()
-            .partition(|harness| self.programs.find(harness).is_ok());
+            .partition(|harness| self.programs.find(harness, toolchain).is_ok());
         if found.is_empty() {
-            return none_installed(&missing);
+            return none_installed(&missing, toolchain);
         }
         let names: Vec<&str> = found.iter().map(|harness| harness.name.as_str()).collect();
         let mut lines = vec![format!("found these harnesses: {}", names.join(", "))];
@@ -45,10 +45,12 @@ impl Surroundings {
         let nothing_found = !self
             .definitions
             .iter()
-            .any(|harness| self.programs.find(harness).is_ok());
+            .any(|harness| self.programs.find(harness, &status.toolchain).is_ok());
         if nothing_found {
             let missing: Vec<&HarnessDefinition> = self.definitions.iter().collect();
-            status.advice.extend(none_installed(&missing));
+            status
+                .advice
+                .extend(none_installed(&missing, &status.toolchain));
         }
         let offered = toolchain_advice(&status.toolchain, self.variable, &self.workspaces);
         status.advice.extend(offered);
@@ -89,15 +91,16 @@ fn toolchain_advice(
         .collect()
 }
 
-fn none_installed(missing: &[&HarnessDefinition]) -> Vec<String> {
-    let path = var_os("PATH").unwrap_or_default();
+fn none_installed(missing: &[&HarnessDefinition], toolchain: &Toolchain) -> Vec<String> {
+    let path = toolchain.path_before(&var_os("PATH").unwrap_or_default());
     let first = "no harness is installed on this machine, so no plume can work; install one, and \
                  the roost finds it without a restart:";
     let commands = missing
         .iter()
         .map(|harness| format!("    {:<12} {}", harness.name, harness.install));
     let last = format!(
-        "a harness you installed yourself must be on the roost's PATH, which is {}",
+        "a harness you installed yourself must be on the PATH that sessions get, which is {}; add \
+         its folder with `plumage toolchain --path DIR`",
         path.to_string_lossy()
     );
     std::iter::once(first.to_owned())
@@ -177,16 +180,44 @@ mod tests {
     fn says_how_to_install_a_harness_until_there_is_one() {
         let home = tempfile::tempdir().unwrap();
         let surroundings = surroundings(home.path());
-        let nothing = surroundings.harnesses();
+        let nothing = surroundings.harnesses(&Toolchain::default());
         assert!(nothing[0].starts_with("no harness is installed"));
         assert!(nothing[1].ends_with("brew install made-by-moonlight/tap/plumage-claude"));
         assert_eq!(surroundings.explain(status()).advice, nothing);
 
         install_codex(home.path());
-        let lines = surroundings.harnesses();
+        let lines = surroundings.harnesses(&Toolchain::default());
         assert_eq!(lines[0], "found these harnesses: codex");
         assert!(lines[1].contains("opencode (`brew install opencode`)"));
         assert_eq!(surroundings.explain(status()), status());
+    }
+
+    #[test]
+    fn finds_a_harness_in_a_toolchain_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let surroundings = surroundings(&home.path().join("packages"));
+        let tools = home.path().join("tools");
+        create_dir_all(&tools).unwrap();
+        let program = tools.join("no-such-codex-acp");
+        write(&program, "").unwrap();
+        set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
+        let nothing = surroundings.harnesses(&Toolchain::default());
+        assert!(nothing[0].starts_with("no harness is installed"));
+        assert!(
+            nothing
+                .last()
+                .unwrap()
+                .contains("plumage toolchain --path DIR")
+        );
+
+        let toolchain = Toolchain::new([tools]).unwrap();
+        let lines = surroundings.harnesses(&toolchain);
+        assert_eq!(lines[0], "found these harnesses: codex");
+        let set = RoostStatus {
+            toolchain,
+            ..status()
+        };
+        assert_eq!(surroundings.explain(set.clone()), set);
     }
 
     #[test]

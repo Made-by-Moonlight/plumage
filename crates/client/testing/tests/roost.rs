@@ -6,6 +6,7 @@ mod roost {
 
     use std::future::{Future, poll_fn};
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::path::PathBuf;
     use std::pin::{Pin, pin};
     use std::task::Poll;
     use std::time::Duration;
@@ -16,7 +17,8 @@ mod roost {
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
         PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
         RoostControlError, RoostPorts, SaveError, SaveRecordError, StartSessionError,
-        StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, TurnEnd, UnsavedWork,
+        StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, Toolchain, TurnEnd,
+        UnsavedWork,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -797,6 +799,42 @@ mod roost {
         world.0.harnesses.set_missing(false);
         let status = world.doing_after(MINUTE);
         world.has_finished("a", &status.doing);
+    }
+
+    #[test]
+    fn a_harness_only_in_a_toolchain_folder_is_found_once_the_folder_is_set() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        let tools = PathBuf::from("/home/kit/.local/bin");
+        world.0.harnesses.install_only_in(&tools);
+        let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+        assert!(matches!(
+            roost.add(&setup("snowy")).map(|_| ()),
+            Err(RoostControlError::HarnessMissing(missing)) if missing.harness == "fake"
+        ));
+        let status = world.doing_after(HOUR);
+        assert!(
+            held_because(&status).contains("install it with `install fake`"),
+            "{status:?}"
+        );
+        assert_eq!(world.sessions(), 0);
+
+        let toolchain =
+            Toolchain::new([PathBuf::from("/home/kit/.cargo/bin"), tools.clone()]).unwrap();
+        roost.set_toolchain(&toolchain).unwrap();
+        roost.add(&setup("snowy")).unwrap();
+        world.doing_after(HOUR);
+        world.0.board.answer_after(Duration::ZERO);
+        assert!(world.is_done("a"), "{:?}", world.item("a").card.state);
+        let launches = world.0.harnesses.launches();
+        assert_ne!(launches, []);
+        assert!(launches.iter().all(|launch| launch.toolchain == toolchain));
+
+        roost.set_toolchain(&Toolchain::default()).unwrap();
+        assert!(matches!(
+            roost.add(&setup("barn")).map(|_| ()),
+            Err(RoostControlError::HarnessMissing(_))
+        ));
     }
 
     #[test]

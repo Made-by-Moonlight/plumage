@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{Future, poll_fn, ready};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 
@@ -8,7 +9,8 @@ use std::time::Duration;
 use plumage_client_app::{
     AgentCall, Clock as _, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession,
     Harnesses, KnownProcess, LoginNeeded, PromptError, SaveRecordError, SessionId, SessionLaunch,
-    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, TurnEnd,
+    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, Toolchain,
+    TurnEnd,
 };
 use plumage_kernel::UnixMillis;
 
@@ -68,6 +70,7 @@ struct World {
     turns: HashMap<String, FakeTurn>,
     start_failures: VecDeque<StartSessionError>,
     missing: bool,
+    only_in: Option<PathBuf>,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
     launches: Vec<SessionLaunch>,
@@ -128,6 +131,30 @@ impl FakeHarnesses {
         lock(&self.0).missing = missing;
     }
 
+    pub fn install_only_in(&self, folder: &Path) {
+        lock(&self.0).only_in = Some(folder.to_owned());
+    }
+
+    fn find(
+        &self,
+        harness: &HarnessDefinition,
+        toolchain: &Toolchain,
+    ) -> Result<(), HarnessMissing> {
+        let world = lock(&self.0);
+        let elsewhere = world
+            .only_in
+            .as_ref()
+            .is_some_and(|folder| !toolchain.folders().contains(folder));
+        if world.missing || elsewhere {
+            Err(HarnessMissing {
+                harness: harness.name.clone(),
+                install: harness.install.clone(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn fail_next_start(&self, error: StartSessionError) {
         lock(&self.0).start_failures.push_back(error);
     }
@@ -157,6 +184,8 @@ impl FakeHarnesses {
         launch: &SessionLaunch,
         witness: &dyn SessionWitness,
     ) -> Result<FakeSession, StartSessionError> {
+        self.find(&launch.harness, &launch.toolchain)
+            .map_err(StartSessionError::Missing)?;
         let mut world = lock(&self.0);
         world.launches.push(launch.clone());
         if let Some(error) = world.start_failures.pop_front() {
@@ -243,15 +272,12 @@ impl FakeHarnesses {
 impl Harnesses for FakeHarnesses {
     type Session = FakeSession;
 
-    fn look_for(&self, harness: &HarnessDefinition) -> Result<(), HarnessMissing> {
-        if lock(&self.0).missing {
-            Err(HarnessMissing {
-                harness: harness.name.clone(),
-                install: harness.install.clone(),
-            })
-        } else {
-            Ok(())
-        }
+    fn look_for(
+        &self,
+        harness: &HarnessDefinition,
+        toolchain: &Toolchain,
+    ) -> Result<(), HarnessMissing> {
+        self.find(harness, toolchain)
     }
 
     async fn start(
