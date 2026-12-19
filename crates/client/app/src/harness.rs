@@ -28,6 +28,9 @@ pub struct HarnessDefinition {
     pub install: String,
     /// The shell command that logs in to a harness that is not from [`bundle`](Self::bundle).
     pub login: String,
+    /// Environment variables for a session that builds, so that it can commit and merge in its
+    /// workspace. Sessions that judge or design do not get them.
+    pub build_env: Vec<EnvVar>,
 }
 
 /// A harness is not on this machine, or not where the roost looks.
@@ -179,6 +182,8 @@ pub struct SessionLaunch {
     pub resume: Option<SessionId>,
     /// Put in front of the `PATH` the harness and its commands get.
     pub toolchain: Toolchain,
+    /// Whether the session builds, and so commits in its workspace.
+    pub builds: bool,
 }
 
 /// What to answer when a harness asks before using a tool that is not always allowed.

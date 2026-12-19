@@ -48,6 +48,7 @@ async fn main() -> ExitCode {
         permissions: PermissionPolicy::AllowOnly(vec![ToolKind::Execute]),
         resume: None,
         toolchain: Toolchain::default(),
+        builds: true,
     };
     let session = match AcpHarnesses::default().start(&launch, Arc::new(())).await {
         Ok(session) => session,

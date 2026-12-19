@@ -19,6 +19,12 @@ fn main() -> io::Result<()> {
         sleep(LINGER);
         return Ok(());
     }
+    if args.iter().any(|arg| arg == "environment") {
+        let lines: Vec<String> = std::env::vars()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        write("environment", lines.join("\n"))?;
+    }
     let mut harness = Fake {
         args,
         out: stdout(),

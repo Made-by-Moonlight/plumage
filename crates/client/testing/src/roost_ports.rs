@@ -42,6 +42,7 @@ impl Default for FakeRoostPorts {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                build_env: Vec::new(),
             }],
             pace: Pace::default(),
             clock,

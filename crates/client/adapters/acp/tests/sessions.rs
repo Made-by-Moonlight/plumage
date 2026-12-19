@@ -41,6 +41,7 @@ mod sessions {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                build_env: Vec::new(),
             },
             workspace: workspace.path().to_owned(),
             mcp_servers: vec![McpServer {
@@ -59,6 +60,7 @@ mod sessions {
             permissions: PermissionPolicy::AllowOnly(Vec::new()),
             resume: None,
             toolchain: Toolchain::default(),
+            builds: true,
         }
     }
 
@@ -160,6 +162,29 @@ mod sessions {
                 json!({ "sessionId": id, "configId": "mode", "value": "auto" }),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn only_a_build_gets_the_settings_that_let_codex_write_its_git_folder() {
+        let codex = shipped_definitions()
+            .unwrap()
+            .into_iter()
+            .find(|harness| harness.name == "codex")
+            .unwrap();
+        let writable_git =
+            r#"CODEX_CONFIG={"sandbox_workspace_write":{"writable_roots":[".git"]}}"#;
+        for builds in [true, false] {
+            let workspace = TempDir::new().unwrap();
+            let mut launch = launch(&workspace, &["environment"]);
+            launch.harness.build_env = codex.build_env.clone();
+            launch.builds = builds;
+            let session = start(&launch).await.unwrap();
+            session.stop().await.unwrap();
+
+            let environment = read_to_string(workspace.path().join("environment")).unwrap();
+            let has_it = environment.lines().any(|line| line == writable_git);
+            assert_eq!(has_it, builds, "{environment}");
+        }
     }
 
     #[tokio::test]

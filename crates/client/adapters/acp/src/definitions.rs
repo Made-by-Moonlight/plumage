@@ -1,4 +1,6 @@
-use plumage_client_app::{HarnessDefinition, InstructionChannel, McpToolMark};
+use std::collections::BTreeMap;
+
+use plumage_client_app::{EnvVar, HarnessDefinition, InstructionChannel, McpToolMark};
 use serde::Deserialize;
 
 const SHIPPED: &str = include_str!("../harnesses.toml");
@@ -27,6 +29,8 @@ struct Definition {
     bundle: Option<String>,
     install: String,
     login: String,
+    #[serde(default)]
+    build_env: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +72,11 @@ impl From<Definition> for HarnessDefinition {
             bundle: definition.bundle,
             install: definition.install,
             login: definition.login,
+            build_env: definition
+                .build_env
+                .into_iter()
+                .map(|(name, value)| EnvVar { name, value })
+                .collect(),
         }
     }
 }

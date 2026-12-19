@@ -27,6 +27,7 @@ mod harnesses {
                 bundle: None,
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
+                build_env: Vec::new(),
             },
             workspace: PathBuf::from("/workspace"),
             mcp_servers: Vec::new(),
@@ -36,6 +37,7 @@ mod harnesses {
             permissions: PermissionPolicy::AllowAll,
             resume: None,
             toolchain: Toolchain::default(),
+            builds: true,
         }
     }
 

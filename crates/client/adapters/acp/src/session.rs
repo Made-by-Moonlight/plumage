@@ -87,6 +87,10 @@ impl Harness {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         with_toolchain(&mut command, &launch.toolchain);
+        if launch.builds {
+            let build_env = &launch.harness.build_env;
+            command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
+        }
         let (leash, mut child, lookout) =
             Leash::launch(&mut command, witness).map_err(|error| match error {
                 LaunchError::Cannot(source) => cannot(source),
