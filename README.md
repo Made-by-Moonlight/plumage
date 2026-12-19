@@ -40,7 +40,8 @@ On Linux, "Quit Plumage" in the top bar stops everything; "Start Plumage" in the
 ```sh
 plumage add fix-login --title "Fix the login redirect" --repo my-repo \
   --outcome "Signing in returns you to the page you came from"
-plumage spawn tawny --harness claude --repo my-repo --remote git@host:me/my-repo.git
+plumage repo add my-repo git@host:me/my-repo.git   # plumes work on every repo the roost has
+plumage spawn tawny --harness claude
 plumage         # watch the board; `plumage plumes` says what each plume does, `plumage questions` what they ask
 plumage pause   # ends every session at once; `plumage resume` carries on
 plumage remove tawny  # saves its work, gives its item back and deletes its files
