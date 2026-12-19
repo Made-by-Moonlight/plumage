@@ -8,14 +8,10 @@ Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by
 
 ## How it works
 
-![The pieces: one server, over gRPC, keeps the board in SQLite or Postgres. Each machine has one roost, which runs plumes as Claude, Codex, Antigravity or opencode processes over ACP and answers their tools through plumage-relay. The app, the TUI and the top bar icon talk to the server and to their machine's roost.](docs/diagrams/pieces.svg)
-*The pieces: one server, a roost on each machine, and the plumes it runs. Finished work stays in the roost's copy of the repo.*
+![How Plumage works: you write the design in a design thread, where a designer plume may propose and you decide. Decisions become items on the board, each linked to its decision. A plume calls whoami and gets one item with its design, decision, reasons and pages. It builds the item, the checks run, and a different plume verifies it against the same design: a pass is done, a fail comes back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.](docs/diagrams/how-it-works.svg)
+*You decide what to build; plumes take it from the written design, and another plume checks the work.*
 
-![Idea to board: a person starts a design thread; a designer plume, if the design agent is on, reads the repo and proposes a decision and drafts; the person accepts, edits or puts it aside, then sends the drafts to the board, all at once or none.](docs/diagrams/idea-to-board.svg)
-*Idea to board: a designer plume only proposes. A person decides, and sends the drafts as items linked to their decision.*
-
-![An item's life: a session starts, whoami gives the item on a clean branch, the plume works and submits, the roost runs the checks, and a different plume verifies. A plume can ask a person or give the item back.](docs/diagrams/item-life.svg)
-*An item's life: from a fresh session to done, with each way back: failed checks, a failed verdict, a question, a release.*
+Each machine runs one roost, which starts the plumes as Claude, Codex, Antigravity or OpenCode sessions; one server keeps the board for all of them.
 
 ## Install it
 

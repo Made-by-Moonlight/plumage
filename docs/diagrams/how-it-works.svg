@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="470" viewBox="0 0 880 470" role="img" aria-labelledby="t d">
+<title id="t">How Plumage works</title>
+<desc id="d">You write the design in a design thread, where a designer plume may propose and you decide; your design pages count too. Decisions become work items on the board, each linked to the decision it came from. A plume asks Plumage who it is with whoami and gets one item, with its design, the decision, the reasons and the pages to read. It builds the item and the checks run. A different plume verifies it against the same design: a pass means done, a fail sends it back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.</desc>
+<style>
+text { font-family: Geologica, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+.bg { fill: #F4F3F8; stroke: #E2DFEC; }
+.panel { fill: #FFFFFF; }
+.group { fill: #ECEAF3; stroke: #D6D2E4; }
+.groupdash { fill: none; stroke: #BDB7D1; stroke-dasharray: 5 5; }
+.line { stroke: #8C86A6; fill: none; stroke-width: 1.5; }
+.dashline { stroke: #8C86A6; fill: none; stroke-width: 1.5; stroke-dasharray: 5 4; }
+.head { fill: #8C86A6; }
+.pill { fill: #F4F3F8; }
+.title { fill: #1B1730; font-size: 20px; font-weight: 650; }
+.subtitle { fill: #6B6585; font-size: 13px; }
+.name { fill: #1B1730; font-size: 14px; font-weight: 600; }
+.sub { fill: #4A4462; font-size: 12px; }
+.code { fill: #5B46E0; font-size: 11.5px; }
+.label { fill: #6B6585; font-size: 11px; font-weight: 500; }
+.lane { fill: #6B6585; font-size: 10.5px; font-weight: 650; letter-spacing: 0.08em; }
+.k-neutral { stroke: #CFCADF; }
+.k-accent { stroke: #5B46E0; }
+.k-decision { stroke: #6550DC; }
+.k-work { stroke: #1A88A1; }
+.k-verify { stroke: #1F8C5A; }
+.k-attention { stroke: #B7791F; }
+.f-neutral { fill: #9A94B5; }
+.f-accent { fill: #5B46E0; }
+.f-decision { fill: #6550DC; }
+.f-work { fill: #1A88A1; }
+.f-verify { fill: #1F8C5A; }
+.f-attention { fill: #B7791F; }
+.t-attention { fill: #9A6418; }
+@media (prefers-color-scheme: dark) {
+  .bg { fill: #13111E; stroke: #2F2A45; }
+  .panel { fill: #1B1829; }
+  .group { fill: #181526; stroke: #2F2A45; }
+  .groupdash { stroke: #4A4366; }
+  .line, .dashline { stroke: #8C86AA; }
+  .head { fill: #8C86AA; }
+  .pill { fill: #13111E; }
+  .title { fill: #EEEBF7; }
+  .subtitle { fill: #9A94B5; }
+  .name { fill: #EEEBF7; }
+  .sub { fill: #C8C3DC; }
+  .code { fill: #A396FF; }
+  .label { fill: #9A94B5; }
+  .lane { fill: #9A94B5; }
+  .k-neutral { stroke: #3A3454; }
+  .k-accent { stroke: #A396FF; }
+  .k-decision { stroke: #A08CFF; }
+  .k-work { stroke: #5CC8E0; }
+  .k-verify { stroke: #6FD6A6; }
+  .k-attention { stroke: #F5C451; }
+  .f-neutral { fill: #6E6890; }
+  .f-accent { fill: #A396FF; }
+  .f-decision { fill: #A08CFF; }
+  .f-work { fill: #5CC8E0; }
+  .f-verify { fill: #6FD6A6; }
+  .f-attention { fill: #F5C451; }
+  .t-attention { fill: #F5C451; }
+}
+</style>
+<rect class="bg" x="0.5" y="0.5" width="879" height="469" rx="18"/>
+<text x="40" y="46" class="title">How Plumage works</text>
+<text x="40" y="68" class="subtitle">You decide the design; plumes build and verify the work from it</text>
+<g>
+<rect class="panel k-decision" x="40" y="128" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-decision" x="54" y="141" width="20" height="3" rx="1.5"/>
+<text x="54" y="164" class="name">You write the design</text>
+<text x="54" y="183" class="sub">a plume may propose; you decide</text>
+</g>
+<g>
+<rect class="panel k-work" x="324" y="128" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-work" x="338" y="141" width="20" height="3" rx="1.5"/>
+<text x="338" y="164" class="name">Items on the board</text>
+<text x="338" y="183" class="sub">each linked to its decision</text>
+</g>
+<g>
+<rect class="panel k-work" x="608" y="128" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-work" x="622" y="141" width="20" height="3" rx="1.5"/>
+<text x="622" y="164" class="name">A plume asks whoami</text>
+<text x="622" y="183" class="sub">and gets one item to do</text>
+</g>
+<g>
+<rect class="panel k-work" x="608" y="256" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-work" x="622" y="269" width="20" height="3" rx="1.5"/>
+<text x="622" y="292" class="name">It builds the item</text>
+<text x="622" y="311" class="sub">and submits it</text>
+</g>
+<g>
+<rect class="panel k-verify" x="324" y="256" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-verify" x="338" y="269" width="20" height="3" rx="1.5"/>
+<text x="338" y="292" class="name">Checks and verification</text>
+<text x="338" y="311" class="sub">by another plume, same design</text>
+</g>
+<g>
+<rect class="panel k-verify" x="40" y="256" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-verify" x="54" y="269" width="20" height="3" rx="1.5"/>
+<text x="54" y="292" class="name">Done</text>
+<text x="54" y="311" class="sub">the work is finished</text>
+</g>
+<g>
+<rect class="panel k-attention" x="608" y="376" width="232" height="72" rx="12" stroke-width="1.25"/>
+<rect class="f-attention" x="622" y="389" width="20" height="3" rx="1.5"/>
+<text x="622" y="412" class="name">You answer its question</text>
+<text x="622" y="431" class="sub">on the Questions screen</text>
+</g>
+<path class="dashline k-decision" d="M156 128 L156 112 Q156 102 166 102 L714 102 Q724 102 724 112 L724 128"/>
+<path class="f-decision" d="M724 128 L719.5 119 L728.5 119 Z"/>
+<rect class="pill" x="300" y="93" width="280" height="18" rx="6"/>
+<text x="440" y="106" class="label" text-anchor="middle">with its design, decision, reasons and pages</text>
+<path class="line" d="M272 164 L324 164"/>
+<path class="head" d="M324 164 L315 159.5 L315 168.5 Z"/>
+<path class="line" d="M556 164 L608 164"/>
+<path class="head" d="M608 164 L599 159.5 L599 168.5 Z"/>
+<path class="line" d="M724 200 L724 256"/>
+<path class="head" d="M724 256 L719.5 247 L728.5 247 Z"/>
+<path class="line" d="M608 292 L556 292"/>
+<path class="head" d="M556 292 L565 287.5 L565 296.5 Z"/>
+<path class="line" d="M324 292 L272 292"/>
+<path class="head" d="M272 292 L281 287.5 L281 296.5 Z"/>
+<rect class="pill" x="280.0" y="283" width="36" height="18" rx="6"/>
+<text x="298" y="295" class="label" text-anchor="middle">pass</text>
+<path class="line" d="M440 256 L440 200"/>
+<path class="head" d="M440 200 L435.5 209 L444.5 209 Z"/>
+<rect class="pill" x="402.0" y="219" width="76" height="18" rx="6"/>
+<text x="440" y="231" class="label" text-anchor="middle">fail: rework</text>
+<path class="line" d="M688 328 L688 376"/>
+<path class="head" d="M688 376 L683.5 367 L692.5 367 Z"/>
+<rect class="pill" x="642.0" y="343" width="36" height="18" rx="6"/>
+<text x="660" y="355" class="label" text-anchor="middle">asks</text>
+<path class="line" d="M760 376 L760 328"/>
+<path class="head" d="M760 328 L755.5 337 L764.5 337 Z"/>
+<rect class="pill" x="772.0" y="343" width="48" height="18" rx="6"/>
+<text x="796" y="355" class="label" text-anchor="middle">answer</text>
+<rect class="f-decision" x="40" y="392" width="18" height="3" rx="1.5"/>
+<text x="66" y="398" class="label">design and decisions</text>
+<rect class="f-work" x="248" y="392" width="18" height="3" rx="1.5"/>
+<text x="274" y="398" class="label">the work</text>
+<rect class="f-verify" x="40" y="424" width="18" height="3" rx="1.5"/>
+<text x="66" y="430" class="label">checks and verification</text>
+<rect class="f-attention" x="248" y="424" width="18" height="3" rx="1.5"/>
+<text x="274" y="430" class="label">a question for you</text>
+</svg>
