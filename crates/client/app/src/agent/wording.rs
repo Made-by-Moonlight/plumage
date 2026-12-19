@@ -600,6 +600,14 @@ const ABOUT_DECISION: &str = "\n\nThis work carries out a decision people record
      below, under `Decided in design thread`. Go by what was decided and why. The ways it lists as \
      considered were weighed and not taken: do not take one of them without asking.";
 
+const DECISION_AS_CONTEXT: &str = "\n\nThe work carries out a decision people recorded in a design thread, below, under \
+     `Decided in design thread`, as it is worded now. Read it as context for the work's outcome: \
+     the outcome is what you judge, and the decision may cover more than this one item.";
+
+const DISAGREEING: &str = "If the outcome, what is out of scope, the decision, the answers and the repos to read \
+     disagree about what to build, do not pick one of them. Call `ask`, name each source and what \
+     it says, and end your turn.";
+
 fn brief(assignment: &Assignment) -> String {
     let to_explain = assignment.item.card.to_explain.as_deref();
     let mut text = match (&assignment.job, to_explain) {
@@ -644,7 +652,12 @@ fn brief(assignment: &Assignment) -> String {
         );
     }
     if assignment.decision.is_some() {
-        text.push_str(ABOUT_DECISION);
+        let verifying = matches!(assignment.job, Job::Verify { .. }) && to_explain.is_none();
+        text.push_str(if verifying {
+            DECISION_AS_CONTEXT
+        } else {
+            ABOUT_DECISION
+        });
     }
     if !assignment.answered.is_empty() {
         text.push_str(ABOUT_ANSWERS);
@@ -775,6 +788,7 @@ fn build_steps(
          If you cannot go on without a decision, call `ask`. A person answers, and the item goes on \
          later from your saved work. Ask only when the answer changes what you build, and neither \
          the repo nor the item tells you. {HOW_TO_ASK} Then end your turn.\n\
+         {DISAGREEING}\n\
          If you cannot do the item, call `release` and say why. Then end your turn.",
     );
     text.push_str(&steps);
@@ -851,13 +865,9 @@ fn review_steps(
     work: &str,
     checked: Option<&Checked>,
 ) -> String {
-    let against = if assignment.decision.is_some() {
-        "its outcome, every point listed for the verifier, and the decision under `Decided in \
-         design thread`"
-    } else {
-        "its outcome and every point listed for the verifier"
-    };
+    let against = "its outcome and every point listed for the verifier";
     let checks = checks_step(work, against, checked);
+    let sources = built_from(assignment);
     format!(
         "You are {plume}, a verifier. This session has one item: {item}, which checks {work}, \
          built by someone else.\n\n\
@@ -873,6 +883,13 @@ fn review_steps(
          4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, no check failed \
          and every point holds, and to `fail` otherwise. In `summary`, give your reason for each \
          point: if it is a fail, the next builder has only that to go by. Then end your turn.\n\n\
+         {work} was built from {sources}. Judge whether its own outcome is true, and read the rest \
+         as context for that. Never fail the work for something listed under `Out of scope`, or \
+         for something that belongs to another item.\n\
+         If those sources disagree with each other and the work follows one of them, its builder \
+         did not get it wrong, so do not fail it. Call `ask` instead and name the disagreement: \
+         what each source says, and which one the work follows. Then end your turn. Fail the work \
+         only when it misses what the sources agree on.\n\n\
          {SANDBOXED}\n\
          If your verdict depends on what was meant, and neither the repo nor the items tell you, call \
          `ask`. {HOW_TO_ASK} A person answers, and the item goes on \
@@ -882,6 +899,24 @@ fn review_steps(
         item = assignment.item.card.name,
         folder = assignment.workspace.display(),
     )
+}
+
+fn built_from(assignment: &Assignment) -> String {
+    let mut sources = vec!["its outcome and what is out of scope"];
+    if assignment.decision.is_some() {
+        sources.push("the decision under `Decided in design thread`, as it is worded now");
+    }
+    if !assignment.answered.is_empty() {
+        sources.push("the answers under `Decided by a person`");
+    }
+    if !assignment.reads.is_empty() {
+        sources.push("the other repos to read, listed below");
+    }
+    match sources.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{}, and {last}", before.join(", ")),
+        Some((last, _)) => (*last).to_owned(),
+        None => String::new(),
+    }
 }
 
 /// What failed when the checks of the latest submission ran, if any did.

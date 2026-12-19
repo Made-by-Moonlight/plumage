@@ -524,15 +524,19 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             finished.extend(Finished::of(needed));
         }
         let (answered, decision) = self.answers_about(&item).await?;
-        let ready = match &item.card.verifies {
+        let (ready, to_read) = match &item.card.verifies {
             Some(work) => {
                 let work = self.read(work).await?;
-                self.set_up_review(&item, work).await
+                let to_read = repos_to_read(&item, Some(&work), &self.seat.repos);
+                (self.set_up_review(&item, work).await, to_read)
             }
-            None => self.set_up_work(&item, &needs).await,
+            None => (
+                self.set_up_work(&item, &needs).await,
+                repos_to_read(&item, None, &self.seat.repos),
+            ),
         };
         let ready = match ready {
-            Ok(job) => self.open_reads(&item).await.map(|reads| (job, reads)),
+            Ok(job) => self.open_reads(&to_read).await.map(|reads| (job, reads)),
             Err(problem) => Err(problem),
         };
         let (job, beside) = match ready {
@@ -763,9 +767,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
-    async fn open_reads(&self, item: &ItemDetail) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {
+    async fn open_reads(&self, repos: &[RepoName]) -> Result<Vec<ReadCheckout>, WorkspaceProblem> {
         let mut reads = Vec::new();
-        for repo in &item.brief.reads {
+        for repo in repos {
             let source = self.seat.repos.iter().find(|one| one.name == *repo);
             let source = source.ok_or_else(|| WorkspaceProblem::UnknownRepo(repo.clone()))?;
             let order = ReadOrder {
@@ -1267,6 +1271,22 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             ) => Err(GiveBackError::NotReleased(error)),
         }
     }
+}
+
+/// The repos the item reads and, for a verification, those the work it verifies was built from
+/// that the roost has.
+fn repos_to_read(
+    item: &ItemDetail,
+    work: Option<&ItemDetail>,
+    known: &[RepoSource],
+) -> Vec<RepoName> {
+    let mut repos = item.brief.reads.clone();
+    for repo in work.iter().flat_map(|work| &work.brief.reads) {
+        if !repos.contains(repo) && known.iter().any(|one| one.name == *repo) {
+            repos.push(repo.clone());
+        }
+    }
+    repos
 }
 
 fn failed_commit(item: &ItemDetail) -> Option<&CommitId> {
