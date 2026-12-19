@@ -298,12 +298,18 @@ async fn child_identity_check() {
     let workspaces = GitWorkspaces::new(
         &folder.join("roost"),
         Identity {
-            name: "Finch".to_owned(),
-            email: "finch@example.com".to_owned(),
+            name: "Plumage".to_owned(),
+            email: "plumage@localhost".to_owned(),
         },
         LIMITS,
     )
     .unwrap();
+    assert_eq!(
+        Workspaces::machine_identity(&workspaces).await,
+        Some(GitIdentity::parse("Global Person", "global@example.com").unwrap())
+    );
+    let configured = GitIdentity::parse("Finch", "finch@example.com").unwrap();
+    Workspaces::use_identity(&workspaces, &plume("tawny"), &configured);
     let repo = repo_at(&remote);
     let order = order_at(repo.clone(), "first");
     let place = plumage_client_app::Place {
@@ -370,6 +376,7 @@ async fn global_git_config_is_never_read_for_identity_or_written() {
         .env(CHILD_IDENTITY_REMOTE, bench.remote())
         .env(CHILD_IDENTITY_GLOBAL, &global_config)
         .env("GIT_CONFIG_GLOBAL", &global_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", &fake_home)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
