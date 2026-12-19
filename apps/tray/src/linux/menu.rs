@@ -31,6 +31,7 @@ fn id_of(choice: Choice) -> i32 {
         Choice::Open => 3,
         Choice::Quit => 4,
         Choice::Leave => 5,
+        Choice::Retry => 6,
     }
 }
 
@@ -41,6 +42,7 @@ fn choice_of(id: i32) -> Option<Choice> {
         Choice::Open,
         Choice::Quit,
         Choice::Leave,
+        Choice::Retry,
     ];
     all.into_iter().find(|choice| id_of(*choice) == id)
 }

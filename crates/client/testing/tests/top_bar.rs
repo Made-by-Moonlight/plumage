@@ -13,6 +13,8 @@ mod top_bar {
     };
     use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
 
+    const SERVER: &str = "plumage.test:7777";
+
     type Bar = TopBar<FakeRoostControl, FakeBoardApi, FakeClock, FakeServices>;
 
     fn plume(name: &str, doing: Doing, notices: &[&str]) -> PlumeStatus {
@@ -79,7 +81,13 @@ mod top_bar {
             manager: services.clone(),
             server_is_here: true,
         };
-        let bar = TopBar::new(roost.clone(), board.clone(), clock.clone(), Some(known));
+        let bar = TopBar::new(
+            roost.clone(),
+            board.clone(),
+            clock.clone(),
+            SERVER.to_owned(),
+            Some(known),
+        );
         bar.can_open(Some(Window::App));
         Scene {
             roost,
@@ -92,7 +100,13 @@ mod top_bar {
 
     fn without_services(roost: &FakeRoostControl) -> Bar {
         let board = FakeBoardApi::default();
-        TopBar::new(roost.clone(), board, FakeClock::default(), None)
+        TopBar::new(
+            roost.clone(),
+            board,
+            FakeClock::default(),
+            SERVER.to_owned(),
+            None,
+        )
     }
 
     impl Scene {
@@ -146,22 +160,35 @@ mod top_bar {
         ]);
         let panel = scene.looked();
         assert_eq!((panel.look, panel.at_work), (Look::Fine, 2));
-        assert_eq!(panel.headline, "2 of 3 plumes at work");
+        assert_eq!(panel.headline, "Plumage");
         assert_eq!(
             lines(&panel),
             [
-                "2 of 3 plumes at work",
-                "barn: idle (1 note)",
-                "snowy: working on token-rotation",
-                "tawny: checking token-rotation, 2 of 3 (2 notes)",
+                "Plumage",
+                "Connected to plumage.test:7777",
+                "On this computer",
+                "barn: idle",
+                "snowy: working, Building token-rotation",
+                "tawny: verifying, Checking token-rotation",
                 "--",
-                "Board server: connected",
-                "--",
-                "[Pause all plumes]",
+                "[Pause all 3 on this computer]",
                 "[Open Plumage]",
                 "[Quit Plumage]",
             ]
         );
+    }
+
+    #[test]
+    fn claims_no_connection_before_the_server_has_answered() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        block_on(scene.bar.ask_roost());
+        let panel = scene.bar.panel();
+        assert!(
+            !lines(&panel)
+                .iter()
+                .any(|line| line.contains("plumage.test"))
+        );
+        assert_eq!(lines(&panel)[..2], ["Plumage", "On this computer"]);
     }
 
     #[test]
@@ -176,11 +203,16 @@ mod top_bar {
         }
         let panel = scene.looked();
         assert_eq!((panel.questions, panel.face().is_asking), (2, true));
+        assert_eq!(panel.headline, "Plumage");
         assert_eq!(
-            panel.headline,
-            "0 of 1 plume at work; 2 questions wait for your answer"
+            lines(&panel)[..4],
+            [
+                "Plumage",
+                "Connected to plumage.test:7777",
+                "2 design questions waiting for you",
+                "On this computer",
+            ]
         );
-        assert!(has(&panel, "2 questions wait for your answer"));
 
         let answer = |id: &str| {
             let answer = "That one.".parse().unwrap();
@@ -193,24 +225,20 @@ mod top_bar {
         block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
         assert_eq!(scene.looked().questions, 2);
         answer("one-q1");
-        assert!(has(&scene.looked(), "1 question waits for your answer"));
+        assert!(has(&scene.looked(), "1 design question waiting for you"));
         scene.board.go_offline(true);
         assert_eq!(scene.looked().questions, 1);
         scene.board.go_offline(false);
         answer("two-q1");
         let panel = scene.looked();
         assert_eq!((panel.questions, panel.face().is_asking), (0, false));
-        assert_eq!(panel.headline, "0 of 1 plume at work");
+        assert!(!has(&panel, "1 design question waiting for you"));
     }
 
     #[test]
-    fn words_every_activity_shortly_and_marks_the_ones_in_trouble() {
+    fn words_every_activity_by_state_and_marks_the_ones_in_trouble() {
         let removing = |waiting: Option<&str>| Doing::Removing {
             waiting: waiting.map(ToOwned::to_owned),
-        };
-        let paused = |item| Doing::Paused {
-            item,
-            untold: Some("the server is away".to_owned()),
         };
         let held = Doing::Held {
             why: "the server is away".to_owned(),
@@ -219,37 +247,107 @@ mod top_bar {
         let faulty = Doing::Faulty {
             why: "its agent never called `whoami`".to_owned(),
         };
+        let thread = Doing::Replying {
+            thread: "the-tray-menu".parse().unwrap(),
+        };
         let starting = Doing::Starting { item: item() };
         let awaiting = Doing::AwaitingCheck { item: item() };
+        let paused = |item| Doing::Paused { item, untold: None };
         for (doing, words, look) in [
-            (Doing::ClearingUp, "ending its last session", Look::Fine),
-            (Doing::LookingForWork, "looking for work", Look::Fine),
-            (starting, "starting on token-rotation", Look::Fine),
             (
-                awaiting,
-                "waiting for token-rotation to be checked",
+                Doing::ClearingUp,
+                "working, Ending its last session",
                 Look::Fine,
             ),
+            (Doing::LookingForWork, "idle, Looking for work", Look::Fine),
+            (Doing::Idle, "idle", Look::Fine),
+            (starting, "working, Building token-rotation", Look::Fine),
+            (thread, "working, Replying in the-tray-menu", Look::Fine),
+            (awaiting, "verifying, Checking token-rotation", Look::Fine),
             (paused(None), "paused", Look::Fine),
             (
                 paused(Some(item())),
-                "paused, keeping token-rotation",
+                "paused, Stopped mid token-rotation",
                 Look::Fine,
             ),
-            (held, "waiting, next try in 40 s", Look::Problem),
-            (faulty, "faulty, needs you", Look::Problem),
-            (removing(None), "being removed", Look::Fine),
+            (held, "idle, Next try in 40 s", Look::Problem),
             (
-                removing(Some("the server is away")),
-                "being removed, but waiting",
+                faulty,
+                "waiting on you, its agent never called `whoami`",
                 Look::Problem,
             ),
-            (Doing::Stopped, "stopped", Look::Fine),
+            (removing(None), "idle, Being removed", Look::Fine),
+            (
+                removing(Some("the server is away")),
+                "idle, Being removed",
+                Look::Problem,
+            ),
+            (Doing::Stopped, "idle, Stopped", Look::Fine),
         ] {
             let panel = scene(vec![plume("tawny", doing, &[])]).looked();
-            assert_eq!(lines(&panel)[1], format!("tawny: {words}"));
+            assert_eq!(lines(&panel)[3], format!("tawny: {words}"));
             assert_eq!(panel.look, look, "{words}");
         }
+    }
+
+    #[test]
+    fn a_server_that_cannot_be_reached_is_its_own_state_with_a_retry() {
+        let scene = scene(vec![plume("tawny", working(), &[])]);
+        scene.looked();
+        scene.board.go_offline(true);
+        let panel = scene.looked();
+        assert_eq!(panel.headline, "Server unreachable");
+        assert_eq!(panel.look, Look::Fine);
+        assert_eq!(
+            lines(&panel),
+            [
+                "Server unreachable",
+                "Retrying plumage.test:7777",
+                "Your 1 plume keeps its work and sends it when the server is back.",
+                "On this computer",
+                "tawny: working, Building token-rotation",
+                "--",
+                "[Retry now]",
+                "[Open Plumage]",
+                "[Quit Plumage]",
+            ]
+        );
+        assert_eq!(scene.choose(Choice::Retry), Next::Stay);
+        assert_eq!(scene.bar.panel().headline, "Server unreachable");
+        scene.board.go_offline(false);
+        assert_eq!(scene.choose(Choice::Retry), Next::Stay);
+        assert_eq!(scene.bar.panel().headline, "Plumage");
+        assert!(has(&scene.bar.panel(), "Connected to plumage.test:7777"));
+    }
+
+    #[test]
+    fn an_unreachable_server_promises_nothing_for_a_plume_that_needs_a_person() {
+        let faulty = Doing::Faulty {
+            why: "its agent never called `whoami`".to_owned(),
+        };
+        let scene = scene(vec![plume("tawny", faulty, &[])]);
+        scene.board.go_offline(true);
+        let panel = scene.looked();
+        assert_eq!(panel.headline, "Server unreachable");
+        assert!(!lines(&panel).iter().any(|line| line.starts_with("Your ")));
+        assert!(has(&panel, "[Retry now]"));
+    }
+
+    #[test]
+    fn a_roost_without_plumes_says_so_and_offers_nothing_to_pause() {
+        let scene = scene(Vec::new());
+        let panel = scene.looked();
+        assert_eq!((panel.look, panel.at_work), (Look::Fine, 0));
+        assert_eq!(
+            lines(&panel),
+            [
+                "Plumage",
+                "Plumage running, nothing here",
+                "--",
+                "[Open Plumage]",
+                "[Quit Plumage]",
+            ]
+        );
     }
 
     #[test]
@@ -271,7 +369,7 @@ mod top_bar {
         scene.board.go_offline(true);
         let panel = scene.looked();
         assert_eq!(panel.look, Look::Fine);
-        assert!(has(&panel, "Board server: cannot be reached"));
+        assert_eq!(panel.headline, "Server unreachable");
 
         scene.board.go_offline(false);
         scene.roost.leave();
@@ -295,17 +393,18 @@ mod top_bar {
         assert_eq!(panel.look, Look::NoRoost);
 
         scene.roost.come_back();
-        assert_eq!(scene.looked().headline, "1 of 1 plume at work");
+        assert_eq!(scene.looked().headline, "Plumage");
     }
 
     #[test]
     fn tells_a_broken_board_from_a_server_of_another_version() {
-        let scene = scene(Vec::new());
+        let scene = scene(vec![plume("tawny", working(), &[])]);
         scene.board.fail_next(BoardApiError::BoardUnavailable);
-        assert!(has(&scene.looked(), "Board server: cannot read its board"));
+        let broken = "plumage.test:7777 cannot read its board";
+        assert!(has(&scene.looked(), broken));
         let odd = BoardApiError::BadResponse(Fault::new(InjectedFault));
         scene.board.fail_next(odd);
-        let expected = "Board server: does not fit this version of Plumage";
+        let expected = "plumage.test:7777 does not fit this version of Plumage";
         assert!(has(&scene.looked(), expected));
     }
 
@@ -340,7 +439,16 @@ mod top_bar {
         scene.clock.set(UnixMillis::new(7_200_000));
         let panel = scene.bar.panel();
         assert_eq!((panel.look, panel.at_work), (Look::Paused, 0));
-        assert_eq!(panel.headline, "1 plume, paused for 2 h");
+        assert_eq!(panel.headline, "Paused for 2 h");
+        assert_eq!(
+            lines(&panel)[..4],
+            [
+                "Paused for 2 h",
+                "Connected to plumage.test:7777",
+                "Your plumes keep their claims and will pick up where they stopped.",
+                "On this computer",
+            ]
+        );
         assert!(has(&panel, "tawny: paused"));
         assert!(has(&panel, "[Resume]"));
 
@@ -362,7 +470,7 @@ mod top_bar {
         let line = scene.failure().unwrap();
         assert!(line.starts_with("That did not work: the roost is paused, but some"));
         assert!(line.ends_with('…') && line.chars().count() <= 72, "{line}");
-        assert!(has(&scene.bar.panel(), "[Pause all plumes]"));
+        assert!(has(&scene.bar.panel(), "[Pause all 1 on this computer]"));
         let later = UnixMillis::new(0).plus(Duration::from_mins(1));
         scene.clock.set(later);
         assert_eq!(scene.failure(), None);
@@ -404,7 +512,11 @@ mod top_bar {
         let panel = scene.bar.panel();
         assert_eq!(panel.headline, "Quitting Plumage…");
         let menu = lines(&panel);
-        let choices = ["(Pause all plumes)", "(Open Plumage)", "(Quitting…)"];
+        let choices = [
+            "(Pause all 1 on this computer)",
+            "(Open Plumage)",
+            "(Quitting…)",
+        ];
         assert!(menu.ends_with(&choices.map(str::to_owned)), "{menu:?}");
         for choice in [
             Choice::Pause,
@@ -440,7 +552,7 @@ mod top_bar {
         let later = |minutes| UnixMillis::new(0).plus(Duration::from_mins(minutes));
         scene.clock.set(later(9));
         let panel = scene.looked();
-        assert_eq!(panel.headline, "1 of 1 plume at work");
+        assert_eq!(panel.headline, "Plumage");
         assert!(has(&panel, why));
         let ways_out = ["[Quit Plumage]", "[Quit this icon only]"];
         assert!(lines(&panel).ends_with(&ways_out.map(str::to_owned)));
@@ -502,19 +614,17 @@ mod top_bar {
         assert_eq!(
             lines(&bar.panel()),
             [
-                "No plumes on this machine",
+                "Plumage",
+                "Plumage running, nothing here",
                 "This machine needs setting up: see `plumage plumes`",
                 "--",
-                "Board server: asking…",
-                "--",
-                "[Pause all plumes]",
                 "[Quit this icon]",
             ]
         );
         assert!(bar.accept(Choice::Pause));
         block_on(bar.carry_out(Choice::Pause));
         let headline = bar.panel().headline;
-        assert_eq!(headline, "Paused for 0 s, no plumes on this machine");
+        assert_eq!(headline, "Paused for 0 s");
     }
 
     #[test]
