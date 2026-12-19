@@ -366,7 +366,7 @@ So prose is fixed and small, and enforced by `just check`:
 - A sandbox. Checks and agents run as the user, so a check can reach what the user can.
 - Keeping builds warm between submissions. Each one is built from nothing.
 - Plume registration on the server. A roost knows its own plumes, and passes the
-  plume's repo and tags to `AssignItem`.
+  plume's tags and every repo the roost has to `AssignItem`.
 - Keeping every release reason as data. Only giving up is; the roost and
   `AgentSession` write the others in the item's progress log.
 - The atlas, brains and themes from the design canvas (#8).
@@ -767,3 +767,24 @@ So prose is fixed and small, and enforced by `just check`:
 - The RPCs, fields and error reasons are new and nothing old changed meaning, so older roosts and
   clients keep working; a new client tells a person when the server is too old for these.
 
+### Built in the any-repo slice
+
+- Plumes belong to a roost, not a repo, because some features cross repos. The roost keeps its
+  repos, each a name and a remote, in `records/_repos.settings`: `plumage repo add NAME REMOTE`,
+  `repo list` and `repo remove NAME`, which `RoostControlError::RepoInUse` refuses while a plume
+  holds an item there. Removing only stops new work; workspaces and the shared copy stay on disk.
+  `plumage spawn` needs no repo; `--repo` and `--remote` still work and add the repo first.
+- `AssignItem` and `TakeReply` gained a repeated `repos`; the server takes `repo` and `repos`
+  together, and a roost puts its first repo in `repo` for older servers. `Backlog` offers an item
+  only to a roost with its repo and every repo it reads, so an older roost never gets an item it
+  cannot check out. Designers are noted per repo (migration 0010).
+- The keeper writes the item's repo into its duty, and the session's workspace is the plume's
+  place in that repo. Records version 6 keep no repo on the plume; loading an older record adds
+  its repo to the roost's list and fills the duty from it, so a plume upgraded mid-item carries on
+  in the same folder, branch and conversation.
+- An item's `reads` names other repos to read. Each is a separate checkout next to the workspace
+  at the latest default branch, detached and with no remote, made fresh for every session and
+  thrown away after it; `whoami` lists where each is and says nothing there is saved or submitted.
+- Every `AssignItem` notes when a roost last asked for work in each of its repos (`work_asked`).
+  `GetItem` returns them with the repos an item needs, and an open item that waits on a repo no
+  roost asked about in ten minutes says so in `plumage show` and the app's item sheet.
