@@ -772,6 +772,32 @@ mod agent_session {
     }
 
     #[test]
+    fn dependent_work_starts_from_the_rework_that_put_its_need_right() {
+        let world = World::new();
+        let failed = finished_by(&world, "clock-port", "barn", "clock", "wrong");
+        for (rework, of, text) in [
+            ("clock-port-rework-1", "clock-port", "closer"),
+            ("clock-port-rework-2", "clock-port-rework-1", "right"),
+        ] {
+            let links = Links {
+                reworks: Some(name(of)),
+                ..Links::default()
+            };
+            world.add_from(rework, links, Some(failed.clone()));
+            let mut session = world.working("snowy");
+            world.files.write(session.folder(), "clock", text);
+            block_on(session.submit(prose("Put right."), None)).unwrap();
+            world.board.finish(&name(rework));
+        }
+        world.add("token-rotation", None, needing(&["clock-port"]));
+
+        let session = world.working("tawny");
+
+        let file = world.files.read(session.folder(), "clock");
+        assert_eq!(file.as_deref(), Some("right"));
+    }
+
+    #[test]
     fn continued_dependent_work_keeps_what_it_needs_without_merging_it_twice() {
         let world = World::new();
         finished_by(&world, "clock-port", "barn", "clock", "port");
