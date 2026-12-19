@@ -3,6 +3,7 @@ mod atlas;
 mod board;
 mod design;
 mod detail;
+mod lineage;
 mod question;
 
 pub use age::age_label;
@@ -12,5 +13,8 @@ pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted,
     WorkResult,
+};
+pub use lineage::{
+    DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };
 pub use question::{AskedQuestion, QuestionsView};
