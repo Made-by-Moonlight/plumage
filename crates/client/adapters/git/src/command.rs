@@ -11,7 +11,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
-use crate::disk::Lock;
+use crate::disk::{self, Lock};
 use crate::steps::Steps;
 use crate::trouble::{Broken, Trouble};
 use crate::{Identity, Limits};
@@ -207,6 +207,25 @@ impl Drop for Group {
 }
 
 impl Git {
+    pub async fn write_identity(&self, lock: &Lock, repo: &Path) -> Result<(), Trouble> {
+        let config = repo.join("config");
+        disk::ensure_plain_or_absent(&config)?;
+        disk::remove(&repo.join("config.lock"))?;
+        for (key, value) in [
+            ("user.name", self.identity.name.as_str()),
+            ("user.email", self.identity.email.as_str()),
+        ] {
+            let set = Call::new(lock, ["config", "--no-includes", "--file"])
+                .arg(&config)
+                .arg("--replace-all")
+                .arg("--")
+                .arg(key)
+                .arg(value);
+            self.run(set).await?;
+        }
+        Ok(())
+    }
+
     pub async fn run(&self, call: Call<'_>) -> Result<Answer, Trouble> {
         let answer = self.ask(call).await?;
         if answer.success {

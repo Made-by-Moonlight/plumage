@@ -5,9 +5,9 @@ use plumage_client_app::{Needed, Prepared, SavedKind, StartFrom, WorkOrder, Work
 use plumage_client_testing::workspace_contract::Hands;
 use tokio::time::timeout;
 
-use super::bench::{Bench, LIMITS, git, item, of_kind, only, status};
+use super::bench::{Bench, LIMITS, git, identity, item, of_kind, only, status};
+use crate::GitWorkspaces;
 use crate::steps::Steps;
-use crate::{GitWorkspaces, Identity};
 
 const SOON: Duration = Duration::from_mins(1);
 const MOST_STEPS: usize = 200;
@@ -115,12 +115,8 @@ async fn preparing_with_needed_work_recovers_from_a_stop_at_any_step_and_a_resta
         .unwrap();
         drop(stopping);
 
-        let restarted = GitWorkspaces::new(
-            &bench.folder.path().join("roost"),
-            Identity::default(),
-            LIMITS,
-        )
-        .unwrap();
+        let restarted =
+            GitWorkspaces::new(&bench.folder.path().join("roost"), identity(), LIMITS).unwrap();
         let prepared = prepare(&restarted, &order).await;
         assert_eq!(prepared.conflicts, [PathBuf::from("shared")]);
         assert_eq!(prepared.unmerged, std::slice::from_ref(&later));
