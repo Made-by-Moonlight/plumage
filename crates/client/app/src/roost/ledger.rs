@@ -64,6 +64,7 @@ impl<P: RoostPorts> Ledger<P> {
             harness: record.setup.harness,
             repo: record.duty.holding().map(|(_, repo)| repo.clone()),
             doing,
+            identity: None,
             notices: record.notices,
         }
     }

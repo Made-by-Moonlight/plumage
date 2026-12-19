@@ -15,7 +15,9 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
-use crate::leash::{IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, with_toolchain};
+use crate::leash::{
+    IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, with_identity, with_toolchain,
+};
 use crate::lookup::{Program, Programs, is_program};
 use crate::permission::Gatekeeper;
 use crate::process::{ProcessTree, Survivors};
@@ -91,6 +93,7 @@ impl Harness {
             let build_env = &launch.harness.build_env;
             command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
         }
+        with_identity(&mut command, &launch.identity);
         let (leash, mut child, lookout) =
             Leash::launch(&mut command, witness).map_err(|error| match error {
                 LaunchError::Cannot(source) => cannot(source),

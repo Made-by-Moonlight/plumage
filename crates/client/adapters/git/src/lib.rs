@@ -10,14 +10,16 @@ mod tests;
 mod trouble;
 mod untrusted;
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
+    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
     ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
     StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
@@ -64,6 +66,7 @@ impl Default for Limits {
 pub struct GitWorkspaces {
     root: PathBuf,
     git: Git,
+    identities: Arc<Mutex<BTreeMap<PlumeName, Identity>>>,
 }
 
 #[derive(Debug)]
@@ -89,7 +92,17 @@ impl GitWorkspaces {
                 limits,
                 steps: Steps::default(),
             },
+            identities: Arc::default(),
         })
+    }
+
+    fn identity_of(&self, plume: &PlumeName) -> Identity {
+        let identities = self
+            .identities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let known = identities.get(plume);
+        known.unwrap_or(&self.git.identity).clone()
     }
 
     fn folder_of(&self, plume: &PlumeName, repo: &RepoName) -> PathBuf {
@@ -102,7 +115,10 @@ impl GitWorkspaces {
     async fn desk(&self, plume: &PlumeName, repo: &RepoName) -> Result<Desk, Trouble> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         let folder = self.folder_of(plume, repo);
-        let lock = Lock::take(&folder, "lock", self.git.limits.lock).await?;
+        let identity = self.identity_of(plume);
+        let lock = Lock::take(&folder, "lock", self.git.limits.lock)
+            .await?
+            .committing_as(identity);
         let sweep = folder.clone();
         disk::aside(&lock, move || {
             for entry in disk::entries(&sweep)? {
@@ -825,6 +841,27 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn machine_identity(&self) -> Option<GitIdentity> {
+        let found = self.git.machine_identity().await?;
+        GitIdentity::parse(&found.name, &found.email)
+            .map(Some)
+            .unwrap_or_default()
+    }
+
+    fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity) {
+        let mut identities = self
+            .identities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        identities.insert(
+            plume.clone(),
+            Identity {
+                name: identity.name.clone(),
+                email: identity.email.clone(),
+            },
+        );
+    }
+
     async fn open(&self, opening: &Opening) -> Result<PathBuf, PrepareError> {
         self.open(opening).await.map_err(trouble::preparing)
     }

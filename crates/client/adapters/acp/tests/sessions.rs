@@ -9,9 +9,9 @@ mod sessions {
     use nix::unistd::Pid;
     use plumage_client_acp::{AcpHarnesses, AcpSession, Limits, shipped_definitions};
     use plumage_client_app::{
-        EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
-        McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
-        StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
+        EnvVar, GitIdentity, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses,
+        InstructionChannel, McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId,
+        SessionLaunch, StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
     };
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
     use serde_json::{Value, json};
@@ -61,6 +61,10 @@ mod sessions {
             resume: None,
             toolchain: Toolchain::default(),
             builds: true,
+            identity: GitIdentity {
+                name: "Test".to_owned(),
+                email: "test@localhost".to_owned(),
+            },
         }
     }
 

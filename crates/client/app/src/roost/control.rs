@@ -2,7 +2,10 @@ use std::future::Future;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
 
-use crate::{HarnessMissing, PlumeSetup, RepoSource, Toolchain, UnsavedWork, age_label};
+use crate::{
+    ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, UnsavedWork,
+    age_label,
+};
 
 /// What a plume is busy with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,6 +172,8 @@ pub struct PlumeStatus {
     /// The repo of the item it holds, if it holds one.
     pub repo: Option<RepoName>,
     pub doing: Doing,
+    /// What it commits with, or `None` while nothing sets an identity.
+    pub identity: Option<ChosenIdentity>,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
 }
@@ -183,6 +188,8 @@ pub struct RoostStatus {
     pub advice: Vec<String>,
     /// What sessions and checks find first on `PATH`.
     pub toolchain: Toolchain,
+    /// What every plume without an identity of its own commits with, in place of the machine's.
+    pub identity: Option<GitIdentity>,
     /// Where plumes here take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
 }
@@ -305,6 +312,15 @@ pub trait RoostControl: Send + Sync {
     fn set_toolchain(
         &self,
         toolchain: &Toolchain,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets the identity commits carry in every plume that has none of its own, in place of the
+    /// machine's git identity; `None` goes back to the machine's. Given a plume, sets or clears
+    /// that plume's own instead. Work started from now on uses it.
+    fn set_identity(
+        &self,
+        plume: Option<&PlumeName>,
+        identity: Option<&GitIdentity>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Clears a plume's faults and notices, and has it try again now.

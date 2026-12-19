@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
+    Clock, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
     RoostControlError, RoostStatus, Toolchain, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
@@ -76,6 +76,7 @@ impl Running {
                 plumes: now,
                 advice: _,
                 toolchain,
+                identity: _,
                 repos: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
@@ -147,6 +148,20 @@ impl RoostControl for Running {
 
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.resume())
+    }
+
+    fn set_identity(
+        &self,
+        plume: Option<&PlumeName>,
+        identity: Option<&GitIdentity>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        let set = self.roost.set_identity(plume, identity);
+        if set.is_ok() {
+            let who = identity.map_or_else(|| "the machine's".to_owned(), GitIdentity::words);
+            let whose = plume.map_or_else(|| "the roost".to_owned(), ToString::to_string);
+            eprintln!("plumage-roost: commits for {whose} carry {who}");
+        }
+        ready(set)
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod roost {
     mod checks;
+    mod identity;
     mod pause;
     mod removal;
     mod repos;

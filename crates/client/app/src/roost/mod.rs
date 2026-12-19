@@ -1,6 +1,7 @@
 mod checking;
 mod control;
 mod designing;
+mod identity;
 mod keeper;
 mod ledger;
 mod pace;
@@ -15,6 +16,7 @@ mod toolchain;
 mod trouble;
 
 pub use control::{Doing, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus};
+pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;
 pub use pace::Pace;
 pub use ports::{AdmitError, Admittance, AgentDoor, Clock, RoostPorts};

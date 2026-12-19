@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    KnownProcess, SaveRecordError, SessionWitness, StopSessionError, Toolchain,
+    GitIdentity, KnownProcess, SaveRecordError, SessionWitness, StopSessionError, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -23,6 +23,14 @@ pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
     for variable in toolchain.variables() {
         command.env(&variable.name, &variable.value);
     }
+}
+
+pub fn with_identity(command: &mut Command, identity: &GitIdentity) {
+    command
+        .env("GIT_AUTHOR_NAME", &identity.name)
+        .env("GIT_AUTHOR_EMAIL", &identity.email)
+        .env("GIT_COMMITTER_NAME", &identity.name)
+        .env("GIT_COMMITTER_EMAIL", &identity.email);
 }
 
 pub const TIME_TO_DRAIN: Duration = Duration::from_millis(500);
@@ -160,5 +168,35 @@ impl Tail {
         drop(timeout(TIME_TO_DRAIN, self.ended.notified()).await);
         let mut bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         bytes.make_contiguous().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use std::ffi::OsStr;
+
+    use plumage_client_app::GitIdentity;
+    use tokio::process::Command;
+
+    use super::with_identity;
+
+    #[test]
+    fn a_harness_commits_as_the_identity_it_was_given() {
+        let identity = GitIdentity::parse("Kit Wren", "kit@example.com").unwrap();
+        let mut command = Command::new("true");
+        with_identity(&mut command, &identity);
+        let set = |name: &str| {
+            let mut found = command.as_std().get_envs();
+            found
+                .find(|(key, _)| *key == OsStr::new(name))
+                .and_then(|(_, value)| value)
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        for name in ["GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME"] {
+            assert_eq!(set(name).as_deref(), Some("Kit Wren"));
+        }
+        for email in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
+            assert_eq!(set(email).as_deref(), Some("kit@example.com"));
+        }
     }
 }
