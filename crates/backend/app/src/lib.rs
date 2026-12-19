@@ -54,8 +54,8 @@ pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use ports::{
-    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};
 pub use record_decision::{RecordDecision, RecordDecisionError};

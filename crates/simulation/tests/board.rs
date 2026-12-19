@@ -5,8 +5,8 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-        StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision,
+        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
@@ -499,6 +499,7 @@ mod board {
             .take_reply(TakeReplyRequest {
                 plume: "kite".to_owned(),
                 repo: "plumage".to_owned(),
+                repos: Vec::new(),
                 tags: vec!["ui".to_owned()],
             })
             .await

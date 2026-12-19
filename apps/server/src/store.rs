@@ -1,6 +1,6 @@
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, Question};
 use plumage_backend_postgres::PgItemStore;
