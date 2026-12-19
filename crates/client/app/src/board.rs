@@ -332,7 +332,7 @@ pub enum DeleteItemsError {
     NotFound,
     #[error("a plume has claimed {item}, so it can only be withdrawn")]
     HasHistory { item: ItemName },
-    #[error("{} need {item}; delete them with it, or withdraw it", names(.by))]
+    #[error("{} {item}; delete them together, or withdraw it", needing(.by))]
     NeededBy { item: ItemName, by: Vec<ItemName> },
     #[error("other plumes kept changing this item; try again")]
     Contended,
@@ -346,12 +346,10 @@ pub enum DeleteItemsError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
-fn names(items: &[ItemName]) -> String {
-    items
-        .iter()
-        .map(ItemName::as_str)
-        .collect::<Vec<_>>()
-        .join(", ")
+fn needing(items: &[ItemName]) -> String {
+    let named: Vec<&str> = items.iter().map(ItemName::as_str).collect();
+    let verb = if named.len() == 1 { "needs" } else { "need" };
+    format!("{} {verb}", named.join(", "))
 }
 
 /// Putting a question to a person failed. The plume still holds the item, if it did.

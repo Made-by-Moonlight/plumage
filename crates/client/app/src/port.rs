@@ -187,7 +187,7 @@ pub enum BoardApiError {
     OutcomeOnVerification,
     #[error("a plume has claimed {item}, so it can only be withdrawn")]
     HasHistory { item: ItemName },
-    #[error("{} need {item}; delete them with it or withdraw it", names(.by))]
+    #[error("{} {item}; delete them together, or withdraw it", needing(.by))]
     NeededBy { item: ItemName, by: Vec<ItemName> },
     #[error("nobody holds this item")]
     NotClaimed,
@@ -561,10 +561,8 @@ pub trait Replies: Send + Sync {
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 }
 
-fn names(items: &[ItemName]) -> String {
-    items
-        .iter()
-        .map(ItemName::as_str)
-        .collect::<Vec<_>>()
-        .join(", ")
+fn needing(items: &[ItemName]) -> String {
+    let named: Vec<&str> = items.iter().map(ItemName::as_str).collect();
+    let verb = if named.len() == 1 { "needs" } else { "need" };
+    format!("{} {verb}", named.join(", "))
 }
