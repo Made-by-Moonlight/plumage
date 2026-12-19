@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod checks {
     use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
     use std::path::Path;
     use std::process::Command;
     use std::sync::{Arc, Mutex};
@@ -9,7 +10,7 @@ mod checks {
     use plumage_client_acp::{AcpHarnesses, CheckLimits, Limits, ShellChecks};
     use plumage_client_app::{
         CheckEnd, CheckOrder, CheckOutcome, CheckRunner, Harnesses, KnownProcess, RunCheckError,
-        SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
+        SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Toolchain, ToolchainVariable,
     };
     use plumage_client_testing::check_contract;
     use tempfile::TempDir;
@@ -27,6 +28,7 @@ mod checks {
             command: command.parse().unwrap(),
             folder: folder.to_owned(),
             limit,
+            toolchain: Toolchain::default(),
         }
     }
 
@@ -53,6 +55,39 @@ mod checks {
             assert!(started.elapsed() < SOON);
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn a_check_finds_a_tool_that_is_only_in_the_roosts_toolchain() {
+        let home = TempDir::new().unwrap();
+        let (tools, folder) = (home.path().join("shims"), home.path().join("checkout"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::create_dir_all(&tools).unwrap();
+        let tool = tools.join("plumage-only-in-shims");
+        fs::write(&tool, "#!/bin/sh\necho found by PATH\n").unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let command = "plumage-only-in-shims";
+
+        let without = run(command, &folder, SOON).await;
+        assert_eq!(without.end, CheckEnd::Exited(127));
+
+        let probe = ToolchainVariable::parse("TOOLCHAIN_PROBE=set by the roost").unwrap();
+        let toolchain = Toolchain::new([tools]).unwrap().with_variables([probe]);
+        let checks = ShellChecks::new(LIMITS);
+        let with_toolchain = |command| CheckOrder {
+            toolchain: toolchain.clone(),
+            ..order(command, &folder, SOON)
+        };
+        let found = timeout(SOON, checks.run(&with_toolchain(command), Arc::new(()))).await;
+        let found = found.unwrap().unwrap();
+        assert_eq!(found.end, CheckEnd::Exited(0));
+        assert_eq!(found.printed, b"found by PATH\n");
+
+        let roosts_own = timeout(SOON, checks.run(&with_toolchain("ls /"), Arc::new(()))).await;
+        assert_eq!(roosts_own.unwrap().unwrap().end, CheckEnd::Exited(0));
+        let probe = with_toolchain("test \"$TOOLCHAIN_PROBE\" = 'set by the roost'");
+        let probed = timeout(SOON, checks.run(&probe, Arc::new(()))).await;
+        assert_eq!(probed.unwrap().unwrap().end, CheckEnd::Exited(0));
     }
 
     #[tokio::test]

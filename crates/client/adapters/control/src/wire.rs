@@ -1,10 +1,11 @@
 use std::fmt::Display;
 use std::io;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
     Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
-    RoostControlError, UnsavedWork, full_reason,
+    RoostControlError, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 use serde::de::DeserializeOwned;
@@ -41,6 +42,7 @@ pub enum Request {
         #[serde(default)]
         delete_unsaved_work: bool,
     },
+    Toolchain(StoredToolchain),
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -63,6 +65,8 @@ pub enum Reply {
         plumes: Vec<Plume>,
         #[serde(default)]
         advice: Vec<String>,
+        #[serde(default)]
+        toolchain: StoredToolchain,
     },
     Removed {
         notes: Vec<String>,
@@ -170,6 +174,41 @@ impl Request {
             plume: plume.to_string(),
             delete_unsaved_work: unsaved == UnsavedWork::Delete,
         }
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct StoredToolchain {
+    folders: Vec<PathBuf>,
+    #[serde(default)]
+    variables: Vec<(String, String)>,
+}
+
+impl StoredToolchain {
+    pub fn of(toolchain: &Toolchain) -> Self {
+        Self {
+            folders: toolchain.folders().to_vec(),
+            variables: toolchain
+                .variables()
+                .iter()
+                .map(|one| (one.name.clone(), one.value.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn parse(self) -> Result<Toolchain, WireError> {
+        let nonsense = |error: ToolchainError| WireError::Field {
+            field: "toolchain",
+            why: error.to_string(),
+        };
+        let variables = self
+            .variables
+            .iter()
+            .map(|(name, value)| ToolchainVariable::parse(&format!("{name}={value}")))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(nonsense)?;
+        let toolchain = Toolchain::new(self.folders).map_err(nonsense)?;
+        Ok(toolchain.with_variables(variables))
     }
 }
 

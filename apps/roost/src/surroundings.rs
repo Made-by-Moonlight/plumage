@@ -1,10 +1,10 @@
 use std::env::var_os;
 use std::ffi::OsStr;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use plumage_client_acp::Programs;
-use plumage_client_app::{HarnessDefinition, RoostStatus};
+use plumage_client_app::{HarnessDefinition, RoostStatus, Toolchain, shim_folders};
 
 const AGENT: &str = "SSH_AUTH_SOCK";
 
@@ -12,6 +12,12 @@ pub struct Surroundings {
     pub programs: Programs,
     pub definitions: Vec<HarnessDefinition>,
     pub relay: PathBuf,
+    pub variable: fn(&str) -> Option<PathBuf>,
+    pub workspaces: PathBuf,
+}
+
+pub fn variable(name: &str) -> Option<PathBuf> {
+    var_os(name).map(PathBuf::from)
 }
 
 impl Surroundings {
@@ -44,6 +50,8 @@ impl Surroundings {
             let missing: Vec<&HarnessDefinition> = self.definitions.iter().collect();
             status.advice.extend(none_installed(&missing));
         }
+        let offered = toolchain_advice(&status.toolchain, self.variable, &self.workspaces);
+        status.advice.extend(offered);
         if !self.relay.is_file() {
             for plume in &mut status.plumes {
                 plume.notices.push(format!(
@@ -55,6 +63,30 @@ impl Surroundings {
         }
         status
     }
+}
+
+fn toolchain_advice(
+    toolchain: &Toolchain,
+    variable: impl Fn(&str) -> Option<PathBuf>,
+    workspaces: &Path,
+) -> Vec<String> {
+    if toolchain.is_empty() {
+        let offered = shim_folders(variable, workspaces).into_iter();
+        return offered
+            .filter(|offer| offer.folder.is_dir())
+            .map(|offer| offer.advice())
+            .collect();
+    }
+    let missing = toolchain.folders().iter().filter(|folder| !folder.is_dir());
+    missing
+        .map(|folder| {
+            format!(
+                "{} is in the toolchain but is not a folder on this machine; change it with \
+                 `plumage toolchain --path DIR`",
+                folder.display()
+            )
+        })
+        .collect()
 }
 
 fn none_installed(missing: &[&HarnessDefinition]) -> Vec<String> {
@@ -98,9 +130,9 @@ mod tests {
     use std::path::Path;
 
     use plumage_client_acp::{Programs, shipped_definitions};
-    use plumage_client_app::{Doing, HarnessDefinition, PlumeStatus, RoostStatus};
+    use plumage_client_app::{Doing, HarnessDefinition, PlumeStatus, RoostStatus, Toolchain};
 
-    use super::{Surroundings, ssh_agent_at};
+    use super::{Surroundings, ssh_agent_at, toolchain_advice};
 
     fn surroundings(packages: &Path) -> Surroundings {
         let definitions = shipped_definitions().unwrap().into_iter();
@@ -113,6 +145,8 @@ mod tests {
                 })
                 .collect(),
             relay: std::env::current_exe().unwrap(),
+            variable: |_| None,
+            workspaces: "/workspaces".into(),
         }
     }
 
@@ -135,6 +169,7 @@ mod tests {
                 notices: Vec::new(),
             }],
             advice: Vec::new(),
+            toolchain: Toolchain::default(),
         }
     }
 
@@ -162,6 +197,35 @@ mod tests {
         let explained = surroundings.explain(status());
         let notice = &explained.plumes[0].notices[0];
         assert!(notice.contains("until the roost is restarted"), "{notice}");
+    }
+
+    #[test]
+    fn offers_a_shims_folder_that_exists_until_a_toolchain_is_set() {
+        let home = tempfile::tempdir().unwrap();
+        let variable = |name: &str| (name == "HOME").then(|| home.path().to_owned());
+        let workspaces = home.path().join("plumage/workspaces");
+        let advice = |toolchain: &Toolchain| toolchain_advice(toolchain, variable, &workspaces);
+        assert_eq!(advice(&Toolchain::default()), [""; 0]);
+        let shims = home.path().join(".local/share/mise/shims");
+        create_dir_all(&shims).unwrap();
+        let offered = advice(&Toolchain::default());
+        let command = format!(
+            "`plumage toolchain --path {} --env MISE_TRUSTED_CONFIG_PATHS={}`",
+            shims.display(),
+            workspaces.display()
+        );
+        assert!(offered[0].starts_with("mise's shims are in"), "{offered:?}");
+        assert!(offered[0].contains(&command), "{offered:?}");
+        assert_eq!(offered.len(), 1);
+
+        let set = Toolchain::new([shims.clone()]).unwrap();
+        assert_eq!(advice(&set), [""; 0]);
+        let gone = Toolchain::new([home.path().join("gone")]).unwrap();
+        let missing = advice(&gone);
+        assert!(
+            missing[0].contains("is not a folder on this machine"),
+            "{missing:?}"
+        );
     }
 
     #[test]

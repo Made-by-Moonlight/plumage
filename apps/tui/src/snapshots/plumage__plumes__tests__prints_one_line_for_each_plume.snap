@@ -2,6 +2,7 @@
 source: apps/tui/src/plumes.rs
 expression: "plumes_text(&running, UnixMillis::new(1_000))"
 ---
+sessions and checks look in /home/kit/.local/share/mise/shims first
 barn           claude       plumage          idle, nothing on the board is for it
 snowy          claude       plumage          working on token-rotation
 tawny          claude       plumage          waiting for token-rotation to be checked

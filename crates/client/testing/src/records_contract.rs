@@ -1,9 +1,10 @@
 use plumage_client_app::{
     Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
     RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
-    Tally, UnsavedWork,
+    Tally, Toolchain, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::{ItemName, NameError, TextError, UnixMillis};
+use std::path::PathBuf;
 
 pub use crate::contract::Breach;
 use crate::contract::{ensure, must};
@@ -123,5 +124,42 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     must(records.set_paused(None), "a pause is ended")?;
     must(records.set_paused(None), "ending it twice is fine")?;
     let paused = must(records.paused_since(), "the end of a pause can be read")?;
-    ensure(paused.is_none(), "a pause ends", paused)
+    ensure(paused.is_none(), "a pause ends", paused)?;
+    toolchain(records)
+}
+
+fn toolchain<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(records.toolchain(), "a new roost knows its toolchain")?;
+    ensure(none.is_empty(), "a new roost puts nothing on PATH", &none)?;
+    let folders = vec![
+        PathBuf::from("/home/kit/.local/share/mise/shims"),
+        "/opt/tools".into(),
+    ];
+    let set = must(Toolchain::new(folders), "absolute folders make a toolchain")?;
+    let trust = must(
+        ToolchainVariable::parse("MISE_TRUSTED_CONFIG_PATHS=/home/kit/workspaces"),
+        "a variable is read",
+    )?;
+    let set = set.with_variables([trust]);
+    must(records.set_toolchain(&set), "a toolchain is written")?;
+    let read = must(records.toolchain(), "a toolchain can be read")?;
+    ensure(read == set, "a toolchain comes back in order", &read)?;
+    let found = must(records.load(), "records can be read beside a toolchain")?;
+    ensure(
+        found
+            .iter()
+            .all(|record| record.setup.plume.as_str() != "_toolchain"),
+        "a toolchain is not a plume",
+        &found,
+    )?;
+    must(
+        records.set_toolchain(&Toolchain::default()),
+        "a toolchain is cleared",
+    )?;
+    let read = must(records.toolchain(), "a cleared toolchain can be read")?;
+    ensure(
+        read.is_empty(),
+        "a cleared toolchain puts nothing on PATH",
+        &read,
+    )
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use plumage_client_domain::CheckRun;
 use plumage_kernel::{CheckCommand, CheckOutput, Fault};
 
-use crate::{SaveRecordError, SessionWitness, StopSessionError};
+use crate::{SaveRecordError, SessionWitness, StopSessionError, Toolchain};
 
 /// How many characters the server keeps of what all checks of an item printed.
 const MOST_PRINTED: usize = 100_000;
@@ -23,6 +23,8 @@ pub struct CheckOrder {
     pub folder: PathBuf,
     /// How long it may take.
     pub limit: Duration,
+    /// Put in front of the `PATH` it gets.
+    pub toolchain: Toolchain,
 }
 
 /// How a check came to its end.
@@ -185,12 +187,14 @@ mod tests {
     use plumage_kernel::CheckCommand;
 
     use super::{CheckEnd, CheckOrder, CheckOutcome, LEFT_OUT, MOST_PRINTED, last_of, readable};
+    use crate::Toolchain;
 
     fn order() -> CheckOrder {
         CheckOrder {
             command: CheckCommand::parse("just test").unwrap(),
             folder: PathBuf::from("/checks"),
             limit: Duration::from_mins(1),
+            toolchain: Toolchain::default(),
         }
     }
 

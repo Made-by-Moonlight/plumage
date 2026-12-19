@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Doing, PlumeSetup, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus,
-    UnsavedWork,
+    Toolchain, UnsavedWork,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -34,6 +34,7 @@ struct State {
     paused: Option<UnixMillis>,
     plumes: Vec<PlumeStatus>,
     advice: Vec<String>,
+    toolchain: Toolchain,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
 }
@@ -85,6 +86,7 @@ impl FakeRoostControl {
             paused: state.paused,
             plumes: state.plumes.clone(),
             advice: state.advice.clone(),
+            toolchain: state.toolchain.clone(),
         })
     }
 
@@ -151,6 +153,16 @@ impl RoostControl for FakeRoostControl {
             for plume in &mut state.plumes {
                 plume.doing = Doing::LookingForWork;
             }
+            Ok(())
+        })
+    }
+
+    fn set_toolchain(
+        &self,
+        toolchain: &Toolchain,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("toolchain", |state| {
+            state.toolchain = toolchain.clone();
             Ok(())
         })
     }

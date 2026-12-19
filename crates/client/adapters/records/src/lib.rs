@@ -6,14 +6,15 @@ use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError};
+use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError, Toolchain};
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use serde::Serialize;
 
-use stored::{Stored, StoredPause};
+use stored::{Stored, StoredPause, StoredToolchain};
 
 pub const PAUSED: &str = "_paused.json";
+pub const TOOLCHAIN: &str = "_toolchain.settings";
 
 #[derive(Debug, Clone)]
 pub struct RecordFiles {
@@ -150,6 +151,31 @@ impl PlumeRecords for RecordFiles {
         match since {
             Some(since) => self.write(&path, &StoredPause::of(since)),
             None => self.delete(&path),
+        }
+    }
+
+    fn toolchain(&self) -> Result<Toolchain, LoadRecordError> {
+        let path = self.folder.join(TOOLCHAIN);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Toolchain::default()),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredToolchain =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        stored.parse().map_err(|error| damaged(error.to_string()))
+    }
+
+    fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(TOOLCHAIN);
+        if toolchain.is_empty() {
+            self.delete(&path)
+        } else {
+            self.write(&path, &StoredToolchain::of(toolchain))
         }
     }
 }

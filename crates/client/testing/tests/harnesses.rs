@@ -7,7 +7,7 @@ mod harnesses {
     use plumage_client_app::{
         HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
         PermissionPolicy, PromptError, SaveRecordError, SessionLaunch, SessionMarker,
-        SessionWitness, StartSessionError, StopSessionError, TurnEnd,
+        SessionWitness, StartSessionError, StopSessionError, Toolchain, TurnEnd,
     };
     use plumage_client_testing::{
         FakeEnding, FakeHarnesses, FakeTurn, InjectedFault, harness_contract, login_needed,
@@ -35,6 +35,7 @@ mod harnesses {
             mode: None,
             permissions: PermissionPolicy::AllowAll,
             resume: None,
+            toolchain: Toolchain::default(),
         }
     }
 

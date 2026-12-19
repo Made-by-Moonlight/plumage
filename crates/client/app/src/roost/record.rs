@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_kernel::{Fault, ItemName, PlumeName, Tag, UnixMillis};
 
-use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission, UnsavedWork};
+use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain, UnsavedWork};
 
 /// What a person decides about a plume when adding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -167,4 +167,9 @@ pub trait PlumeRecords: Send + Sync {
     fn paused_since(&self) -> Result<Option<UnixMillis>, LoadRecordError>;
 
     fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), SaveRecordError>;
+
+    /// The folders put in front of `PATH`; empty if none were ever set.
+    fn toolchain(&self) -> Result<Toolchain, LoadRecordError>;
+
+    fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError>;
 }

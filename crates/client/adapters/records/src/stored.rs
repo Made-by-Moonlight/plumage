@@ -1,9 +1,11 @@
 use std::fmt::Display;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
     Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, Removal,
-    RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, UnsavedWork,
+    RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, Toolchain,
+    ToolchainError, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -177,6 +179,60 @@ impl StoredDuty {
                 item: parse("item", &item)?,
             },
         })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredToolchain {
+    version: u32,
+    folders: Vec<PathBuf>,
+    #[serde(default)]
+    variables: Vec<StoredVariable>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredVariable {
+    name: String,
+    value: String,
+}
+
+impl StoredToolchain {
+    pub fn of(toolchain: &Toolchain) -> Self {
+        Self {
+            version: VERSION,
+            folders: toolchain.folders().to_vec(),
+            variables: toolchain
+                .variables()
+                .iter()
+                .map(|one| StoredVariable {
+                    name: one.name.clone(),
+                    value: one.value.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    pub fn parse(self) -> Result<Toolchain, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        let nonsense = |field| {
+            move |error: ToolchainError| Nonsense::Field {
+                field,
+                text: String::new(),
+                why: error.to_string(),
+            }
+        };
+        let variables = self
+            .variables
+            .iter()
+            .map(|one| ToolchainVariable::parse(&format!("{}={}", one.name, one.value)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(nonsense("variables"))?;
+        let toolchain = Toolchain::new(self.folders).map_err(nonsense("folders"))?;
+        Ok(toolchain.with_variables(variables))
     }
 }
 

@@ -16,7 +16,7 @@ use tokio::process::Command;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
-use crate::leash::{LaunchError, Leash, Tail};
+use crate::leash::{LaunchError, Leash, Tail, with_toolchain};
 
 const OWN_VARIABLES: &str = "PLUMAGE_";
 const KEPT_BYTES: usize = 1 << 20;
@@ -88,6 +88,7 @@ fn command_for(order: &CheckOrder) -> io::Result<(Command, Receiver)> {
         .stdin(Stdio::null())
         .stdout(input.try_clone()?)
         .stderr(input);
+    with_toolchain(&mut command, &order.toolchain);
     for (name, _) in env::vars_os() {
         if name.to_string_lossy().starts_with(OWN_VARIABLES) {
             command.env_remove(name);

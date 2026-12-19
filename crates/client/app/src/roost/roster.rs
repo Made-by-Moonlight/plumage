@@ -9,7 +9,7 @@ use super::trouble::Trouble;
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
     PlumeSetup, PlumeStatus, Removal, Removed, RoostControlError, RoostPorts, RoostStatus, Tally,
-    UnsavedWork, full_reason,
+    Toolchain, UnsavedWork, full_reason,
 };
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
@@ -18,6 +18,7 @@ type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
 pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
+    pub toolchain: Toolchain,
 }
 
 /// The plumes of this machine.
@@ -33,6 +34,7 @@ impl<P: RoostPorts> Roost<P> {
     pub async fn open(ports: P) -> Result<(Self, Vec<Keeper<P>>), LoadRecordError> {
         let ports = Arc::new(ports);
         let paused = ports.records().paused_since()?;
+        let toolchain = ports.records().toolchain()?;
         let mut plumes = BTreeMap::new();
         for record in ports.records().load()? {
             let name = record.setup.plume.clone();
@@ -50,7 +52,11 @@ impl<P: RoostPorts> Roost<P> {
             }
         }
         let ledgers: Vec<Arc<Ledger<P>>> = plumes.values().map(Arc::clone).collect();
-        let known = Arc::new(Mutex::new(Known { plumes, paused }));
+        let known = Arc::new(Mutex::new(Known {
+            plumes,
+            paused,
+            toolchain,
+        }));
         let keepers = ledgers
             .into_iter()
             .map(|ledger| Keeper::new(Arc::clone(&ports), ledger, Arc::clone(&known), true))
@@ -118,7 +124,20 @@ impl<P: RoostPorts> Roost<P> {
             paused: known.paused,
             plumes: known.plumes.values().map(|one| one.status()).collect(),
             advice: Vec::new(),
+            toolchain: known.toolchain.clone(),
         }
+    }
+
+    /// Writes the folders down first, so that they hold after a restart. Each session and check
+    /// started from now on gets them; running ones keep what they started with.
+    pub fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        self.ports
+            .records()
+            .set_toolchain(toolchain)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.toolchain = toolchain.clone();
+        Ok(())
     }
 
     /// Writes down that the roost is paused before anything is stopped, so that a roost killed

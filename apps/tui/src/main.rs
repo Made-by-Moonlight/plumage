@@ -175,6 +175,33 @@ enum PlumeCommand {
         )]
         delete_unsaved_work: bool,
     },
+    #[command(
+        about = "Print or set the folders that sessions and checks on this machine find first on \
+                 PATH, such as mise's shims, and the variables they get; with no options it \
+                 prints them."
+    )]
+    Toolchain {
+        #[arg(
+            long = "path",
+            value_name = "DIR",
+            help = "A folder to search first; repeat for more, in order. Replaces the folders set \
+                    before"
+        )]
+        paths: Vec<PathBuf>,
+        #[arg(
+            long = "env",
+            value_name = "NAME=VALUE",
+            help = "A variable to set as well, such as one that lets a tool manager trust the \
+                    plumes' folders; repeat for more"
+        )]
+        variables: Vec<String>,
+        #[arg(
+            long,
+            conflicts_with_all = ["paths", "variables"],
+            help = "Put no folders in front of PATH and set no variables"
+        )]
+        clear: bool,
+    },
 }
 
 #[derive(Debug, ClapArgs)]
