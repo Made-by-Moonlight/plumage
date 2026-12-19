@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_client_domain::{CardState, ItemDetail};
+use plumage_client_domain::{CardState, Checked, ItemDetail};
 use plumage_kernel::{
     BranchName, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
 };
@@ -39,6 +39,9 @@ pub enum Job {
     Verify {
         commit: CommitId,
         work: Box<ItemDetail>,
+        /// The checks Plumage ran on exactly that commit. `None` if no results came with it, as
+        /// from an older server.
+        checked: Option<Checked>,
     },
 }
 

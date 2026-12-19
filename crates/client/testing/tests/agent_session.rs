@@ -10,13 +10,15 @@ mod agent_session {
         Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
         WithdrawQuestionError, WorkspaceProblem,
     };
-    use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
+    use std::time::Duration;
+
+    use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ItemDetail, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
-    use plumage_client_testing::{FakeBoardApi, FakeWorkspaces, InjectedFault};
+    use plumage_client_testing::{FakeBoardApi, FakeClock, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
-        BranchName, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName, Outcome,
-        PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement, Title, UnixMillis,
-        Verdict,
+        BranchName, CheckCommand, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName,
+        Outcome, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement, Title,
+        UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -1527,5 +1529,179 @@ mod agent_session {
             Err(WithdrawError::ClaimLost)
         ));
         assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
+    }
+
+    const CHECKS: [&str; 2] = ["mise exec -- just check", "mise exec -- just test"];
+
+    fn check_run(command: &str, passed: bool) -> CheckRun {
+        CheckRun {
+            command: CheckCommand::parse(command).unwrap(),
+            passed,
+            output: None,
+        }
+    }
+
+    struct Checking {
+        world: World,
+        clock: FakeClock,
+        commit: CommitId,
+    }
+
+    impl Checking {
+        fn new() -> Self {
+            let clock = FakeClock::at(UnixMillis::new(60_000));
+            let world = World {
+                board: FakeBoardApi::leasing(&clock, Duration::from_hours(24)),
+                files: FakeWorkspaces::new(),
+                repo: RepoName::parse("plumage").unwrap(),
+            };
+            world.land("readme", "hello");
+            let mut draft = world.draft("a", None, Links::default());
+            draft.brief.checks = CHECKS
+                .iter()
+                .map(|check| CheckCommand::parse(check).unwrap())
+                .collect();
+            block_on(world.board.add(&draft)).unwrap();
+            let commit = world.land("feature", "done");
+            Self {
+                world,
+                clock,
+                commit,
+            }
+        }
+
+        fn submit(&self, commit: &CommitId) {
+            let (item, by) = (name("a"), plume("barn"));
+            let submission = Submission {
+                summary: prose("Tokens rotate."),
+                final_commit: Some(commit.clone()),
+            };
+            block_on(self.world.board.claim(&item, &by)).unwrap();
+            block_on(self.world.board.submit(&item, &by, &submission)).unwrap();
+        }
+
+        fn report(&self, failing: Option<&str>) {
+            let runs: Vec<CheckRun> = CHECKS
+                .iter()
+                .map(|check| check_run(check, Some(*check) != failing))
+                .collect();
+            let (item, by) = (name("a"), plume("barn"));
+            block_on(
+                self.world
+                    .board
+                    .report_checks(&item, &by, Some(&self.commit), &runs),
+            )
+            .unwrap();
+        }
+
+        fn verify(&self, base_commit: Option<CommitId>) -> (Session, String) {
+            let mut draft = self.world.draft("verify-a", Some("a"), Links::default());
+            draft.brief.base_commit = base_commit;
+            block_on(self.world.board.add(&draft)).unwrap();
+            self.clock.set(UnixMillis::new(60_000 + 7 * 60_000));
+            let mut session = self.world.open("tawny");
+            let text = say(&mut session, AgentCall::Whoami).text;
+            let text = text
+                .replace(self.commit.as_str(), "<commit>")
+                .replace(&session.folder().display().to_string(), "<folder>");
+            (session, text)
+        }
+    }
+
+    fn checks_of(session: &mut Session) -> Option<Checked> {
+        match assigned(session).job {
+            Job::Verify { checked, .. } => checked,
+            Job::Build { .. } => panic!("expected a verifier"),
+        }
+    }
+
+    #[test]
+    fn a_verifier_is_told_the_checks_already_passed_on_its_commit() {
+        let checking = Checking::new();
+        checking.submit(&checking.commit);
+        checking.report(None);
+
+        let (mut session, text) = checking.verify(None);
+
+        insta::assert_snapshot!(text);
+        let checked = checks_of(&mut session).unwrap();
+        assert_eq!(checked.at, UnixMillis::new(60_000));
+        assert_eq!(
+            checked.runs,
+            CHECKS.map(|check| check_run(check, true)).to_vec()
+        );
+    }
+
+    #[test]
+    fn a_verifier_without_check_results_is_told_none_came_and_may_run_them() {
+        let checking = Checking::new();
+        checking.submit(&checking.commit);
+        checking.world.board.finish(&name("a"));
+
+        let (mut session, text) = checking.verify(None);
+
+        insta::assert_snapshot!(text);
+        assert_eq!(checks_of(&mut session), None);
+    }
+
+    #[test]
+    fn check_results_of_another_commit_do_not_come_with_the_one_verified() {
+        let checking = Checking::new();
+        checking.submit(&checking.commit);
+        checking.report(None);
+        let other = checking.world.land("feature", "changed since");
+
+        let (mut session, text) = checking.verify(Some(other));
+
+        assert!(
+            text.contains("No check results came with this commit"),
+            "{text}"
+        );
+        assert!(!text.contains("Checks Plumage ran"), "{text}");
+        assert_eq!(checks_of(&mut session), None);
+    }
+
+    #[test]
+    fn a_verifier_is_told_which_check_failed_and_not_to_run_it_again() {
+        let checking = Checking::new();
+        checking.submit(&checking.commit);
+        checking.report(Some("mise exec -- just test"));
+        checking.world.board.finish(&name("a"));
+
+        let (_session, text) = checking.verify(Some(checking.commit.clone()));
+
+        for part in [
+            "and some failed",
+            "Do not run them again: a check that failed there is a reason to fail the work.",
+            "| Checks Plumage ran on commit <commit>, 7 min ago:",
+            "| - passed: mise exec -- just check",
+            "| - failed: mise exec -- just test",
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+    }
+
+    #[test]
+    fn a_verifier_of_work_without_checks_is_told_none_ran() {
+        let world = World::with_item("a");
+        let commit = world.land("feature", "done");
+        let (item, by) = (name("a"), plume("barn"));
+        let submission = Submission {
+            summary: prose("Tokens rotate."),
+            final_commit: Some(commit.clone()),
+        };
+        block_on(world.board.claim(&item, &by)).unwrap();
+        block_on(world.board.submit(&item, &by, &submission)).unwrap();
+        block_on(world.board.report_checks(&item, &by, Some(&commit), &[])).unwrap();
+        world.add("verify-a", Some("a"), Links::default());
+        let mut session = world.open("tawny");
+
+        let text = say(&mut session, AgentCall::Whoami).text;
+
+        assert!(
+            text.contains("a names no checks, so Plumage ran none."),
+            "{text}"
+        );
+        assert!(!text.contains("Checks Plumage ran"), "{text}");
     }
 }
