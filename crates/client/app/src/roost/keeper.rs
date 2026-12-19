@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_kernel::{CommitId, ItemName, Prose, ThreadId, UnixMillis};
@@ -16,7 +16,7 @@ use crate::{
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
     GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemDetail, Leftovers, Offered,
     PlumeRecord, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing, StartSessionError,
-    Tally, full_reason,
+    Tally, Toolchain, full_reason,
 };
 
 pub(super) enum Rest {
@@ -98,6 +98,12 @@ impl<P: RoostPorts> Keeper<P> {
             pause_ends: None,
             replying: None,
         }
+    }
+
+    /// What sessions and checks started now find first on `PATH`.
+    pub(super) fn toolchain(&self) -> Toolchain {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.toolchain.clone()
     }
 
     /// Runs until asked to stop, and returns once nothing of the plume is running.
@@ -417,6 +423,7 @@ impl<P: RoostPorts> Keeper<P> {
             mode: None,
             permissions: permissions(),
             resume: conversation.map(|earlier| earlier.session),
+            toolchain: self.toolchain(),
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item });

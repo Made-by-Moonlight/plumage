@@ -58,6 +58,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 paused: status.paused.map(UnixMillis::get),
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
                 advice: status.advice,
+                toolchain: wire::StoredToolchain::of(&status.toolchain),
             });
         }
         Request::Pause => roost.pause().await?,
@@ -73,6 +74,10 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             let unsaved = wire::unsaved_work(delete_unsaved_work);
             return Ok(Reply::removed(roost.remove(&plume, unsaved).await?));
+        }
+        Request::Toolchain(stored) => {
+            let toolchain = stored.parse().map_err(misread)?;
+            roost.set_toolchain(&toolchain).await?;
         }
     }
     Ok(Reply::Done)

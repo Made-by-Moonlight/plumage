@@ -2,7 +2,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plumage_client_app::{KnownProcess, SaveRecordError, SessionWitness, StopSessionError};
+use plumage_client_app::{
+    KnownProcess, SaveRecordError, SessionWitness, StopSessionError, Toolchain,
+};
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
@@ -10,6 +12,18 @@ use tokio::sync::Notify;
 use tokio::time::{interval, timeout};
 
 use crate::process::{Marker, ProcessTree, Survivors};
+
+const PATH: &str = "PATH";
+
+pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
+    if !toolchain.folders().is_empty() {
+        let inherited = std::env::var_os(PATH).unwrap_or_default();
+        command.env(PATH, toolchain.path_before(&inherited));
+    }
+    for variable in toolchain.variables() {
+        command.env(&variable.name, &variable.value);
+    }
+}
 
 pub const TIME_TO_DRAIN: Duration = Duration::from_millis(500);
 const LOOK_EVERY: Duration = Duration::from_secs(1);

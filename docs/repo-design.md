@@ -733,3 +733,19 @@ So prose is fixed and small, and enforced by `just check`:
   added, or all are paused or stopped.
 - Every change to the protocol is a new RPC, field or error reason. An older roost never
   asks for replies; older clients see designer messages as messages and no proposals.
+
+### Built in the toolchain slice
+
+- Tools are installed per machine, so what a roost adds to the environment is a roost setting,
+  not a repo's: folders put in front of `PATH`, in order, and variables. `plumage toolchain
+  --path DIR --env NAME=VALUE` sets them, and `--clear` removes them. The roost writes them in
+  `records/_toolchain.settings` before it uses them; an older roost ignores the file, because it
+  reads only `.json` records. `PATH` itself and `PLUMAGE_` variables cannot be set this way.
+- `Toolchain` in `client/app` goes with every `SessionLaunch` and `CheckOrder`, so the harness, the
+  commands its agent runs and the checks all see the same tools. Running sessions keep theirs.
+- `SHIM_FOLDERS` lists, as data, where tool managers keep their shims and which variable lets
+  them trust a folder's settings: every check runs in a new folder that nobody trusted. While no
+  toolchain is set, `plumage plumes` offers each shims folder that exists, with the command that
+  uses it. For mise that trusts the roost's workspaces folder, which plumes write; their checks
+  run what plumes write anyway. Nothing is set until a person says so, and the Homebrew service
+  files are unchanged.

@@ -11,6 +11,7 @@ mod removal;
 mod roster;
 mod session;
 mod signal;
+mod toolchain;
 mod trouble;
 
 pub use control::{Doing, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus};
@@ -22,3 +23,7 @@ pub use record::{
     Role, SaveRecordError, Tally,
 };
 pub use roster::Roost;
+pub use toolchain::{
+    OfferedFolder, SHIM_FOLDERS, ShimFolder, Toolchain, ToolchainError, ToolchainVariable,
+    shim_folders,
+};

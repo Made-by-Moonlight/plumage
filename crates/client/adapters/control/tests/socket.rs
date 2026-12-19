@@ -5,7 +5,7 @@ mod socket {
 
     use plumage_client_app::{
         Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
-        RoostControl, RoostControlError, RoostStatus, UnsavedWork, full_reason,
+        RoostControl, RoostControlError, RoostStatus, Toolchain, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -82,7 +82,16 @@ mod socket {
             paused: Some(UnixMillis::new(5)),
             plumes,
             advice: vec!["install one".to_owned()],
+            toolchain: toolchain(),
         }
+    }
+
+    fn toolchain() -> Toolchain {
+        Toolchain::new([
+            "/home/kit/.local/share/mise/shims".into(),
+            "/opt/bin".into(),
+        ])
+        .unwrap()
     }
 
     impl RoostControl for Scripted {
@@ -105,6 +114,13 @@ mod socket {
 
         fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer(format!("retry {plume}"), ()))
+        }
+
+        fn set_toolchain(
+            &self,
+            toolchain: &Toolchain,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("toolchain {:?}", toolchain.folders()), ()))
         }
 
         fn remove(
@@ -162,6 +178,8 @@ mod socket {
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
         socket.retry(&tawny).await.unwrap();
+        socket.set_toolchain(&toolchain()).await.unwrap();
+        socket.set_toolchain(&Toolchain::default()).await.unwrap();
         for unsaved in [UnsavedWork::Keep, UnsavedWork::Delete] {
             let answer = socket.remove(&tawny, unsaved).await.unwrap();
             assert_eq!(answer, removed(unsaved));
@@ -175,6 +193,8 @@ mod socket {
                 "pause".to_owned(),
                 "resume".to_owned(),
                 "retry tawny".to_owned(),
+                format!("toolchain {:?}", toolchain().folders()),
+                "toolchain []".to_owned(),
                 "remove tawny Keep".to_owned(),
                 "remove tawny Delete".to_owned()
             ]

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CheckEnd, CheckOrder, CheckOutcome, CheckRunner, KnownProcess, RunCheckError, SaveRecordError,
-    SessionMarker, SessionWitness,
+    SessionMarker, SessionWitness, Toolchain,
 };
 use plumage_kernel::{CheckCommand, Fault};
 
@@ -81,6 +81,7 @@ fn order(command: &str, folder: &Path, limit: Duration) -> Result<CheckOrder, Br
         command: must(CheckCommand::parse(command), "a command is valid")?,
         folder: folder.to_owned(),
         limit,
+        toolchain: Toolchain::default(),
     })
 }
 

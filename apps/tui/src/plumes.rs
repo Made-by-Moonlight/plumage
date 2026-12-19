@@ -1,10 +1,10 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     PlumeSetup, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
-    RoostStatus, UnsavedWork, age_label, full_reason,
+    RoostStatus, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 
@@ -25,6 +25,9 @@ fn plumes_text(roost: &RoostStatus, now: UnixMillis) -> String {
         )
     });
     let mut lines: Vec<String> = paused.into_iter().collect();
+    if !roost.toolchain.is_empty() {
+        lines.push(roost.toolchain.words());
+    }
     lines.extend(roost.advice.iter().cloned());
     if roost.plumes.is_empty() {
         lines.push("no plumes here yet; add one with `plumage spawn`".to_owned());
@@ -91,27 +94,75 @@ fn removed_text(name: &PlumeName, removed: &Removed) -> String {
     lines.join("\n") + "\n"
 }
 
-async fn act(
+#[derive(Debug, thiserror::Error)]
+enum Refused {
+    #[error(transparent)]
+    Roost(RoostControlError),
+    #[error(transparent)]
+    Toolchain(ToolchainError),
+}
+
+fn toolchain_text(roost: &RoostStatus) -> String {
+    let lines: Vec<String> = std::iter::once(roost.toolchain.words())
+        .chain(roost.advice.iter().cloned())
+        .collect();
+    lines.join("\n") + "\n"
+}
+
+fn absolute(paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths
+        .into_iter()
+        .map(|path| std::path::absolute(&path).unwrap_or(path))
+        .collect()
+}
+
+async fn set_toolchain(
     roost: &impl RoostControl,
-    command: PlumeCommand,
-) -> Result<String, RoostControlError> {
+    paths: Vec<PathBuf>,
+    variables: &[String],
+    clear: bool,
+) -> Result<String, Refused> {
+    if paths.is_empty() && variables.is_empty() && !clear {
+        let status = roost.status().await.map_err(Refused::Roost)?;
+        return Ok(toolchain_text(&status));
+    }
+    let variables = variables
+        .iter()
+        .map(|text| ToolchainVariable::parse(text))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Refused::Toolchain)?;
+    let toolchain = Toolchain::new(absolute(paths))
+        .map_err(Refused::Toolchain)?
+        .with_variables(variables);
+    roost
+        .set_toolchain(&toolchain)
+        .await
+        .map_err(Refused::Roost)?;
+    Ok(format!(
+        "{}; sessions and checks that are running keep what they started with\n",
+        toolchain.words()
+    ))
+}
+
+async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String, Refused> {
+    let refused = Refused::Roost;
     match command {
         PlumeCommand::Spawn(args) => {
             let setup = setup(args);
-            roost.spawn(&setup).await?;
+            roost.spawn(&setup).await.map_err(refused)?;
             Ok(format!("spawned {}\n", setup.plume))
         }
-        PlumeCommand::Plumes => Ok(plumes_text(&roost.status().await?, now())),
+        PlumeCommand::Plumes => Ok(plumes_text(&roost.status().await.map_err(refused)?, now())),
         PlumeCommand::Pause => {
-            roost.pause().await?;
+            roost.pause().await.map_err(refused)?;
             Ok("paused; nothing is running\n".to_owned())
         }
         PlumeCommand::Resume => {
-            roost.resume().await?;
+            roost.resume().await.map_err(refused)?;
             Ok("every plume carries on\n".to_owned())
         }
         PlumeCommand::Retry { name } => {
-            roost.retry(&name).await?;
+            roost.retry(&name).await.map_err(refused)?;
             Ok(format!("{name} is trying again\n"))
         }
         PlumeCommand::Remove {
@@ -123,8 +174,14 @@ async fn act(
             } else {
                 UnsavedWork::Keep
             };
-            Ok(removed_text(&name, &roost.remove(&name, unsaved).await?))
+            let removed = roost.remove(&name, unsaved).await.map_err(refused)?;
+            Ok(removed_text(&name, &removed))
         }
+        PlumeCommand::Toolchain {
+            paths,
+            variables,
+            clear,
+        } => set_toolchain(roost, paths, &variables, clear).await,
     }
 }
 
@@ -143,7 +200,7 @@ pub async fn run(roost: &impl RoostControl, command: PlumeCommand) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Doing, PlumeStatus, Removed, RoostStatus};
+    use plumage_client_app::{Doing, PlumeStatus, Removed, RoostStatus, Toolchain};
     use plumage_kernel::{ItemName, UnixMillis};
 
     use super::{plumes_text, reachable_from_anywhere, removed_text};
@@ -206,12 +263,14 @@ mod tests {
             paused: None,
             plumes,
             advice: Vec::new(),
+            toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
         };
         insta::assert_snapshot!(plumes_text(&running, UnixMillis::new(1_000)));
         let empty = RoostStatus {
             paused: None,
             plumes: Vec::new(),
             advice: vec!["no harness is here".to_owned()],
+            toolchain: Toolchain::default(),
         };
         insta::assert_snapshot!(plumes_text(&empty, UnixMillis::new(0)), @r"
         no harness is here
@@ -236,6 +295,7 @@ mod tests {
             paused: since,
             plumes,
             advice: Vec::new(),
+            toolchain: Toolchain::default(),
         };
         let plumes = vec![
             plume("snowy", None, None),

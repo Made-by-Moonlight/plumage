@@ -2,7 +2,7 @@ use std::future::Future;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
 
-use crate::{HarnessMissing, PlumeSetup, UnsavedWork, age_label};
+use crate::{HarnessMissing, PlumeSetup, Toolchain, UnsavedWork, age_label};
 
 /// What a plume is busy with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +180,8 @@ pub struct RoostStatus {
     pub plumes: Vec<PlumeStatus>,
     /// What a person should know about the machine itself.
     pub advice: Vec<String>,
+    /// What sessions and checks find first on `PATH`.
+    pub toolchain: Toolchain,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -259,6 +261,13 @@ pub trait RoostControl: Send + Sync {
 
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Puts these folders in front of `PATH` for every session and check started from now on, in
+    /// place of the ones set before. Empty puts none there.
+    fn set_toolchain(
+        &self,
+        toolchain: &Toolchain,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Clears a plume's faults and notices, and has it try again now.
     fn retry(

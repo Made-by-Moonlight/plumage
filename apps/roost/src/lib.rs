@@ -16,7 +16,7 @@ use plumage_client_records::RecordFiles;
 
 use ports::{Outside, SystemClock};
 use running::Running;
-use surroundings::{Surroundings, ssh_agent};
+use surroundings::{Surroundings, ssh_agent, variable};
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -77,6 +77,8 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         programs: programs.clone(),
         definitions: definitions.clone(),
         relay: relay.clone(),
+        variable,
+        workspaces: home.join("workspaces"),
     };
     eprintln!("plumage-roost: {}", ssh_agent());
     let look = pace.look;

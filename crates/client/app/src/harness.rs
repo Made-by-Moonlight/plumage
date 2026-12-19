@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use plumage_kernel::{Fault, UnixMillis};
 
-use crate::SaveRecordError;
+use crate::{SaveRecordError, Toolchain};
 
 /// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
 /// not code.
@@ -177,6 +177,8 @@ pub struct SessionLaunch {
     pub permissions: PermissionPolicy,
     /// Continue this session instead of starting a new one.
     pub resume: Option<SessionId>,
+    /// Put in front of the `PATH` the harness and its commands get.
+    pub toolchain: Toolchain,
 }
 
 /// What to answer when a harness asks before using a tool that is not always allowed.

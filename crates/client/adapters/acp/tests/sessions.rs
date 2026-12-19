@@ -11,7 +11,7 @@ mod sessions {
     use plumage_client_app::{
         EnvVar, HarnessDefinition, HarnessEvent, HarnessSession, Harnesses, InstructionChannel,
         McpServer, McpToolMark, PermissionPolicy, PromptError, SessionId, SessionLaunch,
-        StartSessionError, ToolKind, TurnEnd, full_reason,
+        StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
     };
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
     use serde_json::{Value, json};
@@ -58,6 +58,7 @@ mod sessions {
             mode: None,
             permissions: PermissionPolicy::AllowOnly(Vec::new()),
             resume: None,
+            toolchain: Toolchain::default(),
         }
     }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Clock, Keeper, PlumeSetup, PlumeStatus, Removed, Roost, RoostControl, RoostControlError,
-    RoostStatus, UnsavedWork,
+    RoostStatus, Toolchain, UnsavedWork,
 };
 use plumage_kernel::PlumeName;
 use tokio::task::JoinSet;
@@ -71,6 +71,7 @@ impl Running {
                 paused,
                 plumes: now,
                 advice: _,
+                toolchain: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses();
             if harnesses != harnesses_now {
@@ -125,6 +126,17 @@ impl RoostControl for Running {
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.retry(plume))
+    }
+
+    fn set_toolchain(
+        &self,
+        toolchain: &Toolchain,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        let set = self.roost.set_toolchain(toolchain);
+        if set.is_ok() {
+            eprintln!("plumage-roost: {}", toolchain.words());
+        }
+        ready(set)
     }
 
     async fn remove(

@@ -1,5 +1,6 @@
 use plumage_client_app::{
-    CheckEnd, CheckoutError, Conversation, Inquiry, PromptError, RunCheckError, Tally,
+    CheckEnd, CheckoutError, Conversation, Inquiry, PromptError, RoostControlError, RunCheckError,
+    Tally, Toolchain,
 };
 use plumage_client_testing::{FakeChecks, check_contract};
 use plumage_kernel::{CheckOutput, Choices, CommitId, Statement};
@@ -769,4 +770,43 @@ fn explaining_counts_for_nothing_either_and_the_item_is_finished_after_it() {
     let status = world.doing_after(MINUTE);
     world.has_finished("a", &status.doing);
     assert_eq!(world.count("release"), 0);
+}
+
+#[test]
+fn the_roosts_toolchain_reaches_every_session_and_check_and_outlives_a_restart() {
+    let world = World::with_check();
+    world.0.harnesses.every_agent(writes("done"));
+    let shims = Toolchain::new([std::path::PathBuf::from(
+        "/home/kit/.local/share/mise/shims",
+    )])
+    .unwrap();
+    {
+        let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+        assert_eq!(roost.status().toolchain, Toolchain::default());
+        roost.set_toolchain(&shims).unwrap();
+        assert_eq!(roost.status().toolchain, shims);
+    }
+    let status = world.doing_after(HOUR);
+    world.has_finished("a", &status.doing);
+    let launches = world.0.harnesses.launches();
+    assert_ne!(launches, []);
+    assert!(launches.iter().all(|launch| launch.toolchain == shims));
+    let ran = world.0.checks.ran();
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].toolchain, shims);
+
+    world.0.records.fail_next_writes(1);
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    let refused = roost.set_toolchain(&Toolchain::default());
+    assert!(
+        matches!(refused, Err(RoostControlError::NotRecorded(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        roost.status().toolchain,
+        shims,
+        "nothing changes unless written down"
+    );
+    roost.set_toolchain(&Toolchain::default()).unwrap();
+    assert_eq!(roost.status().toolchain, Toolchain::default());
 }

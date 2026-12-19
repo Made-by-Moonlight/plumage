@@ -9,7 +9,7 @@ use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::{
     Admittance, AgentDoor, AgentSession, BoardApi, Draft, HarnessSession, Harnesses,
-    PermissionPolicy, RemoteAddress, RepoSource, Seat, SessionLaunch, ToolKind,
+    PermissionPolicy, RemoteAddress, RepoSource, Seat, SessionLaunch, ToolKind, Toolchain,
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
@@ -118,6 +118,7 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
             ToolKind::Think,
         ]),
         resume: None,
+        toolchain: Toolchain::default(),
     };
     let running = AcpHarnesses::default()
         .start(&launch, Arc::new(()))

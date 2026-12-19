@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    PlumeSetup, Removed, RoostControl, RoostControlError, RoostStatus, UnsavedWork,
+    PlumeSetup, Removed, RoostControl, RoostControlError, RoostStatus, Toolchain, UnsavedWork,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 use tokio::io::BufReader;
@@ -83,6 +83,7 @@ impl RoostControl for RoostSocket {
                 paused,
                 plumes,
                 advice,
+                toolchain,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
@@ -90,6 +91,7 @@ impl RoostControl for RoostSocket {
                     .map(|plume| plume.parse().map_err(failed))
                     .collect::<Result<_, _>>()?,
                 advice,
+                toolchain: toolchain.parse().map_err(failed)?,
             }),
             Reply::Done
             | Reply::Removed { .. }
@@ -104,6 +106,11 @@ impl RoostControl for RoostSocket {
 
     async fn resume(&self) -> Result<(), RoostControlError> {
         self.order(&Request::Resume).await
+    }
+
+    async fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
+        let stored = wire::StoredToolchain::of(toolchain);
+        self.order(&Request::Toolchain(stored)).await
     }
 
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
