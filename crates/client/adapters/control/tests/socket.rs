@@ -4,8 +4,9 @@ mod socket {
     use std::sync::{Arc, Mutex};
 
     use plumage_client_app::{
-        Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
-        RoostControl, RoostControlError, RoostStatus, Toolchain, UnsavedWork, full_reason,
+        ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentitySource, PlumeSetup,
+        PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
+        RoostStatus, Toolchain, UnsavedWork, full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -76,6 +77,14 @@ mod socket {
             harness: "claude".to_owned(),
             repo: (number % 2 == 0).then(|| "plumage".parse().unwrap()),
             doing,
+            identity: (number % 3 == 0).then(|| ChosenIdentity {
+                identity: GitIdentity::parse("Kit", "kit@example.com").unwrap(),
+                source: [
+                    IdentitySource::Plume,
+                    IdentitySource::Roost,
+                    IdentitySource::Machine,
+                ][number / 3 % 3],
+            }),
             notices: vec!["look".to_owned()],
         })
         .collect();
@@ -84,6 +93,7 @@ mod socket {
             plumes,
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
+            identity: Some(GitIdentity::parse("Roost", "roost@example.com").unwrap()),
             repos: vec![
                 RepoSource {
                     checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
@@ -164,6 +174,15 @@ mod socket {
             ready(self.answer(format!("retry {plume}"), ()))
         }
 
+        fn set_identity(
+            &self,
+            plume: Option<&PlumeName>,
+            identity: Option<&GitIdentity>,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            let said = format!("identity {plume:?} {identity:?}");
+            ready(self.answer(said, ()))
+        }
+
         fn set_toolchain(
             &self,
             toolchain: &Toolchain,
@@ -239,6 +258,10 @@ mod socket {
         socket.retry(&tawny).await.unwrap();
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
+        let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
+        socket.set_identity(None, Some(&kit)).await.unwrap();
+        socket.set_identity(Some(&tawny), Some(&kit)).await.unwrap();
+        socket.set_identity(Some(&tawny), None).await.unwrap();
         for unsaved in [UnsavedWork::Keep, UnsavedWork::Delete] {
             let answer = socket.remove(&tawny, unsaved).await.unwrap();
             assert_eq!(answer, removed(unsaved));
@@ -261,6 +284,9 @@ mod socket {
                 "retry tawny".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
+                format!("identity None Some({kit:?})"),
+                format!("identity Some({tawny:?}) Some({kit:?})"),
+                format!("identity Some({tawny:?}) None"),
                 "remove tawny Keep".to_owned(),
                 "remove tawny Delete".to_owned()
             ]

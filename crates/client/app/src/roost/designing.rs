@@ -114,6 +114,7 @@ impl<P: RoostPorts> Keeper<P> {
             permissions: permissions(),
             resume: None,
             toolchain: self.toolchain(),
+            identity: self.identity()?,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Replying {

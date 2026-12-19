@@ -4,8 +4,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
-    RoostControlError, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
+    ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentityError, IdentitySource, PlumeSetup,
+    PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControlError, Toolchain,
+    ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
 use serde::de::DeserializeOwned;
@@ -43,6 +44,12 @@ pub enum Request {
         delete_unsaved_work: bool,
     },
     Toolchain(StoredToolchain),
+    Identity {
+        #[serde(default)]
+        plume: Option<String>,
+        #[serde(default)]
+        identity: Option<WireIdentity>,
+    },
     RepoAdd(WireRepo),
     RepoRemove {
         name: String,
@@ -104,6 +111,8 @@ pub enum Reply {
         #[serde(default)]
         toolchain: StoredToolchain,
         #[serde(default)]
+        identity: Option<WireIdentity>,
+        #[serde(default)]
         repos: Vec<WireRepo>,
     },
     Removed {
@@ -125,7 +134,75 @@ pub struct Plume {
     #[serde(default)]
     repo: Option<String>,
     doing: State,
+    #[serde(default)]
+    identity: Option<WireChosen>,
     notices: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WireIdentity {
+    name: String,
+    email: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireSource {
+    Plume,
+    Roost,
+    Machine,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WireChosen {
+    name: String,
+    email: String,
+    source: WireSource,
+}
+
+impl WireIdentity {
+    pub fn of(identity: &GitIdentity) -> Self {
+        Self {
+            name: identity.name.clone(),
+            email: identity.email.clone(),
+        }
+    }
+
+    pub fn parse(self) -> Result<GitIdentity, WireError> {
+        GitIdentity::parse(&self.name, &self.email).map_err(|error| identity_nonsense(&error))
+    }
+}
+
+fn identity_nonsense(error: &IdentityError) -> WireError {
+    WireError::Field {
+        field: "identity",
+        why: error.to_string(),
+    }
+}
+
+impl WireChosen {
+    fn of(chosen: &ChosenIdentity) -> Self {
+        Self {
+            name: chosen.identity.name.clone(),
+            email: chosen.identity.email.clone(),
+            source: match chosen.source {
+                IdentitySource::Plume => WireSource::Plume,
+                IdentitySource::Roost => WireSource::Roost,
+                IdentitySource::Machine => WireSource::Machine,
+            },
+        }
+    }
+
+    fn parse(self) -> Result<ChosenIdentity, WireError> {
+        let identity = GitIdentity::parse(&self.name, &self.email)
+            .map_err(|error| identity_nonsense(&error))?;
+        let source = match self.source {
+            WireSource::Plume => IdentitySource::Plume,
+            WireSource::Roost => IdentitySource::Roost,
+            WireSource::Machine => IdentitySource::Machine,
+        };
+        Ok(ChosenIdentity { identity, source })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -253,6 +330,15 @@ impl StoredToolchain {
     }
 }
 
+impl Request {
+    pub fn identity(plume: Option<&PlumeName>, identity: Option<&GitIdentity>) -> Self {
+        Self::Identity {
+            plume: plume.map(ToString::to_string),
+            identity: identity.map(WireIdentity::of),
+        }
+    }
+}
+
 pub fn unsaved_work(delete: bool) -> UnsavedWork {
     if delete {
         UnsavedWork::Delete
@@ -350,6 +436,7 @@ impl Plume {
                 Doing::Removing { waiting } => State::Removing { waiting },
                 Doing::Stopped => State::Stopped,
             },
+            identity: status.identity.as_ref().map(WireChosen::of),
             notices: status.notices,
         }
     }
@@ -404,6 +491,7 @@ impl Plume {
                 State::Removing { waiting } => Doing::Removing { waiting },
                 State::Stopped => Doing::Stopped,
             },
+            identity: self.identity.map(WireChosen::parse).transpose()?,
             notices: self.notices,
         })
     }

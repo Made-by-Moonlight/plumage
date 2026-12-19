@@ -1,5 +1,5 @@
 use plumage_client_app::{
-    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
+    Conversation, Duty, GitIdentity, KnownProcess, Offered, PlumeRecord, PlumeRecords, PlumeSetup,
     RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
     Tally, Toolchain, ToolchainVariable, UnsavedWork,
 };
@@ -73,6 +73,10 @@ fn full(name: &str) -> Result<PlumeRecord, Breach> {
         removal: Some(Removal {
             unsaved: UnsavedWork::Delete,
         }),
+        identity: Some(must(
+            GitIdentity::parse("Plume Wren", "wren@example.com"),
+            "a plume can have an identity of its own",
+        )?),
     })
 }
 
@@ -132,6 +136,7 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     let paused = must(records.paused_since(), "the end of a pause can be read")?;
     ensure(paused.is_none(), "a pause ends", paused)?;
     toolchain(records)?;
+    identity(records)?;
     repos(records)
 }
 
@@ -159,6 +164,29 @@ fn repos<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
     must(records.set_repos(&[]), "repos are cleared")?;
     let read = must(records.repos(), "no repos can be read")?;
     ensure(read.is_empty(), "cleared repos are gone", &read)
+}
+
+fn identity<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
+    let none = must(records.identity(), "a new roost knows its identity")?;
+    ensure(none.is_none(), "a new roost has no identity", &none)?;
+    let set = must(
+        GitIdentity::parse("Kit Wren", "kit@example.com"),
+        "a name and an email make an identity",
+    )?;
+    must(records.set_identity(Some(&set)), "an identity is written")?;
+    let read = must(records.identity(), "an identity can be read")?;
+    ensure(read.as_ref() == Some(&set), "an identity comes back", &read)?;
+    let found = must(records.load(), "records can be read beside an identity")?;
+    ensure(
+        found
+            .iter()
+            .all(|record| !record.setup.plume.as_str().starts_with('_')),
+        "an identity is not a plume",
+        &found,
+    )?;
+    must(records.set_identity(None), "an identity is cleared")?;
+    let read = must(records.identity(), "a cleared identity can be read")?;
+    ensure(read.is_none(), "a cleared identity is gone", &read)
 }
 
 fn toolchain<R: PlumeRecords>(records: &R) -> Result<(), Breach> {

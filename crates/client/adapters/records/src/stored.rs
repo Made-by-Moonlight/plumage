@@ -3,9 +3,9 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use plumage_client_app::{
-    Conversation, Duty, KnownProcess, Offered, PlumeRecord, PlumeSetup, RemoteAddress, Removal,
-    RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission, Tally, Toolchain,
-    ToolchainError, ToolchainVariable, UnsavedWork,
+    Conversation, Duty, GitIdentity, IdentityError, KnownProcess, Offered, PlumeRecord, PlumeSetup,
+    RemoteAddress, Removal, RepoSource, Role, SessionId, SessionMarker, SessionTrace, Submission,
+    Tally, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork,
 };
 use plumage_kernel::UnixMillis;
 use serde::{Deserialize, Serialize};
@@ -48,6 +48,63 @@ pub struct Stored {
     notices: Vec<String>,
     #[serde(default)]
     removal: Option<StoredRemoval>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    identity: Option<StoredIdentity>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredIdentity {
+    name: String,
+    email: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRoostIdentity {
+    version: u32,
+    name: String,
+    email: String,
+}
+
+impl StoredIdentity {
+    fn of(identity: &GitIdentity) -> Self {
+        Self {
+            name: identity.name.clone(),
+            email: identity.email.clone(),
+        }
+    }
+
+    fn parse(self) -> Result<GitIdentity, Nonsense> {
+        GitIdentity::parse(&self.name, &self.email).map_err(|error: IdentityError| {
+            Nonsense::Field {
+                field: "identity",
+                text: self.email,
+                why: error.to_string(),
+            }
+        })
+    }
+}
+
+impl StoredRoostIdentity {
+    pub fn of(identity: &GitIdentity) -> Self {
+        Self {
+            version: VERSION,
+            name: identity.name.clone(),
+            email: identity.email.clone(),
+        }
+    }
+
+    pub fn parse(self) -> Result<GitIdentity, Nonsense> {
+        if !(OLDEST..=VERSION).contains(&self.version) {
+            return Err(Nonsense::Version(self.version));
+        }
+        StoredIdentity {
+            name: self.name,
+            email: self.email,
+        }
+        .parse()
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -285,6 +342,7 @@ impl Stored {
             faulty,
             notices,
             removal,
+            identity,
         } = record;
         Self {
             version: VERSION,
@@ -326,6 +384,7 @@ impl Stored {
             removal: removal.map(|removal| StoredRemoval {
                 delete_unsaved_work: removal.unsaved == UnsavedWork::Delete,
             }),
+            identity: identity.as_ref().map(StoredIdentity::of),
         }
     }
 
@@ -416,6 +475,7 @@ impl Stored {
                     UnsavedWork::Keep
                 },
             }),
+            identity: self.identity.map(StoredIdentity::parse).transpose()?,
         };
         Ok(Loaded { record, legacy })
     }

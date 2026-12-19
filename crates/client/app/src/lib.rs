@@ -60,9 +60,10 @@ pub use port::{
 };
 pub use reason::full_reason;
 pub use roost::{
-    AdmitError, Admittance, AgentDoor, Clock, Conversation, Doing, Duty, Keeper, LoadRecordError,
-    Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal,
-    Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus, SHIM_FOLDERS,
+    AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, Doing, Duty,
+    GitIdentity, IdentityError, IdentitySource, Keeper, LoadRecordError, NO_IDENTITY, Offered,
+    OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed,
+    Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus, SHIM_FOLDERS,
     SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable, shim_folders,
 };
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};

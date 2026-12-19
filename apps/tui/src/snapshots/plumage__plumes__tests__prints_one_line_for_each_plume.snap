@@ -3,12 +3,21 @@ source: apps/tui/src/plumes.rs
 expression: "plumes_text(&running, UnixMillis::new(1_000))"
 ---
 sessions and checks look in /home/kit/.local/share/mise/shims first
+plumes without an identity of their own commit as Roost <roost@example.com>
 barn           claude       -                idle, nothing on the board is for it
+    commits as: Barn <barn@example.com> (set for this plume)
 snowy          claude       plumage          working on token-rotation
+    commits as: Kit <kit@example.com> (from this machine's git settings)
 tawny          claude       plumage          waiting for token-rotation to be checked
+    commits as: nobody yet; `plumage identity` says how to set one
     note: work left on old-item is not in its log: saved on plumage-saved/old-item/1
 horned         claude       plumage          checking token-rotation, 2 of 3: just test
+    commits as: nobody yet; `plumage identity` says how to set one
 pygmy          claude       plumage          waiting, next try in 40 s: the git remote cannot be reached or refuses the login, and nothing is lost: Permission denied (publickey)
+    commits as: nobody yet; `plumage identity` says how to set one
 eagle          claude       plumage          faulty, needs you: its agent never called `whoami` in 2 sessions in a row
+    commits as: nobody yet; `plumage identity` says how to set one
 elf            claude       -                being removed
+    commits as: nobody yet; `plumage identity` says how to set one
 scops          claude       -                being removed, but waiting: the Plumage server cannot be used: it is away
+    commits as: nobody yet; `plumage identity` says how to set one

@@ -12,6 +12,7 @@ use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, Upda
 use tokio::task::spawn_blocking;
 use tokio::time::sleep;
 
+use crate::Identity;
 use crate::trouble::{Broken, Trouble, at};
 
 const LOCK_POLL: Duration = Duration::from_millis(20);
@@ -25,6 +26,7 @@ pub struct Lock {
     file: Arc<File>,
     path: PathBuf,
     folder: PathBuf,
+    identity: Option<Identity>,
 }
 
 impl Lock {
@@ -40,6 +42,7 @@ impl Lock {
                         file: Arc::new(file),
                         path,
                         folder: folder.to_owned(),
+                        identity: None,
                     });
                 }
                 Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
@@ -54,6 +57,15 @@ impl Lock {
     pub fn give_up_folder(self) -> Result<(), Trouble> {
         remove(&self.path)?;
         remove_if_empty(&self.folder)
+    }
+
+    pub fn committing_as(mut self, identity: Identity) -> Self {
+        self.identity = Some(identity);
+        self
+    }
+
+    pub fn identity(&self) -> Option<&Identity> {
+        self.identity.as_ref()
     }
 
     pub fn folder(&self) -> &Path {
