@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    PlumeSetup, Removed, RoostControl, RoostControlError, RoostStatus, Toolchain, UnsavedWork,
+    PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus, Toolchain,
+    UnsavedWork,
 };
-use plumage_kernel::{Fault, PlumeName, UnixMillis};
+use plumage_kernel::{Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
 use tokio::net::UnixStream;
 use tokio::time::{error::Elapsed, timeout};
@@ -73,8 +74,22 @@ impl RoostSocket {
 }
 
 impl RoostControl for RoostSocket {
-    async fn spawn(&self, setup: &PlumeSetup) -> Result<(), RoostControlError> {
-        self.order(&Request::spawn(setup)).await
+    async fn spawn(
+        &self,
+        setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> Result<(), RoostControlError> {
+        self.order(&Request::spawn(setup, bringing)).await
+    }
+
+    async fn add_repo(&self, repo: &RepoSource) -> Result<(), RoostControlError> {
+        self.order(&Request::RepoAdd(wire::WireRepo::of(repo)))
+            .await
+    }
+
+    async fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
+        let name = name.to_string();
+        self.order(&Request::RepoRemove { name }).await
     }
 
     async fn status(&self) -> Result<RoostStatus, RoostControlError> {
@@ -84,6 +99,7 @@ impl RoostControl for RoostSocket {
                 plumes,
                 advice,
                 toolchain,
+                repos,
             } => Ok(RoostStatus {
                 paused: paused.map(UnixMillis::new),
                 plumes: plumes
@@ -92,6 +108,10 @@ impl RoostControl for RoostSocket {
                     .collect::<Result<_, _>>()?,
                 advice,
                 toolchain: toolchain.parse().map_err(failed)?,
+                repos: repos
+                    .into_iter()
+                    .map(|repo| repo.parse().map_err(failed))
+                    .collect::<Result<_, _>>()?,
             }),
             Reply::Done
             | Reply::Removed { .. }

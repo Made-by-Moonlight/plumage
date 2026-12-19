@@ -17,9 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadingOrder, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom,
-    UnsavedWork, WorkOrder, Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
+    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
+    StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -87,6 +87,7 @@ struct Desk {
 const SCRATCH: &str = "scratch-";
 const CHECKS: &str = "checks";
 const KEPT: &str = "kept";
+const READS: &str = "reads";
 
 impl GitWorkspaces {
     pub fn new(root: &Path, identity: Identity, limits: Limits) -> io::Result<Self> {
@@ -627,7 +628,12 @@ impl GitWorkspaces {
                 return Err(Trouble::NotPackedUp);
             }
         }
-        for (doomed, name) in [(&desk.tree, "last-tree"), (&checks, "last-checks")] {
+        let reads = desk.lock.folder().join(READS);
+        for (doomed, name) in [
+            (&desk.tree, "last-tree"),
+            (&checks, "last-checks"),
+            (&reads, "last-reads"),
+        ] {
             if disk::exists(doomed)? {
                 self.git.steps.next().await;
                 disk::move_entry(doomed, &desk.scratch.join(name))?;
@@ -649,6 +655,11 @@ impl GitWorkspaces {
             let entries = disk::entries(&folder)?;
             if entries.iter().any(|entry| entry.file_name() != KEPT) {
                 return Ok(true);
+            }
+            for beside in disk::entries(&plume.path())? {
+                if disk::exists(&beside.path().join(READS).join(&name))? {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)
@@ -727,6 +738,46 @@ impl GitWorkspaces {
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
         let desk = self.checks_desk(&place.plume, &place.repo).await?;
         self.remove_tree(&desk).await?;
+        self.tidy(&desk).await
+    }
+
+    async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.desk(&order.plume, &order.beside).await?;
+        let reads = desk.lock.folder().join(READS);
+        let tree = reads.join(disk::folder_name(order.repo.name.as_str()));
+        disk::wait_for_git_in(&tree, self.git.limits.running_git).await?;
+        let desk = Desk { tree, ..desk };
+        let mirror = self.mirror(&order.repo.name).await?;
+        let commit = mirror
+            .refresh(&order.repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        self.remove_tree(&desk).await?;
+        at(&reads, std::fs::create_dir_all(&reads))?;
+        let checkout = self.checkout(&desk);
+        checkout
+            .create_repo(&mirror, &order.plume, &commit, Purpose::Review)
+            .await?;
+        drop(mirror);
+        checkout.take_out_old_repo().await?;
+        checkout.match_files().await?;
+        let strangers = checkout.strangers().await?;
+        self.remove_strangers(&desk, strangers).await?;
+        checkout.put_in_repo().await?;
+        self.tidy(&desk).await?;
+        Ok(desk.tree)
+    }
+
+    async fn close_reads(&self, place: &Place) -> Result<(), Trouble> {
+        if !self.has_folder(place)? {
+            return Ok(());
+        }
+        let desk = self.desk(&place.plume, &place.repo).await?;
+        let reads = desk.lock.folder().join(READS);
+        if disk::exists(&reads)? {
+            self.git.steps.next().await;
+            disk::move_entry(&reads, &desk.scratch.join("last-reads"))?;
+        }
         self.tidy(&desk).await
     }
 }
@@ -828,6 +879,14 @@ impl Workspaces for GitWorkspaces {
         self.close_checkout(place)
             .await
             .map_err(trouble::checking_out)
+    }
+
+    async fn open_read(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
+        self.open_read(order).await.map_err(trouble::checking_out)
+    }
+
+    async fn close_reads(&self, place: &Place) -> Result<(), CheckoutError> {
+        self.close_reads(place).await.map_err(trouble::checking_out)
     }
 
     async fn pack_up(&self, place: &Place) -> Result<Vec<Leftovers>, SaveError> {

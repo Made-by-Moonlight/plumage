@@ -45,12 +45,20 @@ fn misread(error: WireError) -> RoostControlError {
 async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, RoostControlError> {
     match request {
         Request::Spawn(spawning) => {
-            let setup = wire::setup(spawning, Role::Builder).map_err(misread)?;
-            roost.spawn(&setup).await?;
+            let (setup, bringing) = wire::setup(spawning, Role::Builder).map_err(misread)?;
+            roost.spawn(&setup, bringing.as_ref()).await?;
         }
         Request::SpawnDesigner(spawning) => {
-            let setup = wire::setup(spawning, Role::Designer).map_err(misread)?;
-            roost.spawn(&setup).await?;
+            let (setup, bringing) = wire::setup(spawning, Role::Designer).map_err(misread)?;
+            roost.spawn(&setup, bringing.as_ref()).await?;
+        }
+        Request::RepoAdd(repo) => {
+            let repo = repo.parse().map_err(misread)?;
+            roost.add_repo(&repo).await?;
+        }
+        Request::RepoRemove { name } => {
+            let name = wire::repo_name(&name).map_err(misread)?;
+            roost.remove_repo(&name).await?;
         }
         Request::Plumes => {
             let status = roost.status().await?;
@@ -59,6 +67,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
                 advice: status.advice,
                 toolchain: wire::StoredToolchain::of(&status.toolchain),
+                repos: status.repos.iter().map(wire::WireRepo::of).collect(),
             });
         }
         Request::Pause => roost.pause().await?,

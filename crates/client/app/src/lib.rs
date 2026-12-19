@@ -16,8 +16,8 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
     FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
-    SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
-    WorkspaceProblem, WriteReplyError,
+    ReadCheckout, SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError,
+    WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -44,7 +44,7 @@ pub use machine::{
 pub use plumage_client_domain::{
     AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked, Column, ColumnKind,
     DESIGNER_AROUND, DesignView, Designing, ItemDetail, Links, Pausing, ProgressEntry,
-    QuestionsView, ThreadView, WorkResult, age_label,
+    QuestionsView, ROOST_SILENT, RepoWanted, ThreadView, WorkResult, age_label,
 };
 pub use port::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
@@ -61,7 +61,7 @@ pub use roost::{
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadingOrder, RemoteAddress, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RemoteAddress,
+    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };

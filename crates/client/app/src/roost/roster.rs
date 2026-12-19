@@ -1,15 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_kernel::{PlumeName, UnixMillis};
+use plumage_kernel::{ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
 use super::signal::{Farewell, First, Rest, race};
 use super::trouble::Trouble;
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
-    PlumeSetup, PlumeStatus, Removal, Removed, RoostControlError, RoostPorts, RoostStatus, Tally,
-    Toolchain, UnsavedWork, full_reason,
+    PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, RoostControlError, RoostPorts,
+    RoostStatus, Tally, Toolchain, UnsavedWork, full_reason,
 };
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
@@ -19,6 +19,8 @@ pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
     pub toolchain: Toolchain,
+    /// Where plumes here may take work from, in the order they were added.
+    pub repos: Vec<RepoSource>,
 }
 
 /// The plumes of this machine.
@@ -35,8 +37,10 @@ impl<P: RoostPorts> Roost<P> {
         let ports = Arc::new(ports);
         let paused = ports.records().paused_since()?;
         let toolchain = ports.records().toolchain()?;
+        let records = ports.records().load()?;
+        let repos = ports.records().repos()?;
         let mut plumes = BTreeMap::new();
-        for record in ports.records().load()? {
+        for record in records {
             let name = record.setup.plume.clone();
             let ledger = Ledger::new(Arc::clone(&ports), record);
             if ledger.record().removal.is_some() {
@@ -56,6 +60,7 @@ impl<P: RoostPorts> Roost<P> {
             plumes,
             paused,
             toolchain,
+            repos,
         }));
         let keepers = ledgers
             .into_iter()
@@ -73,8 +78,13 @@ impl<P: RoostPorts> Roost<P> {
         found.ok_or(RoostControlError::UnknownPlume)
     }
 
-    /// Adds a plume, paused if the roost is. It does nothing until the keeper returned is run.
-    pub fn add(&self, setup: &PlumeSetup) -> Result<Keeper<P>, RoostControlError> {
+    /// Adds a plume, paused if the roost is. It does nothing until the keeper returned is run. The
+    /// repo it brings is added first, unless the roost has it.
+    pub fn add(
+        &self,
+        setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> Result<Keeper<P>, RoostControlError> {
         let definitions = self.ports.definitions();
         let Some(harness) = definitions.iter().find(|one| one.name == setup.harness) else {
             let known = definitions.iter().map(|known| known.name.clone()).collect();
@@ -86,20 +96,16 @@ impl<P: RoostPorts> Roost<P> {
             .look_for(harness, &known.toolchain)
             .map_err(RoostControlError::HarnessMissing)?;
         let paused = known.paused.is_some();
-        let plumes = &mut known.plumes;
-        if let Some(here) = plumes.get(&setup.plume) {
+        if let Some(here) = known.plumes.get(&setup.plume) {
             return Err(match here.record().removal {
                 Some(_) => RoostControlError::BeingRemoved,
                 None => RoostControlError::AlreadyHere,
             });
         }
-        let elsewhere = plumes.values().any(|ledger| {
-            let other = ledger.record().setup.repo;
-            other.name == setup.repo.name && other.remote != setup.repo.remote
-        });
-        if elsewhere {
-            return Err(RoostControlError::OtherAddress);
+        if let Some(repo) = bringing {
+            self.note_repo(&mut known.repos, repo)?;
         }
+        let plumes = &mut known.plumes;
         let record = PlumeRecord::new(setup.clone());
         self.ports
             .records()
@@ -125,7 +131,72 @@ impl<P: RoostPorts> Roost<P> {
             plumes: known.plumes.values().map(|one| one.status()).collect(),
             advice: Vec::new(),
             toolchain: known.toolchain.clone(),
+            repos: known.repos.clone(),
         }
+    }
+
+    /// Writes the repo down at the end of the list, unless it is there already.
+    fn note_repo(
+        &self,
+        repos: &mut Vec<RepoSource>,
+        repo: &RepoSource,
+    ) -> Result<(), RoostControlError> {
+        match repos.iter().find(|known| known.name == repo.name) {
+            Some(known) if known.remote == repo.remote => return Ok(()),
+            Some(_) => return Err(RoostControlError::OtherAddress),
+            None => {}
+        }
+        let mut more = repos.clone();
+        more.push(repo.clone());
+        self.ports
+            .records()
+            .set_repos(&more)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        *repos = more;
+        Ok(())
+    }
+
+    /// Lets plumes here take work from the repo from now on. Adding it again is fine.
+    pub fn add_repo(&self, repo: &RepoSource) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        self.note_repo(&mut known.repos, repo)?;
+        for ledger in known.plumes.values() {
+            ledger.asks.try_again();
+        }
+        Ok(())
+    }
+
+    /// Takes no more work from the repo. Refused while a plume here holds an item in it, whose
+    /// workspace needs it. Workspaces and the copy of the repo stay on the disk.
+    pub fn remove_repo(&self, name: &RepoName) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        if !known.repos.iter().any(|known| known.name == *name) {
+            return Err(RoostControlError::UnknownRepo);
+        }
+        let holding: Vec<(PlumeName, ItemName)> = known
+            .plumes
+            .values()
+            .filter_map(|ledger| {
+                let record = ledger.record();
+                let (item, repo) = record.duty.holding()?;
+                (repo == name).then(|| (record.setup.plume.clone(), item.clone()))
+            })
+            .collect();
+        if !holding.is_empty() {
+            return Err(RoostControlError::RepoInUse { holding });
+        }
+        let fewer: Vec<RepoSource> = known
+            .repos
+            .iter()
+            .filter(|known| known.name != *name)
+            .cloned()
+            .collect();
+        self.ports
+            .records()
+            .set_repos(&fewer)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.repos = fewer;
+        Ok(())
     }
 
     /// Writes the folders down first, so that they hold after a restart. Each session and check

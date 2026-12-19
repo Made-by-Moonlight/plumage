@@ -3,6 +3,7 @@ mod roost {
     mod checks;
     mod pause;
     mod removal;
+    mod repos;
 
     use std::future::{Future, poll_fn};
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -59,12 +60,15 @@ mod roost {
             plume: plume(who),
             harness: "fake".to_owned(),
             model: Some("small".to_owned()),
-            repo: RepoSource {
-                name: repo(),
-                remote: RemoteAddress::new("fake"),
-            },
             tags: Vec::new(),
             role: Role::Builder,
+        }
+    }
+
+    fn source() -> RepoSource {
+        RepoSource {
+            name: repo(),
+            remote: RemoteAddress::new("fake"),
         }
     }
 
@@ -170,7 +174,7 @@ mod roost {
 
         fn knows(&self, who: &str) {
             let (roost, _) = block_on(Roost::open(self.0.clone())).unwrap();
-            roost.add(&setup(who)).unwrap();
+            roost.add(&setup(who), Some(&source())).unwrap();
         }
 
         fn add(&self, raw: &str) {
@@ -809,7 +813,7 @@ mod roost {
         world.0.harnesses.install_only_in(&tools);
         let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
         assert!(matches!(
-            roost.add(&setup("snowy")).map(|_| ()),
+            roost.add(&setup("snowy"), Some(&source())).map(|_| ()),
             Err(RoostControlError::HarnessMissing(missing)) if missing.harness == "fake"
         ));
         let status = world.doing_after(HOUR);
@@ -822,7 +826,7 @@ mod roost {
         let toolchain =
             Toolchain::new([PathBuf::from("/home/kit/.cargo/bin"), tools.clone()]).unwrap();
         roost.set_toolchain(&toolchain).unwrap();
-        roost.add(&setup("snowy")).unwrap();
+        roost.add(&setup("snowy"), Some(&source())).unwrap();
         world.doing_after(HOUR);
         world.0.board.answer_after(Duration::ZERO);
         assert!(world.is_done("a"), "{:?}", world.item("a").card.state);
@@ -832,7 +836,7 @@ mod roost {
 
         roost.set_toolchain(&Toolchain::default()).unwrap();
         assert!(matches!(
-            roost.add(&setup("barn")).map(|_| ()),
+            roost.add(&setup("barn"), Some(&source())).map(|_| ()),
             Err(RoostControlError::HarnessMissing(_))
         ));
     }
@@ -1055,25 +1059,27 @@ mod roost {
             .run(async {
                 let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
                 assert!(matches!(
-                    roost.add(&setup("tawny")).map(|_| ()),
+                    roost.add(&setup("tawny"), Some(&source())).map(|_| ()),
                     Err(RoostControlError::AlreadyHere)
                 ));
                 let mut other = setup("snowy");
                 other.harness = "unheard-of".to_owned();
                 assert!(matches!(
-                    roost.add(&other).map(|_| ()),
+                    roost.add(&other, Some(&source())).map(|_| ()),
                     Err(RoostControlError::UnknownHarness { known }) if known == ["fake"]
                 ));
                 world.0.harnesses.set_missing(true);
                 assert!(matches!(
-                    roost.add(&setup("snowy")).map(|_| ()),
+                    roost.add(&setup("snowy"), Some(&source())).map(|_| ()),
                     Err(RoostControlError::HarnessMissing(missing)) if missing.harness == "fake"
                 ));
                 world.0.harnesses.set_missing(false);
-                other = setup("snowy");
-                other.repo.remote = RemoteAddress::new("elsewhere");
+                let elsewhere = RepoSource {
+                    remote: RemoteAddress::new("elsewhere"),
+                    ..source()
+                };
                 assert!(matches!(
-                    roost.add(&other).map(|_| ()),
+                    roost.add(&setup("snowy"), Some(&elsewhere)).map(|_| ()),
                     Err(RoostControlError::OtherAddress)
                 ));
                 assert!(matches!(
@@ -1082,10 +1088,10 @@ mod roost {
                 ));
                 world.0.records.fail_next_writes(1);
                 assert!(matches!(
-                    roost.add(&setup("snowy")).map(|_| ()),
+                    roost.add(&setup("snowy"), Some(&source())).map(|_| ()),
                     Err(RoostControlError::NotRecorded(_))
                 ));
-                let snowy = roost.add(&setup("snowy")).unwrap();
+                let snowy = roost.add(&setup("snowy"), Some(&source())).unwrap();
                 let person = async {
                     clock.sleep(MINUTE).await;
                     assert_eq!(world.0.harnesses.running(), 1);

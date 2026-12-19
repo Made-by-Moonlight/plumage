@@ -1,0 +1,188 @@
+use plumage_client_app::PlumeRecords as _;
+
+use super::*;
+
+fn design() -> RepoName {
+    RepoName::parse("design").unwrap()
+}
+
+fn design_source() -> RepoSource {
+    RepoSource {
+        name: design(),
+        remote: RemoteAddress::new("fake-design"),
+    }
+}
+
+impl World {
+    fn add_in(&self, raw: &str, repo: RepoName, reads: &[RepoName]) {
+        let draft = Draft {
+            name: name(raw),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some("It works.".parse().unwrap()),
+                repo: Some(repo),
+                reads: reads.to_vec(),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        };
+        block_on(self.0.board.add(&draft)).unwrap();
+    }
+
+    fn with_design() -> Self {
+        let world = Self::new();
+        world
+            .0
+            .workspaces
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "spec", "tokens live a day")
+            .unwrap();
+        let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+        roost.add_repo(&design_source()).unwrap();
+        world
+    }
+}
+
+#[test]
+fn a_plume_works_in_every_repo_its_roost_has_and_reads_others_apart() {
+    let world = World::with_design();
+    world.add_in("a", repo(), &[]);
+    world.add_in("b", design(), &[repo()]);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    world.has_finished("b", &status.doing);
+    assert_eq!(world.sessions(), 2);
+    let folders: Vec<PathBuf> = world
+        .0
+        .harnesses
+        .launches()
+        .into_iter()
+        .map(|launch| launch.workspace)
+        .collect();
+    assert_ne!(folders[0], folders[1]);
+    assert_eq!(world.count("open_read"), 1);
+    assert!(world.count("close_reads") >= 2);
+    assert_eq!(status.repo, None);
+    assert_eq!(
+        world.0.records.repos().unwrap(),
+        [source(), design_source()]
+    );
+}
+
+#[test]
+fn an_item_waits_for_a_roost_with_every_repo_it_needs() {
+    let world = World::new();
+    world.add_in("b", repo(), &[design()]);
+    world.0.harnesses.every_agent(builder());
+    let status = world.doing_after(HOUR);
+    assert_eq!(status.doing, Doing::Idle);
+    assert_eq!(world.sessions(), 0);
+    let wanted = world.item("b").repos;
+    assert_eq!(wanted.len(), 2);
+    assert!(wanted[0].asked_at.is_some());
+    assert_eq!(wanted[1].asked_at, None);
+}
+
+#[test]
+fn repos_are_added_and_removed_but_not_while_an_item_is_held_in_one() {
+    let world = World::with_design();
+    world.add("a");
+    world.0.harnesses.every_agent(endless([WHOAMI]));
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        assert_eq!(
+            roost.status().plumes[0].repo.as_ref().map(RepoName::as_str),
+            Some("plumage")
+        );
+        roost.add_repo(&design_source()).unwrap();
+        let elsewhere = RepoSource {
+            remote: RemoteAddress::new("elsewhere"),
+            ..design_source()
+        };
+        assert!(matches!(
+            roost.add_repo(&elsewhere),
+            Err(RoostControlError::OtherAddress)
+        ));
+        assert!(matches!(
+            roost.remove_repo(&repo()),
+            Err(RoostControlError::RepoInUse { holding }) if holding == [(plume("tawny"), name("a"))]
+        ));
+        let refused = roost.remove_repo(&repo()).unwrap_err().to_string();
+        assert_eq!(refused, "tawny holds a in this repo");
+        world.0.records.fail_next_writes(1);
+        assert!(matches!(
+            roost.remove_repo(&design()),
+            Err(RoostControlError::NotRecorded(_))
+        ));
+        roost.remove_repo(&design()).unwrap();
+        assert!(matches!(
+            roost.remove_repo(&design()),
+            Err(RoostControlError::UnknownRepo)
+        ));
+        assert_eq!(roost.status().repos, [source()]);
+    });
+    assert_eq!(world.0.records.repos().unwrap(), [source()]);
+}
+
+#[test]
+fn a_roost_without_repos_holds_its_plumes_until_one_is_added() {
+    let world = World(FakeRoostPorts::default());
+    world
+        .0
+        .workspaces
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
+        .unwrap();
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    roost.add(&setup("tawny"), None).unwrap();
+    drop(roost);
+    world.add("a");
+    world.0.harnesses.every_agent(builder());
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        let status = roost.status().plumes.remove(0);
+        assert!(
+            held_because(&status).contains("plumage repo add"),
+            "{status:?}"
+        );
+        roost.add_repo(&source()).unwrap();
+        world.wait(MINUTE).await;
+    });
+    assert_eq!(world.0.board.submissions(), 1);
+}
+
+#[test]
+fn a_plume_from_before_repos_carries_on_its_item_after_the_upgrade() {
+    let world = World::with_item("a");
+    world
+        .0
+        .harnesses
+        .next_agent(endless([WHOAMI, FakeStep::Write("draft", "precious")]));
+    world.doing_after(MINUTE);
+    let held = world.record();
+    assert_eq!(held.duty.holding(), Some((&name("a"), &repo())));
+    world.0.records.set_repos(&[]).unwrap();
+    world.0.records.set_repos(&[source()]).unwrap();
+    world.0.harnesses.every_agent(agent([WHOAMI, submit()]));
+
+    let status = world.doing_after(MINUTE);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(
+        (world.count("prepare"), world.0.board.submissions()),
+        (1, 1)
+    );
+    let launches = world.0.harnesses.launches();
+    assert_eq!(launches[0].workspace, launches[1].workspace);
+    assert_eq!(
+        world
+            .0
+            .workspaces
+            .read(&launches[1].workspace, "draft")
+            .as_deref(),
+        Some("precious")
+    );
+}

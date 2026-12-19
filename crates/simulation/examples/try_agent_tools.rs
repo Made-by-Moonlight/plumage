@@ -80,13 +80,15 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
     api.add(&draft).await.map_err(fault)?;
     let workspaces = GitWorkspaces::new(&home.join("data"), Identity::default(), Limits::default())
         .map_err(fault)?;
+    let source = RepoSource {
+        name: "trial".parse().map_err(fault)?,
+        remote: RemoteAddress::new(home.join("remote").to_string_lossy()),
+    };
     let seat = Seat {
         plume: "tawny".parse().map_err(fault)?,
         tags: Vec::new(),
-        repo: RepoSource {
-            name: "trial".parse().map_err(fault)?,
-            remote: RemoteAddress::new(home.join("remote").to_string_lossy()),
-        },
+        repo: source.clone(),
+        repos: vec![source],
     };
     AgentSession::open(api, workspaces, seat)
         .await

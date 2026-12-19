@@ -187,7 +187,7 @@ fn holder(thread: &Thread) -> Option<&PlumeName> {
 pub fn take_reply(
     threads: &[Thread],
     plume: &PlumeName,
-    repo: &RepoName,
+    repos: &BTreeSet<RepoName>,
     now: UnixMillis,
     lease: &Lease,
 ) -> Option<Thread> {
@@ -195,7 +195,7 @@ pub fn take_reply(
     let free = || {
         threads
             .iter()
-            .filter(|thread| thread.repo.as_ref().is_none_or(|own| own == repo))
+            .filter(|thread| thread.repo.as_ref().is_none_or(|own| repos.contains(own)))
             .filter_map(|thread| Some((wants_reply(thread)?, thread)))
             .filter(|(awaited, _)| awaited.hold.as_ref().is_none_or(|hold| hold.until <= now))
             .min_by_key(|(awaited, thread)| (awaited.asked_at, &thread.id))
@@ -590,6 +590,7 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         checks: draft.checks.clone(),
         paths: draft.paths.clone(),
         out_of_scope: draft.out_of_scope.clone(),
+        reads: draft.reads.clone(),
         ..Brief::default()
     });
     Item {
@@ -714,6 +715,7 @@ mod tests {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
         }
     }
@@ -802,7 +804,11 @@ mod tests {
         );
         let board = BTreeSet::new();
         let one = draft(&decided, drafted("rotate", &decided, &[]), &board).unwrap();
-        let two = draft(&one, drafted("frame", &one, &["rotate"]), &board).unwrap();
+        let frame = DraftItem {
+            reads: [RepoName::parse("design").unwrap()].into(),
+            ..drafted("frame", &one, &["rotate"])
+        };
+        let two = draft(&one, frame, &board).unwrap();
         let mut defaults = DefaultChecks::default();
         defaults.add(
             RepoName::parse("plumage").unwrap(),
@@ -825,6 +831,10 @@ mod tests {
         assert_eq!(frame.links.needs, [name("rotate")].into());
         assert_eq!(frame.tags, two.tags);
         assert_eq!(frame.brief.repo, two.repo);
+        assert_eq!(
+            frame.brief.reads,
+            [RepoName::parse("design").unwrap()].into()
+        );
         assert_eq!(frame.brief.checks.len(), 1);
         assert_eq!(
             send(&sent, &ethan(), at(6), &board, &defaults).map(|(t, _)| t),
@@ -913,7 +923,7 @@ mod tests {
             take_reply(
                 std::slice::from_ref(&off),
                 &barn(),
-                &repo(),
+                &[repo()].into(),
                 at(3),
                 &lease()
             ),
@@ -927,9 +937,18 @@ mod tests {
             ..on.clone()
         };
         assert_eq!(
-            take_reply(&[elsewhere], &barn(), &repo(), at(3), &lease()),
+            take_reply(
+                std::slice::from_ref(&elsewhere),
+                &barn(),
+                &[repo()].into(),
+                at(3),
+                &lease()
+            ),
             None
         );
+        let both = [repo(), RepoName::parse("other").unwrap()].into();
+        let taken = take_reply(&[elsewhere], &barn(), &both, at(3), &lease()).unwrap();
+        assert_eq!(taken.repo, Some(RepoName::parse("other").unwrap()));
         assert_eq!(
             switch(&close(&on, &ethan(), at(4)), true),
             Err(Closed { by: ethan() })
@@ -939,7 +958,7 @@ mod tests {
     #[test]
     fn one_designer_holds_a_reply_until_it_lapses() {
         let waiting = asked();
-        let held = take_reply(&[waiting], &barn(), &repo(), at(11), &lease()).unwrap();
+        let held = take_reply(&[waiting], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
         let holding = held.awaited.as_ref().unwrap().hold.clone().unwrap();
         assert_eq!((holding.by.clone(), holding.since), (barn(), at(11)));
         let closed = close(&held, &ethan(), at(12));
@@ -953,7 +972,7 @@ mod tests {
             take_reply(
                 std::slice::from_ref(&held),
                 &tawny,
-                &repo(),
+                &[repo()].into(),
                 at(12),
                 &lease()
             ),
@@ -966,7 +985,7 @@ mod tests {
         let again = take_reply(
             std::slice::from_ref(&held),
             &barn(),
-            &repo(),
+            &[repo()].into(),
             at(20),
             &lease(),
         )
@@ -977,7 +996,7 @@ mod tests {
             take_reply(
                 std::slice::from_ref(&held),
                 &tawny,
-                &repo(),
+                &[repo()].into(),
                 lapsed,
                 &lease()
             )
@@ -995,7 +1014,7 @@ mod tests {
     }
 
     fn proposed_in_reply() -> (Thread, Proposal, BTreeSet<ItemName>) {
-        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
         let (held, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
         let board = BTreeSet::from([name("login")]);
         let proposed = Proposed {
@@ -1072,7 +1091,7 @@ mod tests {
 
     #[test]
     fn a_designer_only_proposes() {
-        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
         let (with_decision, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
         let held = with_decision;
         let board = BTreeSet::from([name("login")]);
@@ -1168,7 +1187,7 @@ mod tests {
 
     #[test]
     fn a_person_who_writes_meanwhile_is_answered_next() {
-        let held = take_reply(&[asked()], &barn(), &repo(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
         let more = say(
             &held,
             &ethan(),

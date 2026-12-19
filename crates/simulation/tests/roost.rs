@@ -189,14 +189,14 @@ mod roost {
                 plume,
                 harness: harness.to_owned(),
                 model: None,
-                repo: RepoSource {
-                    name: "greeter".parse().unwrap(),
-                    remote: RemoteAddress::new(remote.to_str().unwrap()),
-                },
                 tags: Vec::new(),
                 role: Role::Builder,
             };
-            self.socket.spawn(&setup).await.unwrap();
+            let repo = RepoSource {
+                name: "greeter".parse().unwrap(),
+                remote: RemoteAddress::new(remote.to_str().unwrap()),
+            };
+            self.socket.spawn(&setup, Some(&repo)).await.unwrap();
         }
 
         fn pid_of(&self, who: &str) -> Option<String> {

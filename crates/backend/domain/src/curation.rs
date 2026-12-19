@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use plumage_kernel::{
     CheckCommand, FieldChange, ItemEdit, ItemField, ItemName, Line, Outcome, PlumeName, QuestionId,
-    Remark, Tag, UnixMillis, Withdrawal,
+    Remark, RepoName, Tag, UnixMillis, Withdrawal,
 };
 
 use crate::{Item, ItemState, Task};
@@ -15,6 +15,7 @@ pub struct ItemChanges {
     pub paths: Option<Vec<Line>>,
     pub out_of_scope: Option<Vec<Line>>,
     pub tags: Option<BTreeSet<Tag>>,
+    pub reads: Option<BTreeSet<RepoName>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -170,6 +171,14 @@ impl Item {
         if let Some(tags) = changes.tags.as_ref().filter(|new| **new != item.tags) {
             let was = std::mem::replace(&mut item.tags, tags.clone());
             note(ItemField::Tags, texts(was.iter().map(Tag::as_str)));
+        }
+        if let Some(reads) = changes
+            .reads
+            .as_ref()
+            .filter(|new| **new != item.brief.reads)
+        {
+            let was = std::mem::replace(&mut item.brief.reads, reads.clone());
+            note(ItemField::Reads, texts(was.iter().map(RepoName::as_str)));
         }
         if made.is_empty() {
             return Ok((self.clone(), None));
@@ -379,7 +388,7 @@ mod tests {
         );
         let assignee = Assignee {
             plume: plume("tawny"),
-            repo: "plumage".parse().unwrap(),
+            repos: ["plumage".parse().unwrap()].into(),
             tags: BTreeSet::new(),
             explains_questions: true,
         };
@@ -404,6 +413,7 @@ mod tests {
             paths: Some(vec![Line::parse("README.md").unwrap()]),
             out_of_scope: Some(vec![Line::parse("the footer").unwrap()]),
             tags: Some(["docs".parse().unwrap()].into()),
+            reads: Some(["design".parse().unwrap()].into()),
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
         let edit = edit.unwrap();
@@ -421,8 +431,10 @@ mod tests {
                 was(ItemField::Paths, &[]),
                 was(ItemField::OutOfScope, &[]),
                 was(ItemField::Tags, &[]),
+                was(ItemField::Reads, &[]),
             ]
         );
+        assert_eq!(edited.brief.reads, changes.reads.clone().unwrap());
         assert_eq!(edited.brief.checks, changes.checks.clone().unwrap());
         assert_eq!(edited.links.needs, BTreeSet::new());
         let (same, none) = edited.edit(&plume("kit"), at(6), &changes).unwrap();

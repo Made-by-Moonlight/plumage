@@ -8,7 +8,7 @@ use plumage_client_app::{
 };
 use plumage_kernel::{PlumeName, UnixMillis};
 
-use crate::{PlumeCommand, SpawnArgs};
+use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
 fn now() -> UnixMillis {
     let since = SystemTime::now()
@@ -32,12 +32,16 @@ fn plumes_text(roost: &RoostStatus, now: UnixMillis) -> String {
     if roost.plumes.is_empty() {
         lines.push("no plumes here yet; add one with `plumage spawn`".to_owned());
     }
+    if roost.repos.is_empty() {
+        lines.push("no repos here yet; add one with `plumage repo add NAME REMOTE`".to_owned());
+    }
     for plume in &roost.plumes {
+        let repo = plume.repo.as_ref().map_or("-", |repo| repo.as_str());
         lines.push(format!(
             "{:<14} {:<12} {:<16} {}",
             plume.plume.as_str(),
             plume.harness,
-            plume.repo.as_str(),
+            repo,
             plume.doing.words(now)
         ));
         let notices = plume.notices.iter();
@@ -58,21 +62,61 @@ fn reachable_from_anywhere(remote: String) -> RemoteAddress {
     RemoteAddress::new(remote)
 }
 
-fn setup(args: SpawnArgs) -> PlumeSetup {
-    PlumeSetup {
+fn setup(args: SpawnArgs) -> (PlumeSetup, Option<RepoSource>) {
+    let bringing = match (args.repo, args.remote) {
+        (Some(name), Some(remote)) => Some(RepoSource {
+            name,
+            remote: reachable_from_anywhere(remote),
+        }),
+        (Some(_) | None, None) | (None, Some(_)) => None,
+    };
+    let setup = PlumeSetup {
         plume: args.name,
         harness: args.harness,
         model: args.model,
-        repo: RepoSource {
-            name: args.repo,
-            remote: reachable_from_anywhere(args.remote),
-        },
         tags: args.tags,
         role: if args.designer {
             Role::Designer
         } else {
             Role::Builder
         },
+    };
+    (setup, bringing)
+}
+
+fn repos_text(roost: &RoostStatus) -> String {
+    if roost.repos.is_empty() {
+        return "no repos here yet; add one with `plumage repo add NAME REMOTE`\n".to_owned();
+    }
+    let lines: Vec<String> = roost
+        .repos
+        .iter()
+        .map(|repo| format!("{:<24} {}", repo.name.as_str(), repo.remote.shown()))
+        .collect();
+    lines.join("\n") + "\n"
+}
+
+async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String, Refused> {
+    let refused = Refused::Roost;
+    match command {
+        RepoCommand::Add { name, remote } => {
+            let repo = RepoSource {
+                name,
+                remote: reachable_from_anywhere(remote),
+            };
+            roost.add_repo(&repo).await.map_err(refused)?;
+            Ok(format!(
+                "plumes here take work from {} and can read it\n",
+                repo.name
+            ))
+        }
+        RepoCommand::List => Ok(repos_text(&roost.status().await.map_err(refused)?)),
+        RepoCommand::Remove { name } => {
+            roost.remove_repo(&name).await.map_err(refused)?;
+            Ok(format!(
+                "plumes here take no more work from {name}; its files stay on disk\n"
+            ))
+        }
     }
 }
 
@@ -148,10 +192,14 @@ async fn act(roost: &impl RoostControl, command: PlumeCommand) -> Result<String,
     let refused = Refused::Roost;
     match command {
         PlumeCommand::Spawn(args) => {
-            let setup = setup(args);
-            roost.spawn(&setup).await.map_err(refused)?;
+            let (setup, bringing) = setup(args);
+            roost
+                .spawn(&setup, bringing.as_ref())
+                .await
+                .map_err(refused)?;
             Ok(format!("spawned {}\n", setup.plume))
         }
+        PlumeCommand::Repo(command) => repo(roost, command).await,
         PlumeCommand::Plumes => Ok(plumes_text(&roost.status().await.map_err(refused)?, now())),
         PlumeCommand::Pause => {
             roost.pause().await.map_err(refused)?;
@@ -200,18 +248,40 @@ pub async fn run(roost: &impl RoostControl, command: PlumeCommand) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use plumage_client_app::{Doing, PlumeStatus, Removed, RoostStatus, Toolchain};
+    use plumage_client_app::{
+        Doing, PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
+    };
     use plumage_kernel::{ItemName, UnixMillis};
 
-    use super::{plumes_text, reachable_from_anywhere, removed_text};
+    use super::{plumes_text, reachable_from_anywhere, removed_text, repos_text};
+
+    fn repos() -> Vec<RepoSource> {
+        vec![RepoSource {
+            name: "plumage".parse().unwrap(),
+            remote: RemoteAddress::new("https://kit:s3cret@example.com/plumage.git"),
+        }]
+    }
 
     #[test]
     fn prints_one_line_for_each_plume() {
         let item = || ItemName::parse("token-rotation").unwrap();
-        let plume = |name: &str, doing, notices: &[&str]| PlumeStatus {
+        let plume = |name: &str, doing: Doing, notices: &[&str]| PlumeStatus {
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: "plumage".parse().unwrap(),
+            repo: match doing {
+                Doing::Idle | Doing::Removing { .. } => None,
+                Doing::Working { .. }
+                | Doing::AwaitingCheck { .. }
+                | Doing::Checking { .. }
+                | Doing::Held { .. }
+                | Doing::Faulty { .. }
+                | Doing::ClearingUp
+                | Doing::LookingForWork
+                | Doing::Starting { .. }
+                | Doing::Replying { .. }
+                | Doing::Paused { .. }
+                | Doing::Stopped => Some("plumage".parse().unwrap()),
+            },
             doing,
             notices: notices.iter().map(ToString::to_string).collect(),
         };
@@ -264,6 +334,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::new(["/home/kit/.local/share/mise/shims".into()]).unwrap(),
+            repos: repos(),
         };
         insta::assert_snapshot!(plumes_text(&running, UnixMillis::new(1_000)));
         let empty = RoostStatus {
@@ -271,11 +342,15 @@ mod tests {
             plumes: Vec::new(),
             advice: vec!["no harness is here".to_owned()],
             toolchain: Toolchain::default(),
+            repos: Vec::new(),
         };
         insta::assert_snapshot!(plumes_text(&empty, UnixMillis::new(0)), @r"
         no harness is here
         no plumes here yet; add one with `plumage spawn`
+        no repos here yet; add one with `plumage repo add NAME REMOTE`
         ");
+        insta::assert_snapshot!(repos_text(&running), @"plumage                  https://kit:***@example.com/plumage.git");
+        insta::assert_snapshot!(repos_text(&empty), @"no repos here yet; add one with `plumage repo add NAME REMOTE`");
     }
 
     #[test]
@@ -284,7 +359,7 @@ mod tests {
         let plume = |name: &str, item: Option<&str>, untold: Option<&str>| PlumeStatus {
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: "plumage".parse().unwrap(),
+            repo: item.map(|_| "plumage".parse().unwrap()),
             doing: Doing::Paused {
                 item: item.map(|item| item.parse().unwrap()),
                 untold: untold.map(ToOwned::to_owned),
@@ -296,6 +371,7 @@ mod tests {
             plumes,
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            repos: repos(),
         };
         let plumes = vec![
             plume("snowy", None, None),
@@ -308,7 +384,7 @@ mod tests {
         let later = UnixMillis::new(7_200_000);
         insta::assert_snapshot!(plumes_text(&paused(plumes), later), @r"
         paused since 2 h ago; carry on with `plumage resume`
-        snowy          claude       plumage          paused
+        snowy          claude       -                paused
         tawny          claude       plumage          paused, keeping token-rotation; its claim could not be looked after: the server could not be reached
         ");
         insta::assert_snapshot!(plumes_text(&paused(Vec::new()), later), @r"

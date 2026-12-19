@@ -157,7 +157,7 @@ mod threads {
             };
             let assignee = Assignee {
                 plume: plume(who),
-                repo: RepoName::parse("plumage").unwrap(),
+                repos: [RepoName::parse("plumage").unwrap()].into(),
                 tags: BTreeSet::new(),
                 explains_questions: true,
             };
@@ -217,7 +217,7 @@ mod threads {
                 clock: &self.clock,
                 lease: &LEASE,
             };
-            block_on(take.run(&plume(who), &RepoName::parse("plumage").unwrap()))
+            block_on(take.run(&plume(who), &[RepoName::parse("plumage").unwrap()].into()))
         }
 
         fn keep(&self, id: &ThreadId, who: &str, let_go: bool) -> Result<Thread, KeepReplyError> {
@@ -281,6 +281,7 @@ mod threads {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
         }
     }

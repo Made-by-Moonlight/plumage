@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadingOrder, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
-    StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
+    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
+    SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -80,6 +80,10 @@ pub struct FakeWorkspaces(Arc<Mutex<World>>);
 
 fn checks_of(plume: &PlumeName, repo: &RepoName) -> PathBuf {
     PathBuf::from(format!("/checks/{plume}/{repo}"))
+}
+
+fn reads_of(plume: &PlumeName, beside: &RepoName) -> PathBuf {
+    PathBuf::from(format!("/reads/{plume}/{beside}"))
 }
 
 fn path_of(plume: &PlumeName, repo: &RepoName) -> PathBuf {
@@ -623,6 +627,36 @@ impl FakeWorkspaces {
         Ok(path)
     }
 
+    fn open_read_now(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("open_read");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let repo = &order.repo.name;
+        world.fetch(repo);
+        let tip = world
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let files = tip.map(|tip| world.files(&tip)).unwrap_or_default();
+        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
+        world.checkouts.insert(path.clone(), files);
+        Ok(path)
+    }
+
+    fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
+        let mut world = self.world();
+        world.calls.push("close_reads");
+        if let Some(error) = world.checkout_failures.pop_front() {
+            return Err(error);
+        }
+        let reads = reads_of(&place.plume, &place.repo);
+        world.checkouts.retain(|path, _| !path.starts_with(&reads));
+        Ok(())
+    }
+
     fn close_checkout_now(&self, place: &Place) -> Result<(), CheckoutError> {
         let mut world = self.world();
         world.calls.push("close_checkout");
@@ -669,6 +703,8 @@ impl FakeWorkspaces {
         world
             .checkouts
             .remove(&checks_of(&place.plume, &place.repo));
+        let reads = reads_of(&place.plume, &place.repo);
+        world.checkouts.retain(|path, _| !path.starts_with(&reads));
         Ok(())
     }
 
@@ -768,6 +804,17 @@ impl Workspaces for FakeWorkspaces {
         ready(self.open_reading_now(order))
     }
 
+    fn open_read(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+        ready(self.open_read_now(order))
+    }
+
+    fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {
+        ready(self.close_reads_now(place))
+    }
+
     fn close_checkout(
         &self,
         place: &Place,
@@ -818,6 +865,12 @@ impl Hands for FakeWorkspaces {
 
     fn commit(&self, workspace: &Path) -> Option<CommitId> {
         let mut world = self.world();
+        if let Some(files) = world.checkouts.get(workspace).cloned() {
+            return world.add(Commit {
+                parents: Vec::new(),
+                files,
+            });
+        }
         let desk = world.desks.get_mut(workspace)?;
         let mut parents = vec![desk.head.clone()];
         parents.extend(desk.merging.take());

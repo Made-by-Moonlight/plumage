@@ -102,6 +102,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             out_of_scope: args.out_of_scope,
             checks: args.checks,
             judge: args.judge,
+            reads: args.reads,
         },
         links: Links {
             parent: args.parent,
@@ -341,6 +342,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::Paths => "paths",
         ItemField::OutOfScope => "out of scope",
         ItemField::Tags => "tags",
+        ItemField::Reads => "repos to read",
     }
 }
 
@@ -356,6 +358,7 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         paths: replaced(args.paths, &args.clear, Listed::Paths),
         out_of_scope: replaced(args.out_of_scope, &args.clear, Listed::OutOfScope),
         tags: replaced(args.tags, &args.clear, Listed::Tags),
+        reads: replaced(args.reads, &args.clear, Listed::Reads),
     };
     (args.name, args.person, changes)
 }

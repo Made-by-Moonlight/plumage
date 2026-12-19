@@ -192,6 +192,10 @@ message Brief {
   repeated string checks = 7;
   // Points for the verifier to judge.
   repeated string judge = 8;
+  // Other repos to read beside the item's own. A roost checks out each one apart from the work, at
+  // its latest default branch, and keeps nothing written there. Only roosts that have the item's
+  // repo and every one of these are offered it.
+  repeated string reads = 9;
 }
 
 // Other items are named, and must exist when this one is added.
@@ -289,6 +293,16 @@ message GetItemResponse {
   Decision decision = 8;
   // Every change people made to the item after it was added, oldest first.
   repeated ItemEdit edits = 9;
+  // Every repo a roost needs to take the item: its own, or that of the work it verifies, and those
+  // it reads. Empty from servers older than roosts with many repos.
+  repeated RepoWanted repos = 10;
+}
+
+// A repo an item needs, and when some roost last asked for work in it.
+message RepoWanted {
+  string repo = 1;
+  // Not set if no roost ever did.
+  optional int64 asked_at_ms = 2;
 }
 
 message ItemEdit {
@@ -306,6 +320,7 @@ enum ItemField {
   ITEM_FIELD_PATHS = 4;
   ITEM_FIELD_OUT_OF_SCOPE = 5;
   ITEM_FIELD_TAGS = 6;
+  ITEM_FIELD_READS = 7;
 }
 
 message FieldChange {
@@ -338,13 +353,17 @@ message ClaimItemResponse {
 
 message AssignItemRequest {
   string plume = 1;
-  // Only items in this repo are offered. A verification that names no repo is in the repo of the
-  // work it verifies; any other item that names none is never offered.
+  // Only items in this repo, or in one of `repos`, are offered. A verification that names no repo is
+  // in the repo of the work it verifies; any other item that names none is never offered. Roosts
+  // with many repos put the first here too, for servers older than `repos`.
   string repo = 2;
   // Items sharing any of these come first.
   repeated string tags = 3;
   // This plume is told to explain an item's open question. Others are not offered such items.
   bool explains_questions = 4;
+  // Every repo the plume's roost has. An item is offered only if its repo and every repo it reads are
+  // among these and `repo`. Asking also tells the server that some roost has these repos.
+  repeated string repos = 5;
 }
 
 message AssignItemResponse {
@@ -549,6 +568,7 @@ message EditItemRequest {
   Entries paths = 6;
   Entries out_of_scope = 7;
   Entries tags = 8;
+  Entries reads = 9;
 }
 
 message EditItemResponse {

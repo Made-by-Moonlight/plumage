@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -9,7 +9,7 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
-    WorkResult,
+    RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
@@ -94,6 +94,7 @@ struct State {
     takes: Duration,
     threads: Vec<Thread>,
     reply_failures: VecDeque<DesignApiError>,
+    asked: BTreeMap<RepoName, UnixMillis>,
 }
 
 impl State {
@@ -298,16 +299,30 @@ impl FakeBoardApi {
         let mut state = self.state();
         state.called("detail")?;
         let now = state.clock.now();
-        state
+        let item = state
             .items
             .iter()
             .find(|item| &item.card.name == name)
-            .map(|item| ItemDetail {
-                now,
-                card: state.as_seen(&item.card),
-                ..item.clone()
+            .ok_or(BoardApiError::NotFound)?;
+        let own = item.brief.repo.clone().or_else(|| {
+            let work = item.card.verifies.as_ref()?;
+            let work = state.items.iter().find(|one| one.card.name == *work)?;
+            work.brief.repo.clone()
+        });
+        let repos = own
+            .into_iter()
+            .chain(item.brief.reads.iter().cloned())
+            .map(|repo| RepoWanted {
+                asked_at: state.asked.get(&repo).copied(),
+                repo,
             })
-            .ok_or(BoardApiError::NotFound)
+            .collect();
+        Ok(ItemDetail {
+            now,
+            card: state.as_seen(&item.card),
+            repos,
+            ..item.clone()
+        })
     }
 
     fn add_now(&self, draft: &Draft) -> Result<Card, BoardApiError> {
@@ -347,6 +362,7 @@ impl FakeBoardApi {
             questions: Vec::new(),
             decision: None,
             edits: Vec::new(),
+            repos: Vec::new(),
         });
         Ok(card)
     }
@@ -453,6 +469,10 @@ impl FakeBoardApi {
         if let Some(tags) = &changes.tags {
             let was = std::mem::replace(&mut item.card.tags, tags.clone());
             note(ItemField::Tags, texts(&was), texts(tags));
+        }
+        if let Some(reads) = &changes.reads {
+            let was = std::mem::replace(&mut item.brief.reads, reads.clone());
+            note(ItemField::Reads, texts(&was), texts(reads));
         }
         let edit = (!edited.is_empty()).then(|| ItemEdit {
             by: by.clone(),
@@ -565,6 +585,9 @@ impl FakeBoardApi {
         let mut state = self.state();
         state.called("assign_item")?;
         let now = state.clock.now();
+        for repo in &assignee.repos {
+            state.asked.insert(repo.clone(), now);
+        }
         let plume = &assignee.plume;
         let seen: Vec<Card> = state
             .items
@@ -585,7 +608,16 @@ impl FakeBoardApi {
             .find(|(item, seen)| {
                 seen.state == CardState::Open
                     && seen.withdrawn.is_none()
-                    && item.brief.repo.as_ref() == Some(&assignee.repo)
+                    && item
+                        .brief
+                        .repo
+                        .as_ref()
+                        .is_some_and(|repo| assignee.repos.contains(repo))
+                    && item
+                        .brief
+                        .reads
+                        .iter()
+                        .all(|read| assignee.repos.contains(read))
                     && !given_up.contains(&(seen.name.clone(), plume.clone()))
             })
             .map(|(item, _)| {
@@ -893,14 +925,14 @@ impl FakeBoardApi {
     fn take_reply_now(
         &self,
         plume: &PlumeName,
-        repo: &RepoName,
+        repos: &[RepoName],
     ) -> Result<Option<Thread>, DesignApiError> {
         let mut state = self.state();
         let now = state.replied("take_reply")?;
         let lease = state.reply_lease();
         let free = |thread: &Thread| {
             thread.closed.is_none()
-                && thread.repo.as_ref().is_none_or(|own| own == repo)
+                && thread.repo.as_ref().is_none_or(|own| repos.contains(own))
                 && thread.awaited.as_ref().is_some_and(|awaited| {
                     awaited
                         .hold
@@ -988,10 +1020,10 @@ impl Replies for FakeBoardApi {
     async fn take_reply(
         &self,
         plume: &PlumeName,
-        repo: &RepoName,
+        repos: &[RepoName],
     ) -> Result<Option<Thread>, DesignApiError> {
         self.answering().await;
-        self.take_reply_now(plume, repo)
+        self.take_reply_now(plume, repos)
     }
 
     async fn keep_reply(

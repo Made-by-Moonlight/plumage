@@ -3,7 +3,9 @@ use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError, Toolchain};
+use plumage_client_app::{
+    LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+};
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use crate::InjectedFault;
@@ -22,6 +24,7 @@ struct State {
     records: BTreeMap<PlumeName, PlumeRecord>,
     paused: Option<UnixMillis>,
     toolchain: Toolchain,
+    repos: Vec<RepoSource>,
     damaged: Option<String>,
     failures: usize,
     writes: usize,
@@ -122,5 +125,13 @@ impl PlumeRecords for FakeRecords {
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError> {
         self.write(|state| state.toolchain = toolchain.clone())
+    }
+
+    fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError> {
+        Ok(self.state().repos.clone())
+    }
+
+    fn set_repos(&self, repos: &[RepoSource]) -> Result<(), SaveRecordError> {
+        self.write(|state| state.repos = repos.to_vec())
     }
 }

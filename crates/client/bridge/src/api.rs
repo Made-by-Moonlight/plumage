@@ -761,6 +761,7 @@ impl BoardClient {
             checks: lines(&draft.checks, "checks", CheckCommand::parse)?,
             paths: lines(&draft.paths, "paths", Line::parse)?,
             out_of_scope: lines(&draft.out_of_scope, "out_of_scope", Line::parse)?,
+            reads: std::collections::BTreeSet::new(),
             needs: words(&draft.needs, "needs", ItemName::parse)?
                 .into_iter()
                 .collect(),
@@ -1440,6 +1441,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
         paths: listed(input.paths.as_ref(), "a path", Line::parse)?,
         out_of_scope: listed(input.out_of_scope.as_ref(), "out of scope", Line::parse)?,
         tags: named_words(input.tags.as_ref(), "tags", Tag::parse)?,
+        reads: None,
     })
 }
 
@@ -1483,8 +1485,9 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
         section(
             "Scope",
             [
+                vec![brief.repo.as_ref().map(|one| row("repo", one))],
+                many(each_row("reads", &brief.reads)),
                 vec![
-                    brief.repo.as_ref().map(|one| row("repo", one)),
                     brief
                         .base_commit
                         .as_ref()
@@ -1646,6 +1649,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Paths => "paths were",
         ItemField::OutOfScope => "out of scope was",
         ItemField::Tags => "tags were",
+        ItemField::Reads => "repos to read were",
     }
 }
 
@@ -1676,7 +1680,9 @@ fn joined_lines<T: std::fmt::Display>(values: &[T]) -> String {
 fn item_dto(detail: &ItemDetail) -> ItemDto {
     let card = &detail.card;
     let [goal, scope, done_when] = goal_and_scope(detail);
+    let waiting = detail.waits_for_repos();
     let sections = [
+        section("Waiting", vec![waiting.map(|why| row("why", why))]),
         goal,
         scope,
         done_when,

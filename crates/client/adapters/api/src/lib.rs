@@ -152,12 +152,7 @@ impl BoardApi for GrpcBoardApi {
         let response = self
             .client
             .clone()
-            .assign_item(pb::AssignItemRequest {
-                plume: assignee.plume.to_string(),
-                repo: assignee.repo.to_string(),
-                tags: assignee.tags.iter().map(ToString::to_string).collect(),
-                explains_questions: true,
-            })
+            .assign_item(wire::assign_request(assignee))
             .await
             .map_err(status::into_api_error)?;
         response

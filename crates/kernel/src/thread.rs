@@ -138,6 +138,8 @@ pub struct DraftItem {
     pub checks: Vec<CheckCommand>,
     pub paths: Vec<Line>,
     pub out_of_scope: Vec<Line>,
+    /// Other repos to read beside the item's own, checked out apart from its work.
+    pub reads: BTreeSet<RepoName>,
     /// Items, or other drafts of the thread, to finish first.
     pub needs: BTreeSet<ItemName>,
 }

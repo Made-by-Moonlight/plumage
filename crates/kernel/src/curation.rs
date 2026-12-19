@@ -17,6 +17,7 @@ pub enum ItemField {
     Paths,
     OutOfScope,
     Tags,
+    Reads,
 }
 
 /// One field a person changed, with what it held before.

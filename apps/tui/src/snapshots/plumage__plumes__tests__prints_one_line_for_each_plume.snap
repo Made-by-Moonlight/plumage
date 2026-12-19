@@ -3,12 +3,12 @@ source: apps/tui/src/plumes.rs
 expression: "plumes_text(&running, UnixMillis::new(1_000))"
 ---
 sessions and checks look in /home/kit/.local/share/mise/shims first
-barn           claude       plumage          idle, nothing on the board is for it
+barn           claude       -                idle, nothing on the board is for it
 snowy          claude       plumage          working on token-rotation
 tawny          claude       plumage          waiting for token-rotation to be checked
     note: work left on old-item is not in its log: saved on plumage-saved/old-item/1
 horned         claude       plumage          checking token-rotation, 2 of 3: just test
 pygmy          claude       plumage          waiting, next try in 40 s: the git remote cannot be reached or refuses the login, and nothing is lost: Permission denied (publickey)
 eagle          claude       plumage          faulty, needs you: its agent never called `whoami` in 2 sessions in a row
-elf            claude       plumage          being removed
-scops          claude       plumage          being removed, but waiting: the Plumage server cannot be used: it is away
+elf            claude       -                being removed
+scops          claude       -                being removed, but waiting: the Plumage server cannot be used: it is away

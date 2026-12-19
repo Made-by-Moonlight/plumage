@@ -7,7 +7,7 @@ use plumage_client_app::{
     Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
     RoostControlError, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
 };
-use plumage_kernel::{PlumeName, UnixMillis};
+use plumage_kernel::{PlumeName, RepoName, UnixMillis};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -43,6 +43,10 @@ pub enum Request {
         delete_unsaved_work: bool,
     },
     Toolchain(StoredToolchain),
+    RepoAdd(WireRepo),
+    RepoRemove {
+        name: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -50,9 +54,33 @@ pub struct Spawning {
     plume: String,
     harness: String,
     model: Option<String>,
-    repo: String,
-    remote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repo: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote: Option<String>,
     tags: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WireRepo {
+    name: String,
+    remote: String,
+}
+
+impl WireRepo {
+    pub fn of(repo: &RepoSource) -> Self {
+        Self {
+            name: repo.name.to_string(),
+            remote: repo.remote.as_str().to_owned(),
+        }
+    }
+
+    pub fn parse(self) -> Result<RepoSource, WireError> {
+        Ok(RepoSource {
+            name: parse("repo", &self.name)?,
+            remote: RemoteAddress::new(self.remote),
+        })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -67,6 +95,8 @@ pub enum Reply {
         advice: Vec<String>,
         #[serde(default)]
         toolchain: StoredToolchain,
+        #[serde(default)]
+        repos: Vec<WireRepo>,
     },
     Removed {
         notes: Vec<String>,
@@ -84,7 +114,8 @@ pub enum Reply {
 pub struct Plume {
     name: String,
     harness: String,
-    repo: String,
+    #[serde(default)]
+    repo: Option<String>,
     doing: State,
     notices: Vec<String>,
 }
@@ -129,6 +160,8 @@ pub enum Refusal {
     UnknownHarness(Vec<String>),
     HarnessMissing { harness: String, install: String },
     OtherAddress,
+    UnknownRepo,
+    RepoInUse(Vec<(String, String)>),
     NotRecorded(String),
     NotEnded(String),
     NotSaved(String),
@@ -154,13 +187,13 @@ where
 }
 
 impl Request {
-    pub fn spawn(setup: &PlumeSetup) -> Self {
+    pub fn spawn(setup: &PlumeSetup, bringing: Option<&RepoSource>) -> Self {
         let spawning = Spawning {
             plume: setup.plume.to_string(),
             harness: setup.harness.clone(),
             model: setup.model.clone(),
-            repo: setup.repo.name.to_string(),
-            remote: setup.repo.remote.as_str().to_owned(),
+            repo: bringing.map(|repo| repo.name.to_string()),
+            remote: bringing.map(|repo| repo.remote.as_str().to_owned()),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
         };
         match setup.role {
@@ -229,22 +262,36 @@ impl Reply {
     }
 }
 
-pub fn setup(spawning: Spawning, role: Role) -> Result<PlumeSetup, WireError> {
-    Ok(PlumeSetup {
+pub fn setup(
+    spawning: Spawning,
+    role: Role,
+) -> Result<(PlumeSetup, Option<RepoSource>), WireError> {
+    let bringing = match (spawning.repo, spawning.remote) {
+        (None, None) => None,
+        (Some(name), Some(remote)) => Some(WireRepo { name, remote }.parse()?),
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(WireError::Field {
+                field: "repo",
+                why: "a repo and its remote come together".to_owned(),
+            });
+        }
+    };
+    let setup = PlumeSetup {
         plume: parse("plume", &spawning.plume)?,
         harness: spawning.harness,
         model: spawning.model,
-        repo: RepoSource {
-            name: parse("repo", &spawning.repo)?,
-            remote: RemoteAddress::new(spawning.remote),
-        },
         tags: spawning
             .tags
             .iter()
             .map(|tag| parse("tag", tag))
             .collect::<Result<_, _>>()?,
         role,
-    })
+    };
+    Ok((setup, bringing))
+}
+
+pub fn repo_name(name: &str) -> Result<RepoName, WireError> {
+    parse("repo", name)
 }
 
 impl Plume {
@@ -252,7 +299,7 @@ impl Plume {
         Self {
             name: status.plume.to_string(),
             harness: status.harness,
-            repo: status.repo.to_string(),
+            repo: status.repo.as_ref().map(ToString::to_string),
             doing: match status.doing {
                 Doing::ClearingUp => State::ClearingUp,
                 Doing::LookingForWork => State::LookingForWork,
@@ -292,7 +339,10 @@ impl Plume {
         Ok(PlumeStatus {
             plume: parse("plume", &self.name)?,
             harness: self.harness,
-            repo: parse("repo", &self.repo)?,
+            repo: match self.repo.as_deref() {
+                None | Some("") => None,
+                Some(repo) => Some(parse("repo", repo)?),
+            },
             doing: match self.doing {
                 State::ClearingUp => Doing::ClearingUp,
                 State::LookingForWork => Doing::LookingForWork,
@@ -351,6 +401,13 @@ impl Refusal {
                 Self::HarnessMissing { harness, install }
             }
             RoostControlError::OtherAddress => Self::OtherAddress,
+            RoostControlError::UnknownRepo => Self::UnknownRepo,
+            RoostControlError::RepoInUse { holding } => Self::RepoInUse(
+                holding
+                    .iter()
+                    .map(|(plume, item)| (plume.to_string(), item.to_string()))
+                    .collect(),
+            ),
             RoostControlError::NotRecorded(why) => Self::NotRecorded(why),
             RoostControlError::NotEnded(why) => Self::NotEnded(why),
             RoostControlError::NotSaved(why) => Self::NotSaved(why),
@@ -373,6 +430,17 @@ impl Refusal {
                 RoostControlError::HarnessMissing(HarnessMissing { harness, install })
             }
             Self::OtherAddress => RoostControlError::OtherAddress,
+            Self::UnknownRepo => RoostControlError::UnknownRepo,
+            Self::RepoInUse(holding) => {
+                let read = holding
+                    .iter()
+                    .map(|(plume, item)| Ok((parse("plume", plume)?, parse("item", item)?)))
+                    .collect::<Result<_, WireError>>();
+                match read {
+                    Ok(holding) => RoostControlError::RepoInUse { holding },
+                    Err(error) => RoostControlError::Unavailable(plumage_kernel::Fault::new(error)),
+                }
+            }
             Self::NotRecorded(why) => RoostControlError::NotRecorded(why),
             Self::NotEnded(why) => RoostControlError::NotEnded(why),
             Self::NotSaved(why) => RoostControlError::NotSaved(why),

@@ -1,5 +1,5 @@
-use plumage_backend_domain::Item;
-use plumage_kernel::{Decision, Fault, ItemName, UnixMillis};
+use plumage_backend_domain::{Item, Task};
+use plumage_kernel::{Decision, Fault, ItemName, RepoName, UnixMillis};
 
 use crate::{Clock, Detail, ItemStore, ItemStoreError, ThreadStore};
 
@@ -12,6 +12,17 @@ pub struct ItemView {
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
+    /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
+    /// those it reads.
+    pub repos: Vec<RepoWanted>,
+}
+
+/// A repo an item needs, and when some roost last asked for work in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoWanted {
+    pub repo: RepoName,
+    /// `None` if no roost ever did.
+    pub asked_at: Option<UnixMillis>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -53,10 +64,36 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
                 waits_on_withdrawn.push(need.clone());
             }
         }
+        let own = match (&detail.item.brief.repo, &detail.item.task) {
+            (Some(repo), _) => Some(repo.clone()),
+            (None, Task::Work) => None,
+            (None, Task::Verify(work)) => self
+                .store
+                .get(work)
+                .await
+                .map_err(unavailable)?
+                .and_then(|stored| stored.item.brief.repo),
+        };
+        let asked = self.store.work_asked().await.map_err(unavailable)?;
+        let reads = detail.item.brief.reads.iter();
+        let read_only = reads.filter(|read| own.as_ref() != Some(*read)).cloned();
+        let repos = own
+            .clone()
+            .into_iter()
+            .chain(read_only)
+            .map(|repo| RepoWanted {
+                asked_at: asked
+                    .iter()
+                    .find(|seen| seen.repo == repo)
+                    .map(|seen| seen.at),
+                repo,
+            })
+            .collect();
         Ok(ItemView {
             now,
             decision,
             waits_on_withdrawn,
+            repos,
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),

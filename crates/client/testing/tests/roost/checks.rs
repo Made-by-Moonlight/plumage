@@ -551,7 +551,13 @@ fn work_left_unchecked_by_an_earlier_roost_is_checked() {
     world.0.harnesses.every_agent(writes("done"));
     world.doing_after(MINUTE);
     let mut record = world.record();
-    assert_eq!(record.duty, Duty::Submitted { item: name("a") });
+    assert_eq!(
+        record.duty,
+        Duty::Submitted {
+            item: name("a"),
+            repo: repo()
+        }
+    );
     record.conversation = None;
     plumage_client_app::PlumeRecords::store(&world.0.records, &record).unwrap();
     world.0.clock.set(world.0.clock.now().plus(HOUR));

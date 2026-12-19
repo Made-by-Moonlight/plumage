@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_backend_app::{AskedQuestion, ItemView, Questions};
@@ -78,6 +79,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Paths => pb::ItemField::Paths,
         ItemField::OutOfScope => pb::ItemField::OutOfScope,
         ItemField::Tags => pb::ItemField::Tags,
+        ItemField::Reads => pb::ItemField::Reads,
     }
 }
 
@@ -169,6 +171,7 @@ fn brief(brief: &Brief) -> pb::Brief {
         out_of_scope: texts(&brief.out_of_scope),
         checks: texts(&brief.checks),
         judge: texts(&brief.judge),
+        reads: texts(&brief.reads),
     }
 }
 
@@ -260,6 +263,14 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         questions: detail.questions.iter().map(question).collect(),
         decision: view.decision.as_ref().map(decision),
         edits: view.detail.edits.iter().map(edit).collect(),
+        repos: view
+            .repos
+            .iter()
+            .map(|wanted| pb::RepoWanted {
+                repo: wanted.repo.to_string(),
+                asked_at_ms: wanted.asked_at.map(UnixMillis::get),
+            })
+            .collect(),
     }
 }
 
@@ -358,7 +369,20 @@ impl Reader {
             out_of_scope: self.many("out_of_scope", &brief.out_of_scope, Line::parse),
             checks: self.many("checks", &brief.checks, CheckCommand::parse),
             judge: self.many("judge", &brief.judge, Line::parse),
+            reads: self.many("reads", &brief.reads, RepoName::parse),
         }
+    }
+
+    pub fn repos(&mut self, repo: &str, repos: &[String]) -> BTreeSet<RepoName> {
+        let mut all: BTreeSet<RepoName> = self.many("repos", repos, RepoName::parse);
+        if let Some(repo) = self.optional("repo", repo, RepoName::parse) {
+            all.insert(repo);
+        }
+        if repo.is_empty() && repos.is_empty() {
+            self.violations
+                .push(violation("repo", &"at least one repo is needed"));
+        }
+        all
     }
 
     pub fn changes(&mut self, request: &pb::EditItemRequest) -> ItemChanges {
@@ -387,6 +411,10 @@ impl Reader {
                 .tags
                 .as_ref()
                 .map(|set| self.many("tags", &set.entries, Tag::parse)),
+            reads: request
+                .reads
+                .as_ref()
+                .map(|set| self.many("reads", &set.entries, RepoName::parse)),
         }
     }
 

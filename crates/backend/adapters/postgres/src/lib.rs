@@ -4,16 +4,17 @@ mod question;
 mod row;
 mod thread;
 
+use plumage_backend_app::WorkAsked;
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, Revision, Stored, StoredThread,
     TakeError, ThreadChange, ThreadStore, UpdateError,
 };
 use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
-use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, Prose, QuestionId,
     ThreadId, UnixMillis,
 };
+use plumage_kernel::{ItemEdit, RepoName};
 use sqlx::postgres::{PgArguments, PgPoolOptions};
 use sqlx::query::Query;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction, migrate::MigrateError};
@@ -47,7 +48,7 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before FROM items ",
+             withdrawn_reason, claimed_before, reads FROM items ",
             $rest
         )
     };
@@ -154,6 +155,7 @@ fn bind<'q>(
         .bind(c.withdrawn_at)
         .bind(c.withdrawn_reason)
         .bind(c.claimed_before)
+        .bind(c.reads)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
@@ -164,7 +166,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> 
                  reworks = $15, decision = $16, added_at = $17, state = $18, plume = $19, claimed_at = $20, \
                  renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, paused_at = $26, \
                  built_by = $27, needs_person = $28, failed_tries = $29, verdict = $30, decided_in = $31, \
-                 withdrawn_by = $32, withdrawn_at = $33, withdrawn_reason = $34, claimed_before = $35, \
+                 withdrawn_by = $32, withdrawn_at = $33, withdrawn_reason = $34, claimed_before = $35, reads = $36, \
                  revision = revision + 1 \
                  WHERE name = $1 AND revision = $24",
         ),
@@ -180,9 +182,9 @@ fn add(item: &Item) -> Query<'_, Postgres, PgArguments> {
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
                  built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-                 withdrawn_reason, claimed_before) \
+                 withdrawn_reason, claimed_before, reads) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35)",
+                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36)",
         ),
         item,
         Revision::FIRST,
@@ -518,6 +520,39 @@ impl ItemStore for PgItemStore {
         delete_in(&mut transaction, items).await?;
         transaction.commit().await.map_err(unwritable)
     }
+
+    async fn asked_for_work(&self, asked: &[WorkAsked]) -> Result<(), ItemStoreError> {
+        for one in asked {
+            sqlx::query(
+                "INSERT INTO work_asked (repo, asked_at) VALUES ($1, $2) \
+                 ON CONFLICT (repo) DO UPDATE SET asked_at = excluded.asked_at",
+            )
+            .bind(one.repo.as_str())
+            .bind(one.at.get())
+            .execute(&self.pool)
+            .await
+            .map_err(unreadable)?;
+        }
+        Ok(())
+    }
+
+    async fn work_asked(&self) -> Result<Vec<WorkAsked>, ItemStoreError> {
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT repo, asked_at FROM work_asked ORDER BY repo")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(unreadable)?;
+        rows.into_iter()
+            .map(|(repo, at)| {
+                let repo = RepoName::parse(&repo).map_err(row::bad_text(&repo, "repo"))?;
+                Ok(WorkAsked {
+                    repo,
+                    at: UnixMillis::new(at),
+                })
+            })
+            .collect::<Result<_, CorruptRow>>()
+            .map_err(corrupt)
+    }
 }
 
 async fn apply_in(connection: &mut PgConnection, changes: &[Change]) -> Result<(), UpdateError> {
@@ -714,8 +749,8 @@ async fn write_thread_parts(
     for (position, c) in (0_i64..).zip(drafts.chain(sent)) {
         sqlx::query(
             "INSERT INTO thread_drafts (thread, name, position, title, decision, tags, outcome, why, repo, \
-             checks, paths, out_of_scope, needs, sent_by, sent_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+             checks, paths, out_of_scope, needs, sent_by, sent_at, reads) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         )
         .bind(id)
         .bind(c.name)
@@ -732,6 +767,7 @@ async fn write_thread_parts(
         .bind(c.needs)
         .bind(c.sent_by)
         .bind(c.sent_at)
+        .bind(c.reads)
         .execute(&mut *connection)
         .await?;
     }
@@ -767,8 +803,8 @@ async fn write_proposals(
             let d = DraftColumns::of(draft, None);
             sqlx::query(
                 "INSERT INTO proposed_drafts (thread, proposal, name, position, title, decision, tags, \
-                 outcome, why, repo, checks, paths, out_of_scope, needs) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) \
+                 outcome, why, repo, checks, paths, out_of_scope, needs, reads) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) \
                  ON CONFLICT (thread, proposal, name) DO NOTHING",
             )
             .bind(id)
@@ -785,6 +821,7 @@ async fn write_proposals(
             .bind(d.paths)
             .bind(d.out_of_scope)
             .bind(d.needs)
+            .bind(d.reads)
             .execute(&mut *connection)
             .await?;
         }
@@ -826,7 +863,7 @@ async fn read_thread(
     .map_err(unreadable)?;
     let drafts = sqlx::query_as(
         "SELECT name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, needs, \
-         sent_by, sent_at FROM thread_drafts WHERE thread = $1 ORDER BY position",
+         sent_by, sent_at, reads FROM thread_drafts WHERE thread = $1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *connection)
@@ -842,7 +879,7 @@ async fn read_thread(
     .map_err(unreadable)?;
     let proposed: Vec<ProposedDraftRow> = sqlx::query_as(
         "SELECT proposal, name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, \
-         needs, NULL::TEXT AS sent_by, NULL::BIGINT AS sent_at FROM proposed_drafts WHERE thread = $1 \
+         needs, NULL::TEXT AS sent_by, NULL::BIGINT AS sent_at, reads FROM proposed_drafts WHERE thread = $1 \
          ORDER BY proposal, position",
     )
     .bind(id)
@@ -900,7 +937,7 @@ impl ThreadStore for PgItemStore {
     async fn seen_designer(&self, seen: &DesignerSeen) -> Result<(), ItemStoreError> {
         sqlx::query(
             "INSERT INTO designers (plume, repo, seen_at) VALUES ($1, $2, $3) \
-             ON CONFLICT (plume) DO UPDATE SET repo = excluded.repo, seen_at = excluded.seen_at",
+             ON CONFLICT (plume, repo) DO UPDATE SET seen_at = excluded.seen_at",
         )
         .bind(seen.plume.as_str())
         .bind(seen.repo.as_str())
@@ -913,7 +950,7 @@ impl ThreadStore for PgItemStore {
 
     async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
         let rows: Vec<DesignerRow> =
-            sqlx::query_as("SELECT plume, repo, seen_at FROM designers ORDER BY plume")
+            sqlx::query_as("SELECT plume, repo, seen_at FROM designers ORDER BY plume, repo")
                 .fetch_all(&self.pool)
                 .await
                 .map_err(unreadable)?;

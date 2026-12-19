@@ -39,6 +39,9 @@ fn draft(sent: &pb::DraftItem) -> Result<DraftItem, WireError> {
         checks: each(&sent.checks, text("draft.checks", CheckCommand::parse))?,
         paths: each(&sent.paths, text("draft.paths", Line::parse))?,
         out_of_scope: each(&sent.out_of_scope, text("draft.out_of_scope", Line::parse))?,
+        reads: each(&sent.reads, text("draft.reads", RepoName::parse))?
+            .into_iter()
+            .collect(),
         needs: each(&sent.needs, |raw| name("draft.needs", raw))?
             .into_iter()
             .collect(),
@@ -58,6 +61,7 @@ fn draft_request(draft: &DraftItem) -> pb::DraftItem {
         paths: all_sent(&draft.paths),
         out_of_scope: all_sent(&draft.out_of_scope),
         needs: draft.needs.iter().map(ToString::to_string).collect(),
+        reads: draft.reads.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -219,14 +223,15 @@ impl Replies for GrpcBoardApi {
     async fn take_reply(
         &self,
         plume: &PlumeName,
-        repo: &RepoName,
+        repos: &[RepoName],
     ) -> Result<Option<Thread>, DesignApiError> {
         let response = self
             .design
             .clone()
             .take_reply(pb::TakeReplyRequest {
                 plume: plume.to_string(),
-                repo: repo.to_string(),
+                repo: repos.first().map(ToString::to_string).unwrap_or_default(),
+                repos: repos.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(into_design_error)?;

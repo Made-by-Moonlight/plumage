@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{Fault, ItemName, PlumeName, Tag, UnixMillis};
+use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain, UnsavedWork};
 
@@ -12,7 +12,6 @@ pub struct PlumeSetup {
     pub harness: String,
     /// `None` for the harness's own default.
     pub model: Option<String>,
-    pub repo: RepoSource,
     pub tags: Vec<Tag>,
     pub role: Role,
 }
@@ -23,8 +22,8 @@ pub enum Role {
     /// Takes items from the board, builds and verifies them.
     #[default]
     Builder,
-    /// Answers in design threads whose design agent is on. It reads the repo and only proposes:
-    /// it takes no items and changes nothing on the board.
+    /// Answers in design threads whose design agent is on. It reads the thread's repo and only
+    /// proposes: it takes no items and changes nothing on the board.
     Designer,
 }
 
@@ -53,6 +52,8 @@ pub enum Duty {
     Free,
     Working {
         item: ItemName,
+        /// The repo it is built or verified in, which its workspace holds.
+        repo: RepoName,
         /// What was submitted for the item before the plume took it, or before its checks
         /// failed. Anything else found there later is new work of this plume.
         submitted_before: Option<Offered>,
@@ -60,7 +61,18 @@ pub enum Duty {
     /// Its work is offered and the roost has to check it. No session runs meanwhile.
     Submitted {
         item: ItemName,
+        repo: RepoName,
     },
+}
+
+impl Duty {
+    /// The item the plume holds, and the repo it is in.
+    pub fn holding(&self) -> Option<(&ItemName, &RepoName)> {
+        match self {
+            Self::Free => None,
+            Self::Working { item, repo, .. } | Self::Submitted { item, repo } => Some((item, repo)),
+        }
+    }
 }
 
 /// A session that the next one on the same item carries on, because it was cut short or has to
@@ -149,12 +161,15 @@ pub enum SaveRecordError {
     Unavailable(#[source] Fault),
 }
 
-/// Remembers the plumes of this machine, and whether they are paused, across crashes. Implemented as files in
-/// `client/adapters/records`.
+/// Remembers the plumes of this machine, its repos, and whether they are paused, across crashes.
+/// Implemented as files in `client/adapters/records`.
 ///
 /// The calls block, for as long as one small file takes to reach the disk: a caller that must
 /// write something down before it acts has nothing else to do.
 pub trait PlumeRecords: Send + Sync {
+    /// Records from before roosts had many repos name the one repo of their plume. Loading them adds
+    /// each such repo to the end of [`repos`](Self::repos) if no repo of that name is there, and
+    /// writes them anew, with the repo of the item they hold.
     fn load(&self) -> Result<Vec<PlumeRecord>, LoadRecordError>;
 
     /// Replaces what is remembered of the plume, entirely or not at all.
@@ -172,4 +187,9 @@ pub trait PlumeRecords: Send + Sync {
     fn toolchain(&self) -> Result<Toolchain, LoadRecordError>;
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError>;
+
+    /// The repos plumes here take work from, in the order they were added; empty if none were.
+    fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError>;
+
+    fn set_repos(&self, repos: &[RepoSource]) -> Result<(), SaveRecordError>;
 }

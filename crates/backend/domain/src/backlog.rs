@@ -13,7 +13,7 @@ pub const MOST_REWORKS: usize = 3;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
     pub plume: PlumeName,
-    pub repo: RepoName,
+    pub repos: BTreeSet<RepoName>,
     pub tags: BTreeSet<Tag>,
     pub explains_questions: bool,
 }
@@ -106,18 +106,15 @@ impl<'a> Backlog<'a> {
     }
 
     pub fn offer(&self, item: &Item, assignee: &Assignee, lease: Lease) -> Option<Offer> {
-        let verified = match &item.task {
-            Task::Work => None,
-            Task::Verify(work) => Some(self.done(work)?),
-        };
-        let repo = item
-            .brief
-            .repo
-            .as_ref()
-            .or_else(|| verified.and_then(|work| work.brief.repo.as_ref()));
+        if let Task::Verify(work) = &item.task {
+            self.done(work)?;
+        }
+        let in_reach = self
+            .repos_needed(item)
+            .is_some_and(|needed| needed.is_subset(&assignee.repos));
         let waiting = item.links.needs.iter().any(|need| !self.is_finished(need));
         if item.state_at(self.now) != ItemState::Open
-            || repo != Some(&assignee.repo)
+            || !in_reach
             || waiting
             || (item.to_explain.is_some() && !assignee.explains_questions)
             || item.given_up_by.contains(&assignee.plume)
@@ -140,6 +137,19 @@ impl<'a> Backlog<'a> {
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
         }
+    }
+
+    pub fn repo_of(&self, item: &'a Item) -> Option<&'a RepoName> {
+        item.brief.repo.as_ref().or_else(|| match &item.task {
+            Task::Work => None,
+            Task::Verify(work) => self.items.get(work)?.brief.repo.as_ref(),
+        })
+    }
+
+    pub fn repos_needed(&self, item: &'a Item) -> Option<BTreeSet<RepoName>> {
+        let mut needed = item.brief.reads.clone();
+        needed.insert(self.repo_of(item)?.clone());
+        Some(needed)
     }
 
     fn done(&self, name: &ItemName) -> Option<&'a Item> {
@@ -277,6 +287,7 @@ impl<'a> Backlog<'a> {
             brief: Brief {
                 repo: built.brief.repo.clone(),
                 base_commit: commit.cloned(),
+                reads: built.brief.reads.clone(),
                 ..Brief::default()
             },
             links: Links::default(),
@@ -400,7 +411,7 @@ mod tests {
     fn assignee(tags: &[&str]) -> Assignee {
         Assignee {
             plume: plume("tawny"),
-            repo: repo("plumage"),
+            repos: [repo("plumage")].into(),
             tags: tags.iter().map(|raw| raw.parse().unwrap()).collect(),
             explains_questions: true,
         }
@@ -586,6 +597,39 @@ mod tests {
         ];
 
         assert_eq!(offered(&items, &assignee(&[])), ["here"]);
+    }
+
+    #[test]
+    fn a_plume_is_offered_items_of_any_repo_its_roost_has_and_reads() {
+        let with = |item: Item, own: &str, reads: &[&str]| Item {
+            brief: Brief {
+                repo: Some(repo(own)),
+                reads: reads.iter().map(|one| repo(one)).collect(),
+                ..item.brief.clone()
+            },
+            ..item
+        };
+        let items = [
+            with(work("in-plumage", 0), "plumage", &[]),
+            with(work("in-ninox", 1), "ninox", &[]),
+            with(work("reads-ninox", 2), "plumage", &["ninox"]),
+            with(work("reads-design", 3), "ninox", &["design"]),
+            with(work("in-design", 4), "design", &[]),
+        ];
+        let roost = Assignee {
+            repos: [repo("plumage"), repo("ninox")].into(),
+            ..assignee(&[])
+        };
+
+        assert_eq!(
+            offered(&items, &roost),
+            ["in-plumage", "in-ninox", "reads-ninox"]
+        );
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(
+            backlog.repos_needed(&items[3]),
+            Some([repo("ninox"), repo("design")].into())
+        );
     }
 
     #[test]

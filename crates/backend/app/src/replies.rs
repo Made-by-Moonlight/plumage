@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use plumage_backend_domain::{Closed, Lease, Proposed, ReplyError, UnknownDecision, thread};
 use plumage_kernel::{
     DecisionId, DesignerSeen, Fault, ItemName, PlumeName, Prose, RepoName, Thread, ThreadId,
@@ -54,7 +56,7 @@ pub enum TakeReplyError {
 }
 
 /// Gives a designer plume the one reply it writes now, held for it on a lease: the one it holds,
-/// or else the one waiting longest in its repo. Asking is also how people see that a designer is
+/// or else the one waiting longest in one of its repos. Asking is also how people see that a designer is
 /// around, so it is noted every time.
 pub struct TakeReply<'a, S, C> {
     pub store: &'a S,
@@ -66,22 +68,24 @@ impl<S: ThreadStore, C: Clock> TakeReply<'_, S, C> {
     pub async fn run(
         &self,
         plume: &PlumeName,
-        repo: &RepoName,
+        repos: &BTreeSet<RepoName>,
     ) -> Result<Option<Thread>, TakeReplyError> {
         let now = self.clock.now();
-        let seen = DesignerSeen {
-            plume: plume.clone(),
-            repo: repo.clone(),
-            at: now,
-        };
-        self.store
-            .seen_designer(&seen)
-            .await
-            .map_err(take_unavailable)?;
+        for repo in repos {
+            let seen = DesignerSeen {
+                plume: plume.clone(),
+                repo: repo.clone(),
+                at: now,
+            };
+            self.store
+                .seen_designer(&seen)
+                .await
+                .map_err(take_unavailable)?;
+        }
         for _ in 0..MAX_ATTEMPTS {
             let stored = self.store.threads().await.map_err(take_unavailable)?;
             let threads: Vec<Thread> = stored.iter().map(|it| it.thread.clone()).collect();
-            let Some(taken) = thread::take_reply(&threads, plume, repo, now, self.lease) else {
+            let Some(taken) = thread::take_reply(&threads, plume, repos, now, self.lease) else {
                 return Ok(None);
             };
             let Some(revision) = stored

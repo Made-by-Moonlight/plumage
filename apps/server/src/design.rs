@@ -48,6 +48,7 @@ fn draft_item(draft: &DraftItem) -> pb::DraftItem {
         paths: texts(&draft.paths),
         out_of_scope: texts(&draft.out_of_scope),
         needs: texts(&draft.needs),
+        reads: texts(&draft.reads),
     }
 }
 
@@ -183,6 +184,7 @@ fn proposed_draft(
     let paths = reader.many("draft.paths", &raw.paths, Line::parse);
     let out_of_scope = reader.many("draft.out_of_scope", &raw.out_of_scope, Line::parse);
     let needs = reader.many("draft.needs", &raw.needs, ItemName::parse);
+    let reads = reader.many("draft.reads", &raw.reads, RepoName::parse);
     Some(DraftItem {
         name: name?,
         title: title?,
@@ -194,6 +196,7 @@ fn proposed_draft(
         checks,
         paths,
         out_of_scope,
+        reads,
         needs,
     })
 }
@@ -464,8 +467,8 @@ where
         let request = request.get_ref();
         let mut reader = Reader::default();
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
-        let repo = reader.one("repo", RepoName::parse(&request.repo));
-        let (Some(plume), Some(repo)) = (plume, repo) else {
+        let repos = reader.repos(&request.repo, &request.repos);
+        let Some(plume) = plume.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));
         };
         let taken = TakeReply {
@@ -473,7 +476,7 @@ where
             clock: &*self.clock,
             lease: &self.lease,
         }
-        .run(&plume, &repo)
+        .run(&plume, &repos)
         .await
         .map_err(|error| status::take_reply(&error))?;
         Ok(Response::new(pb::TakeReplyResponse {

@@ -28,6 +28,7 @@ pub struct ItemRow {
     out_of_scope: String,
     checks: String,
     judge: String,
+    reads: String,
     parent: Option<String>,
     needs: String,
     reworks: Option<String>,
@@ -137,6 +138,7 @@ pub struct Columns<'a> {
     pub out_of_scope: String,
     pub checks: String,
     pub judge: String,
+    pub reads: String,
     pub parent: Option<&'a str>,
     pub needs: String,
     pub reworks: Option<&'a str>,
@@ -189,6 +191,7 @@ impl<'a> Columns<'a> {
             out_of_scope: joined(brief.out_of_scope.iter().map(Line::as_str), "\n"),
             checks: joined(brief.checks.iter().map(CheckCommand::as_str), "\n"),
             judge: joined(brief.judge.iter().map(Line::as_str), "\n"),
+            reads: joined(brief.reads.iter().map(RepoName::as_str), "\n"),
             parent: links.parent.as_ref().map(ItemName::as_str),
             needs: joined(links.needs.iter().map(ItemName::as_str), " "),
             reworks: links.reworks.as_ref().map(ItemName::as_str),
@@ -348,6 +351,10 @@ impl ItemRow {
                 .map_err(bad_text(row, "out_of_scope"))?,
             checks: lines(&self.checks, CheckCommand::parse).map_err(bad_text(row, "checks"))?,
             judge: lines(&self.judge, Line::parse).map_err(bad_text(row, "judge"))?,
+            reads: lines(&self.reads, RepoName::parse)
+                .map_err(bad_text(row, "reads"))?
+                .into_iter()
+                .collect(),
         })
     }
 

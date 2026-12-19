@@ -35,6 +35,7 @@ fn draft(args: DraftArgs, title: Title) -> DraftItem {
         checks: args.checks,
         paths: args.paths,
         out_of_scope: args.out_of_scope,
+        reads: args.reads.into_iter().collect(),
         needs: args.needs.into_iter().collect(),
     }
 }
@@ -535,6 +536,7 @@ mod tests {
             checks: vec!["just test".parse().unwrap()],
             paths: Vec::new(),
             out_of_scope: vec!["The login page".parse().unwrap()],
+            reads: BTreeSet::from(["design".parse().unwrap()]),
             needs: BTreeSet::from(["clock-port".parse().unwrap()]),
         }
     }

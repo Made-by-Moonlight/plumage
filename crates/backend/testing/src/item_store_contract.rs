@@ -6,7 +6,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError,
+    Change, Detail, InsertError, ItemStore, Revision, Stored, TakeError, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{
     Asking, Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
@@ -83,6 +83,11 @@ fn brief() -> Result<Brief, Breach> {
             text(CheckCommand::parse("just test && echo 'fine'"))?,
         ],
         judge: vec![line("Old tokens stop working")?],
+        reads: [
+            text(RepoName::parse("made-by-moonlight/design"))?,
+            text(RepoName::parse("docs"))?,
+        ]
+        .into(),
     })
 }
 
@@ -754,7 +759,32 @@ async fn keeps_verdicts<S: ItemStore>(store: &S) -> Result<(), Breach> {
     Ok(())
 }
 
+async fn notes_where_work_was_asked_for<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps when work was last asked for in each repo, ordered by repo";
+    let asked = |repo: &str, at: i64| -> Result<WorkAsked, Breach> {
+        Ok(WorkAsked {
+            repo: text(RepoName::parse(repo))?,
+            at: UnixMillis::new(at),
+        })
+    };
+    must(
+        store
+            .asked_for_work(&[asked("plumage", 5)?, asked("design", 5)?])
+            .await,
+        check,
+    )?;
+    must(store.asked_for_work(&[asked("plumage", 9)?]).await, check)?;
+    must(store.asked_for_work(&[]).await, check)?;
+    let seen = must(store.work_asked().await, check)?;
+    ensure(
+        seen == [asked("design", 5)?, asked("plumage", 9)?],
+        check,
+        &seen,
+    )
+}
+
 pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    notes_where_work_was_asked_for(store).await?;
     let missing = must(store.get(&name("missing")?).await, "starts empty")?;
     ensure(missing.is_none(), "starts empty", &missing)?;
 

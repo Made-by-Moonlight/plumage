@@ -9,7 +9,7 @@ mod board {
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, GetItem,
         GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
-        ListQuestions, ListQuestionsError, NewItem, ReportChecks, ReportChecksError,
+        ListQuestions, ListQuestionsError, NewItem, RepoWanted, ReportChecks, ReportChecksError,
         RequestContext, RequestContextError, Revision, SaveProgress, SaveProgressError, Submission,
         SubmitItem, SubmitItemError, TakeError, UpdateError, WithdrawQuestion,
         WithdrawQuestionError,
@@ -136,7 +136,7 @@ mod board {
             };
             let assignee = Assignee {
                 plume: plume(who),
-                repo: RepoName::parse("plumage").unwrap(),
+                repos: [RepoName::parse("plumage").unwrap()].into(),
                 tags: BTreeSet::new(),
                 explains_questions: true,
             };
@@ -342,6 +342,55 @@ mod board {
             block_on(item_store_contract::run(&InMemoryItemStore::new())),
             Ok(())
         );
+    }
+
+    #[test]
+    fn an_item_tells_when_a_roost_last_asked_for_work_in_each_repo_it_needs() {
+        let world = World::new();
+        let repo = |raw: &str| RepoName::parse(raw).unwrap();
+        world
+            .add_new(NewItem {
+                brief: Brief {
+                    repo: Some(repo("plumage")),
+                    reads: [repo("design"), repo("plumage")].into(),
+                    ..brief()
+                },
+                ..new_item("frame", Task::Work)
+            })
+            .unwrap();
+        let view = |raw: &str| {
+            let get = GetItem {
+                store: &world.store,
+                clock: &world.clock,
+            };
+            block_on(get.run(&name(raw))).unwrap().repos
+        };
+        let wanted = |asked: &[(&str, Option<i64>)]| -> Vec<RepoWanted> {
+            asked
+                .iter()
+                .map(|(raw, at)| RepoWanted {
+                    repo: repo(raw),
+                    asked_at: at.map(UnixMillis::new),
+                })
+                .collect()
+        };
+        assert_eq!(
+            view("frame"),
+            wanted(&[("plumage", None), ("design", None)])
+        );
+
+        world.clock.set(UnixMillis::new(7));
+        assert_eq!(world.assign("tawny").unwrap(), None);
+        assert_eq!(
+            view("frame"),
+            wanted(&[("plumage", Some(7)), ("design", None)])
+        );
+
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.assign("tawny"),
+            Err(AssignItemError::Unavailable(_))
+        ));
     }
 
     #[test]

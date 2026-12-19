@@ -62,7 +62,7 @@ impl<P: RoostPorts> Ledger<P> {
         PlumeStatus {
             plume: record.setup.plume,
             harness: record.setup.harness,
-            repo: record.setup.repo.name,
+            repo: record.duty.holding().map(|(_, repo)| repo.clone()),
             doing,
             notices: record.notices,
         }

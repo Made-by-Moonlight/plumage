@@ -6,15 +6,18 @@ use std::io::{self, ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{LoadRecordError, PlumeRecord, PlumeRecords, SaveRecordError, Toolchain};
+use plumage_client_app::{
+    LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+};
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
 use serde::Serialize;
 
-use stored::{Stored, StoredPause, StoredToolchain};
+use stored::{Loaded, Stored, StoredPause, StoredRepos, StoredToolchain};
 
 pub const PAUSED: &str = "_paused.json";
 pub const TOOLCHAIN: &str = "_toolchain.settings";
+pub const REPOS: &str = "_repos.settings";
 
 #[derive(Debug, Clone)]
 pub struct RecordFiles {
@@ -87,7 +90,7 @@ impl RecordFiles {
     }
 }
 
-fn read(path: &Path) -> Result<PlumeRecord, LoadRecordError> {
+fn read(path: &Path) -> Result<Loaded, LoadRecordError> {
     let damaged = |why: String| LoadRecordError::Damaged {
         path: path.to_owned(),
         why,
@@ -96,11 +99,18 @@ fn read(path: &Path) -> Result<PlumeRecord, LoadRecordError> {
         fs::read(path).map_err(|error| LoadRecordError::Unavailable(unusable(path, error)))?;
     let stored: Stored =
         serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
-    let record = stored.parse().map_err(|error| damaged(error.to_string()))?;
-    if path.file_stem() != Some(OsStr::new(record.setup.plume.as_str())) {
-        return Err(damaged(format!("it is about {}", record.setup.plume)));
+    let loaded = stored.parse().map_err(|error| damaged(error.to_string()))?;
+    let plume = &loaded.record.setup.plume;
+    if path.file_stem() != Some(OsStr::new(plume.as_str())) {
+        return Err(damaged(format!("it is about {plume}")));
     }
-    Ok(record)
+    Ok(loaded)
+}
+
+fn unsaved(error: SaveRecordError) -> LoadRecordError {
+    match error {
+        SaveRecordError::Unavailable(fault) => LoadRecordError::Unavailable(fault),
+    }
 }
 
 impl PlumeRecords for RecordFiles {
@@ -118,7 +128,27 @@ impl PlumeRecords for RecordFiles {
             .filter(|path| path.file_name() != Some(OsStr::new(PAUSED)))
             .collect();
         paths.sort();
-        paths.iter().map(|path| read(path)).collect()
+        let loaded = paths
+            .iter()
+            .map(|path| read(path))
+            .collect::<Result<Vec<_>, _>>()?;
+        if loaded.iter().all(|one| one.legacy.is_none()) {
+            return Ok(loaded.into_iter().map(|one| one.record).collect());
+        }
+        let mut repos = self.repos()?;
+        let before = repos.len();
+        for legacy in loaded.iter().filter_map(|one| one.legacy.as_ref()) {
+            if repos.iter().all(|known| known.name != legacy.name) {
+                repos.push(legacy.clone());
+            }
+        }
+        if repos.len() != before {
+            self.set_repos(&repos).map_err(unsaved)?;
+        }
+        for moved in loaded.iter().filter(|one| one.legacy.is_some()) {
+            self.store(&moved.record).map_err(unsaved)?;
+        }
+        Ok(loaded.into_iter().map(|one| one.record).collect())
     }
 
     fn store(&self, record: &PlumeRecord) -> Result<(), SaveRecordError> {
@@ -176,6 +206,31 @@ impl PlumeRecords for RecordFiles {
             self.delete(&path)
         } else {
             self.write(&path, &StoredToolchain::of(toolchain))
+        }
+    }
+
+    fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError> {
+        let path = self.folder.join(REPOS);
+        let raw = match fs::read(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(LoadRecordError::Unavailable(unusable(&path, error))),
+        };
+        let damaged = |why: String| LoadRecordError::Damaged {
+            path: path.clone(),
+            why,
+        };
+        let stored: StoredRepos =
+            serde_json::from_slice(&raw).map_err(|error| damaged(error.to_string()))?;
+        stored.parse().map_err(|error| damaged(error.to_string()))
+    }
+
+    fn set_repos(&self, repos: &[RepoSource]) -> Result<(), SaveRecordError> {
+        let path = self.folder.join(REPOS);
+        if repos.is_empty() {
+            self.delete(&path)
+        } else {
+            self.write(&path, &StoredRepos::of(repos))
         }
     }
 }

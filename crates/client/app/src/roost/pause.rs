@@ -60,7 +60,7 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) fn show_paused(&self, untold: Option<String>) {
         let item = match self.ledger.record().duty {
             Duty::Free => None,
-            Duty::Working { item, .. } | Duty::Submitted { item } => Some(item),
+            Duty::Working { item, .. } | Duty::Submitted { item, .. } => Some(item),
         };
         self.ledger.show(Doing::Paused { item, untold });
     }
@@ -69,9 +69,10 @@ impl<P: RoostPorts> Keeper<P> {
     async fn look_after_claim(&mut self) -> Result<Claim, Trouble> {
         let (item, submitted) = match self.ledger.record().duty {
             Duty::Free => return Ok(Claim::NotOurs),
-            Duty::Submitted { item } => (self.read(&item).await?, true),
+            Duty::Submitted { item, .. } => (self.read(&item).await?, true),
             Duty::Working {
                 item,
+                repo,
                 submitted_before,
             } => {
                 let item = self.read(&item).await?;
@@ -79,7 +80,7 @@ impl<P: RoostPorts> Keeper<P> {
                 if submitted {
                     let item = item.card.name.clone();
                     self.ledger
-                        .change(|record| record.duty = Duty::Submitted { item })?;
+                        .change(|record| record.duty = Duty::Submitted { item, repo })?;
                 }
                 (item, submitted)
             }
@@ -197,10 +198,14 @@ impl<P: RoostPorts> Keeper<P> {
         reason: ReleaseReason,
     ) -> Result<Option<String>, Trouble> {
         let name = &item.card.name;
-        let setup = self.ledger.record().setup;
+        let record = self.ledger.record();
+        let repo = match record.duty.holding() {
+            Some((_, repo)) => repo.clone(),
+            None => self.repo_of(item).await?,
+        };
         let place = Place {
-            plume: setup.plume.clone(),
-            repo: setup.repo.name.clone(),
+            plume: record.setup.plume.clone(),
+            repo,
         };
         let saved = match item.card.verifies {
             Some(_) => Ok(None),

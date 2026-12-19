@@ -132,6 +132,7 @@ struct DraftArgument {
     checks: Option<Vec<String>>,
     paths: Option<Vec<String>>,
     out_of_scope: Option<Vec<String>>,
+    reads: Option<Vec<String>>,
     needs: Option<Vec<String>>,
 }
 
@@ -185,6 +186,9 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
         checks: lines("checks", draft.checks, CheckCommand::parse)?,
         paths: lines("paths", draft.paths, Line::parse)?,
         out_of_scope: lines("out_of_scope", draft.out_of_scope, Line::parse)?,
+        reads: lines("reads", draft.reads, RepoName::parse)?
+            .into_iter()
+            .collect(),
         needs: names("needs", draft.needs, ItemName::parse)?,
     })
 }
@@ -411,8 +415,11 @@ fn reply_tool() -> Tool {
                 DRAFTS,
                 "Work items to propose. Each has a `name` (lowercase-with-dashes), a `title`, \
                  an `outcome` that can be checked, and may have `why`, `checks` (commands), \
-                 `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Without \
-                 a `decision`, each names the decision it carries out in `carries_out`.",
+                 `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each is in \
+                 the thread's repo unless its `repo` names another, and `reads` names other \
+                 repos to read beside it. Work that crosses repos is one item per repo, linked \
+                 with `needs`. Without a `decision`, each names the decision it carries out in \
+                 `carries_out`.",
             ),
         ],
     )
@@ -473,6 +480,7 @@ fn tool(
                             "checks": lines,
                             "paths": lines,
                             "out_of_scope": lines,
+                            "reads": lines,
                             "needs": lines,
                         },
                         "required": ["name", "title", "outcome"],

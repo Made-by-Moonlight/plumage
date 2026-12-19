@@ -167,12 +167,13 @@ mod tests {
             plumes: vec![PlumeStatus {
                 plume: "tawny".parse().unwrap(),
                 harness: "codex".to_owned(),
-                repo: "plumage".parse().unwrap(),
+                repo: None,
                 doing: Doing::Idle,
                 notices: Vec::new(),
             }],
             advice: Vec::new(),
             toolchain: Toolchain::default(),
+            repos: Vec::new(),
         }
     }
 

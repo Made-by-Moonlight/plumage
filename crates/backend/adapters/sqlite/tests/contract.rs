@@ -209,4 +209,28 @@ mod sqlite {
             Ok(())
         );
     }
+
+    #[tokio::test]
+    async fn designers_noted_before_repos_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(9, &pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO designers (plume, repo, seen_at) VALUES ('tawny', 'plumage', 5)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            thread_store_contract::reads_designers_from_before_repos(&store).await,
+            Ok(())
+        );
+    }
 }

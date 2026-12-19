@@ -16,6 +16,22 @@ impl RemoteAddress {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// The address to show a person: a password in it is hidden.
+    pub fn shown(&self) -> String {
+        let Some((scheme, rest)) = self.0.split_once("://") else {
+            return self.0.clone();
+        };
+        let authority = rest.split('/').next().unwrap_or_default();
+        let Some((user, host)) = authority.rsplit_once('@') else {
+            return self.0.clone();
+        };
+        let Some((name, _password)) = user.split_once(':') else {
+            return self.0.clone();
+        };
+        let path = &rest[authority.len()..];
+        format!("{scheme}://{name}:***@{host}{path}")
+    }
 }
 
 impl fmt::Debug for RemoteAddress {
@@ -325,6 +341,15 @@ pub struct ReadingOrder {
     pub repo: RepoSource,
 }
 
+/// Another repo for a session to read beside its workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadOrder {
+    pub plume: PlumeName,
+    /// The repo of the workspace it goes beside.
+    pub beside: RepoName,
+    pub repo: RepoSource,
+}
+
 /// A checkout to run checks in could not be made or removed.
 #[derive(Debug, thiserror::Error)]
 pub enum CheckoutError {
@@ -425,6 +450,20 @@ pub trait Workspaces: Send + Sync {
         order: &ReadingOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
+    /// Makes a folder beside the workspace of `beside` hold the latest default branch of another
+    /// repo, fresh, for the agent to read, and returns its path, which is the same every time.
+    /// Nothing written there is kept or submitted: the next call or
+    /// [`close_reads`](Self::close_reads) throws it away, commits included. The workspace itself is
+    /// not read or changed.
+    fn open_read(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
+    /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
+    /// was written there. It is fine if there are none.
+    fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send;
+
     /// Deletes the folder for checks, with whatever they built in it. It is fine if there is none.
     fn close_checkout(
         &self,
@@ -440,7 +479,8 @@ pub trait Workspaces: Send + Sync {
         place: &Place,
     ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send;
 
-    /// Deletes the plume's workspace and its folder for checks, and forgets what they held. What
+    /// Deletes the plume's workspace, its folder for checks and the repos read beside it, and
+    /// forgets what they held. What
     /// was moved out of the way for a person, and the saved branches, stay. It is fine if there is
     /// no workspace. Nothing may be running in it.
     fn discard(
@@ -466,5 +506,23 @@ mod tests {
         let remote = RemoteAddress::new("https://me:s3cret@example.com/repo");
         assert!(!format!("{remote:?}").contains("s3cret"));
         assert!(remote.as_str().contains("s3cret"));
+    }
+
+    #[test]
+    fn a_shown_address_hides_its_password_and_nothing_else() {
+        let shown = |raw: &str| RemoteAddress::new(raw).shown();
+        assert_eq!(
+            shown("https://me:s3cret@example.com/a@b"),
+            "https://me:***@example.com/a@b"
+        );
+        for kept in [
+            "https://me@example.com/repo",
+            "https://example.com/repo",
+            "git@example.com:a/b.git",
+            "/srv/git/repo.git",
+            "ssh://git@example.com/a",
+        ] {
+            assert_eq!(shown(kept), kept);
+        }
     }
 }

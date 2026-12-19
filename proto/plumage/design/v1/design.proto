@@ -81,7 +81,7 @@ message Proposal {
   bool accepted = 8;
 }
 
-// A designer plume that asked for replies to write.
+// A designer plume that asked for replies to write, once for each repo it asked in.
 message Designer {
   string plume = 1;
   string repo = 2;
@@ -107,6 +107,8 @@ message DraftItem {
   repeated string out_of_scope = 10;
   // Items on the board, or other drafts of the thread, to finish first.
   repeated string needs = 11;
+  // Other repos to read beside the item's own.
+  repeated string reads = 12;
 }
 
 message SentItem {
@@ -274,8 +276,11 @@ message SwitchDesignAgentResponse {
 
 message TakeReplyRequest {
   string plume = 1;
-  // The repo the plume reads. It takes threads in this repo or in none.
+  // A repo the plume reads. It takes threads in this repo, in one of `repos`, or in none. Roosts
+  // with many repos put the first here too, for servers older than `repos`.
   string repo = 2;
+  // Every repo the plume's roost has.
+  repeated string repos = 3;
 }
 
 message TakeReplyResponse {

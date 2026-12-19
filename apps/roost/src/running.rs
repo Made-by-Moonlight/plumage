@@ -3,10 +3,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, Keeper, PlumeSetup, PlumeStatus, Removed, Roost, RoostControl, RoostControlError,
-    RoostStatus, Toolchain, UnsavedWork,
+    Clock, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
+    RoostControlError, RoostStatus, Toolchain, UnsavedWork,
 };
-use plumage_kernel::PlumeName;
+use plumage_kernel::{PlumeName, RepoName};
 use tokio::task::JoinSet;
 
 use crate::ports::{Outside, SystemClock};
@@ -43,10 +43,14 @@ impl Running {
         self.keepers.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn add(&self, setup: &PlumeSetup) -> Result<(), RoostControlError> {
+    fn add(
+        &self,
+        setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> Result<(), RoostControlError> {
         let mut keepers = self.keepers();
         let running = keepers.as_mut().ok_or(RoostControlError::Stopping)?;
-        running.spawn(self.roost.add(setup)?.run());
+        running.spawn(self.roost.add(setup, bringing)?.run());
         Ok(())
     }
 
@@ -72,6 +76,7 @@ impl Running {
                 plumes: now,
                 advice: _,
                 toolchain,
+                repos: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
@@ -108,8 +113,20 @@ impl Running {
 }
 
 impl RoostControl for Running {
-    fn spawn(&self, setup: &PlumeSetup) -> impl Future<Output = Result<(), RoostControlError>> {
-        ready(self.add(setup))
+    fn spawn(
+        &self,
+        setup: &PlumeSetup,
+        bringing: Option<&RepoSource>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.add(setup, bringing))
+    }
+
+    fn add_repo(&self, repo: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.add_repo(repo))
+    }
+
+    fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {
+        ready(self.roost.remove_repo(name))
     }
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {

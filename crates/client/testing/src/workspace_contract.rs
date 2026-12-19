@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, RepoSource, ResumeError, Review, ReviewError,
+    PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError, Review, ReviewError,
     ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
@@ -83,6 +83,7 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.a_start_must_exist().await?;
     scene.a_review_is_exact_and_separate().await?;
     scene.a_session_stays_in_one_folder().await?;
+    scene.a_repo_to_read_is_fresh_apart_and_never_kept().await?;
     scene.checks_run_on_exactly_one_commit().await?;
     scene
         .a_workspace_is_packed_up_before_it_is_discarded()
@@ -473,6 +474,77 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         must(
             self.workspaces.open(&opening).await,
             "a folder is opened for a session",
+        )
+    }
+
+    async fn a_repo_to_read_is_fresh_apart_and_never_kept(&self) -> Result<(), Breach> {
+        let held = self.prepare("reading", StartFrom::DefaultBranch).await?;
+        let tip = self.land("to-read", "first")?;
+        let order = ReadOrder {
+            plume: self.plume.clone(),
+            beside: self.repo.name.clone(),
+            repo: self.repo.clone(),
+        };
+        let read = must(
+            self.workspaces.open_read(&order).await,
+            "a repo to read is checked out",
+        )?;
+        ensure(
+            read != held.path
+                && !read.starts_with(&held.path)
+                && self.hands.read(&read, "to-read").as_deref() == Some("first")
+                && self.hands.read(&held.path, "to-read").is_none(),
+            "a repo to read is apart from the work, at its latest default branch",
+            &read,
+        )?;
+        self.hands.write(&read, "to-read", "changed");
+        self.hands.write(&read, "scribble", "x");
+        self.commit(&read)?;
+        let tip_after = self.hands.on_remote(&self.repo.name, DEFAULT_BRANCH);
+        ensure(
+            tip_after.as_ref() == Some(&tip),
+            "nothing written in a repo to read reaches its remote",
+            &tip_after,
+        )?;
+        let newer = self.land("to-read", "second")?;
+        let again = must(
+            self.workspaces.open_read(&order).await,
+            "a repo to read is checked out again",
+        )?;
+        ensure(
+            again == read
+                && self.hands.read(&again, "to-read").as_deref() == Some("second")
+                && self.hands.read(&again, "scribble").is_none(),
+            "a repo to read comes back fresh",
+            &again,
+        )?;
+        let tip_after = self.hands.on_remote(&self.repo.name, DEFAULT_BRANCH);
+        ensure(
+            tip_after.as_ref() == Some(&newer),
+            "the remote only has what landed there",
+            &tip_after,
+        )?;
+        must(
+            self.workspaces.close_reads(&self.place()).await,
+            "repos to read are closed",
+        )?;
+        must(
+            self.workspaces.close_reads(&self.place()).await,
+            "closing them twice is fine",
+        )?;
+        ensure(
+            self.hands.read(&read, "to-read").is_none(),
+            "closed repos to read are gone",
+            &read,
+        )?;
+        let resumed = self
+            .workspaces
+            .resume(&self.place(), &item("reading")?)
+            .await;
+        ensure(
+            resumed.is_ok(),
+            "closing repos to read leaves the work alone",
+            &resumed,
         )
     }
 

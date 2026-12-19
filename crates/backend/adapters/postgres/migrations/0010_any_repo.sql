@@ -1,0 +1,11 @@
+ALTER TABLE items ADD COLUMN reads TEXT NOT NULL DEFAULT '';
+ALTER TABLE thread_drafts ADD COLUMN reads TEXT NOT NULL DEFAULT '';
+ALTER TABLE proposed_drafts ADD COLUMN reads TEXT NOT NULL DEFAULT '';
+
+ALTER TABLE designers DROP CONSTRAINT designers_pkey;
+ALTER TABLE designers ADD PRIMARY KEY (plume, repo);
+
+CREATE TABLE work_asked (
+    repo TEXT PRIMARY KEY NOT NULL,
+    asked_at BIGINT NOT NULL
+);
