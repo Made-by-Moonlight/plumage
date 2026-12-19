@@ -359,6 +359,29 @@ fn work_that_cannot_be_saved_at_the_limit_is_named_and_stays_in_the_workspace() 
 }
 
 #[test]
+fn a_limit_that_passes_while_the_work_is_given_back_still_names_the_saved_work() {
+    let world = World::with_item("a");
+    world.0.harnesses.next_agent(drafting());
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        world.pause(roost).await;
+        world.wait(HOUR * 7 + MINUTE * 50).await;
+        world.0.board.answer_after(MINUTE);
+        world.wait(MINUTE * 10 + SECOND * 30).await;
+        world.0.board.answer_after(Duration::ZERO);
+        world.wait(MINUTE).await;
+
+        let item = world.item("a");
+        assert_eq!(item.card.state, CardState::Open);
+        assert_eq!(item.progress.len(), 1);
+        let branch = item.progress[0].branch.clone().unwrap();
+        assert!(branch.as_str().starts_with("plumage-saved/a/"), "{branch}");
+        assert_eq!(world.record().duty, Duty::Free);
+        assert_eq!(world.record().notices, Vec::<String>::new());
+    });
+}
+
+#[test]
 fn a_limit_that_passes_while_the_server_is_away_is_dealt_with_once_it_is_back() {
     for taken in [false, true] {
         let world = World::with_item("a");

@@ -413,12 +413,15 @@ mod roost {
         world.until_everything_is_recorded().await;
 
         world.pause().await;
-        until("the item is given back", async || {
-            world.item().await.card.state == CardState::Open
+        until("the plume has given the item back", async || {
+            let status = world.socket.status().await.unwrap();
+            matches!(status.plumes[0].doing, Doing::Paused { item: None, .. })
         })
         .await;
 
-        let progress = world.item().await.progress;
+        let item = world.item().await;
+        assert_eq!(item.card.state, CardState::Open);
+        let progress = item.progress;
         assert_eq!(progress.len(), 1);
         let branch = progress[0].branch.as_ref().unwrap();
         let saved = git(&world.mirror(), &["show", &format!("{branch}:draft")]);

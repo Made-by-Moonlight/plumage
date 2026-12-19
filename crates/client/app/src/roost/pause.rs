@@ -240,7 +240,12 @@ impl<P: RoostPorts> Keeper<P> {
                 entry.plume == plume && entry.done == note.done && entry.branch == note.branch
             })
         {
-            let logged = self.board().save_progress(name, &plume, &note).await;
+            let mut logged = self.board().save_progress(name, &plume, &note).await;
+            if let Err(SaveProgressError::LeaseExpired) = logged
+                && self.keep_hold(name).await? == Hold::Ours
+            {
+                logged = self.board().save_progress(name, &plume, &note).await;
+            }
             if let Err(
                 error @ (SaveProgressError::Contended
                 | SaveProgressError::ServerUnreachable(_)
