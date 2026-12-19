@@ -605,12 +605,14 @@ class FakeAtlasDesk implements AtlasDesk {
   FakeAtlasDesk({
     this.clustersData = emptyClusters,
     this.focusData = sampleFocus,
+    this.focusByTag = const {},
     this.lineageData = emptyLineage,
     this.failure,
   });
 
   ClustersDto clustersData;
   FocusDto focusData;
+  Map<String, FocusDto> focusByTag;
   LineageDto lineageData;
   AtlasFailure? failure;
   final List<String> calls = [];
@@ -630,7 +632,7 @@ class FakeAtlasDesk implements AtlasDesk {
     if (failure != null) {
       return (focus: null, failure: failure);
     }
-    return (focus: focusData, failure: null);
+    return (focus: focusByTag[tag] ?? focusData, failure: null);
   }
 
   @override
@@ -642,3 +644,43 @@ class FakeAtlasDesk implements AtlasDesk {
     return (lineage: lineageData, failure: null);
   }
 }
+
+const twoStepFocus = FocusDto(
+  area: AreaDto(
+    tag: 'auth',
+    items: 18,
+    open: 5,
+    waiting: 1,
+    plumes: ['ethan-tawny'],
+  ),
+  neighbours: [
+    NeighbourDto(
+      area: AreaDto(tag: 'sessions', items: 4, open: 2, waiting: 0, plumes: []),
+      steps: 1,
+    ),
+    NeighbourDto(
+      area: AreaDto(tag: 'board', items: 9, open: 3, waiting: 0, plumes: []),
+      steps: 1,
+    ),
+    NeighbourDto(
+      area: AreaDto(tag: 'deploy', items: 3, open: 1, waiting: 0, plumes: []),
+      steps: 1,
+    ),
+    NeighbourDto(
+      area: AreaDto(tag: 'presence', items: 6, open: 1, waiting: 0, plumes: []),
+      steps: 2,
+    ),
+  ],
+  links: [
+    AreaLinkDto(first: 'auth', second: 'sessions', shared: 6),
+    AreaLinkDto(first: 'auth', second: 'board', shared: 4),
+    AreaLinkDto(first: 'auth', second: 'deploy', shared: 3),
+    AreaLinkDto(first: 'board', second: 'presence', shared: 2),
+  ],
+);
+
+const boardFocus = FocusDto(
+  area: AreaDto(tag: 'board', items: 9, open: 3, waiting: 0, plumes: null),
+  neighbours: [],
+  links: [],
+);
