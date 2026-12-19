@@ -399,7 +399,7 @@ mod tests {
         BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, IdentitySource,
         PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
     };
-    use plumage_kernel::{ItemKind, ItemName, Title, UnixMillis};
+    use plumage_kernel::{ItemKind, ItemName, RepoName, Title, UnixMillis};
 
     use std::collections::BTreeMap;
 
@@ -422,26 +422,30 @@ mod tests {
         }]
     }
 
+    fn repo_while(doing: &Doing) -> Option<RepoName> {
+        match doing {
+            Doing::Idle | Doing::Removing { .. } => None,
+            Doing::Working { .. }
+            | Doing::AwaitingCheck { .. }
+            | Doing::Checking { .. }
+            | Doing::Held { .. }
+            | Doing::Faulty { .. }
+            | Doing::ClearingUp
+            | Doing::LookingForWork
+            | Doing::Starting { .. }
+            | Doing::Replying { .. }
+            | Doing::Paused { .. }
+            | Doing::Stopped => Some("plumage".parse().unwrap()),
+        }
+    }
+
     #[test]
     fn prints_one_line_for_each_plume() {
         let item = || ItemName::parse("token-rotation").unwrap();
         let plume = |name: &str, doing: Doing, notices: &[&str]| PlumeStatus {
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
-            repo: match doing {
-                Doing::Idle | Doing::Removing { .. } => None,
-                Doing::Working { .. }
-                | Doing::AwaitingCheck { .. }
-                | Doing::Checking { .. }
-                | Doing::Held { .. }
-                | Doing::Faulty { .. }
-                | Doing::ClearingUp
-                | Doing::LookingForWork
-                | Doing::Starting { .. }
-                | Doing::Replying { .. }
-                | Doing::Paused { .. }
-                | Doing::Stopped => Some("plumage".parse().unwrap()),
-            },
+            repo: repo_while(&doing),
             doing,
             identity: match name {
                 "barn" => Some(chosen("Barn", "barn@example.com", IdentitySource::Plume)),
