@@ -151,6 +151,7 @@ mod tests {
             harness: "claude".to_owned(),
             repo: None,
             doing: Doing::LookingForWork,
+            identity: None,
             notices: Vec::new(),
         }]);
         let board = FakeBoardApi::default();

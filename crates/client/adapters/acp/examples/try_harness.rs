@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, shipped_definitions};
 use plumage_client_app::{
-    EnvVar, HarnessSession, Harnesses, McpServer, PermissionPolicy, SessionLaunch, ToolKind,
-    Toolchain,
+    EnvVar, GitIdentity, HarnessSession, Harnesses, McpServer, PermissionPolicy, SessionLaunch,
+    ToolKind, Toolchain,
 };
 
 const USAGE: &str =
@@ -48,6 +48,10 @@ async fn main() -> ExitCode {
         permissions: PermissionPolicy::AllowOnly(vec![ToolKind::Execute]),
         resume: None,
         toolchain: Toolchain::default(),
+        identity: GitIdentity {
+            name: "Test".to_owned(),
+            email: "test@localhost".to_owned(),
+        },
     };
     let session = match AcpHarnesses::default().start(&launch, Arc::new(())).await {
         Ok(session) => session,

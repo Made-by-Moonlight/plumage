@@ -72,6 +72,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 plumes: status.plumes.into_iter().map(Plume::of).collect(),
                 advice: status.advice,
                 toolchain: wire::StoredToolchain::of(&status.toolchain),
+                identity: status.identity.as_ref().map(wire::WireIdentity::of),
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
             });
         }
@@ -88,6 +89,19 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             let unsaved = wire::unsaved_work(delete_unsaved_work);
             return Ok(Reply::removed(roost.remove(&plume, unsaved).await?));
+        }
+        Request::Identity { plume, identity } => {
+            let plume = plume
+                .map(|plume| wire::parse("plume", &plume))
+                .transpose()
+                .map_err(misread)?;
+            let identity = identity
+                .map(wire::WireIdentity::parse)
+                .transpose()
+                .map_err(misread)?;
+            roost
+                .set_identity(plume.as_ref(), identity.as_ref())
+                .await?;
         }
         Request::Toolchain(stored) => {
             let toolchain = stored.parse().map_err(misread)?;

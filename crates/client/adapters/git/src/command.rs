@@ -207,13 +207,46 @@ impl Drop for Group {
 }
 
 impl Git {
+    fn identity_in<'a>(&'a self, lock: &'a Lock) -> &'a Identity {
+        lock.identity().unwrap_or(&self.identity)
+    }
+
+    pub async fn machine_identity(&self) -> Option<Identity> {
+        self.identity_from_git(&[]).await
+    }
+
+    pub async fn identity_from_git(&self, env: &[(&str, &Path)]) -> Option<Identity> {
+        let value = |key: &'static str| async move {
+            let mut command = Command::new("git");
+            command
+                .args(["config", "--get", key])
+                .envs(env.iter().copied())
+                .current_dir("/")
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            let asked = timeout(self.limits.first_answer, command.output()).await;
+            let Ok(Ok(answer)) = asked else {
+                return None;
+            };
+            let text = String::from_utf8_lossy(&answer.stdout).trim().to_owned();
+            (answer.status.success() && !text.is_empty()).then_some(text)
+        };
+        let (name, email) = tokio::join!(value("user.name"), value("user.email"));
+        Some(Identity {
+            name: name?,
+            email: email?,
+        })
+    }
+
     pub async fn write_identity(&self, lock: &Lock, repo: &Path) -> Result<(), Trouble> {
         let config = repo.join("config");
         disk::ensure_plain_or_absent(&config)?;
         disk::remove(&repo.join("config.lock"))?;
+        let identity = self.identity_in(lock);
         for (key, value) in [
-            ("user.name", self.identity.name.as_str()),
-            ("user.email", self.identity.email.as_str()),
+            ("user.name", identity.name.as_str()),
+            ("user.email", identity.email.as_str()),
         ] {
             let set = Call::new(lock, ["config", "--no-includes", "--file"])
                 .arg(&config)
@@ -321,6 +354,7 @@ impl Git {
 
     fn surround(&self, command: &mut Command, call: &Call<'_>) {
         let remote = call.remote.is_some();
+        let identity = self.identity_in(call.lock);
         for (name, _value) in std::env::vars_os() {
             let Some(text) = name.to_str() else { continue };
             if text.starts_with("GIT_") && !(remote && REACHES_THE_REMOTE.contains(&text)) {
@@ -342,10 +376,10 @@ impl Git {
             .env("GIT_ATTR_NOSYSTEM", "1")
             .env("GIT_DEFAULT_REF_FORMAT", "files")
             .env("GIT_ALLOW_PROTOCOL", "file:git:http:https:ssh")
-            .env("GIT_AUTHOR_NAME", &self.identity.name)
-            .env("GIT_AUTHOR_EMAIL", &self.identity.email)
-            .env("GIT_COMMITTER_NAME", &self.identity.name)
-            .env("GIT_COMMITTER_EMAIL", &self.identity.email);
+            .env("GIT_AUTHOR_NAME", &identity.name)
+            .env("GIT_AUTHOR_EMAIL", &identity.email)
+            .env("GIT_COMMITTER_NAME", &identity.name)
+            .env("GIT_COMMITTER_EMAIL", &identity.email);
         if !remote {
             command
                 .env("GIT_CONFIG_NOSYSTEM", "1")

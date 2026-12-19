@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
+    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
     ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
     SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
@@ -81,6 +81,8 @@ struct World {
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
+    machine: Option<GitIdentity>,
+    identities: HashMap<PlumeName, GitIdentity>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -320,6 +322,14 @@ impl FakeWorkspaces {
 
     fn world(&self) -> MutexGuard<'_, World> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn set_machine_identity(&self, identity: Option<GitIdentity>) {
+        self.world().machine = identity;
+    }
+
+    pub fn identity_of(&self, plume: &PlumeName) -> Option<GitIdentity> {
+        self.world().identities.get(plume).cloned()
     }
 
     pub fn calls(&self) -> Vec<&'static str> {
@@ -781,6 +791,16 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
+        ready(self.world().machine.clone())
+    }
+
+    fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity) {
+        self.world()
+            .identities
+            .insert(plume.clone(), identity.clone());
+    }
+
     fn open(
         &self,
         opening: &Opening,

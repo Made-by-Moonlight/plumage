@@ -217,6 +217,29 @@ enum PlumeCommand {
         clear: bool,
     },
     #[command(
+        about = "Print or set the git identity that plumes' commits carry. By default they carry \
+                 this machine's own (git config user.name and user.email); this sets one for the \
+                 whole roost, or with --plume for one plume, in place of it. With no options it \
+                 prints what each plume commits with."
+    )]
+    Identity {
+        #[arg(
+            long,
+            help = "Set or clear this plume's own identity instead of the roost's"
+        )]
+        plume: Option<PlumeName>,
+        #[arg(long, requires = "email", help = "The name commits carry")]
+        name: Option<String>,
+        #[arg(long, requires = "name", help = "The email commits carry")]
+        email: Option<String>,
+        #[arg(
+            long,
+            conflicts_with_all = ["name", "email"],
+            help = "Take the identity set here away; plumes fall back to the next one"
+        )]
+        clear: bool,
+    },
+    #[command(
         subcommand,
         about = "List, add or remove the repos plumes on this machine work on."
     )]

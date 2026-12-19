@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
-use crate::{ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain, UnsavedWork};
+use crate::{
+    GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
+    UnsavedWork,
+};
 
 /// What a person decides about a plume when adding it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +130,8 @@ pub struct PlumeRecord {
     pub notices: Vec<String>,
     /// Written before anything is ended, saved or deleted for it.
     pub removal: Option<Removal>,
+    /// What this plume's commits carry in place of the roost's.
+    pub identity: Option<GitIdentity>,
 }
 
 impl PlumeRecord {
@@ -140,6 +145,7 @@ impl PlumeRecord {
             faulty: None,
             notices: Vec::new(),
             removal: None,
+            identity: None,
         }
     }
 }
@@ -187,6 +193,12 @@ pub trait PlumeRecords: Send + Sync {
     fn toolchain(&self) -> Result<Toolchain, LoadRecordError>;
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError>;
+
+    /// The identity commits carry in every plume that has none of its own; `None` if none was ever
+    /// set.
+    fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError>;
+
+    fn set_identity(&self, identity: Option<&GitIdentity>) -> Result<(), SaveRecordError>;
 
     /// The repos plumes here take work from, in the order they were added; empty if none were.
     fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError>;

@@ -4,6 +4,8 @@ use std::path::PathBuf;
 
 use plumage_kernel::{BranchName, CheckCommand, CommitId, Fault, ItemName, PlumeName, RepoName};
 
+use crate::GitIdentity;
+
 /// Where a repo really lives. Left out of debug output because it may hold a password.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RemoteAddress(String);
@@ -495,6 +497,12 @@ pub trait Workspaces: Send + Sync {
         &self,
         place: &Place,
     ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send;
+
+    /// The identity this machine's own git settings give, if they give one.
+    fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send;
+
+    /// Has everything the plume commits from now on carry this identity, in its workspaces.
+    fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity);
 
     /// Deletes the plume's workspace, its folder for checks and the repos read beside it, and
     /// forgets what they held. What

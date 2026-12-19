@@ -5,8 +5,8 @@ mod harnesses {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        HarnessDefinition, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
-        PermissionPolicy, PromptError, SaveRecordError, SessionLaunch, SessionMarker,
+        GitIdentity, HarnessDefinition, HarnessSession, Harnesses, InstructionChannel,
+        KnownProcess, PermissionPolicy, PromptError, SaveRecordError, SessionLaunch, SessionMarker,
         SessionWitness, StartSessionError, StopSessionError, Toolchain, TurnEnd,
     };
     use plumage_client_testing::{
@@ -36,6 +36,10 @@ mod harnesses {
             permissions: PermissionPolicy::AllowAll,
             resume: None,
             toolchain: Toolchain::default(),
+            identity: GitIdentity {
+                name: "Test".to_owned(),
+                email: "test@localhost".to_owned(),
+            },
         }
     }
 

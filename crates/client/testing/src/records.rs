@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
+    GitIdentity, LoadRecordError, PlumeRecord, PlumeRecords, RepoSource, SaveRecordError, Toolchain,
 };
 use plumage_kernel::{Fault, PlumeName, UnixMillis};
 
@@ -24,6 +24,7 @@ struct State {
     records: BTreeMap<PlumeName, PlumeRecord>,
     paused: Option<UnixMillis>,
     toolchain: Toolchain,
+    identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
     damaged: Option<String>,
     failures: usize,
@@ -125,6 +126,14 @@ impl PlumeRecords for FakeRecords {
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError> {
         self.write(|state| state.toolchain = toolchain.clone())
+    }
+
+    fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError> {
+        Ok(self.state().identity.clone())
+    }
+
+    fn set_identity(&self, identity: Option<&GitIdentity>) -> Result<(), SaveRecordError> {
+        self.write(|state| state.identity = identity.cloned())
     }
 
     fn repos(&self) -> Result<Vec<RepoSource>, LoadRecordError> {

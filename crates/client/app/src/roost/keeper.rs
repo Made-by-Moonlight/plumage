@@ -18,6 +18,7 @@ use crate::{
     Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId,
     SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
+use crate::{GitIdentity, NO_IDENTITY};
 
 pub(super) enum Rest {
     No,
@@ -135,6 +136,34 @@ impl<P: RoostPorts> Keeper<P> {
         known.toolchain.clone()
     }
 
+    /// Looks at the machine's own git settings again, so that what a person just set there counts,
+    /// and has the plume's workspaces commit with the identity that follows. `None` while nothing
+    /// sets one.
+    async fn settle_identity(&self) -> Option<GitIdentity> {
+        let machine = self.ports.workspaces().machine_identity().await;
+        let own = self.ledger.record().identity;
+        let chosen = {
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.machine = machine;
+            known.identity_for(own.as_ref())
+        }?;
+        let plume = self.ledger.record().setup.plume;
+        self.ports
+            .workspaces()
+            .use_identity(&plume, &chosen.identity);
+        Some(chosen.identity)
+    }
+
+    /// What the plume's commits and sessions carry.
+    pub(super) fn identity(&self) -> Result<GitIdentity, Trouble> {
+        let own = self.ledger.record().identity;
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let chosen = known.identity_for(own.as_ref());
+        chosen
+            .map(|chosen| chosen.identity)
+            .ok_or_else(|| Trouble::Workspace(NO_IDENTITY.to_owned()))
+    }
+
     /// Runs until asked to stop, and returns once nothing of the plume is running.
     pub async fn run(mut self) {
         let ledger = Arc::clone(&self.ledger);
@@ -202,6 +231,14 @@ impl<P: RoostPorts> Keeper<P> {
             let wait = self.ask.step();
             self.ledger.show(Doing::Held {
                 why: missing.to_string(),
+                until: self.ports.clock().now().plus(wait),
+            });
+            return Ok(Rest::For(wait));
+        }
+        if self.settle_identity().await.is_none() {
+            let wait = self.ask.step();
+            self.ledger.show(Doing::Held {
+                why: NO_IDENTITY.to_owned(),
                 until: self.ports.clock().now().plus(wait),
             });
             return Ok(Rest::For(wait));
@@ -517,6 +554,7 @@ impl<P: RoostPorts> Keeper<P> {
             permissions: permissions(),
             resume: conversation.map(|earlier| earlier.session),
             toolchain: self.toolchain(),
+            identity: self.identity()?,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item });
