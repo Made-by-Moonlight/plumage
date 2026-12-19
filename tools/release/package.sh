@@ -61,8 +61,7 @@ if [[ $target == *-linux-gnu ]]; then
   lay_out plumage-tray plumage-tray
   install -D -m 644 "apps/tray/linux/$start.desktop" "$files/share/applications/$start.desktop"
   for size in 64 128 256; do
-    install -D -m 644 "apps/gui/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png" \
-      "$files/share/icons/hicolor/${size}x$size/apps/$start.png"
+    install -D -m 644 "apps/gui/linux/icons/plumage-$size.png" "$files/share/icons/hicolor/${size}x$size/apps/$start.png"
   done
   pack
 fi
