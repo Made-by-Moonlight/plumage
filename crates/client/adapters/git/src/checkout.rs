@@ -59,6 +59,7 @@ impl<'a> Checkout<'a> {
             .arg(format!("--object-format={}", format_of(commit)))
             .arg(self.folder());
         self.git.run(init).await?;
+        self.git.write_identity(self.lock, &repo).await?;
 
         let offered = mirror.offer(plume, commit).await?;
         let fetch = Call::new(self.lock, ["fetch", "--quiet", "--no-tags"])

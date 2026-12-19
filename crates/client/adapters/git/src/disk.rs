@@ -148,6 +148,17 @@ fn kind(path: &Path) -> Result<Option<fs::FileType>, Trouble> {
     }
 }
 
+pub fn ensure_plain_or_absent(path: &Path) -> Result<(), Trouble> {
+    match kind(path)? {
+        Some(kind) if kind.is_file() => Ok(()),
+        Some(_) => Err(Trouble::Damaged(format!(
+            "{} is not a plain file",
+            path.display()
+        ))),
+        None => Ok(()),
+    }
+}
+
 pub fn read_plain(path: &Path) -> Result<Option<Vec<u8>>, Trouble> {
     match kind(path)? {
         Some(kind) if kind.is_file() => at(path, fs::read(path)).map(Some),

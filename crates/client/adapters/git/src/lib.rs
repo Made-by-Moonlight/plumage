@@ -39,15 +39,6 @@ pub struct Identity {
     pub email: String,
 }
 
-impl Default for Identity {
-    fn default() -> Self {
-        Self {
-            name: "Plumage".to_owned(),
-            email: "plumage@localhost".to_owned(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub first_answer: Duration,
@@ -362,6 +353,10 @@ impl GitWorkspaces {
             && opening.holding.as_ref() == Some(&held.item)
         {
             at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+            let repo = desk.tree.join(".git");
+            if disk::is_folder(&desk.tree)? && disk::is_folder(&repo)? {
+                self.git.write_identity(&desk.lock, &repo).await?;
+            }
             self.tidy(&desk).await?;
             return Ok(desk.tree);
         }
@@ -450,7 +445,9 @@ impl GitWorkspaces {
         }
         disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
         self.git.steps.next().await;
-        let removed = disk::aside(&desk.lock, move || disk::remove_locks(&repo)).await?;
+        let locks_repo = repo.clone();
+        let removed = disk::aside(&desk.lock, move || disk::remove_locks(&locks_repo)).await?;
+        self.git.write_identity(&desk.lock, &repo).await?;
         self.tidy(&desk).await?;
         Ok(Resumed {
             path: desk.tree.clone(),

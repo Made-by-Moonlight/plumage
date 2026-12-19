@@ -36,7 +36,7 @@ async fn staged_changed_and_untracked_files_are_all_saved() {
         &bench.mirror(),
         &["log", "-1", "--format=%an <%ae>", work.commit.as_str()],
     );
-    assert_eq!(author, "Plumage <plumage@localhost>");
+    assert_eq!(author, "Roost <roost@example.com>");
 
     assert_eq!(status(&path), "");
     assert_eq!(bench.read(&path, "readme").as_deref(), Some("hello"));

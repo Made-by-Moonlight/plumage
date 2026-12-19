@@ -117,7 +117,10 @@ mod agent_session {
         async fn session(&self, who: &str) -> (Session, PathBuf) {
             let workspaces = GitWorkspaces::new(
                 &self.home.path().join("data"),
-                Identity::default(),
+                Identity {
+                    name: "Test".to_owned(),
+                    email: "test@localhost".to_owned(),
+                },
                 Limits::default(),
             )
             .unwrap();

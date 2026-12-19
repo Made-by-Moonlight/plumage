@@ -26,6 +26,13 @@ pub struct Bench {
     pub workspaces: GitWorkspaces,
 }
 
+pub fn identity() -> Identity {
+    Identity {
+        name: "Roost".to_owned(),
+        email: "roost@example.com".to_owned(),
+    }
+}
+
 pub fn plume(name: &str) -> PlumeName {
     PlumeName::parse(name).unwrap()
 }
@@ -89,7 +96,7 @@ impl Bench {
             &["init", "-q", "--bare", "-b", "main", &format, "remote.git"],
         );
         let workspaces =
-            GitWorkspaces::new(&folder.path().join("roost"), Identity::default(), LIMITS).unwrap();
+            GitWorkspaces::new(&folder.path().join("roost"), identity(), LIMITS).unwrap();
         Self { folder, workspaces }
     }
 

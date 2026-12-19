@@ -68,7 +68,10 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
     let door = Door::in_folder(&folder, program).map_err(no_folder)?;
     let workspaces = GitWorkspaces::new(
         &home.join("workspaces"),
-        Identity::default(),
+        Identity {
+            name: "Plumage".to_owned(),
+            email: "plumage@localhost".to_owned(),
+        },
         Limits::default(),
     )
     .map_err(RunError::Workspaces)?;

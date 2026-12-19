@@ -78,8 +78,15 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         links: Links::default(),
     };
     api.add(&draft).await.map_err(fault)?;
-    let workspaces = GitWorkspaces::new(&home.join("data"), Identity::default(), Limits::default())
-        .map_err(fault)?;
+    let workspaces = GitWorkspaces::new(
+        &home.join("data"),
+        Identity {
+            name: "Trial".to_owned(),
+            email: "trial@localhost".to_owned(),
+        },
+        Limits::default(),
+    )
+    .map_err(fault)?;
     let source = RepoSource {
         name: "trial".parse().map_err(fault)?,
         remote: RemoteAddress::new(home.join("remote").to_string_lossy()),

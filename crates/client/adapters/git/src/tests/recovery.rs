@@ -12,9 +12,11 @@ use plumage_client_testing::workspace_contract::Hands;
 use plumage_kernel::{BranchName, CommitId};
 use tokio::time::timeout;
 
-use super::bench::{Bench, LIMITS, git, item, of_kind, only, order_at, plume, repo_at, status};
+use super::bench::{
+    Bench, LIMITS, git, identity, item, of_kind, only, order_at, plume, repo_at, status,
+};
+use crate::GitWorkspaces;
 use crate::steps::Steps;
-use crate::{GitWorkspaces, Identity};
 
 const SOON: Duration = Duration::from_mins(1);
 const MOST_STEPS: usize = 200;
@@ -371,8 +373,7 @@ async fn child_roost() {
         return;
     };
     let folder = PathBuf::from(folder);
-    let workspaces =
-        GitWorkspaces::new(&folder.join("roost"), Identity::default(), LIMITS).unwrap();
+    let workspaces = GitWorkspaces::new(&folder.join("roost"), identity(), LIMITS).unwrap();
     let remote = std::env::var(CHILD_REMOTE).unwrap();
     let order = order_at(repo_at(&remote), "second");
     Workspaces::prepare(&workspaces, &order).await.unwrap();
@@ -428,5 +429,5 @@ async fn the_users_git_config_reaches_the_remote_and_changes_nothing_else() {
     let left = check_second(&bench, &prepared);
     let work = of_kind(&left, &SavedKind::Work);
     let names = ["log", "-1", "--format=%an %cn", work.commit.as_str()];
-    assert_eq!(git(&bench.mirror(), &names), "Plumage Plumage");
+    assert_eq!(git(&bench.mirror(), &names), "Roost Roost");
 }

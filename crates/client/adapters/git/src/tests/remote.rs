@@ -8,8 +8,8 @@ use plumage_client_app::{
 };
 use plumage_client_testing::workspace_contract::Hands;
 
-use super::bench::{Bench, LIMITS, git, item, plume};
-use crate::{GitWorkspaces, Identity, Limits};
+use super::bench::{Bench, LIMITS, git, identity, item, plume};
+use crate::{GitWorkspaces, Limits};
 
 fn refuse_everything(bench: &Bench) {
     let hook = bench.remote().join("hooks/pre-receive");
@@ -85,7 +85,7 @@ async fn a_remote_that_never_answers_is_given_up_on() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let workspaces = GitWorkspaces::new(
         &bench.folder.path().join("impatient"),
-        Identity::default(),
+        identity(),
         Limits {
             first_answer: Duration::from_millis(300),
             ..LIMITS
