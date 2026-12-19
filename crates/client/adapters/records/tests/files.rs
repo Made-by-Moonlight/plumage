@@ -26,6 +26,7 @@ mod files {
         RepoSource {
             name: name.parse().unwrap(),
             remote: RemoteAddress::new(remote),
+            checks: Vec::new(),
         }
     }
 
@@ -318,6 +319,30 @@ mod files {
     }
 
     #[test]
+    fn repos_keep_their_checks_and_ones_written_before_checks_still_load() {
+        let home = TempDir::new().unwrap();
+        let records = RecordFiles::new(home.path());
+        let checked = RepoSource {
+            checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
+            ..plumage()
+        };
+        records
+            .set_repos(&[checked.clone(), repo("design", "/srv/design.git")])
+            .unwrap();
+        assert_eq!(
+            records.repos().unwrap(),
+            [checked, repo("design", "/srv/design.git")]
+        );
+
+        let before = "{\"version\": 6, \"repos\": [{\"name\": \"plumage\", \"remote\": \"https://me:s3cret@example.com/x\"}]}";
+        fs::write(home.path().join(REPOS), before).unwrap();
+        assert_eq!(records.repos().unwrap(), [plumage()]);
+        records.set_repos(&[plumage()]).unwrap();
+        let written = fs::read_to_string(home.path().join(REPOS)).unwrap();
+        assert!(!written.contains("checks"), "{written}");
+    }
+
+    #[test]
     fn damaged_repos_are_named_and_left_alone() {
         let home = TempDir::new().unwrap();
         let records = RecordFiles::new(home.path());
@@ -330,6 +355,7 @@ mod files {
             String::new(),
             good.replace("\"version\": 6", "\"version\": 5"),
             good.replace("\"plumage\"", "\"\""),
+            good.replace("\"remote\"", "\"checks\": [\"\"], \"remote\""),
         ] {
             fs::write(&path, &bad).unwrap();
             let Err(error @ LoadRecordError::Damaged { .. }) = records.repos() else {

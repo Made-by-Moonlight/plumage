@@ -74,6 +74,7 @@ mod relay {
             let source = RepoSource {
                 name: repo(),
                 remote: RemoteAddress::new("fake"),
+                checks: Vec::new(),
             };
             let seat = Seat {
                 plume: PlumeName::parse(who).unwrap(),

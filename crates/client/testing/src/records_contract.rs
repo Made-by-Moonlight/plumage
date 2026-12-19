@@ -23,6 +23,7 @@ fn repo(name: &str, remote: &str) -> Result<RepoSource, Breach> {
     Ok(RepoSource {
         name: must::<_, TextError>(name.parse(), "a repo has a name")?,
         remote: RemoteAddress::new(remote),
+        checks: Vec::new(),
     })
 }
 

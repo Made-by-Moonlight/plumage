@@ -92,6 +92,7 @@ fn setup(args: SpawnArgs) -> (PlumeSetup, Option<RepoSource>) {
         (Some(name), Some(remote)) => Some(RepoSource {
             name,
             remote: reachable_from_anywhere(remote),
+            checks: Vec::new(),
         }),
         (Some(_) | None, None) | (None, Some(_)) => None,
     };
@@ -116,7 +117,18 @@ fn repos_text(roost: &RoostStatus) -> String {
     let lines: Vec<String> = roost
         .repos
         .iter()
-        .map(|repo| format!("{:<24} {}", repo.name.as_str(), repo.remote.shown()))
+        .flat_map(|repo| {
+            let checks = repo
+                .checks
+                .iter()
+                .map(|check| format!("    check: {check}"));
+            std::iter::once(format!(
+                "{:<24} {}",
+                repo.name.as_str(),
+                repo.remote.shown()
+            ))
+            .chain(checks)
+        })
         .collect();
     lines.join("\n") + "\n"
 }
@@ -128,6 +140,7 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
             let repo = RepoSource {
                 name,
                 remote: reachable_from_anywhere(remote),
+                checks: Vec::new(),
             };
             roost.add_repo(&repo).await.map_err(refused)?;
             Ok(format!(
@@ -136,6 +149,23 @@ async fn repo(roost: &impl RoostControl, command: RepoCommand) -> Result<String,
             ))
         }
         RepoCommand::List => Ok(repos_text(&roost.status().await.map_err(refused)?)),
+        RepoCommand::Checks { name, checks } => {
+            roost
+                .set_repo_checks(&name, &checks)
+                .await
+                .map_err(refused)?;
+            Ok(match checks.as_slice() {
+                [] => format!("items in {name} that name no checks get none\n"),
+                [..] => format!(
+                    "items in {name} that name no checks get {} when claimed\n",
+                    checks
+                        .iter()
+                        .map(|check| format!("`{check}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            })
+        }
         RepoCommand::Remove { name } => {
             roost.remove_repo(&name).await.map_err(refused)?;
             Ok(format!(
@@ -315,6 +345,7 @@ mod tests {
         vec![RepoSource {
             name: "plumage".parse().unwrap(),
             remote: RemoteAddress::new("https://kit:s3cret@example.com/plumage.git"),
+            checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
         }]
     }
 
@@ -409,7 +440,11 @@ mod tests {
         no plumes here yet; add one with `plumage spawn`
         no repos here yet; add one with `plumage repo add NAME REMOTE`
         ");
-        insta::assert_snapshot!(repos_text(&running), @"plumage                  https://kit:***@example.com/plumage.git");
+        insta::assert_snapshot!(repos_text(&running), @"
+        plumage                  https://kit:***@example.com/plumage.git
+            check: just check
+            check: just test
+        ");
         insta::assert_snapshot!(repos_text(&empty), @"no repos here yet; add one with `plumage repo add NAME REMOTE`");
     }
 

@@ -9,7 +9,7 @@ mod socket {
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
-    use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, UnixMillis};
+    use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis};
     use tempfile::TempDir;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     use tokio::net::{UnixListener, UnixStream};
@@ -84,7 +84,13 @@ mod socket {
             plumes,
             advice: vec!["install one".to_owned()],
             toolchain: toolchain(),
-            repos: vec![plumage(), repo("design", "/srv/design.git")],
+            repos: vec![
+                RepoSource {
+                    checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
+                    ..plumage()
+                },
+                repo("design", "/srv/design.git"),
+            ],
         }
     }
 
@@ -92,6 +98,7 @@ mod socket {
         RepoSource {
             name: name.parse().unwrap(),
             remote: RemoteAddress::new(remote),
+            checks: Vec::new(),
         }
     }
 
@@ -130,6 +137,15 @@ mod socket {
             name: &RepoName,
         ) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer(format!("remove repo {name}"), ()))
+        }
+
+        fn set_repo_checks(
+            &self,
+            name: &RepoName,
+            checks: &[CheckCommand],
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            let checks: Vec<&str> = checks.iter().map(CheckCommand::as_str).collect();
+            ready(self.answer(format!("checks {name} {checks:?}"), ()))
         }
 
         fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> {
@@ -210,6 +226,13 @@ mod socket {
             .remove_repo(&"design".parse().unwrap())
             .await
             .unwrap();
+        let checks = ["just check".parse().unwrap(), "just test".parse().unwrap()];
+        let plumage_repo = "plumage".parse().unwrap();
+        socket
+            .set_repo_checks(&plumage_repo, &checks)
+            .await
+            .unwrap();
+        socket.set_repo_checks(&plumage_repo, &[]).await.unwrap();
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
@@ -230,6 +253,8 @@ mod socket {
                 format!("{designer:?} None None"),
                 "add design /srv/design.git".to_owned(),
                 "remove repo design".to_owned(),
+                "checks plumage [\"just check\", \"just test\"]".to_owned(),
+                "checks plumage []".to_owned(),
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),

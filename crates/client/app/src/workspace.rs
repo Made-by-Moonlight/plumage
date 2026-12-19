@@ -2,7 +2,7 @@ use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 
-use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CheckCommand, CommitId, Fault, ItemName, PlumeName, RepoName};
 
 /// Where a repo really lives. Left out of debug output because it may hold a password.
 #[derive(Clone, PartialEq, Eq)]
@@ -45,6 +45,8 @@ impl fmt::Debug for RemoteAddress {
 pub struct RepoSource {
     pub name: RepoName,
     pub remote: RemoteAddress,
+    /// The checks an item in this repo gets when it is claimed naming none of its own.
+    pub checks: Vec<CheckCommand>,
 }
 
 /// One plume's place to work on one repo. It has the same path for every item.

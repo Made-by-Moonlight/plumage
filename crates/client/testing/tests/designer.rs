@@ -52,6 +52,7 @@ mod designer {
         RepoSource {
             name: repo(),
             remote: RemoteAddress::new("fake"),
+            checks: Vec::new(),
         }
     }
 

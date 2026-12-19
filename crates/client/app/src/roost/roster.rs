@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use plumage_kernel::{ItemName, PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, ItemName, PlumeName, RepoName, UnixMillis};
 
 use super::ledger::Ledger;
 use super::signal::{Farewell, First, Rest, race};
@@ -163,6 +163,37 @@ impl<P: RoostPorts> Roost<P> {
         for ledger in known.plumes.values() {
             ledger.asks.try_again();
         }
+        Ok(())
+    }
+
+    /// Writes the checks down first, so that they hold after a restart. Items claimed from now on
+    /// get them; ones held already keep what they have.
+    pub fn set_repo_checks(
+        &self,
+        name: &RepoName,
+        checks: &[CheckCommand],
+    ) -> Result<(), RoostControlError> {
+        let mut known = self.known();
+        if !known.repos.iter().any(|known| known.name == *name) {
+            return Err(RoostControlError::UnknownRepo);
+        }
+        let changed: Vec<RepoSource> = known
+            .repos
+            .iter()
+            .map(|repo| RepoSource {
+                checks: if repo.name == *name {
+                    checks.to_vec()
+                } else {
+                    repo.checks.clone()
+                },
+                ..repo.clone()
+            })
+            .collect();
+        self.ports
+            .records()
+            .set_repos(&changed)
+            .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        known.repos = changed;
         Ok(())
     }
 

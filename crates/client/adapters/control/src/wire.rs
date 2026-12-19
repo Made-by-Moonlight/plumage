@@ -7,7 +7,7 @@ use plumage_client_app::{
     Doing, HarnessMissing, PlumeSetup, PlumeStatus, RemoteAddress, Removed, RepoSource, Role,
     RoostControlError, Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
 };
-use plumage_kernel::{PlumeName, RepoName, UnixMillis};
+use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -47,6 +47,10 @@ pub enum Request {
     RepoRemove {
         name: String,
     },
+    RepoChecks {
+        name: String,
+        checks: Vec<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -65,6 +69,8 @@ pub struct Spawning {
 pub struct WireRepo {
     name: String,
     remote: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    checks: Vec<String>,
 }
 
 impl WireRepo {
@@ -72,6 +78,7 @@ impl WireRepo {
         Self {
             name: repo.name.to_string(),
             remote: repo.remote.as_str().to_owned(),
+            checks: repo.checks.iter().map(ToString::to_string).collect(),
         }
     }
 
@@ -79,6 +86,7 @@ impl WireRepo {
         Ok(RepoSource {
             name: parse("repo", &self.name)?,
             remote: RemoteAddress::new(self.remote),
+            checks: checks(&self.checks)?,
         })
     }
 }
@@ -268,7 +276,14 @@ pub fn setup(
 ) -> Result<(PlumeSetup, Option<RepoSource>), WireError> {
     let bringing = match (spawning.repo, spawning.remote) {
         (None, None) => None,
-        (Some(name), Some(remote)) => Some(WireRepo { name, remote }.parse()?),
+        (Some(name), Some(remote)) => Some(
+            WireRepo {
+                name,
+                remote,
+                checks: Vec::new(),
+            }
+            .parse()?,
+        ),
         (Some(_), None) | (None, Some(_)) => {
             return Err(WireError::Field {
                 field: "repo",
@@ -292,6 +307,10 @@ pub fn setup(
 
 pub fn repo_name(name: &str) -> Result<RepoName, WireError> {
     parse("repo", name)
+}
+
+pub fn checks(texts: &[String]) -> Result<Vec<CheckCommand>, WireError> {
+    texts.iter().map(|check| parse("checks", check)).collect()
 }
 
 impl Plume {

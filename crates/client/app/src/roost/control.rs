@@ -276,6 +276,14 @@ pub trait RoostControl: Send + Sync {
         repo: &RepoSource,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
+    /// Gives every item in the repo that names no checks of its own these, from its next claim on.
+    /// Empty gives none.
+    fn set_repo_checks(
+        &self,
+        name: &RepoName,
+        checks: &[CheckCommand],
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
     /// Takes no more work from the repo. Refused while a plume here holds an item in it.
     fn remove_repo(
         &self,

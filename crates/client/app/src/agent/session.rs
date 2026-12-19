@@ -267,6 +267,9 @@ pub enum SubmitWorkError {
     /// Trying again will not help.
     #[error("the verdict was refused")]
     VerdictRefused(#[source] JudgeItemError),
+    /// The work names no checks, so none of those its repo expects ever ran on it.
+    #[error("the work ran none of its repo's checks, so it cannot pass")]
+    Unchecked,
 }
 
 /// A question was not put to a person.
@@ -660,6 +663,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             commit,
             work: Box::new(work),
             checked,
+            repo_checks: self.seat.repo.checks.clone(),
         })
     }
 
@@ -996,6 +1000,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         })?;
         let item = assignment.item.card.name.clone();
         match (&assignment.job, verdict) {
+            (
+                Job::Verify {
+                    work, repo_checks, ..
+                },
+                Some(Verdict::Pass),
+            ) if work.brief.checks.is_empty() && !repo_checks.is_empty() => {
+                Err(SubmitWorkError::Unchecked)
+            }
             (Job::Verify { commit, .. }, Some(verdict)) => {
                 let judgement = Judgement {
                     verdict,

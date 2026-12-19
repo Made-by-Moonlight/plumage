@@ -394,6 +394,28 @@ impl FakeBoardApi {
         }
     }
 
+    fn holder_gives_checks(
+        state: &State,
+        name: &ItemName,
+        by: &PlumeName,
+        changes: &ItemChanges,
+    ) -> bool {
+        let Some(item) = state.items.iter().find(|item| &item.card.name == name) else {
+            return false;
+        };
+        let held = matches!(&state.as_seen(&item.card).state, CardState::Claimed { plume, .. } if plume == by);
+        let only_checks = ItemChanges {
+            checks: changes.checks.clone(),
+            ..ItemChanges::default()
+        } == *changes;
+        held && only_checks
+            && item.brief.checks.is_empty()
+            && changes
+                .checks
+                .as_ref()
+                .is_some_and(|checks| !checks.is_empty())
+    }
+
     fn withdraw_now(
         &self,
         name: &ItemName,
@@ -427,7 +449,9 @@ impl FakeBoardApi {
     ) -> Result<Edited, BoardApiError> {
         let mut state = self.state();
         state.called("edit")?;
-        Self::unheld(&state, name)?;
+        if !Self::holder_gives_checks(&state, name, by, changes) {
+            Self::unheld(&state, name)?;
+        }
         for need in changes.needs.iter().flatten() {
             if need == name {
                 return Err(BoardApiError::NeedsItself);
