@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
@@ -505,6 +506,7 @@ void main() {
     await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.tab);
+    await press(LogicalKeyboardKey.tab);
     await press(LogicalKeyboardKey.enter);
     expect(find.text('Why it matters'), findsOneWidget);
     for (var tabs = 0; tabs < 12 && typed(tester).isEmpty; tabs++) {
@@ -960,5 +962,185 @@ void main() {
       await tester.pump();
       expect(desk.calls, ['reopen plume-identity']);
     });
+  });
+
+  group('atlas', () {
+    final graph = find.byKey(const Key('atlas-graph'));
+    final sidePanel = find.byKey(const Key('atlas-side-panel'));
+    final viewSwitch = find.byKey(const Key('atlas-view-switch'));
+
+    Future<void> openAtlas(WidgetTester tester) async {
+      await tester.tap(rail(Section.atlas));
+      await tester.pump();
+    }
+
+    test('explains every atlas failure', () {
+      final messages = AtlasProblem.values
+          .map((problem) => atlasFailureMessage(AtlasFailure(problem: problem)))
+          .toSet();
+      expect(messages, hasLength(AtlasProblem.values.length));
+      for (final problem in AtlasProblem.values) {
+        expect(atlasFailureMessage(AtlasFailure(problem: problem)), isNotEmpty);
+      }
+      expect(boardFailureOfAtlas(AtlasProblem.unknownArea), isNull);
+      expect(
+        boardFailureOfAtlas(AtlasProblem.serverUnreachable),
+        BoardFailure.serverUnreachable,
+      );
+    });
+
+    testWidgets('opens from the rail with header, switch and empty state', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final desk = FakeAtlasDesk();
+      await tester.pumpWidget(app(clusters: emptyClusters, atlasDesk: desk));
+      expect(rail(Section.atlas), findsOneWidget);
+
+      await openAtlas(tester);
+      expect(find.text('Atlas'), findsNWidgets(3));
+      expect(viewSwitch, findsOneWidget);
+      expect(find.text('Clusters'), findsOneWidget);
+      expect(find.text('Focus'), findsOneWidget);
+      expect(find.text('Lineage'), findsOneWidget);
+      expect(find.text('No items on the board yet'), findsNWidgets(2));
+      expect(find.text('Inspector'), findsOneWidget);
+      expect(find.text('No items yet'), findsOneWidget);
+      expect(desk.calls, isEmpty);
+
+      await tester.tap(find.text('Focus'));
+      await tester.pumpAndSettle();
+      expect(find.text('No areas to focus on yet'), findsOneWidget);
+      expect(desk.calls, isEmpty);
+
+      await tester.tap(find.text('Lineage'));
+      await tester.pumpAndSettle();
+      expect(find.text('No decisions or items to trace yet'), findsOneWidget);
+      expect(desk.calls, ['lineage']);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('side panel sits beside the graph at 1280x800', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(app(clusters: emptyClusters));
+      await openAtlas(tester);
+
+      final graphRect = tester.getRect(graph);
+      final panelRect = tester.getRect(sidePanel);
+      expect(panelRect.left, greaterThanOrEqualTo(graphRect.right - 0.5));
+      expect(panelRect.top, closeTo(graphRect.top, 0.5));
+      expect(panelRect.width, closeTo(AtlasSpacing.inspectorWidth, 0.5));
+      expect(graphRect.width, closeTo(1280 - 76 - 320, 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'side panel sits below the graph at 800 wide and graph keeps full width',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(app(clusters: emptyClusters));
+        await openAtlas(tester);
+
+        final graphRect = tester.getRect(graph);
+        final panelRect = tester.getRect(sidePanel);
+        final fullWidth = 800.0 - 76.0;
+        expect(graphRect.width, closeTo(fullWidth, 0.5));
+        expect(panelRect.width, closeTo(fullWidth, 0.5));
+        expect(panelRect.top, greaterThanOrEqualTo(graphRect.bottom - 0.5));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('switches between Clusters, Focus and Lineage with real data', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final desk = FakeAtlasDesk(
+        clustersData: sampleClusters,
+        focusData: sampleFocus,
+        lineageData: sampleLineage,
+      );
+      await tester.pumpWidget(app(clusters: sampleClusters, atlasDesk: desk));
+      await openAtlas(tester);
+      expect(find.text('2 plumes in 2 areas'), findsOneWidget);
+
+      await tester.tap(find.text('Focus'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, ['focus auth']);
+      expect(
+        find.text('Everything one area touches, two steps out'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('1 neighbouring area within two steps.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Lineage'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, ['focus auth', 'lineage']);
+      expect(find.text('From decisions to verified work'), findsOneWidget);
+      expect(
+        find.text('1 decision, 1 work item, 1 verification'),
+        findsOneWidget,
+      );
+
+      await tester.tap(rail(Section.board));
+      await tester.pump();
+      await openAtlas(tester);
+      expect(find.text('From decisions to verified work'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('marks plume numbers unavailable when presence is absent', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(app(clusters: unavailablePlumesClusters));
+      await openAtlas(tester);
+
+      expect(find.text('1 area · plume presence unavailable'), findsOneWidget);
+      expect(find.text('Not available'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final palette in PlumagePalette.values) {
+      testWidgets('renders in ${palette.label} theme with design tokens', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          app(clusters: emptyClusters, colors: palette.colors),
+        );
+        await openAtlas(tester);
+
+        final graphBox = tester.widget<Container>(graph);
+        expect(graphBox.color, palette.colors.canvas);
+        expect(graphBox.padding, AtlasSpacing.graphPadding);
+        final panelBox = tester.widget<Container>(sidePanel);
+        final decoration = panelBox.decoration! as BoxDecoration;
+        expect(decoration.color, palette.colors.panel);
+        expect(panelBox.padding, AtlasSpacing.inspectorPadding);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

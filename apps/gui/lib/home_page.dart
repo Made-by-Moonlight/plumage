@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
+import 'atlas_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
@@ -27,6 +28,8 @@ class _HomePageState extends State<HomePage> {
   BoardFailure? questionsFailure;
   DesignDto? design;
   BoardFailure? designFailure;
+  ClustersDto? clusters;
+  BoardFailure? atlasFailure;
   ServerHere serverHere = ServerHere.unknown;
   bool isStarting = false;
   String? startFailure;
@@ -53,6 +56,7 @@ class _HomePageState extends State<HomePage> {
           boardFailure = connectFailure;
           questionsFailure = connectFailure;
           designFailure = connectFailure;
+          atlasFailure = connectFailure;
         });
       }
       return;
@@ -70,6 +74,7 @@ class _HomePageState extends State<HomePage> {
         loadBoard(current),
         loadQuestions(current),
         loadDesign(current),
+        loadAtlas(current),
       ]);
     }
   }
@@ -152,6 +157,22 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> loadAtlas(BoardClient current) async {
+    try {
+      final loaded = await current.atlasClusters();
+      if (mounted) {
+        setState(() {
+          clusters = loaded;
+          atlasFailure = null;
+        });
+      }
+    } on AtlasFailure catch (failure) {
+      if (mounted) {
+        setState(() => atlasFailure = boardFailureOfAtlas(failure.problem));
+      }
+    }
+  }
+
   Future<AnswerFailure?> react(
     Reaction reaction,
     String questionId,
@@ -186,8 +207,11 @@ class _HomePageState extends State<HomePage> {
       questionsFailure: questionsFailure,
       design: design,
       designFailure: designFailure,
+      clusters: clusters,
+      atlasFailure: atlasFailure,
       desk: ClientDesk(client: () => client, reload: load),
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
+      atlasDesk: ClientAtlasDesk(client: () => client),
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -379,4 +403,51 @@ class ClientBoardDesk implements BoardDesk {
   @override
   Future<CurateFailure?> delete(List<String> names) =>
       call((client) => client.deleteItems(names: names));
+}
+
+class ClientAtlasDesk implements AtlasDesk {
+  const ClientAtlasDesk({required this.client});
+
+  final BoardClient? Function() client;
+
+  static const away = AtlasFailure(problem: AtlasProblem.serverUnreachable);
+
+  @override
+  Future<ClustersResult> clusters() async {
+    final current = client();
+    if (current == null) {
+      return (clusters: null, failure: away);
+    }
+    try {
+      return (clusters: await current.atlasClusters(), failure: null);
+    } on AtlasFailure catch (failure) {
+      return (clusters: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<FocusResult> focus(String tag) async {
+    final current = client();
+    if (current == null) {
+      return (focus: null, failure: away);
+    }
+    try {
+      return (focus: await current.atlasFocus(tag: tag), failure: null);
+    } on AtlasFailure catch (failure) {
+      return (focus: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<LineageResult> lineage() async {
+    final current = client();
+    if (current == null) {
+      return (lineage: null, failure: away);
+    }
+    try {
+      return (lineage: await current.atlasLineage(), failure: null);
+    } on AtlasFailure catch (failure) {
+      return (lineage: null, failure: failure);
+    }
+  }
 }

@@ -2,6 +2,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum Section {
+  atlas('Atlas', RailGlyph.atlas),
   design('Design', RailGlyph.design),
   board('Board', RailGlyph.board),
   questions('Questions', RailGlyph.questions);
@@ -51,6 +52,7 @@ class Rail extends StatelessWidget {
               section: section,
               isSelected: section == selected,
               waiting: switch (section) {
+                Section.atlas => 0,
                 Section.design => designQuestions,
                 Section.board => 0,
                 Section.questions => waitingQuestions,

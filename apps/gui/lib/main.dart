@@ -23,23 +23,27 @@ Future<void> main(List<String> arguments) async {
 }
 
 class PlumageApp extends StatelessWidget {
-  const PlumageApp({super.key, required this.home});
+  const PlumageApp({
+    super.key,
+    required this.home,
+    this.colors = PlumageColors.night,
+  });
 
   final Widget home;
+  final PlumageColors colors;
 
   @override
   Widget build(BuildContext context) {
-    const colors = PlumageColors.night;
     return PlumageTheme(
       colors: colors,
       child: MaterialApp(
         title: 'Plumage',
         theme: ThemeData(
-          brightness: Brightness.dark,
+          brightness: colors.brightness,
           scaffoldBackgroundColor: colors.bg,
           colorScheme: ColorScheme.fromSeed(
             seedColor: colors.accent,
-            brightness: Brightness.dark,
+            brightness: colors.brightness,
           ),
         ),
         home: home,
