@@ -502,6 +502,42 @@ const unavailablePlumesClusters = ClustersDto(
   links: [],
 );
 
+const zeroPlumesClusters = ClustersDto(
+  areas: [
+    AreaDto(tag: 'auth', items: 4, open: 2, waiting: 0, plumes: []),
+    AreaDto(tag: 'docs', items: 1, open: 1, waiting: 0, plumes: []),
+  ],
+  links: [AreaLinkDto(first: 'auth', second: 'docs', shared: 1)],
+);
+
+const richClusters = ClustersDto(
+  areas: [
+    AreaDto(
+      tag: 'auth',
+      items: 18,
+      open: 5,
+      waiting: 0,
+      plumes: ['ethan-tawny', 'wren'],
+    ),
+    AreaDto(tag: 'board', items: 9, open: 3, waiting: 0, plumes: ['ci-pygmy']),
+    AreaDto(
+      tag: 'sessions',
+      items: 4,
+      open: 2,
+      waiting: 0,
+      plumes: ['ethan-tawny'],
+    ),
+    AreaDto(tag: 'presence', items: 6, open: 1, waiting: 2, plumes: ['barn']),
+    AreaDto(tag: 'docs', items: 1, open: 1, waiting: 0, plumes: []),
+  ],
+  links: [
+    AreaLinkDto(first: 'auth', second: 'sessions', shared: 6),
+    AreaLinkDto(first: 'auth', second: 'board', shared: 3),
+    AreaLinkDto(first: 'board', second: 'presence', shared: 2),
+    AreaLinkDto(first: 'board', second: 'docs', shared: 1),
+  ],
+);
+
 const sampleFocus = FocusDto(
   area: AreaDto(
     tag: 'auth',

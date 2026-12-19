@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'clusters_view.dart';
 import 'failures.dart';
 
 enum AtlasView {
@@ -95,6 +96,9 @@ class AtlasScreen extends StatefulWidget {
 }
 
 class _AtlasScreenState extends State<AtlasScreen> {
+  ClustersLayout? _clustersLayout;
+  ClustersSelection? _clustersSelection;
+
   FocusDto? _focus;
   AtlasFailure? _focusFailure;
   bool _loadingFocus = false;
@@ -121,6 +125,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
   @override
   void initState() {
     super.initState();
+    _syncClustersLayout();
     _syncViewData();
   }
 
@@ -133,11 +138,43 @@ class _AtlasScreenState extends State<AtlasScreen> {
       _loadedFocusTag = null;
       _focusFailure = null;
     }
+    if (oldWidget.clusters != widget.clusters) {
+      _syncClustersLayout();
+    }
     if (oldWidget.view != widget.view ||
         oldWidget.focusedArea != widget.focusedArea ||
         oldWidget.clusters != widget.clusters) {
       _syncViewData();
     }
+  }
+
+  void _syncClustersLayout() {
+    final clusters = widget.clusters;
+    if (clusters == null || clusters.areas.isEmpty) {
+      _clustersLayout = null;
+      _clustersSelection = null;
+      return;
+    }
+    final layout = ClustersLayout.compute(clusters);
+    _clustersLayout = layout;
+    final current = _clustersSelection;
+    switch (current) {
+      case SelectedArea(:final tag):
+        if (layout.hubForTag(tag) == null) {
+          _clustersSelection = null;
+        }
+      case SelectedPlume(:final name):
+        if (layout.plumeForName(name) == null) {
+          _clustersSelection = null;
+        }
+      case null:
+        break;
+    }
+  }
+
+  void _focusArea(String tag) {
+    widget.onSelectArea(tag);
+    _selectView(AtlasView.focus);
   }
 
   void _syncViewData() {
@@ -245,18 +282,17 @@ class _AtlasScreenState extends State<AtlasScreen> {
             message: widget.failure == null ? 'Loading the atlas…' : '',
           );
         }
-        if (clusters.areas.isEmpty) {
+        final layout = _clustersLayout;
+        if (clusters.areas.isEmpty || layout == null) {
           return const AtlasEmptyState(
             heading: 'No items on the board yet',
             detail: 'Tagged items appear here as areas, linked by the tags they share.',
           );
         }
-        return _ClustersCanvasSummary(
-          clusters: clusters,
-          onSelectArea: (tag) {
-            widget.onSelectArea(tag);
-            _selectView(AtlasView.focus);
-          },
+        return ClustersCanvas(
+          layout: layout,
+          selection: _clustersSelection,
+          onSelect: (chosen) => setState(() => _clustersSelection = chosen),
         );
       case AtlasView.focus:
         final clusters = widget.clusters;
@@ -306,11 +342,19 @@ class _AtlasScreenState extends State<AtlasScreen> {
                 : 'Atlas unavailable',
           );
         }
-        if (clusters.areas.isEmpty) {
+        final layout = _clustersLayout;
+        if (clusters.areas.isEmpty || layout == null) {
           return const _EmptyInspector(subtitle: 'No items yet');
         }
         final plumes = presentPlumeCount(clusters.areas);
-        return _ClustersInspector(clusters: clusters, plumes: plumes);
+        return ClustersInspector(
+          clusters: clusters,
+          layout: layout,
+          plumesCount: plumes,
+          selection: _clustersSelection,
+          onSelect: (chosen) => setState(() => _clustersSelection = chosen),
+          onFocusArea: _focusArea,
+        );
       case AtlasView.focus:
         final clusters = widget.clusters;
         if (clusters == null || clusters.areas.isEmpty) {
@@ -729,102 +773,6 @@ class _MetricTile extends StatelessWidget {
   }
 }
 
-class _ClustersCanvasSummary extends StatelessWidget {
-  const _ClustersCanvasSummary({
-    required this.clusters,
-    required this.onSelectArea,
-  });
-
-  final ClustersDto clusters;
-  final ValueChanged<String> onSelectArea;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Center(
-      child: SingleChildScrollView(
-        child: Wrap(
-          spacing: AtlasSpacing.sectionGap,
-          runSpacing: AtlasSpacing.sectionGap,
-          alignment: WrapAlignment.center,
-          children: [
-            for (final (index, area) in clusters.areas.indexed)
-              _AreaPill(
-                area: area,
-                color: colors.areaColor(index),
-                onTap: () => onSelectArea(area.tag),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AreaPill extends StatelessWidget {
-  const _AreaPill({
-    required this.area,
-    required this.color,
-    required this.onTap,
-  });
-
-  final AreaDto area;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final plumes = area.plumes;
-    final plumeText = plumes == null
-        ? 'plumes unavailable'
-        : _counted(plumes.length, 'plume', 'plumes');
-    return Material(
-      color: colors.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
-        side: BorderSide(color: colors.line),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        focusColor: colors.focus.withValues(alpha: 0.3),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    area.tag,
-                    style: TextStyle(
-                      color: colors.text,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    '${_counted(area.items, 'item', 'items')} · $plumeText',
-                    style: TextStyle(color: colors.textMuted, fontSize: 12),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _FocusCanvasSummary extends StatelessWidget {
   const _FocusCanvasSummary({required this.focus});
 
@@ -898,57 +846,6 @@ class _LineageCanvasSummary extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ClustersInspector extends StatelessWidget {
-  const _ClustersInspector({required this.clusters, required this.plumes});
-
-  final ClustersDto clusters;
-  final int? plumes;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    final plumeValue = plumes == null ? 'Not available' : '$plumes';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Areas',
-          style: TextStyle(
-            color: colors.text,
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          'Board work grouped by tag',
-          style: TextStyle(color: colors.textMuted, fontSize: 13),
-        ),
-        const SizedBox(height: AtlasSpacing.inspectorGap),
-        Row(
-          children: [
-            Expanded(
-              child: _MetricTile(
-                value: '${clusters.areas.length}',
-                label: 'areas',
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _MetricTile(
-                value: '${clusters.links.length}',
-                label: 'links',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        _MetricTile(value: plumeValue, label: 'plumes present'),
-      ],
     );
   }
 }
