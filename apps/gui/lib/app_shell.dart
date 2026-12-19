@@ -2,6 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'atlas_screen.dart';
 import 'board_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
@@ -19,8 +20,11 @@ class AppShell extends StatefulWidget {
     required this.questionsFailure,
     required this.design,
     required this.designFailure,
+    required this.clusters,
+    required this.atlasFailure,
     required this.desk,
     required this.boardDesk,
+    required this.atlasDesk,
     required this.offer,
     required this.onReact,
   });
@@ -32,8 +36,11 @@ class AppShell extends StatefulWidget {
   final BoardFailure? questionsFailure;
   final DesignDto? design;
   final BoardFailure? designFailure;
+  final ClustersDto? clusters;
+  final BoardFailure? atlasFailure;
   final DesignDesk desk;
   final BoardDesk boardDesk;
+  final AtlasDesk atlasDesk;
   final StartOffer offer;
   final Reactor onReact;
 
@@ -47,6 +54,8 @@ class _AppShellState extends State<AppShell> {
   Section section = Section.board;
   String? selected;
   String? thread;
+  AtlasView atlasView = AtlasView.clusters;
+  String? focusedArea;
 
   @override
   void dispose() {
@@ -95,6 +104,17 @@ class _AppShellState extends State<AppShell> {
                 HeaderBar(title: section.label, server: widget.server),
                 Expanded(
                   child: switch (section) {
+                    Section.atlas => AtlasScreen(
+                      clusters: widget.clusters,
+                      failure: widget.atlasFailure,
+                      offer: widget.offer,
+                      view: atlasView,
+                      focusedArea: focusedArea,
+                      onSelectView: (chosen) =>
+                          setState(() => atlasView = chosen),
+                      onSelectArea: (tag) => setState(() => focusedArea = tag),
+                      desk: widget.atlasDesk,
+                    ),
                     Section.design => DesignScreen(
                       design: widget.design,
                       failure: widget.designFailure,

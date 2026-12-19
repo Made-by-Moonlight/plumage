@@ -1,5 +1,7 @@
 import 'package:core_bridge/core_bridge.dart';
+import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
+import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
@@ -155,14 +157,19 @@ PlumageApp app({
   BoardFailure? questionsFailure,
   DesignDto? design,
   BoardFailure? designFailure,
+  ClustersDto? clusters,
+  BoardFailure? atlasFailure,
   DesignDesk? desk,
   BoardDesk? boardDesk,
+  AtlasDesk? atlasDesk,
+  PlumageColors colors = PlumageColors.night,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
   String? startFailure,
   void Function()? onStart,
   Reactor? onReact,
 }) => PlumageApp(
+  colors: colors,
   home: AppShell(
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
@@ -171,8 +178,11 @@ PlumageApp app({
     questionsFailure: questionsFailure,
     design: design,
     designFailure: designFailure,
+    clusters: clusters,
+    atlasFailure: atlasFailure,
     desk: desk ?? FakeDesk(),
     boardDesk: boardDesk ?? FakeBoardDesk(),
+    atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -463,4 +473,136 @@ class FakeBoardDesk implements BoardDesk {
   @override
   Future<CurateFailure?> delete(List<String> names) =>
       did('delete ${names.join(' ')}');
+}
+
+const emptyClusters = ClustersDto(areas: [], links: []);
+
+const sampleClusters = ClustersDto(
+  areas: [
+    AreaDto(
+      tag: 'auth',
+      items: 3,
+      open: 1,
+      waiting: 1,
+      plumes: ['ethan-tawny', 'ci-pygmy'],
+    ),
+    AreaDto(
+      tag: 'sessions',
+      items: 2,
+      open: 1,
+      waiting: 0,
+      plumes: ['ci-pygmy'],
+    ),
+  ],
+  links: [AreaLinkDto(first: 'auth', second: 'sessions', shared: 1)],
+);
+
+const unavailablePlumesClusters = ClustersDto(
+  areas: [AreaDto(tag: 'auth', items: 2, open: 1, waiting: 0)],
+  links: [],
+);
+
+const sampleFocus = FocusDto(
+  area: AreaDto(
+    tag: 'auth',
+    items: 3,
+    open: 1,
+    waiting: 1,
+    plumes: ['ethan-tawny', 'ci-pygmy'],
+  ),
+  neighbours: [
+    NeighbourDto(
+      area: AreaDto(
+        tag: 'sessions',
+        items: 2,
+        open: 1,
+        waiting: 0,
+        plumes: ['ci-pygmy'],
+      ),
+      steps: 1,
+    ),
+  ],
+  links: [AreaLinkDto(first: 'auth', second: 'sessions', shared: 1)],
+);
+
+const emptyLineage = LineageDto(
+  decisions: [],
+  work: [],
+  verifications: [],
+  questions: [],
+  reworks: [],
+);
+
+const sampleLineage = LineageDto(
+  decisions: [
+    LineageDecisionDto(
+      id: 'plume-identity-d1',
+      decided: 'Rotate plume tokens daily',
+      work: ['token-rotation'],
+    ),
+  ],
+  work: [
+    LineageItemDto(
+      name: 'token-rotation',
+      title: 'Rotate plume tokens daily',
+      status: CardStatus.inProgress,
+      decision: 'plume-identity-d1',
+      verifications: ['verify-token-rotation'],
+      questions: [],
+    ),
+  ],
+  verifications: [
+    LineageItemDto(
+      name: 'verify-token-rotation',
+      title: 'Checks token-rotation',
+      status: CardStatus.open,
+      verifies: 'token-rotation',
+      verifications: [],
+      questions: [],
+    ),
+  ],
+  questions: [],
+  reworks: [],
+);
+
+class FakeAtlasDesk implements AtlasDesk {
+  FakeAtlasDesk({
+    this.clustersData = emptyClusters,
+    this.focusData = sampleFocus,
+    this.lineageData = emptyLineage,
+    this.failure,
+  });
+
+  ClustersDto clustersData;
+  FocusDto focusData;
+  LineageDto lineageData;
+  AtlasFailure? failure;
+  final List<String> calls = [];
+
+  @override
+  Future<ClustersResult> clusters() async {
+    calls.add('clusters');
+    if (failure != null) {
+      return (clusters: null, failure: failure);
+    }
+    return (clusters: clustersData, failure: null);
+  }
+
+  @override
+  Future<FocusResult> focus(String tag) async {
+    calls.add('focus $tag');
+    if (failure != null) {
+      return (focus: null, failure: failure);
+    }
+    return (focus: focusData, failure: null);
+  }
+
+  @override
+  Future<LineageResult> lineage() async {
+    calls.add('lineage');
+    if (failure != null) {
+      return (lineage: null, failure: failure);
+    }
+    return (lineage: lineageData, failure: null);
+  }
 }
