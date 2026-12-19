@@ -8,9 +8,9 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Decision, DecisionId, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    Line, NameError, Opening, Outcome, PlumeName, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, TextError,
-    Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
+    Line, NameError, Opening, Outcome, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement,
+    Step, Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -68,6 +68,8 @@ pub enum WireError {
     Unimplemented,
     #[error("field {0} of an edit is not one this client knows")]
     UnknownField(i32),
+    #[error("plume role {0} is not one this client knows")]
+    UnknownPlumeRole(i32),
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -267,6 +269,33 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Reads) => Ok(ItemField::Reads),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
+}
+
+fn plume_role(raw: i32) -> Result<PlumeRole, WireError> {
+    match pb::PlumeRole::try_from(raw) {
+        Ok(pb::PlumeRole::Builder) => Ok(PlumeRole::Builder),
+        Ok(pb::PlumeRole::Designer) => Ok(PlumeRole::Designer),
+        Ok(pb::PlumeRole::Unspecified) | Err(_) => Err(WireError::UnknownPlumeRole(raw)),
+    }
+}
+
+pub fn presence(sent: &pb::Plume) -> Result<PlumePresence, WireError> {
+    Ok(PlumePresence {
+        plume: plume("plume", &sent.plume)?,
+        role: plume_role(sent.role)?,
+        repos: each(&sent.repos, text("repos", RepoName::parse))?
+            .into_iter()
+            .collect(),
+        tags: each(&sent.tags, |raw| {
+            Tag::parse(raw).map_err(|source| WireError::BadName {
+                field: "tags",
+                source,
+            })
+        })?
+        .into_iter()
+        .collect(),
+        asked_at: UnixMillis::new(sent.asked_ms),
+    })
 }
 
 pub fn edit(sent: &pb::ItemEdit) -> Result<ItemEdit, WireError> {
@@ -578,13 +607,17 @@ pub fn links_request(links: &Links) -> pb::Links {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
-    use plumage_kernel::{ItemField, ItemKind, RepoName, UnixMillis};
+    use plumage_kernel::{
+        ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
+    };
     use plumage_protocol::board::v1 as pb;
 
     use plumage_client_app::Assignee;
 
-    use super::{WireError, assign_request, card, detail};
+    use super::{WireError, assign_request, card, detail, presence};
 
     fn item(state: Option<pb::item::State>) -> pb::Item {
         pb::Item {
@@ -885,6 +918,66 @@ mod tests {
         assert!(matches!(
             card(from_the_future),
             Err(WireError::UnknownVerdict(9))
+        ));
+    }
+
+    #[test]
+    fn reads_and_rejects_plume_presence() {
+        let valid = pb::Plume {
+            plume: "wren".to_owned(),
+            role: pb::PlumeRole::Builder.into(),
+            repos: vec!["plumage".to_owned()],
+            tags: vec!["auth".to_owned()],
+            asked_ms: 42,
+        };
+        assert_eq!(
+            presence(&valid).unwrap(),
+            PlumePresence {
+                plume: "wren".parse().unwrap(),
+                role: PlumeRole::Builder,
+                repos: BTreeSet::from([RepoName::parse("plumage").unwrap()]),
+                tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
+                asked_at: UnixMillis::new(42),
+            }
+        );
+
+        let designer = pb::Plume {
+            plume: "kite".to_owned(),
+            role: pb::PlumeRole::Designer.into(),
+            repos: Vec::new(),
+            tags: Vec::new(),
+            asked_ms: 7,
+        };
+        assert_eq!(presence(&designer).unwrap().role, PlumeRole::Designer);
+
+        for raw in [0, 99] {
+            let mut bad = valid.clone();
+            bad.role = raw;
+            assert!(matches!(
+                presence(&bad),
+                Err(WireError::UnknownPlumeRole(found)) if found == raw
+            ));
+        }
+
+        let mut bad = valid.clone();
+        bad.plume = "Bad Name".to_owned();
+        assert!(matches!(
+            presence(&bad),
+            Err(WireError::BadName { field: "plume", .. })
+        ));
+
+        let mut bad = valid.clone();
+        bad.repos = vec![" ".to_owned()];
+        assert!(matches!(
+            presence(&bad),
+            Err(WireError::BadText { field: "repos", .. })
+        ));
+
+        let mut bad = valid;
+        bad.tags = vec!["Bad Tag".to_owned()];
+        assert!(matches!(
+            presence(&bad),
+            Err(WireError::BadName { field: "tags", .. })
         ));
     }
 }

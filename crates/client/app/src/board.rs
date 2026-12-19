@@ -1,7 +1,7 @@
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemName, PlumeName, Question,
-    QuestionId, Remark,
+    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemName, PlumeName, PlumePresence,
+    Question, QuestionId, Remark,
 };
 
 use crate::{
@@ -457,6 +457,17 @@ pub enum WithdrawQuestionError {
 /// Reading the questions failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ListQuestionsError {
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Reading the plumes failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ListPlumesError {
     #[error("could not reach the server")]
     ServerUnreachable(#[source] Fault),
     #[error("the server cannot reach its board")]
@@ -1222,6 +1233,11 @@ impl<A: BoardApi> BoardActions<'_, A> {
         self.api.delete(names).await.map_err(not_deleted)
     }
 
+    /// Every plume that asked for work, builders and designers alike, ordered by name.
+    pub async fn plumes(&self) -> Result<Vec<PlumePresence>, ListPlumesError> {
+        self.api.plumes().await.map_err(plumes_not_listed)
+    }
+
     pub async fn allow(&self, name: &ItemName) -> Result<Card, AllowItemError> {
         self.api.allow(name).await.map_err(|error| match error {
             BoardApiError::NotFound => AllowItemError::NotFound,
@@ -1384,6 +1400,47 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
         | BoardApiError::AwaitsAnswer { .. } => DeleteItemsError::ServerMisbehaved(None),
+    }
+}
+
+fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
+    match error {
+        BoardApiError::Unreachable(fault) => ListPlumesError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => ListPlumesError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => ListPlumesError::ServerMisbehaved(Some(fault)),
+        BoardApiError::NotFound
+        | BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Contended
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::InvalidFields(_) => ListPlumesError::ServerMisbehaved(None),
     }
 }
 

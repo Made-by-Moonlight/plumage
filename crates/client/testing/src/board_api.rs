@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -13,9 +13,9 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
-    ItemKind, ItemName, Message, Opening, PlumeName, Proposal, Prose, Question, QuestionId,
-    ReleaseReason, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread, ThreadId, UnixMillis,
-    Verdict, Withdrawal,
+    ItemKind, ItemName, Message, Opening, PlumeName, PlumePresence, PlumeRole, Proposal, Prose,
+    Question, QuestionId, ReleaseReason, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread,
+    ThreadId, UnixMillis, Verdict, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -95,6 +95,7 @@ struct State {
     threads: Vec<Thread>,
     reply_failures: VecDeque<DesignApiError>,
     asked: BTreeMap<RepoName, UnixMillis>,
+    plumes: BTreeMap<PlumeName, PlumePresence>,
 }
 
 impl State {
@@ -276,6 +277,10 @@ impl FakeBoardApi {
 
     pub fn fail_next_reply(&self, error: DesignApiError) {
         self.state().reply_failures.push_back(error);
+    }
+
+    pub fn note_plume(&self, presence: PlumePresence) {
+        self.state().plumes.insert(presence.plume.clone(), presence);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -588,6 +593,16 @@ impl FakeBoardApi {
         for repo in &assignee.repos {
             state.asked.insert(repo.clone(), now);
         }
+        state.plumes.insert(
+            assignee.plume.clone(),
+            PlumePresence {
+                plume: assignee.plume.clone(),
+                role: PlumeRole::Builder,
+                repos: assignee.repos.iter().cloned().collect(),
+                tags: assignee.tags.iter().cloned().collect(),
+                asked_at: now,
+            },
+        );
         let plume = &assignee.plume;
         let seen: Vec<Card> = state
             .items
@@ -883,6 +898,12 @@ impl FakeBoardApi {
             asked: asked.collect(),
         })
     }
+
+    fn plumes_now(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
+        let mut state = self.state();
+        state.called("plumes")?;
+        Ok(state.plumes.values().cloned().collect())
+    }
 }
 
 impl State {
@@ -929,6 +950,16 @@ impl FakeBoardApi {
     ) -> Result<Option<Thread>, DesignApiError> {
         let mut state = self.state();
         let now = state.replied("take_reply")?;
+        state.plumes.insert(
+            plume.clone(),
+            PlumePresence {
+                plume: plume.clone(),
+                role: PlumeRole::Designer,
+                repos: repos.iter().cloned().collect(),
+                tags: BTreeSet::new(),
+                asked_at: now,
+            },
+        );
         let lease = state.reply_lease();
         let free = |thread: &Thread| {
             thread.closed.is_none()
@@ -1234,5 +1265,10 @@ impl BoardApi for FakeBoardApi {
     async fn delete(&self, names: &[ItemName]) -> Result<(), BoardApiError> {
         self.answering().await;
         self.delete_now(names)
+    }
+
+    async fn plumes(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
+        self.answering().await;
+        self.plumes_now()
     }
 }

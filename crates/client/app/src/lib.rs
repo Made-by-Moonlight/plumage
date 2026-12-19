@@ -22,8 +22,8 @@ pub use agent::{
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
-    ListQuestionsError, LoadBoardError, ReportChecksError, RequestContextError, SaveProgressError,
-    ShowItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ListPlumesError, ListQuestionsError, LoadBoardError, ReportChecksError, RequestContextError,
+    SaveProgressError, ShowItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{

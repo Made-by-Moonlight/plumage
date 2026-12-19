@@ -11,7 +11,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemName, PlumeName, Question, QuestionId, Remark, UnixMillis,
+    AnswerText, CommitId, Fault, ItemName, PlumeName, PlumePresence, Question, QuestionId, Remark,
+    UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -418,6 +419,22 @@ impl BoardApi for GrpcBoardApi {
             .await
             .map_err(status::into_api_error)?;
         Ok(())
+    }
+
+    async fn plumes(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .list_plumes(pb::ListPlumesRequest {})
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        response
+            .plumes
+            .iter()
+            .map(wire::presence)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(unreadable)
     }
 }
 

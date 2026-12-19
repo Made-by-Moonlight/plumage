@@ -1,5 +1,6 @@
 #[cfg(test)]
 mod board {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
@@ -22,9 +23,9 @@ mod board {
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemField,
-        ItemName, Outcome, PlumeName, PlumePresence, ProposalId, Prose, Question, QuestionId,
-        ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, ThreadId, Title,
-        UnixMillis, Verdict,
+        ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, Prose, Question,
+        QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, ThreadId,
+        Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -504,37 +505,26 @@ mod board {
             })
             .await
             .unwrap();
-        let mut raw = BoardServiceClient::connect(world.url.clone())
-            .await
-            .unwrap();
+        let listed = BoardActions { api: &world.api }.plumes().await.unwrap();
 
-        let listed = raw.list_plumes(pb::ListPlumesRequest {}).await.unwrap();
-
-        let seen: Vec<_> = listed
-            .into_inner()
-            .plumes
-            .into_iter()
-            .map(|it| (it.plume, it.role, it.repos, it.tags, it.asked_ms))
-            .collect();
-        let designer = pb::PlumeRole::Designer.into();
-        let builder = pb::PlumeRole::Builder.into();
+        let repo = BTreeSet::from([RepoName::parse("plumage").unwrap()]);
         assert_eq!(
-            seen,
+            listed,
             [
-                (
-                    "kite".to_owned(),
-                    designer,
-                    vec!["plumage".to_owned()],
-                    vec!["ui".to_owned()],
-                    1_005_000
-                ),
-                (
-                    "wren".to_owned(),
-                    builder,
-                    vec!["plumage".to_owned()],
-                    vec!["auth".to_owned()],
-                    1_000_000
-                ),
+                PlumePresence {
+                    plume: PlumeName::parse("kite").unwrap(),
+                    role: PlumeRole::Designer,
+                    repos: repo.clone(),
+                    tags: BTreeSet::from([Tag::parse("ui").unwrap()]),
+                    asked_at: UnixMillis::new(1_005_000),
+                },
+                PlumePresence {
+                    plume: PlumeName::parse("wren").unwrap(),
+                    role: PlumeRole::Builder,
+                    repos: repo,
+                    tags: BTreeSet::from([Tag::parse("auth").unwrap()]),
+                    asked_at: UnixMillis::new(1_000_000),
+                },
             ]
         );
     }
