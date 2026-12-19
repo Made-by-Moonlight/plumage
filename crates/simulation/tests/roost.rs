@@ -166,6 +166,13 @@ mod roost {
                 .arg("roost")
                 .arg(&self.url)
                 .args([at.join("data"), at.join("pids")])
+                .envs([
+                    ("GIT_CONFIG_COUNT", "2"),
+                    ("GIT_CONFIG_KEY_0", "user.name"),
+                    ("GIT_CONFIG_VALUE_0", "Test"),
+                    ("GIT_CONFIG_KEY_1", "user.email"),
+                    ("GIT_CONFIG_VALUE_1", "test@localhost"),
+                ])
                 .stdin(Stdio::null());
             command
         }
