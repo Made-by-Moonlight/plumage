@@ -8,7 +8,7 @@ Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by
 
 ## How it works
 
-![How Plumage works: you write the design in a design thread, where a designer plume may propose and you decide. Decisions become items on the board, each linked to its decision. A plume picks up one item and reads its design: the decision, reasons and pages. It builds the item, the checks run, and a different plume verifies it against the same design: a pass is done, a fail comes back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.](docs/diagrams/how-it-works.svg)
+![How Plumage works: you write the design in a design thread, where a designer plume may propose and you decide. Decisions become items on the board, each linked to its decision. A plume fetches one item of work with its design: the decision, reasons and pages. It builds the item, the checks run, and a different plume verifies it against the same design: a pass is done, a fail comes back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.](docs/diagrams/how-it-works.svg)
 *You decide what to build; plumes take it from the written design, and another plume checks the work.*
 
 Each machine runs one roost, which starts the plumes as Claude, Codex, Antigravity or OpenCode sessions; one server keeps the board for all of them.

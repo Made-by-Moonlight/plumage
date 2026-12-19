@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="470" viewBox="0 0 880 470" role="img" aria-labelledby="t d">
 <title id="t">How Plumage works</title>
-<desc id="d">You write the design in a design thread, where a designer plume may propose and you decide; your design pages count too. Decisions become work items on the board, each linked to the decision it came from. A plume picks up one item and reads its design: the decision, the reasons and the pages. It builds the item and the checks run. A different plume verifies it against the same design: a pass means done, a fail sends it back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.</desc>
+<desc id="d">You write the design in a design thread, where a designer plume may propose and you decide; your design pages count too. Decisions become work items on the board, each linked to the decision it came from. A plume fetches one item of work with its design: the decision, the reasons and the pages. It builds the item and the checks run. A different plume verifies it against the same design: a pass means done, a fail sends it back as rework. While it builds, a plume can ask you a question, which you answer on the Questions screen.</desc>
 <style>
 text { font-family: Geologica, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
@@ -80,8 +80,8 @@ text { font-family: Geologica, ui-sans-serif, system-ui, -apple-system, 'Segoe U
 <g>
 <rect class="panel k-work" x="608" y="128" width="232" height="72" rx="12" stroke-width="1.25"/>
 <rect class="f-work" x="622" y="141" width="20" height="3" rx="1.5"/>
-<text x="622" y="164" class="name">A plume picks one up</text>
-<text x="622" y="183" class="sub">and reads its design</text>
+<text x="622" y="164" class="name">A plume fetches work</text>
+<text x="622" y="183" class="sub">with the design behind it</text>
 </g>
 <g>
 <rect class="panel k-work" x="608" y="256" width="232" height="72" rx="12" stroke-width="1.25"/>
