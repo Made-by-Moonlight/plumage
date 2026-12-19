@@ -150,18 +150,21 @@ pub struct TopBar<R, B, C, S> {
     clock: C,
     server: String,
     services: Option<LocalServices<S>>,
+    version: String,
     seen: Mutex<Seen>,
 }
 
 impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, S> {
     /// `server` is how the board's server is named in the menu. Without `services` nothing tells
-    /// which programs are Plumage's own, so only the icon can go.
+    /// which programs are Plumage's own, so only the icon can go. The menu names `version` as the
+    /// one running, so that a person sees an update arrive.
     pub fn new(
         roost: R,
         board: B,
         clock: C,
         server: String,
         services: Option<LocalServices<S>>,
+        version: &str,
     ) -> Self {
         Self {
             roost,
@@ -169,6 +172,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
             clock,
             server,
             services,
+            version: version.to_owned(),
             seen: Mutex::default(),
         }
     }
@@ -375,6 +379,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
             }));
         }
         menu.push(Entry::Line);
+        menu.push(text(&format!("Plumage {}", self.version)));
         let ways = Ways {
             mood,
             plumes: plume_count,

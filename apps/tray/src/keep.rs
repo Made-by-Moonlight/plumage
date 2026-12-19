@@ -165,6 +165,7 @@ mod tests {
             SystemClock,
             "the server".to_owned(),
             Some(services),
+            "0.0.0",
         );
         let (choose, choices) = mpsc::unbounded_channel();
         let (show, mut shown) = mpsc::unbounded_channel();
