@@ -29,11 +29,7 @@ mkdir -p "$files/share/applications" target/dist
 cp -R LICENSE "$built"/{plumage-desktop,data,lib} "$files/"
 cp "apps/gui/linux/$app.desktop" "$files/share/applications/"
 for size in 16 32 48 64 128 256 512; do
-  case $size in
-    48) icon=apps/tray/icons/plumage-48.png ;;
-    *) icon=apps/gui/macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_$size.png ;;
-  esac
-  install -D -m 644 "$icon" "$files/share/icons/hicolor/${size}x$size/apps/$app.png"
+  install -D -m 644 "apps/gui/linux/icons/plumage-$size.png" "$files/share/icons/hicolor/${size}x$size/apps/$app.png"
 done
 tar -C target/release-files -czf "target/dist/$stem.tar.gz" "$stem"
 echo "target/dist/$stem.tar.gz"
