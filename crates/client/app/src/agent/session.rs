@@ -608,9 +608,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .await
             .map_err(WorkspaceProblem::NotReviewable)?;
         self.note_leftovers(review.leftovers, item).await;
+        let checked = work
+            .result
+            .as_ref()
+            .filter(|result| result.final_commit.as_ref() == Some(&commit))
+            .and_then(|result| result.checked.clone());
         Ok(Job::Verify {
             commit,
             work: Box::new(work),
+            checked,
         })
     }
 

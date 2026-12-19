@@ -17,3 +17,4 @@ workspace = true
 
 [dev-dependencies]
 futures-executor = "0.3.31"
+insta.workspace = true

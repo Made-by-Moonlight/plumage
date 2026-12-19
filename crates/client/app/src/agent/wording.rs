@@ -2,7 +2,7 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
-use plumage_client_domain::{Brief, CheckRun, ItemDetail, ProgressEntry, age_label};
+use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
     Decision, PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict,
 };
@@ -532,6 +532,19 @@ impl Content {
         }
     }
 
+    fn ran(&mut self, checked: &Checked, commit: &str, item: &ItemDetail) {
+        if checked.runs.is_empty() {
+            return;
+        }
+        self.line("");
+        let ago = age_label(item.now, checked.at);
+        self.line(format_args!("{CHECKS_RAN} on commit {commit}, {ago} ago:"));
+        for run in &checked.runs {
+            let how = if run.passed { "passed" } else { "failed" };
+            self.line(format_args!("- {how}: {}", run.command));
+        }
+    }
+
     fn failures(&mut self, item: &ItemDetail) {
         let failed = failed_checks(item);
         if !failed.is_empty() {
@@ -599,9 +612,19 @@ fn brief(assignment: &Assignment) -> String {
             },
             None,
         ) => build_steps(assignment, branch.as_str(), beginning, conflicts),
-        (Job::Verify { commit, work }, None) => {
-            review_steps(assignment, commit.as_str(), work.card.name.as_str())
-        }
+        (
+            Job::Verify {
+                commit,
+                work,
+                checked,
+            },
+            None,
+        ) => review_steps(
+            assignment,
+            commit.as_str(),
+            work.card.name.as_str(),
+            checked.as_ref(),
+        ),
     };
     if assignment.decision.is_some() {
         text.push_str(ABOUT_DECISION);
@@ -632,13 +655,21 @@ fn brief(assignment: &Assignment) -> String {
         content.field("Its outcome", finished.outcome.as_ref());
         content.field("Its result", finished.summary.as_ref());
     }
-    if let Job::Verify { work, .. } = &assignment.job {
+    if let Job::Verify {
+        commit,
+        work,
+        checked,
+    } = &assignment.job
+    {
         content.line("");
         content.line(format_args!("The work to verify: {}", work.card.name));
         content.field("Title", Some(work.card.title.as_str()));
         content.brief(&work.brief);
         let summary = work.result.as_ref().map(|result| &result.summary);
         content.field("What its builder says", summary);
+        if let Some(checked) = checked {
+            content.ran(checked, commit.as_str(), item);
+        }
     }
     content.failures(item);
     content.progress(item);
@@ -752,7 +783,52 @@ fn explain_steps(assignment: &Assignment, question: &Question) -> String {
     )
 }
 
-fn review_steps(assignment: &Assignment, commit: &str, work: &str) -> String {
+const CHECKS_RAN: &str = "Checks Plumage ran";
+
+const SANDBOXED: &str = "If your harness keeps you from running something, for example because its \
+     sandbox does not let a command write files or reach the network, that is not a reason to fail \
+     the work. Do not fail it for that: say in `summary` what you could not run and why, and judge \
+     on the rest.";
+
+fn checks_step(work: &str, against: &str, checked: Option<&Checked>) -> String {
+    let own = "Where your harness allows it, you may run narrower commands of your own, such as a \
+               single test, to see something for yourself.";
+    match checked {
+        None => format!(
+            "No check results came with this commit, so Plumage cannot tell you whether the \
+             checks of {work} pass. Run them if your harness lets you. Judge the work against \
+             {against}."
+        ),
+        Some(checked) if checked.runs.is_empty() => format!(
+            "{work} names no checks, so Plumage ran none. Judge the work against {against}. {own}"
+        ),
+        Some(checked) if checked.runs.iter().all(|run| run.passed) => format!(
+            "Plumage already ran the checks of {work} on this exact commit, in a clean copy of it, \
+             and every one passed. They are listed below, under `{CHECKS_RAN}`. Do not run them \
+             again. Judge the work against {against}. {own}"
+        ),
+        Some(_) => format!(
+            "Plumage already ran the checks of {work} on this exact commit, in a clean copy of it, \
+             and some failed. They are listed below, under `{CHECKS_RAN}`. Do not run them again: \
+             a check that failed there is a reason to fail the work. Judge the work against \
+             {against} as well. {own}"
+        ),
+    }
+}
+
+fn review_steps(
+    assignment: &Assignment,
+    commit: &str,
+    work: &str,
+    checked: Option<&Checked>,
+) -> String {
+    let against = if assignment.decision.is_some() {
+        "its outcome, every point listed for the verifier, and the decision under `Decided in \
+         design thread`"
+    } else {
+        "its outcome and every point listed for the verifier"
+    };
+    let checks = checks_step(work, against, checked);
     format!(
         "You are {plume}, a verifier. This session has one item: {item}, which checks {work}, \
          built by someone else.\n\n\
@@ -763,11 +839,12 @@ fn review_steps(assignment: &Assignment, commit: &str, work: &str) -> String {
          Do this:\n\
          1. Find out for yourself whether the outcome of {work} is true. Do not rely on what its \
          builder says.\n\
-         2. Run its checks, and judge every point listed for the verifier.\n\
+         2. {checks}\n\
          3. Do not fix anything.\n\
-         4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, its checks pass \
+         4. Call `submit`. Set `verdict` to `pass` only if the outcome is true, no check failed \
          and every point holds, and to `fail` otherwise. In `summary`, give your reason for each \
          point: if it is a fail, the next builder has only that to go by. Then end your turn.\n\n\
+         {SANDBOXED}\n\
          If your verdict depends on what was meant, and neither the repo nor the items tell you, call \
          `ask`. {HOW_TO_ASK} A person answers, and the item goes on \
          later. Then end your turn.\n\

@@ -213,11 +213,13 @@ mod agent_session {
         let Job::Verify {
             commit: reviewed,
             work,
+            checked,
         } = job(&mut barn).await
         else {
             panic!("expected a review");
         };
         assert_eq!(reviewed, commit);
+        assert_eq!(checked.map(|checked| checked.runs), Some(Vec::new()));
         assert_eq!(
             work.result.unwrap().summary,
             prose("The greeting is there.")

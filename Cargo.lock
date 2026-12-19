@@ -2482,6 +2482,7 @@ name = "plumage-client-testing"
 version = "0.6.0"
 dependencies = [
  "futures-executor",
+ "insta",
  "plumage-client-app",
  "plumage-client-domain",
  "plumage-kernel",
