@@ -4,7 +4,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{ObjectPath, interface};
 
 use super::MENU_PATH;
-use crate::icon::{Counting, Icons, Picture};
+use crate::icon::{Icons, Picture};
 
 type Pixmap = (i32, i32, Vec<u8>);
 
@@ -56,7 +56,7 @@ impl StatusNotifierItem {
 
     fn pixmaps(&self) -> Vec<Pixmap> {
         let panel = self.panels.borrow();
-        let drawn = self.icons.draw(panel.face(), Counting::ON_THIS_SYSTEM);
+        let drawn = self.icons.draw(panel.face());
         drawn.iter().map(pixmap).collect()
     }
 }

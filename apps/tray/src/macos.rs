@@ -9,7 +9,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
-use crate::icon::{Counting, Icons};
+use crate::icon::Icons;
 
 #[derive(Debug, thiserror::Error)]
 pub enum BarError {
@@ -89,7 +89,7 @@ fn build(entries: &[Entry]) -> Result<(Menu, Vec<Option<MenuItem>>), BarError> {
 }
 
 fn picture(icons: &Icons, panel: &Panel) -> Result<Icon, BarError> {
-    let drawn = icons.draw(panel.face(), Counting::ON_THIS_SYSTEM);
+    let drawn = icons.draw(panel.face());
     let (side, pixels) = drawn
         .into_iter()
         .max_by_key(|picture| picture.side)
