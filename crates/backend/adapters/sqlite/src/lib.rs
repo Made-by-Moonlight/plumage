@@ -913,7 +913,10 @@ impl PresenceStore for SqliteItemStore {
         )
         .bind(presence.plume.as_str())
         .bind(presence.role.as_str())
-        .bind(row::joined(presence.repos.iter().map(RepoName::as_str), " "))
+        .bind(row::joined(
+            presence.repos.iter().map(RepoName::as_str),
+            " ",
+        ))
         .bind(tags)
         .bind(presence.asked_at.get())
         .execute(&self.pool)

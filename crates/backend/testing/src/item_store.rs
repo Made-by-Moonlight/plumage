@@ -5,13 +5,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread,
-    TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, ThreadId, UnixMillis,
+    DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, ThreadId,
+    UnixMillis,
 };
 
 use crate::InjectedFault;
