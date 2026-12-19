@@ -55,6 +55,14 @@ struct Desk {
     leftovers: Vec<Leftovers>,
 }
 
+#[derive(Debug)]
+struct Merging {
+    head: CommitId,
+    files: Files,
+    conflicts: Vec<PathBuf>,
+    open: Option<CommitId>,
+}
+
 #[derive(Debug, Default)]
 struct World {
     commits: Vec<(CommitId, Commit)>,
@@ -248,6 +256,39 @@ impl World {
         (merged, conflicts)
     }
 
+    fn bring_in(
+        &mut self,
+        state: &mut Merging,
+        theirs: &CommitId,
+        unless_unchanged: bool,
+    ) -> Result<(), PrepareError> {
+        if self.history(&state.head).contains(theirs) {
+            return Ok(());
+        }
+        if self.history(theirs).contains(&state.head) {
+            state.head = theirs.clone();
+            state.files = self.files(theirs);
+            return Ok(());
+        }
+        let (files, conflicts) = self.merge(&state.head, theirs);
+        if unless_unchanged && files == state.files {
+            return Ok(());
+        }
+        state.files = files;
+        if conflicts.is_empty() {
+            state.head = self
+                .add(Commit {
+                    parents: vec![state.head.clone(), theirs.clone()],
+                    files: state.files.clone(),
+                })
+                .ok_or_else(|| PrepareError::Unavailable(Fault::new(InjectedFault)))?;
+        } else {
+            state.conflicts = conflicts;
+            state.open = Some(theirs.clone());
+        }
+        Ok(())
+    }
+
     fn push(
         &mut self,
         repo: &RepoName,
@@ -419,6 +460,13 @@ impl FakeWorkspaces {
                 })
                 .ok_or_else(|| PrepareError::UnknownBranch(branch.clone()))?,
         };
+        if let Some(missing) = order
+            .needs
+            .iter()
+            .find(|need| !world.knows(repo, &need.commit))
+        {
+            return Err(PrepareError::UnknownCommit(missing.commit.clone()));
+        }
         let place = Place {
             plume: order.plume.clone(),
             repo: repo.clone(),
@@ -426,28 +474,29 @@ impl FakeWorkspaces {
         let path = path_of(&order.plume, repo);
         let leftovers = world.vacate(&place, Some(&order.item));
 
-        let mut head = start.clone();
-        let mut files = world.files(&start);
-        let mut conflicts = Vec::new();
-        let mut merging = None;
-        if matches!(order.start, StartFrom::Saved(_)) && !world.history(&start).contains(&default) {
-            if world.history(&default).contains(&start) {
-                head = default.clone();
-                files = world.files(&default);
+        let mut state = Merging {
+            head: start.clone(),
+            files: world.files(&start),
+            conflicts: Vec::new(),
+            open: None,
+        };
+        if matches!(order.start, StartFrom::Saved(_)) {
+            world.bring_in(&mut state, &default, false)?;
+        }
+        let mut unmerged = Vec::new();
+        for need in &order.needs {
+            if state.open.is_some() {
+                unmerged.push(need.clone());
             } else {
-                (files, conflicts) = world.merge(&start, &default);
-                if conflicts.is_empty() {
-                    head = world
-                        .add(Commit {
-                            parents: vec![start, default],
-                            files: files.clone(),
-                        })
-                        .ok_or_else(|| PrepareError::Unavailable(Fault::new(InjectedFault)))?;
-                } else {
-                    merging = Some(default);
-                }
+                world.bring_in(&mut state, &need.commit, true)?;
             }
         }
+        let Merging {
+            head,
+            files,
+            conflicts,
+            open: merging,
+        } = state;
         world.desks.insert(
             path.clone(),
             Desk {
@@ -464,6 +513,7 @@ impl FakeWorkspaces {
             branch: BranchName::for_item(&order.item),
             commit: head,
             conflicts,
+            unmerged,
             leftovers,
         })
     }

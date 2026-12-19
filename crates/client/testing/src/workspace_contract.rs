@@ -1,9 +1,9 @@
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError, Review, ReviewError,
-    ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
+    Place, PrepareError, Prepared, PublishError, ReadOrder, RepoSource, ResumeError, Review,
+    ReviewError, ReviewOrder, SavedKind, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -77,6 +77,10 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene.an_item_keeps_its_changes_until_the_next().await?;
     scene.saved_work_is_brought_up_to_date().await?;
     scene.a_conflict_is_left_for_the_agent().await?;
+    scene.needed_work_is_merged_in().await?;
+    scene
+        .needed_work_that_clashes_is_left_for_the_agent()
+        .await?;
     scene.saving_leaves_the_workspace_alone().await?;
     scene.publishing_never_overwrites().await?;
     scene.merged_branches_are_deleted().await?;
@@ -107,6 +111,33 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             repo: self.repo.clone(),
             item: item(name)?,
             start,
+            needs: Vec::new(),
+        })
+    }
+
+    async fn prepare_needing(
+        &self,
+        name: &str,
+        start: StartFrom,
+        needs: &[&Needed],
+    ) -> Result<Prepared, Breach> {
+        let mut order = self.order(name, start)?;
+        order.needs = needs.iter().map(|&need| need.clone()).collect();
+        must(
+            self.workspaces.prepare(&order).await,
+            "a workspace is prepared with the work it needs",
+        )
+    }
+
+    async fn finished(&self, name: &str, file: &str, text: &str) -> Result<Needed, Breach> {
+        let held = self.prepare(name, StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, file, text);
+        self.commit(&held.path)?;
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        let (_, commit) = work_of(&next.leftovers)?;
+        Ok(Needed {
+            item: item(name)?,
+            commit,
         })
     }
 
@@ -236,6 +267,106 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         self.is_merge_open(true).await?;
         self.hands.write(&clash.path, "base", "both");
         self.is_merge_open(true).await?;
+        self.commit(&clash.path)?;
+        self.is_merge_open(false).await?;
+        self.prepare("between", StartFrom::DefaultBranch)
+            .await
+            .map(|_prepared| ())
+    }
+
+    async fn needed_work_is_merged_in(&self) -> Result<(), Breach> {
+        let one = self.finished("needed-one", "one", "1").await?;
+        let two = self.finished("needed-two", "two", "2").await?;
+        let tip = self.land("landed", "3")?;
+        let both = self
+            .prepare_needing("dependent", StartFrom::DefaultBranch, &[&one, &two])
+            .await?;
+        let files = ["one", "two", "landed"].map(|file| self.hands.read(&both.path, file));
+        ensure(
+            both.conflicts.is_empty()
+                && both.unmerged.is_empty()
+                && files == ["1", "2", "3"].map(|text| Some(text.to_owned())),
+            "needed work the default branch lacks is merged in",
+            (&both, files),
+        )?;
+        let landed = Needed {
+            item: item("landed")?,
+            commit: tip.clone(),
+        };
+        let in_default = self
+            .prepare_needing("dependent", StartFrom::DefaultBranch, &[&landed])
+            .await?;
+        ensure(
+            in_default.commit == tip && in_default.conflicts.is_empty(),
+            "needed work the default branch has is not merged again",
+            &in_default,
+        )?;
+
+        self.hands.write(&in_default.path, "mine", "4");
+        self.commit(&in_default.path)?;
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        let (branch, _) = work_of(&next.leftovers)?;
+        let continued = self
+            .prepare_needing("dependent", StartFrom::Saved(branch), &[&one])
+            .await?;
+        let files = ["one", "mine"].map(|file| self.hands.read(&continued.path, file));
+        ensure(
+            continued.conflicts.is_empty() && files == ["1", "4"].map(|text| Some(text.to_owned())),
+            "saved work is brought up to date with the work it needs",
+            (&continued, files),
+        )?;
+        self.hands.write(&continued.path, "mine", "6");
+        self.commit(&continued.path)?;
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        let (branch, commit) = work_of(&next.leftovers)?;
+        let again = self
+            .prepare_needing("dependent", StartFrom::Saved(branch), &[&one])
+            .await?;
+        ensure(
+            again.commit == commit,
+            "needed work already merged into saved work is not merged twice",
+            &again,
+        )?;
+
+        let nowhere = must(
+            CommitId::parse(&"2".repeat(40)),
+            "the contract's names are valid",
+        )?;
+        let lost = Needed {
+            item: item("lost")?,
+            commit: nowhere.clone(),
+        };
+        let mut order = self.order("dependent", StartFrom::DefaultBranch)?;
+        order.needs = vec![lost];
+        let refused = self.workspaces.prepare(&order).await;
+        ensure(
+            matches!(&refused, Err(PrepareError::UnknownCommit(commit)) if *commit == nowhere),
+            "needed work the repo does not have is refused",
+            &refused,
+        )?;
+        self.prepare("between", StartFrom::DefaultBranch)
+            .await
+            .map(|_prepared| ())
+    }
+
+    async fn needed_work_that_clashes_is_left_for_the_agent(&self) -> Result<(), Breach> {
+        let ours = self.finished("needed-ours", "shared", "ours").await?;
+        let theirs = self.finished("needed-theirs", "shared", "theirs").await?;
+        let later = self.finished("needed-later", "later", "5").await?;
+        let clash = self
+            .prepare_needing(
+                "joined",
+                StartFrom::DefaultBranch,
+                &[&ours, &theirs, &later],
+            )
+            .await?;
+        ensure(
+            clash.conflicts == [Path::new("shared")] && clash.unmerged == [later],
+            "a clash between needed work is left open, and what comes after it is named",
+            &clash,
+        )?;
+        self.is_merge_open(true).await?;
+        self.hands.write(&clash.path, "shared", "both");
         self.commit(&clash.path)?;
         self.is_merge_open(false).await?;
         self.prepare("between", StartFrom::DefaultBranch)

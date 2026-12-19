@@ -55,6 +55,7 @@ mod workspaces {
             repo: repo(),
             item: item(),
             start: StartFrom::DefaultBranch,
+            needs: Vec::new(),
         };
         assert!(matches!(
             block_on(FakeWorkspaces::new().prepare(&order)),
@@ -79,6 +80,7 @@ mod workspaces {
             repo: repo(),
             item: item(),
             start: StartFrom::DefaultBranch,
+            needs: Vec::new(),
         };
         let opening = Opening {
             plume: plume(),

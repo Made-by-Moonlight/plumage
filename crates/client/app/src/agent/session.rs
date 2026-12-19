@@ -15,10 +15,10 @@ use super::wording;
 use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
     CheckoutError, ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Opening, Place, PrepareError, Prepared, ProgressNote, ReadOrder, RepoSource,
-    ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork,
-    ShowItemError, StartFrom, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder,
-    Workspaces, full_reason,
+    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReadOrder,
+    RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind,
+    SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError, WithdrawQuestionError,
+    WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -464,6 +464,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 if let Job::Build {
                     beginning,
                     conflicts,
+                    unmerged,
                     ..
                 } = &mut assignment.job
                 {
@@ -477,6 +478,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                         }
                     }
                     conflicts.clear();
+                    unmerged.clear();
                 }
                 Ok(Whoami::Assigned(assignment.clone()))
             }
@@ -513,8 +515,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             None => None,
         };
         let mut finished = Vec::new();
+        let mut needs = Vec::new();
         for needed in &item.links.needs {
-            finished.extend(Finished::of(self.read(needed).await?));
+            let needed = self.read(needed).await?;
+            needs.extend(self.needed_here(&item, &needed));
+            finished.extend(Finished::of(needed));
         }
         let (answered, decision) = self.answers_about(&item).await?;
         let ready = match &item.card.verifies {
@@ -522,7 +527,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 let work = self.read(work).await?;
                 self.set_up_review(&item, work).await
             }
-            None => self.set_up_work(&item).await,
+            None => self.set_up_work(&item, &needs).await,
         };
         let ready = match ready {
             Ok(job) => self.open_reads(&item).await.map(|reads| (job, reads)),
@@ -652,7 +657,28 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         })
     }
 
-    async fn set_up_work(&mut self, item: &ItemDetail) -> Result<Job, WorkspaceProblem> {
+    /// The finished commit of a needed item, if it is in the same repo as the item.
+    fn needed_here(&self, item: &ItemDetail, needed: &ItemDetail) -> Option<Needed> {
+        let repo_of = |one: &ItemDetail| one.brief.repo.clone();
+        let here = repo_of(item).unwrap_or_else(|| self.seat.repo.name.clone());
+        if repo_of(needed).unwrap_or_else(|| self.seat.repo.name.clone()) != here {
+            return None;
+        }
+        let commit = match needed.card.state {
+            CardState::Done { .. } => needed.result.as_ref()?.final_commit.clone()?,
+            CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. } => return None,
+        };
+        Some(Needed {
+            item: needed.card.name.clone(),
+            commit,
+        })
+    }
+
+    async fn set_up_work(
+        &mut self,
+        item: &ItemDetail,
+        needs: &[Needed],
+    ) -> Result<Job, WorkspaceProblem> {
         self.in_seat_repo(item.brief.repo.as_ref())?;
         let resumed = self.workspaces.resume(&self.place(), &item.card.name).await;
         match resumed {
@@ -662,11 +688,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     branch: resumed.branch,
                     beginning: Beginning::Resumed,
                     conflicts: Vec::new(),
+                    unmerged: Vec::new(),
                 })
             }
             Err(ResumeError::NotHeld { .. }) => {
                 let (prepared, beginning) = self
-                    .prepare(item)
+                    .prepare(item, needs)
                     .await
                     .map_err(WorkspaceProblem::NotPrepared)?;
                 self.note_leftovers(prepared.leftovers, item).await;
@@ -674,6 +701,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                     branch: prepared.branch,
                     beginning,
                     conflicts: prepared.conflicts,
+                    unmerged: prepared.unmerged,
                 })
             }
             Err(
@@ -720,7 +748,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         Ok(reads)
     }
 
-    async fn prepare(&self, item: &ItemDetail) -> Result<(Prepared, Beginning), PrepareError> {
+    async fn prepare(
+        &self,
+        item: &ItemDetail,
+        needs: &[Needed],
+    ) -> Result<(Prepared, Beginning), PrepareError> {
         let name = &item.card.name;
         let logged = item
             .progress
@@ -730,23 +762,25 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let (prepared, beginning) = match &logged {
             None => match failed_commit(item) {
                 Some(commit) => (
-                    self.prepare_from(name, StartFrom::Commit(commit.clone()))
+                    self.prepare_from(name, StartFrom::Commit(commit.clone()), needs)
                         .await?,
                     Beginning::Reworking(commit.clone()),
                 ),
                 None => (
-                    self.prepare_from(name, StartFrom::DefaultBranch).await?,
+                    self.prepare_from(name, StartFrom::DefaultBranch, needs)
+                        .await?,
                     Beginning::Fresh,
                 ),
             },
             Some((branch, _)) => {
                 let continued = self
-                    .prepare_from(name, StartFrom::Saved(branch.clone()))
+                    .prepare_from(name, StartFrom::Saved(branch.clone()), needs)
                     .await;
                 match continued {
                     Ok(prepared) => (prepared, Beginning::Continued(branch.clone())),
                     Err(PrepareError::UnknownBranch(_)) => (
-                        self.prepare_from(name, StartFrom::DefaultBranch).await?,
+                        self.prepare_from(name, StartFrom::DefaultBranch, needs)
+                            .await?,
                         Beginning::WithoutSavedWork(branch.clone()),
                     ),
                     Err(
@@ -774,7 +808,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         };
         match newer_work {
             Some(branch) if Beginning::Continued(branch.clone()) != beginning => Ok((
-                self.prepare_from(name, StartFrom::Saved(branch.clone()))
+                self.prepare_from(name, StartFrom::Saved(branch.clone()), needs)
                     .await?,
                 Beginning::Continued(branch),
             )),
@@ -786,12 +820,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         &self,
         item: &ItemName,
         start: StartFrom,
+        needs: &[Needed],
     ) -> Result<Prepared, PrepareError> {
         let order = WorkOrder {
             plume: self.seat.plume.clone(),
             repo: self.seat.repo.clone(),
             item: item.clone(),
             start,
+            needs: needs.to_vec(),
         };
         self.workspaces.prepare(&order).await
     }

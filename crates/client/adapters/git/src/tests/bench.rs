@@ -47,6 +47,7 @@ pub fn order_at(repo: RepoSource, name: &str) -> WorkOrder {
         repo,
         item: item(name),
         start: StartFrom::DefaultBranch,
+        needs: Vec::new(),
     }
 }
 

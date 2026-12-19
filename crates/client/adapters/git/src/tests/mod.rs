@@ -3,6 +3,7 @@ mod bench;
 mod checkout;
 mod leaving;
 mod leftovers;
+mod needs;
 mod recovery;
 mod remote;
 

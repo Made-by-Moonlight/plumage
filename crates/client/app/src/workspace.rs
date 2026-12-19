@@ -64,6 +64,14 @@ pub enum StartFrom {
     Saved(BranchName),
 }
 
+/// Finished work that an item needs, which the default branch may not have yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Needed {
+    pub item: ItemName,
+    /// The commit the needed item finished with.
+    pub commit: CommitId,
+}
+
 /// A workspace to make ready for an item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkOrder {
@@ -71,6 +79,8 @@ pub struct WorkOrder {
     pub repo: RepoSource,
     pub item: ItemName,
     pub start: StartFrom,
+    /// Merged in after the start, in this order, unless what is checked out already has it.
+    pub needs: Vec<Needed>,
 }
 
 /// The folder to have ready before a session starts, when nobody knows yet which item it will get.
@@ -136,8 +146,12 @@ pub struct Prepared {
     pub branch: BranchName,
     /// The commit checked out.
     pub commit: CommitId,
-    /// Files to resolve in a merge with the default branch, which is left open for the agent.
+    /// Files to resolve in a merge with the default branch or with needed work, which is left
+    /// open for the agent.
     pub conflicts: Vec<PathBuf>,
+    /// Needed work not merged in because a merge was left open first. The agent merges it once
+    /// that merge is finished.
+    pub unmerged: Vec<Needed>,
     /// What earlier items left behind. Returned again if the same item is prepared again, so it
     /// is not lost if the caller stops before recording it.
     pub leftovers: Vec<Leftovers>,
@@ -383,8 +397,9 @@ pub trait Workspaces: Send + Sync {
     fn open(&self, opening: &Opening)
     -> impl Future<Output = Result<PathBuf, PrepareError>> + Send;
 
-    /// Saves whatever the workspace holds, then makes it clean on a new branch for the item. Files
-    /// the new branch ignores stay. To go back to an item and keep its changes, use
+    /// Saves whatever the workspace holds, then makes it clean on a new branch for the item, with
+    /// the work it needs merged in. Files the new branch ignores stay. A needed commit the repo
+    /// does not have is [`PrepareError::UnknownCommit`]. To go back to an item and keep its changes, use
     /// [`resume`](Self::resume).
     fn prepare(
         &self,

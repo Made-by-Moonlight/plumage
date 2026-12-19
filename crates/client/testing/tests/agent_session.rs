@@ -725,6 +725,99 @@ mod agent_session {
         ));
     }
 
+    fn finished_by(world: &World, raw: &str, who: &str, file: &str, text: &str) -> CommitId {
+        world.add(raw, None, Links::default());
+        let mut session = world.working(who);
+        world.files.write(session.folder(), file, text);
+        block_on(session.submit(prose("Done."), None)).unwrap();
+        world.board.finish(&name(raw));
+        world.item(raw).result.unwrap().final_commit.unwrap()
+    }
+
+    fn needing(needs: &[&str]) -> Links {
+        Links {
+            needs: needs.iter().map(|raw| name(raw)).collect(),
+            ..Links::default()
+        }
+    }
+
+    #[test]
+    fn dependent_work_starts_with_the_finished_work_it_needs_merged_in() {
+        let world = World::new();
+        finished_by(&world, "clock-port", "barn", "clock", "port");
+        finished_by(&world, "tokens", "snowy", "tokens", "daily");
+        let mut elsewhere = world.draft("design-notes", None, Links::default());
+        elsewhere.brief.repo = Some(design());
+        block_on(world.board.add(&elsewhere)).unwrap();
+        world.finish(
+            "design-notes",
+            "Written.",
+            Some(CommitId::parse(&"d".repeat(40)).unwrap()),
+        );
+        world.land("news", "landed");
+        world.add(
+            "token-rotation",
+            None,
+            needing(&["clock-port", "tokens", "design-notes"]),
+        );
+
+        let mut session = world.open("tawny");
+        let assignment = assigned(&mut session);
+
+        assert_eq!(beginning(&assignment), Beginning::Fresh);
+        let file = |file| world.files.read(session.folder(), file);
+        assert_eq!(file("clock").as_deref(), Some("port"));
+        assert_eq!(file("tokens").as_deref(), Some("daily"));
+        assert_eq!(file("news").as_deref(), Some("landed"));
+    }
+
+    #[test]
+    fn continued_dependent_work_keeps_what_it_needs_without_merging_it_twice() {
+        let world = World::new();
+        finished_by(&world, "clock-port", "barn", "clock", "port");
+        world.add("token-rotation", None, needing(&["clock-port"]));
+        let mut first = world.working("tawny");
+        world.files.write(first.folder(), "rotation", "half");
+        block_on(first.release(prose("Stopping for now."))).unwrap();
+        world.land("news", "landed");
+
+        let mut session = world.open("snowy");
+        let assignment = assigned(&mut session);
+
+        assert!(matches!(beginning(&assignment), Beginning::Continued(_)));
+        let file = |file| world.files.read(session.folder(), file);
+        assert_eq!(file("rotation").as_deref(), Some("half"));
+        assert_eq!(file("clock").as_deref(), Some("port"));
+        assert_eq!(file("news").as_deref(), Some("landed"));
+        let Job::Build {
+            unmerged,
+            conflicts,
+            ..
+        } = &assignment.job
+        else {
+            panic!("expected a builder");
+        };
+        assert!(unmerged.is_empty() && conflicts.is_empty());
+    }
+
+    #[test]
+    fn a_clash_between_needed_work_is_left_open_with_the_rest_named() {
+        let world = World::new();
+        finished_by(&world, "ours", "barn", "clock", "ours");
+        finished_by(&world, "theirs", "snowy", "clock", "theirs");
+        let later = finished_by(&world, "later", "kestrel", "later", "5");
+        world.add("joined", None, needing(&["ours", "theirs", "later"]));
+
+        let text = say(&mut world.open("tawny"), AgentCall::Whoami).text;
+        for part in [
+            "A merge is open, of the default branch or of finished work this item needs.",
+            "before anything else:\n| clock\n",
+            &format!("| git merge {later} (later)"),
+        ] {
+            assert!(text.contains(part), "{part:?} is not in {text}");
+        }
+    }
+
     fn assert_workspace_failed(world: &World, raw: &str) -> (Session, WorkspaceProblem) {
         let mut session = world.open("tawny");
         let text = say(&mut session, AgentCall::Whoami).text;

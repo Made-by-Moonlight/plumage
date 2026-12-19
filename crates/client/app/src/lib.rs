@@ -60,8 +60,8 @@ pub use roost::{
 };
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Opening, Place,
-    PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RemoteAddress,
+    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
+    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RemoteAddress,
     RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
     SavedKind, SavedWork, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
 };
