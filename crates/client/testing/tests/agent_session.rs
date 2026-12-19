@@ -1510,6 +1510,106 @@ mod agent_session {
         assert!(!told.contains("design thread"), "{told}");
     }
 
+    fn verifying_work_with_every_source() -> World {
+        let world = World::new();
+        world
+            .files
+            .push_from_elsewhere(&design(), DEFAULT_BRANCH, "Tray.dc.html", "five states")
+            .unwrap();
+        let mut draft = world.draft("work", None, Links::default());
+        draft.brief.reads = vec![design()];
+        draft.brief.out_of_scope = vec!["The tray icon".parse().unwrap()];
+        block_on(world.board.add(&draft)).unwrap();
+        world.board.carry_out(&name("work"), &decision(true));
+        let commit = world.land("greeting", "Hello");
+        world.finish("work", "It greets.", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+        world
+    }
+
+    #[test]
+    fn a_verifier_reads_everything_the_work_was_built_from_and_judges_its_own_outcome() {
+        let world = verifying_work_with_every_source();
+        let mut session = world.open("snowy");
+        let assignment = assigned(&mut session);
+        let [read] = assignment.reads.as_slice() else {
+            panic!("{:?}", assignment.reads);
+        };
+        assert_eq!(read.repo, design());
+        assert_eq!(
+            world.files.read(&read.path, "Tray.dc.html").as_deref(),
+            Some("five states")
+        );
+
+        let told = say(&mut session, AgentCall::Whoami).text;
+        for part in [
+            "work was built from its outcome and what is out of scope, the decision under \
+             `Decided in design thread`, as it is worded now, and the other repos to read, listed \
+             below.",
+            "Judge whether its own outcome is true, and read the rest as context for that.",
+            "Never fail the work for something listed under `Out of scope`, or for something that \
+             belongs to another item.",
+            "Read it as context for the work's outcome",
+            "| Out of scope:\n| - The tray icon",
+            "| Decided: Tokens live a day.",
+            &format!("- design: {}\n", read.path.display()),
+        ] {
+            assert!(told.contains(part), "{part:?} is not in {told}");
+        }
+        assert!(!told.contains("Go by what was decided"), "{told}");
+    }
+
+    #[test]
+    fn a_verifier_asks_when_the_sources_disagree_and_fails_work_that_misses_what_they_agree_on() {
+        let world = verifying_work_with_every_source();
+        let mut asking = world.working("snowy");
+        let told = say(&mut asking, AgentCall::Whoami).text;
+        for part in [
+            "If those sources disagree with each other and the work follows one of them, its \
+             builder did not get it wrong, so do not fail it. Call `ask` instead and name the \
+             disagreement",
+            "Fail the work only when it misses what the sources agree on.",
+        ] {
+            assert!(told.contains(part), "{part:?} is not in {told}");
+        }
+        let disagreement = Inquiry {
+            statement: statement("The decision says a day, Tray.dc.html says a week. Which holds?"),
+            so_far: None,
+        };
+        assert!(!say(&mut asking, AgentCall::Ask(disagreement)).failed);
+        assert_eq!(world.count("judge"), 0);
+        assert_eq!(world.item("verify-work").questions.len(), 1);
+
+        let world = verifying_work_with_every_source();
+        let mut judging = world.working("snowy");
+        let missed = AgentCall::Submit {
+            summary: prose("Tokens never expire, which every source rules out."),
+            verdict: Some(Verdict::Fail),
+        };
+        assert!(!say(&mut judging, missed).failed);
+        assert!(matches!(
+            world.item("verify-work").card.state,
+            CardState::Done {
+                verdict: Some(Verdict::Fail),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_builder_asks_rather_than_picking_one_of_its_sources() {
+        let world = World::with_item("greeting");
+        let told = say(&mut world.working("tawny"), AgentCall::Whoami).text;
+        assert!(
+            told.contains(
+                "If the outcome, what is out of scope, the decision, the answers and the repos to \
+                 read disagree about what to build, do not pick one of them. Call `ask`, name each \
+                 source and what it says"
+            ),
+            "{told}"
+        );
+    }
+
     #[test]
     fn a_question_is_asked_once_when_the_reply_is_lost() {
         let world = World::with_item("greeting");
