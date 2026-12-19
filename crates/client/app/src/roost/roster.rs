@@ -293,12 +293,16 @@ impl<P: RoostPorts> Roost<P> {
             ledger
                 .change(|record| record.identity = identity.cloned())
                 .map_err(not_written)?;
+            ledger.asks.try_again();
         } else {
             self.ports
                 .records()
                 .set_identity(identity)
                 .map_err(not_written)?;
             known.identity = identity.cloned();
+            for ledger in known.plumes.values() {
+                ledger.asks.try_again();
+            }
         }
         Self::apply_identities(&self.ports, &known);
         Ok(())

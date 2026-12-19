@@ -8,12 +8,12 @@ mod roost {
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        BoardApi, Doing, Draft, PlumeSetup, RemoteAddress, Removed, RepoSource, Role, RoostControl,
-        UnsavedWork,
+        BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup,
+        RemoteAddress, Removed, RepoSource, Role, RoostControl, UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
-    use plumage_kernel::{ItemName, PlumeName, Title, Verdict};
+    use plumage_kernel::{ItemName, PlumeName, Tag, Title, Verdict};
     use plumage_server::SystemClock;
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -21,6 +21,7 @@ mod roost {
     const PATIENCE: Duration = Duration::from_secs(40);
     const LEFT_RUNNING: [&str; 4] = ["child", "orphan", "scrubbed", "harness"];
     const FOUND_BY_ITS_MARK: &str = "orphan";
+    const GLOBAL_IDENTITY: &str = "[user]\n\tname = Global Person\n\temail = global@example.com\n";
 
     fn git(folder: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
@@ -33,6 +34,25 @@ mod roost {
             .unwrap();
         assert!(output.status.success(), "git {args:?}: {output:?}");
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit_identities(repo: &Path, rev: &str) -> String {
+        git(repo, &["log", "-1", "--format=%an <%ae> | %cn <%ce>", rev])
+    }
+
+    fn local_identity(workspace: &Path) -> (String, String) {
+        let read = |key: &str| {
+            let output = Command::new("git")
+                .current_dir(workspace)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["config", "--local", "--get-all", key])
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git config {key}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        (read("user.name"), read("user.email"))
     }
 
     fn helper() -> PathBuf {
@@ -105,6 +125,18 @@ mod roost {
         }
 
         async fn with(pause: PauseLimit, checks_of_item: &[&str]) -> Self {
+            Self::configured(pause, checks_of_item, Some(GLOBAL_IDENTITY)).await
+        }
+
+        async fn without_identity() -> Self {
+            Self::configured(PauseLimit::default(), &[], None).await
+        }
+
+        async fn configured(
+            pause: PauseLimit,
+            checks_of_item: &[&str],
+            global_identity: Option<&str>,
+        ) -> Self {
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
             let api = GrpcBoardApi::new(&url).unwrap();
@@ -134,11 +166,32 @@ mod roost {
             git(&author, &["commit", "-qm", "Start"]);
             git(&author, &["push", "-q", "../remote", "main"]);
             std::fs::create_dir(at.join("pids")).unwrap();
+            std::fs::create_dir(at.join("home")).unwrap();
+            match global_identity {
+                Some(text) => {
+                    std::fs::write(at.join("global.gitconfig"), text).unwrap();
+                    std::fs::write(at.join("home/.gitconfig"), text).unwrap();
+                }
+                None => {
+                    std::fs::write(at.join("global.gitconfig"), "").unwrap();
+                }
+            }
+            let world = Self {
+                socket: RoostSocket::of(&at.join("data")),
+                home,
+                url,
+                api,
+            };
+            world.add_item(item().as_str(), checks_of_item, &[]).await;
+            world
+        }
+
+        async fn add_item(&self, name: &str, checks_of_item: &[&str], tags: &[&str]) {
             let draft = Draft {
-                name: item(),
+                name: name.parse().unwrap(),
                 title: Title::parse("Finish the draft").unwrap(),
                 verifies: None,
-                tags: Vec::new(),
+                tags: tags.iter().map(|tag| tag.parse::<Tag>().unwrap()).collect(),
                 brief: Brief {
                     outcome: Some("The draft is finished.".parse().unwrap()),
                     repo: Some("greeter".parse().unwrap()),
@@ -150,13 +203,26 @@ mod roost {
                 },
                 links: Links::default(),
             };
-            api.add(&draft).await.unwrap();
-            Self {
-                socket: RoostSocket::of(&at.join("data")),
-                home,
-                url,
-                api,
-            }
+            self.api.add(&draft).await.unwrap();
+        }
+
+        fn global_config(&self) -> PathBuf {
+            self.home.path().join("global.gitconfig")
+        }
+
+        fn home_config(&self) -> PathBuf {
+            self.home.path().join("home/.gitconfig")
+        }
+
+        fn assert_global_config(&self, expected: &str) {
+            assert_eq!(
+                std::fs::read_to_string(self.global_config()).unwrap(),
+                expected
+            );
+            assert_eq!(
+                std::fs::read_to_string(self.home_config()).unwrap(),
+                expected
+            );
         }
 
         fn command(&self) -> Command {
@@ -166,13 +232,14 @@ mod roost {
                 .arg("roost")
                 .arg(&self.url)
                 .args([at.join("data"), at.join("pids")])
-                .envs([
-                    ("GIT_CONFIG_COUNT", "2"),
-                    ("GIT_CONFIG_KEY_0", "user.name"),
-                    ("GIT_CONFIG_VALUE_0", "Test"),
-                    ("GIT_CONFIG_KEY_1", "user.email"),
-                    ("GIT_CONFIG_VALUE_1", "test@localhost"),
-                ])
+                .env("HOME", at.join("home"))
+                .env("XDG_CONFIG_HOME", at.join("home/.config"))
+                .env("GIT_CONFIG_GLOBAL", self.global_config())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env_remove("GIT_AUTHOR_NAME")
+                .env_remove("GIT_AUTHOR_EMAIL")
+                .env_remove("GIT_COMMITTER_NAME")
+                .env_remove("GIT_COMMITTER_EMAIL")
                 .stdin(Stdio::null());
             command
         }
@@ -191,12 +258,16 @@ mod roost {
         }
 
         async fn spawn(&self, plume: PlumeName, harness: &str) {
+            self.spawn_tagged(plume, harness, &[]).await;
+        }
+
+        async fn spawn_tagged(&self, plume: PlumeName, harness: &str, tags: &[&str]) {
             let remote = self.home.path().join("remote");
             let setup = PlumeSetup {
                 plume,
                 harness: harness.to_owned(),
                 model: None,
-                tags: Vec::new(),
+                tags: tags.iter().map(|tag| tag.parse::<Tag>().unwrap()).collect(),
                 role: Role::Builder,
             };
             let repo = RepoSource {
@@ -633,6 +704,163 @@ mod roost {
         let show = |file: &str| git(&world.mirror(), &["show", &format!("{commit}:{file}")]);
         assert_eq!(show("draft"), "precious");
         assert_eq!(show("finished"), "by the second session");
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plumes_commit_and_saved_work_during_a_pause_carry_the_configured_identity() {
+        let most = Duration::from_secs(5);
+        let world = World::limiting_pauses_to(PauseLimit { most }).await;
+        let roost = world.start().await;
+        let roost_id = GitIdentity::parse("Finch", "finch@example.com").unwrap();
+        world
+            .socket
+            .set_identity(None, Some(&roost_id))
+            .await
+            .unwrap();
+        world.spawn_plume().await;
+        world.until_everything_is_recorded().await;
+        assert_eq!(
+            local_identity(&world.tree()),
+            ("Finch".to_owned(), "finch@example.com".to_owned())
+        );
+
+        world.pause().await;
+        until("the plume has given the item back", async || {
+            let status = world.socket.status().await.unwrap();
+            matches!(status.plumes[0].doing, Doing::Paused { item: None, .. })
+        })
+        .await;
+        let progress = world.item().await.progress;
+        assert_eq!(progress.len(), 1);
+        let branch = progress[0].branch.as_ref().unwrap();
+        let roost_expected = "Finch <finch@example.com> | Finch <finch@example.com>";
+        assert_eq!(
+            commit_identities(&world.mirror(), branch.as_str()),
+            roost_expected
+        );
+
+        world.socket.resume().await.unwrap();
+        until("tawny finishes the draft", async || {
+            matches!(
+                world.item().await.card.state,
+                CardState::Done { plume, .. } if plume == tawny()
+            )
+        })
+        .await;
+        let commit = world.item().await.result.unwrap().final_commit.unwrap();
+        assert_eq!(
+            git(&world.mirror(), &["show", &format!("{commit}:draft")]),
+            "precious"
+        );
+        assert_eq!(
+            git(&world.mirror(), &["show", &format!("{commit}:finished")]),
+            "by the second session"
+        );
+        assert_eq!(
+            commit_identities(&world.mirror(), commit.as_str()),
+            roost_expected
+        );
+        assert_eq!(
+            local_identity(&world.tree()),
+            ("Finch".to_owned(), "finch@example.com".to_owned())
+        );
+
+        let snowy: PlumeName = "snowy".parse().unwrap();
+        let own_id = GitIdentity::parse("Wren", "wren@example.com").unwrap();
+        world.socket.pause().await.unwrap();
+        let removed = world.socket.remove(&tawny(), UnsavedWork::Keep).await;
+        assert!(matches!(removed, Ok(Removed::Gone { .. })), "{removed:?}");
+        world.add_item("note", &[], &["solo"]).await;
+        world
+            .spawn_tagged(snowy.clone(), "careful", &["solo"])
+            .await;
+        world
+            .socket
+            .set_identity(Some(&snowy), Some(&own_id))
+            .await
+            .unwrap();
+        world.socket.resume().await.unwrap();
+        until("snowy finishes the tagged item", async || {
+            matches!(
+                world.card("note").await,
+                Some(CardState::Done { plume, .. }) if plume == snowy
+            )
+        })
+        .await;
+        let note = world.api.detail(&"note".parse().unwrap()).await.unwrap();
+        let note_commit = note.result.unwrap().final_commit.unwrap();
+        assert_eq!(
+            commit_identities(&world.mirror(), note_commit.as_str()),
+            "Wren <wren@example.com> | Wren <wren@example.com>"
+        );
+        let status = world.socket.status().await.unwrap();
+        assert_eq!(status.identity.as_ref(), Some(&roost_id));
+        let chosen = status.plumes[0].identity.as_ref().unwrap();
+        assert_eq!(
+            (&chosen.identity, chosen.source),
+            (&own_id, IdentitySource::Plume)
+        );
+        world.assert_global_config(GLOBAL_IDENTITY);
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_any_identity_the_roost_holds_work_until_one_is_set() {
+        let world = World::without_identity().await;
+        let roost = world.start().await;
+        assert_eq!(world.socket.status().await.unwrap().identity, None);
+        world.spawn(tawny(), "careful").await;
+        until("the plume is held for lacking an identity", async || {
+            let status = world.socket.status().await.unwrap();
+            status
+                .plumes
+                .iter()
+                .any(|plume| matches!(&plume.doing, Doing::Held { why, .. } if why == NO_IDENTITY))
+        })
+        .await;
+        let status = world.socket.status().await.unwrap();
+        assert_eq!(status.plumes[0].identity, None);
+        assert_eq!(world.item().await.card.state, CardState::Open);
+        assert!(!world.home.path().join("pids/begun").exists());
+        assert_eq!(std::fs::read_to_string(world.global_config()).unwrap(), "");
+        assert!(!world.home_config().exists());
+
+        let machine_config = "[user]\n\tname = Machine Person\n\temail = machine@example.com\n";
+        std::fs::write(world.global_config(), machine_config).unwrap();
+        until(
+            "the plume picks up the machine identity and finishes",
+            async || {
+                matches!(
+                    world.item().await.card.state,
+                    CardState::Done { plume, .. } if plume == tawny()
+                )
+            },
+        )
+        .await;
+        let commit = world.item().await.result.unwrap().final_commit.unwrap();
+        assert_eq!(
+            commit_identities(&world.mirror(), commit.as_str()),
+            "Machine Person <machine@example.com> | Machine Person <machine@example.com>"
+        );
+        let status = world.socket.status().await.unwrap();
+        assert_eq!(
+            status.plumes[0]
+                .identity
+                .as_ref()
+                .map(|chosen| (chosen.identity.words(), chosen.source)),
+            Some((
+                "Machine Person <machine@example.com>".to_owned(),
+                IdentitySource::Machine
+            ))
+        );
+        assert_eq!(
+            std::fs::read_to_string(world.global_config()).unwrap(),
+            machine_config
+        );
+        assert!(!world.home_config().exists());
         roost.signal("-TERM");
         assert!(roost.wait().success());
     }

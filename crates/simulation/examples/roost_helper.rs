@@ -220,8 +220,7 @@ fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {
 }
 
 fn git(args: &[&str]) -> io::Result<()> {
-    let identity = ["-c", "user.name=Test", "-c", "user.email=test@localhost"];
-    let done = Command::new("git").args(identity).args(args).status()?;
+    let done = Command::new("git").args(args).status()?;
     if done.success() {
         Ok(())
     } else {
