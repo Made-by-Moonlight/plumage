@@ -474,7 +474,9 @@ const FILING: &str = "File the thread from the conversation, as a person would: 
 const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and which you would \
      take and why. Read the code so that what you say holds, but write for the person, not for a \
      programmer. If the thread is ready for it, propose one decision with the work items that \
-     carry it out, each with an outcome that can be checked. A person accepts, edits or discards what you propose: you cannot record a \
+     carry it out, each with an outcome that can be checked. When work changes what a person sees, \
+     put the design repo in that draft's `reads`, read its `screen-notes`, and name the matching \
+     screen in the outcome so the plume can judge the work against it. A person accepts, edits or discards what you propose: you cannot record a \
      decision or put anything on the board. Ask the person what you need to know instead of \
      guessing.";
 
