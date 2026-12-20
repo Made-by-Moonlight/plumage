@@ -1,12 +1,14 @@
 use std::error::Error;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BranchName, CommitId, Craft, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
     ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage, Statement, Tag, ThreadId,
-    Verdict,
+    UnixMillis, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
@@ -15,7 +17,7 @@ use super::wording;
 use crate::crossing;
 use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
-    CheckoutError, ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers,
+    CheckoutError, ClaimAction, Clock, DesignApiError, JudgeItemError, Judgement, Leftovers,
     LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
     ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
     SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, StatusSaid, Submission,
@@ -385,6 +387,39 @@ enum NoItem {
     Anymore,
 }
 
+/// Notices when the plume has said nothing about how it is going for longer than a limit.
+pub(super) struct StatusWatch {
+    now: Arc<dyn Fn() -> UnixMillis + Send + Sync>,
+    limit: Duration,
+    last_said: Option<UnixMillis>,
+}
+
+impl fmt::Debug for StatusWatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatusWatch")
+            .field("limit", &self.limit)
+            .field("last_said", &self.last_said)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StatusWatch {
+    pub(super) fn said(&mut self) {
+        self.last_said = Some((self.now)());
+    }
+
+    /// How long ago the status was said, when that is past the limit. Asking again starts the
+    /// wait over, so the plume is reminded once per limit and not on every call.
+    pub(super) fn stale_for(&mut self) -> Option<Duration> {
+        let now = (self.now)();
+        let age = now.since(self.last_said?);
+        (age > self.limit).then(|| {
+            self.last_said = Some(now);
+            age
+        })
+    }
+}
+
 /// One agent session of one plume, which works on at most one item.
 ///
 /// Every call takes the session exclusively, so two tool calls that arrive together are answered
@@ -400,6 +435,7 @@ pub struct AgentSession<B, W> {
     unrecorded: Vec<Leftovers>,
     /// Set for a designer's session, which writes one reply in this thread and does nothing else.
     pub(super) replying: Option<ThreadId>,
+    pub(super) watch: Option<StatusWatch>,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -435,6 +471,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             replying: None,
+            watch: None,
         })
     }
 
@@ -455,7 +492,20 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             replying: Some(thread),
+            watch: None,
         }
+    }
+
+    /// Has answers carry a reminder to call `status` once the last one is older than `limit`.
+    /// Nothing is said while the plume has not given a status at all.
+    #[must_use]
+    pub fn reminding_after(mut self, clock: impl Clock + 'static, limit: Duration) -> Self {
+        self.watch = Some(StatusWatch {
+            now: Arc::new(move || clock.now()),
+            limit,
+            last_said: None,
+        });
+        self
     }
 
     /// Where to start the harness. The item's files appear here when it calls `whoami`.
@@ -1026,7 +1076,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             .report_status(&item, &self.seat.plume, &said)
             .await;
         match reported {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                if let Some(watch) = &mut self.watch {
+                    watch.said();
+                }
+                Ok(())
+            }
             Err(
                 ReportStatusError::NotFound
                 | ReportStatusError::NotClaimed

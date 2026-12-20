@@ -434,6 +434,39 @@ mod agent_session {
     }
 
     #[test]
+    fn a_stale_status_adds_a_reminder_to_the_next_answer_and_a_missing_one_adds_none() {
+        let world = World::with_item("a");
+        let clock = FakeClock::default();
+        let mut session = world
+            .working("tawny")
+            .reminding_after(clock.clone(), Duration::from_secs(600));
+        let note = || AgentCall::SaveHandoff(handoff("Reading."));
+
+        clock.set(UnixMillis::new(3_600_000));
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
+
+        assert!(
+            !say(
+                &mut session,
+                AgentCall::Status(said(Phase::Reading, "Reading.", None))
+            )
+            .failed
+        );
+        clock.set(UnixMillis::new(3_600_000 + 600_000));
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
+
+        clock.set(UnixMillis::new(3_600_000 + 601_000));
+        let reminded = say(&mut session, note());
+        assert!(
+            reminded
+                .text
+                .contains("Reminder: your last status is 10 min old")
+        );
+        assert!(!reminded.failed);
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
+    }
+
+    #[test]
     fn a_status_needs_an_item_and_can_fail_without_ending_the_session() {
         let world = World::with_item("a");
         let mut session = world.open("tawny");
