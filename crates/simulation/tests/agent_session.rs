@@ -131,6 +131,7 @@ mod agent_session {
                 checks: Vec::new(),
             };
             let seat = Seat {
+                craft: None,
                 plume: PlumeName::parse(who).unwrap(),
                 tags: Vec::new(),
                 repo: source.clone(),

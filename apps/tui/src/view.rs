@@ -192,7 +192,7 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{BoardView, Card, CardState};
-    use plumage_kernel::{ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
+    use plumage_kernel::{Craft, ItemKind, ItemName, PlumeName, Tag, Title, UnixMillis};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -241,6 +241,7 @@ mod tests {
                     "token-rotation",
                     ItemKind::Work,
                     CardState::Claimed {
+                        craft: Some(Craft::parse("claude", Some("opus"), Some("high")).unwrap()),
                         plume: tawny.clone(),
                         renewed_at: UnixMillis::new(100_000),
                         paused: None,
@@ -256,6 +257,7 @@ mod tests {
                     "atomic-claims",
                     ItemKind::Work,
                     CardState::Done {
+                        craft: None,
                         plume: tawny,
                         at: UnixMillis::new(60_000),
                         verdict: None,

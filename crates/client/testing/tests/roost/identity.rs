@@ -5,6 +5,7 @@ use plumage_client_app::{
     Doing, GitIdentity, IdentitySource, NO_IDENTITY, PlumeRecords as _, Roost, RoostControlError,
 };
 use plumage_client_testing::FakeRoostPorts;
+use plumage_kernel::Craft;
 
 use super::{World, builder, held_because, plume};
 
@@ -31,6 +32,18 @@ fn every_launch_carried(world: &World, wanted: &GitIdentity) {
     assert!(launches.iter().all(|launch| launch.identity == *wanted));
     let used = world.0.workspaces.identity_of(&plume("tawny"));
     assert_eq!(used.as_ref(), Some(wanted));
+}
+
+#[test]
+fn a_plumes_workspaces_commit_with_its_harness_and_model_as_trailers() {
+    let world = World::with_item("a");
+    world.0.harnesses.every_agent(builder());
+    let status = world.doing_after(HOUR);
+    world.has_finished("a", &status.doing);
+    assert_eq!(
+        world.0.workspaces.craft_of(&plume("tawny")),
+        Some(Craft::parse("fake", Some("small"), None).unwrap())
+    );
 }
 
 #[test]

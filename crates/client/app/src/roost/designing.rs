@@ -99,6 +99,7 @@ impl<P: RoostPorts> Keeper<P> {
             return self.give_up_on_plume(why);
         };
         let seat = Seat {
+            craft: None,
             plume: setup.plume,
             tags: setup.tags,
             repo,

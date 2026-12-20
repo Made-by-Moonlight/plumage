@@ -25,7 +25,7 @@ use plumage_client_app::{
     ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
     WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
@@ -69,6 +69,7 @@ pub struct GitWorkspaces {
     root: PathBuf,
     git: Git,
     identities: Arc<Mutex<BTreeMap<PlumeName, Identity>>>,
+    crafts: Arc<Mutex<BTreeMap<PlumeName, Craft>>>,
 }
 
 #[derive(Debug)]
@@ -97,6 +98,7 @@ impl GitWorkspaces {
                 steps: Steps::default(),
             },
             identities: Arc::default(),
+            crafts: Arc::default(),
         })
     }
 
@@ -107,6 +109,11 @@ impl GitWorkspaces {
             .unwrap_or_else(PoisonError::into_inner);
         let known = identities.get(plume);
         known.unwrap_or(&self.git.identity).clone()
+    }
+
+    fn craft_of(&self, plume: &PlumeName) -> Option<Craft> {
+        let crafts = self.crafts.lock().unwrap_or_else(PoisonError::into_inner);
+        crafts.get(plume).cloned()
     }
 
     fn folder_of(&self, plume: &PlumeName, repo: &RepoName) -> PathBuf {
@@ -122,7 +129,8 @@ impl GitWorkspaces {
         let identity = self.identity_of(plume);
         let lock = Lock::take(&folder, "lock", self.git.limits.lock)
             .await?
-            .committing_as(identity);
+            .committing_as(identity)
+            .crafted_with(self.craft_of(plume));
         let sweep = folder.clone();
         disk::aside(&lock, move || {
             for entry in disk::entries(&sweep)? {
@@ -977,6 +985,11 @@ impl Workspaces for GitWorkspaces {
         GitIdentity::parse(&found.name, &found.email)
             .map(Some)
             .unwrap_or_default()
+    }
+
+    fn use_craft(&self, plume: &PlumeName, craft: &Craft) {
+        let mut crafts = self.crafts.lock().unwrap_or_else(PoisonError::into_inner);
+        crafts.insert(plume.clone(), craft.clone());
     }
 
     fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity) {

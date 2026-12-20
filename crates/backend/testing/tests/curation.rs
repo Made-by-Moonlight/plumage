@@ -110,6 +110,7 @@ mod curation {
                 lease: LEASE,
             };
             let assignee = Assignee {
+                craft: None,
                 plume: plume(who),
                 repos: [RepoName::parse("plumage").unwrap()].into(),
                 tags: BTreeSet::new(),
@@ -352,6 +353,7 @@ mod curation {
         let mut stored = block_on(world.store.get(&name("first"))).unwrap().unwrap();
         stored.item.state =
             plumage_backend_domain::ItemState::Done(plumage_backend_domain::Completion {
+                craft: None,
                 by: plume("tawny"),
                 at: UnixMillis::new(1),
                 verdict: None,

@@ -193,6 +193,16 @@ message Claimed {
   optional int64 paused_at_ms = 5;
   // How many submissions in a row failed their checks under this claim's plume.
   uint32 failed_tries = 6;
+  // What the plume worked with when it was assigned the item. Not set if it did not say.
+  Craft craft = 7;
+}
+
+// The harness, model and effort behind a piece of work. Empty strings mean the harness's own choice.
+message Craft {
+  // Such as `claude`.
+  string harness = 1;
+  string model = 2;
+  string effort = 3;
 }
 
 message Done {
@@ -200,6 +210,8 @@ message Done {
   int64 done_at_ms = 2;
   // Set for verifications. Unspecified for ones closed before verdicts; those never count as a pass.
   Verdict verdict = 3;
+  // What the plume that finished the item worked with. Not set if it did not say.
+  Craft craft = 4;
 }
 
 enum Verdict {
@@ -397,6 +409,8 @@ message AssignItemRequest {
   // Every repo the plume's roost has. An item is offered only if its repo and every repo it reads are
   // among these and `repo`. Asking also tells the server that some roost has these repos.
   repeated string repos = 5;
+  // What the plume works with. Recorded on the item it is given and shown beside the plume.
+  Craft craft = 6;
 }
 
 message AssignItemResponse {
@@ -640,6 +654,8 @@ message Plume {
   repeated string repos = 3;
   repeated string tags = 4;
   int64 asked_ms = 5;
+  // What it worked with when it last asked. Not set if it did not say, or for designers.
+  Craft craft = 6;
 }
 
 message ListPlumesRequest {}

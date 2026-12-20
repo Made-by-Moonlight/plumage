@@ -7,6 +7,7 @@ use std::time::Duration;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use plumage_client_app::RemoteAddress;
+use plumage_kernel::Craft;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
@@ -17,6 +18,25 @@ use crate::trouble::{Broken, Trouble};
 use crate::{Identity, Limits};
 
 pub const REMOTE: &str = "plumage-upstream";
+
+const TRAILER_HOOKS: &str = "plumage-hooks";
+const TRAILER_HOOK: &str = "prepare-commit-msg";
+
+fn shell_quoted(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+fn trailer_hook(craft: &Craft) -> String {
+    let trailers: Vec<String> = craft
+        .trailers()
+        .iter()
+        .map(|(token, value)| format!("--trailer {}", shell_quoted(&format!("{token}: {value}"))))
+        .collect();
+    format!(
+        "#!/bin/sh\nexec git interpret-trailers --in-place --if-exists replace {} \"$1\"\n",
+        trailers.join(" ")
+    )
+}
 
 const FIXED_CONFIG: [(&str, &str); 21] = [
     ("core.hooksPath", "/dev/null"),
@@ -256,6 +276,28 @@ impl Git {
                 .arg(value);
             self.run(set).await?;
         }
+        self.write_trailers(lock, repo, &config).await
+    }
+
+    async fn write_trailers(&self, lock: &Lock, repo: &Path, config: &Path) -> Result<(), Trouble> {
+        let Some(craft) = lock.craft() else {
+            return Ok(());
+        };
+        let hooks = repo.join(TRAILER_HOOKS);
+        let script = trailer_hook(craft);
+        let folder = hooks.clone();
+        disk::aside(lock, move || {
+            disk::ensure_folder(&folder)?;
+            disk::write_executable(&folder.join(TRAILER_HOOK), script.as_bytes())
+        })
+        .await?;
+        let point = Call::new(lock, ["config", "--no-includes", "--file"])
+            .arg(config)
+            .arg("--replace-all")
+            .arg("--")
+            .arg("core.hooksPath")
+            .arg(format!(".git/{TRAILER_HOOKS}"));
+        self.run(point).await?;
         Ok(())
     }
 

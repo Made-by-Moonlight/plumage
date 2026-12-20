@@ -61,6 +61,7 @@ mod roost {
 
     fn setup(who: &str) -> PlumeSetup {
         PlumeSetup {
+            effort: None,
             plume: plume(who),
             harness: "fake".to_owned(),
             model: Some("small".to_owned()),

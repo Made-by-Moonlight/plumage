@@ -23,22 +23,24 @@ use crate::{FakeClock, InjectedFault};
 pub const PAUSE_LIMIT: Duration = Duration::from_hours(8);
 
 fn claimed(plume: &PlumeName, now: UnixMillis, before: &CardState) -> CardState {
-    let failed_tries = match before {
+    let (failed_tries, craft) = match before {
         CardState::Claimed {
             plume: by,
             failed_tries,
+            craft,
             ..
-        } if by == plume => *failed_tries,
+        } if by == plume => (*failed_tries, craft.clone()),
         CardState::Claimed { .. }
         | CardState::Open
         | CardState::Waiting(_)
-        | CardState::Done { .. } => 0,
+        | CardState::Done { .. } => (0, None),
     };
     CardState::Claimed {
         plume: plume.clone(),
         renewed_at: now,
         paused: None,
         failed_tries,
+        craft,
     }
 }
 
@@ -46,11 +48,21 @@ fn texts<T: ToString>(values: &[T]) -> Vec<String> {
     values.iter().map(ToString::to_string).collect()
 }
 
-fn done(plume: &PlumeName, now: UnixMillis, verdict: Option<Verdict>) -> CardState {
+fn done(
+    before: &CardState,
+    plume: &PlumeName,
+    now: UnixMillis,
+    verdict: Option<Verdict>,
+) -> CardState {
+    let craft = match before {
+        CardState::Claimed { craft, .. } => craft.clone(),
+        CardState::Open | CardState::Waiting(_) | CardState::Done { .. } => None,
+    };
     CardState::Done {
         plume: plume.clone(),
         at: now,
         verdict,
+        craft,
     }
 }
 
@@ -61,10 +73,12 @@ fn paused(now: UnixMillis, state: &CardState) -> CardState {
             renewed_at,
             paused: None,
             failed_tries,
+            craft,
         } => CardState::Claimed {
             plume: plume.clone(),
             renewed_at: *renewed_at,
             failed_tries: *failed_tries,
+            craft: craft.clone(),
             paused: Some(Pausing {
                 since: now,
                 until: now.plus(PAUSE_LIMIT),
@@ -191,7 +205,7 @@ impl FakeBoardApi {
             if &item.card.name == name
                 && let CardState::Claimed { plume, .. } = &item.card.state
             {
-                item.card.state = done(plume, now, None);
+                item.card.state = done(&item.card.state, plume, now, None);
             }
         }
     }
@@ -649,6 +663,7 @@ impl FakeBoardApi {
                 repos: assignee.repos.iter().cloned().collect(),
                 tags: assignee.tags.iter().cloned().collect(),
                 asked_at: now,
+                craft: assignee.craft.clone(),
             },
         );
         let plume = &assignee.plume;
@@ -685,6 +700,9 @@ impl FakeBoardApi {
             })
             .map(|(item, _)| {
                 item.card.state = claimed(plume, now, &item.card.state);
+                if let CardState::Claimed { craft, .. } = &mut item.card.state {
+                    craft.clone_from(&assignee.craft);
+                }
                 item.card.claimed_before = true;
                 item.card.clone()
             }))
@@ -778,7 +796,7 @@ impl FakeBoardApi {
             | CardState::Open
             | CardState::Waiting(_)
             | CardState::Done { .. } => {
-                item.card.state = done(plume, now, None);
+                item.card.state = done(&item.card.state.clone(), plume, now, None);
             }
         }
         let report = reported(item, passed);
@@ -1024,6 +1042,7 @@ impl FakeBoardApi {
                 repos: repos.iter().cloned().collect(),
                 tags: BTreeSet::new(),
                 asked_at: now,
+                craft: None,
             },
         );
         let lease = state.reply_lease();
@@ -1308,7 +1327,12 @@ impl BoardApi for FakeBoardApi {
         self.answering().await;
         self.nothing_to_explain(name)?;
         self.record("judge", name, plume, |item, now| {
-            item.card.state = done(plume, now, Some(judgement.verdict));
+            item.card.state = done(
+                &item.card.state.clone(),
+                plume,
+                now,
+                Some(judgement.verdict),
+            );
             item.result = Some(WorkResult {
                 summary: judgement.reasons.clone(),
                 final_commit: judgement.commit.clone(),

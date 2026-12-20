@@ -296,6 +296,7 @@ mod tests {
                 plume: PlumeName::parse("wren").unwrap(),
                 at: UnixMillis::new(HOUR),
                 verdict: None,
+                craft: None,
             },
             ..card
         }

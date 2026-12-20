@@ -33,6 +33,8 @@ pub struct Stored {
     harness: String,
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     remote: Option<String>,
@@ -349,6 +351,7 @@ impl Stored {
             plume: setup.plume.to_string(),
             harness: setup.harness.clone(),
             model: setup.model.clone(),
+            effort: setup.effort.clone(),
             repo: None,
             remote: None,
             tags: setup.tags.iter().map(ToString::to_string).collect(),
@@ -426,6 +429,7 @@ impl Stored {
                 plume: parse("plume", &self.plume)?,
                 harness: self.harness,
                 model: self.model,
+                effort: self.effort,
                 tags: self
                     .tags
                     .iter()

@@ -1511,14 +1511,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   AreaDto dco_decode_area_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return AreaDto(
       tag: dco_decode_String(arr[0]),
       items: dco_decode_u_32(arr[1]),
       open: dco_decode_u_32(arr[2]),
       waiting: dco_decode_u_32(arr[3]),
       plumes: dco_decode_opt_list_String(arr[4]),
+      plumeCrafts: dco_decode_opt_list_plume_craft_dto(arr[5]),
     );
   }
 
@@ -1639,21 +1640,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       subtitle: dco_decode_String(arr[1]),
       kind: dco_decode_card_kind(arr[2]),
       status: dco_decode_card_status(arr[3]),
       holder: dco_decode_opt_String(arr[4]),
-      when: dco_decode_String(arr[5]),
-      tags: dco_decode_list_String(arr[6]),
-      questionId: dco_decode_opt_String(arr[7]),
-      withdrawn: dco_decode_bool(arr[8]),
-      linkLines: dco_decode_list_String(arr[9]),
-      waitsSummary: dco_decode_opt_String(arr[10]),
-      chain: dco_decode_list_String(arr[11]),
+      holderCraft: dco_decode_opt_String(arr[5]),
+      when: dco_decode_String(arr[6]),
+      tags: dco_decode_list_String(arr[7]),
+      questionId: dco_decode_opt_String(arr[8]),
+      withdrawn: dco_decode_bool(arr[9]),
+      linkLines: dco_decode_list_String(arr[10]),
+      waitsSummary: dco_decode_opt_String(arr[11]),
+      chain: dco_decode_list_String(arr[12]),
     );
   }
 
@@ -2107,6 +2109,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlumeCraftDto> dco_decode_list_plume_craft_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_plume_craft_dto).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -2262,6 +2270,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
+  }
+
+  @protected
+  List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_list_plume_craft_dto(raw);
+  }
+
+  @protected
+  PlumeCraftDto dco_decode_plume_craft_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PlumeCraftDto(
+      plume: dco_decode_String(arr[0]),
+      craft: dco_decode_String(arr[1]),
+    );
   }
 
   @protected
@@ -2624,12 +2650,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_open = sse_decode_u_32(deserializer);
     var var_waiting = sse_decode_u_32(deserializer);
     var var_plumes = sse_decode_opt_list_String(deserializer);
+    var var_plumeCrafts = sse_decode_opt_list_plume_craft_dto(deserializer);
     return AreaDto(
       tag: var_tag,
       items: var_items,
       open: var_open,
       waiting: var_waiting,
       plumes: var_plumes,
+      plumeCrafts: var_plumeCrafts,
     );
   }
 
@@ -2768,6 +2796,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_kind = sse_decode_card_kind(deserializer);
     var var_status = sse_decode_card_status(deserializer);
     var var_holder = sse_decode_opt_String(deserializer);
+    var var_holderCraft = sse_decode_opt_String(deserializer);
     var var_when = sse_decode_String(deserializer);
     var var_tags = sse_decode_list_String(deserializer);
     var var_questionId = sse_decode_opt_String(deserializer);
@@ -2781,6 +2810,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       kind: var_kind,
       status: var_status,
       holder: var_holder,
+      holderCraft: var_holderCraft,
       when: var_when,
       tags: var_tags,
       questionId: var_questionId,
@@ -3383,6 +3413,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlumeCraftDto> sse_decode_list_plume_craft_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlumeCraftDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_plume_craft_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -3671,6 +3715,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  List<PlumeCraftDto>? sse_decode_opt_list_plume_craft_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_list_plume_craft_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  PlumeCraftDto sse_decode_plume_craft_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_plume = sse_decode_String(deserializer);
+    var var_craft = sse_decode_String(deserializer);
+    return PlumeCraftDto(plume: var_plume, craft: var_craft);
   }
 
   @protected
@@ -4047,6 +4112,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_32(self.open, serializer);
     sse_encode_u_32(self.waiting, serializer);
     sse_encode_opt_list_String(self.plumes, serializer);
+    sse_encode_opt_list_plume_craft_dto(self.plumeCrafts, serializer);
   }
 
   @protected
@@ -4187,6 +4253,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_card_kind(self.kind, serializer);
     sse_encode_card_status(self.status, serializer);
     sse_encode_opt_String(self.holder, serializer);
+    sse_encode_opt_String(self.holderCraft, serializer);
     sse_encode_String(self.when, serializer);
     sse_encode_list_String(self.tags, serializer);
     sse_encode_opt_String(self.questionId, serializer);
@@ -4636,6 +4703,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_plume_craft_dto(
+    List<PlumeCraftDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_plume_craft_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -4908,6 +4987,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_list_String(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_opt_list_plume_craft_dto(
+    List<PlumeCraftDto>? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_list_plume_craft_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_plume_craft_dto(
+    PlumeCraftDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.plume, serializer);
+    sse_encode_String(self.craft, serializer);
   }
 
   @protected

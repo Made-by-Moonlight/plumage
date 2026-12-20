@@ -142,6 +142,7 @@ class AreaDto {
   final int open;
   final int waiting;
   final List<String>? plumes;
+  final List<PlumeCraftDto>? plumeCrafts;
 
   const AreaDto({
     required this.tag,
@@ -149,6 +150,7 @@ class AreaDto {
     required this.open,
     required this.waiting,
     this.plumes,
+    this.plumeCrafts,
   });
 
   @override
@@ -157,7 +159,8 @@ class AreaDto {
       items.hashCode ^
       open.hashCode ^
       waiting.hashCode ^
-      plumes.hashCode;
+      plumes.hashCode ^
+      plumeCrafts.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -168,7 +171,8 @@ class AreaDto {
           items == other.items &&
           open == other.open &&
           waiting == other.waiting &&
-          plumes == other.plumes;
+          plumes == other.plumes &&
+          plumeCrafts == other.plumeCrafts;
 }
 
 class AreaLinkDto {
@@ -257,6 +261,7 @@ class CardDto {
   final CardKind kind;
   final CardStatus status;
   final String? holder;
+  final String? holderCraft;
   final String when;
   final List<String> tags;
   final String? questionId;
@@ -271,6 +276,7 @@ class CardDto {
     required this.kind,
     required this.status,
     this.holder,
+    this.holderCraft,
     required this.when,
     required this.tags,
     this.questionId,
@@ -287,6 +293,7 @@ class CardDto {
       kind.hashCode ^
       status.hashCode ^
       holder.hashCode ^
+      holderCraft.hashCode ^
       when.hashCode ^
       tags.hashCode ^
       questionId.hashCode ^
@@ -305,6 +312,7 @@ class CardDto {
           kind == other.kind &&
           status == other.status &&
           holder == other.holder &&
+          holderCraft == other.holderCraft &&
           when == other.when &&
           tags == other.tags &&
           questionId == other.questionId &&
@@ -1101,6 +1109,24 @@ class NeighbourDto {
           runtimeType == other.runtimeType &&
           area == other.area &&
           steps == other.steps;
+}
+
+class PlumeCraftDto {
+  final String plume;
+  final String craft;
+
+  const PlumeCraftDto({required this.plume, required this.craft});
+
+  @override
+  int get hashCode => plume.hashCode ^ craft.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlumeCraftDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          craft == other.craft;
 }
 
 class ProposalDto {

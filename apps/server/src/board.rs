@@ -86,8 +86,10 @@ fn assignee(request: &pb::AssignItemRequest) -> Result<Assignee, Status> {
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
     let repos = reader.repos(&request.repo, &request.repos);
     let tags = reader.many("tags", &request.tags, Tag::parse);
+    let craft = reader.craft(request.craft.as_ref());
     match plume {
         Some(plume) if reader.violations.is_empty() => Ok(Assignee {
+            craft,
             plume,
             repos,
             tags,

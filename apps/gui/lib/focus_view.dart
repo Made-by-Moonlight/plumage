@@ -301,6 +301,11 @@ class FocusInspector extends StatelessWidget {
               : '${_counted(plumes.length, 'plume', 'plumes')} present',
           style: TextStyle(color: colors.textMuted, fontSize: 13),
         ),
+        for (final seen in area.plumeCrafts ?? const <PlumeCraftDto>[])
+          Text(
+            '${seen.plume} using ${seen.craft}',
+            style: TextStyle(color: colors.textMuted, fontSize: 13),
+          ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         Row(
           children: [

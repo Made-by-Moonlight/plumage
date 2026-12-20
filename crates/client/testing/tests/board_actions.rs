@@ -368,6 +368,7 @@ mod board_actions {
 
     fn assignee() -> Assignee {
         Assignee {
+            craft: None,
             plume: tawny(),
             repos: vec![RepoName::parse("plumage").unwrap()],
             tags: Vec::new(),
@@ -1306,6 +1307,7 @@ mod board_actions {
         assert_eq!(block_on(actions.plumes()).unwrap(), []);
 
         block_on(actions.assign_item(&Assignee {
+            craft: None,
             plume: PlumeName::parse("wren").unwrap(),
             repos: vec![repo.clone()],
             tags: vec![auth.clone()],
@@ -1323,6 +1325,7 @@ mod board_actions {
             block_on(actions.plumes()).unwrap(),
             [
                 PlumePresence {
+                    craft: None,
                     plume: PlumeName::parse("kite").unwrap(),
                     role: PlumeRole::Designer,
                     repos: BTreeSet::from([repo.clone()]),
@@ -1330,6 +1333,7 @@ mod board_actions {
                     asked_at: UnixMillis::new(2000),
                 },
                 PlumePresence {
+                    craft: None,
                     plume: PlumeName::parse("wren").unwrap(),
                     role: PlumeRole::Builder,
                     repos: BTreeSet::from([repo.clone()]),
@@ -1340,6 +1344,7 @@ mod board_actions {
         );
 
         let noted = PlumePresence {
+            craft: None,
             plume: PlumeName::parse("kite").unwrap(),
             role: PlumeRole::Designer,
             repos: BTreeSet::from([repo]),

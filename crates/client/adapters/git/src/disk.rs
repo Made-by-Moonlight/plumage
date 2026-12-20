@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use plumage_kernel::Craft;
 use sha2::{Digest, Sha256};
 use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System, UpdateKind};
 use tokio::task::spawn_blocking;
@@ -27,6 +28,7 @@ pub struct Lock {
     path: PathBuf,
     folder: PathBuf,
     identity: Option<Identity>,
+    craft: Option<Craft>,
 }
 
 impl Lock {
@@ -43,6 +45,7 @@ impl Lock {
                         path,
                         folder: folder.to_owned(),
                         identity: None,
+                        craft: None,
                     });
                 }
                 Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
@@ -66,6 +69,15 @@ impl Lock {
 
     pub fn identity(&self) -> Option<&Identity> {
         self.identity.as_ref()
+    }
+
+    pub fn crafted_with(mut self, craft: Option<Craft>) -> Self {
+        self.craft = craft;
+        self
+    }
+
+    pub fn craft(&self) -> Option<&Craft> {
+        self.craft.as_ref()
     }
 
     pub fn folder(&self) -> &Path {
@@ -192,6 +204,18 @@ pub fn entries(folder: &Path) -> Result<Vec<DirEntry>, Trouble> {
     )?;
     found.sort_by_key(DirEntry::file_name);
     Ok(found)
+}
+
+pub fn ensure_folder(path: &Path) -> Result<(), Trouble> {
+    at(path, fs::create_dir_all(path))
+}
+
+pub fn write_executable(path: &Path, content: &[u8]) -> Result<(), Trouble> {
+    write_safely(path, content)?;
+    at(
+        path,
+        fs::set_permissions(path, Permissions::from_mode(0o755)),
+    )
 }
 
 pub fn write_safely(path: &Path, content: &[u8]) -> Result<(), Trouble> {

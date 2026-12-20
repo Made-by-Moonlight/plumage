@@ -164,10 +164,13 @@ impl<P: RoostPorts> Keeper<P> {
             known.machine = machine;
             known.identity_for(own.as_ref())
         }?;
-        let plume = self.ledger.record().setup.plume;
+        let setup = self.ledger.record().setup;
+        if let Some(craft) = setup.craft() {
+            self.ports.workspaces().use_craft(&setup.plume, &craft);
+        }
         self.ports
             .workspaces()
-            .use_identity(&plume, &chosen.identity);
+            .use_identity(&setup.plume, &chosen.identity);
         Some(chosen.identity)
     }
 
@@ -392,9 +395,11 @@ impl<P: RoostPorts> Keeper<P> {
                     return Ok(Found::NoRepos);
                 }
                 let setup = self.ledger.record().setup;
+                let craft = setup.craft();
                 let assignee = Assignee {
                     plume: setup.plume,
                     repos,
+                    craft,
                     tags: setup.tags,
                 };
                 self.may_hold = true;
@@ -522,7 +527,9 @@ impl<P: RoostPorts> Keeper<P> {
     /// The seat of a session that works in this repo, and reads any other the roost has.
     pub(super) fn seat(&self, repo: &RepoName) -> Result<Seat, Trouble> {
         let setup = self.ledger.record().setup;
+        let craft = setup.craft();
         Ok(Seat {
+            craft,
             plume: setup.plume,
             tags: setup.tags,
             repo: self.source(repo)?,

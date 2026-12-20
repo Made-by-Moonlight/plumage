@@ -77,6 +77,24 @@ macro_rules! text_type {
 }
 
 text_type!(
+    /// The name of an agent harness, such as `claude`. One word.
+    HarnessName,
+    Shape::Word,
+    100
+);
+text_type!(
+    /// A model as its harness names it, such as `claude-opus-5-5`. One word.
+    ModelName,
+    Shape::Word,
+    200
+);
+text_type!(
+    /// How hard a harness is asked to think, as it names the level, such as `high`. One word.
+    EffortLevel,
+    Shape::Word,
+    100
+);
+text_type!(
     /// What is true once an item is done, in one sentence. One line, at most 300 characters.
     Outcome,
     Shape::Line,

@@ -434,6 +434,7 @@ mod tests {
 
     fn done(verdict: Option<Verdict>) -> CardState {
         CardState::Done {
+            craft: None,
             plume: plume("wren"),
             at: UnixMillis::new(50),
             verdict,

@@ -14,6 +14,7 @@ fn setup(name: &str) -> Result<PlumeSetup, Breach> {
         plume: must::<_, NameError>(name.parse(), "a plume has a name")?,
         harness: "claude".to_owned(),
         model: Some("haiku".to_owned()),
+        effort: Some("high".to_owned()),
         tags: vec![must::<_, NameError>("auth".parse(), "a tag has a name")?],
         role: Role::Builder,
     })

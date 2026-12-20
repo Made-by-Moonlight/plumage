@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use plumage_kernel::{CommitId, PlumeName, Prose, QuestionId, UnixMillis, Verdict};
+use plumage_kernel::{CommitId, Craft, PlumeName, Prose, QuestionId, UnixMillis, Verdict};
 
 use crate::{CheckRuns, Checked, Claim, Completion, HoldError, Item, ItemState, Task, WorkResult};
 
@@ -136,7 +136,7 @@ impl Item {
         }
         let passed = runs.all_passed();
         let state = if passed {
-            closed(plume, now, None)
+            closed(plume, now, None, claim.craft.clone())
         } else {
             ItemState::Claimed(Claim {
                 failed_tries: claim.failed_tries.saturating_add(1),
@@ -177,7 +177,7 @@ impl Item {
         judgement: &Judgement,
         reviewed: &Reviewed,
     ) -> Result<(Item, WorkResult), JudgeError> {
-        self.held_by(plume, now)?;
+        let claim = self.held_by(plume, now)?;
         if matches!(self.task, Task::Work) {
             return Err(JudgeError::VerdictOnWork);
         }
@@ -201,16 +201,22 @@ impl Item {
             final_commit: reviewed.commit.cloned(),
             checked: None,
         };
-        let state = closed(plume, now, Some(judgement.verdict));
+        let state = closed(plume, now, Some(judgement.verdict), claim.craft.clone());
         Ok((self.with_state(state), result))
     }
 }
 
-fn closed(by: &PlumeName, at: UnixMillis, verdict: Option<Verdict>) -> ItemState {
+fn closed(
+    by: &PlumeName,
+    at: UnixMillis,
+    verdict: Option<Verdict>,
+    craft: Option<Craft>,
+) -> ItemState {
     ItemState::Done(Completion {
         by: by.clone(),
         at,
         verdict,
+        craft,
     })
 }
 
@@ -220,7 +226,7 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CheckCommand, CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title,
+        CheckCommand, CommitId, Craft, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title,
         UnixMillis, Verdict,
     };
 
@@ -490,6 +496,50 @@ mod tests {
             ),
             Err(CheckError::ChecksOnVerification)
         );
+    }
+
+    #[test]
+    fn a_verdict_records_what_the_judge_worked_with() {
+        let craft = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
+        let (work, builders) = (done(), [plume("tawny")].into());
+        let reviewed = Reviewed {
+            work: &work,
+            commit: Some(&commit("a")),
+            builders,
+        };
+        let judgement = Judgement {
+            verdict: Verdict::Pass,
+            reasons: prose("Seen it."),
+            commit: None,
+        };
+        let (item, _) = held(verification(), "snowy")
+            .crafted_with(Some(&craft))
+            .judge(&plume("snowy"), at(2), &judgement, &reviewed)
+            .unwrap();
+        assert!(matches!(
+            &item.state,
+            ItemState::Done(done) if done.craft.as_ref() == Some(&craft)
+        ));
+    }
+
+    #[test]
+    fn passing_checks_record_what_the_builder_worked_with() {
+        let craft = Craft::parse("codex", None, None).unwrap();
+        let (item, result) = submitted("a");
+        let item = item.crafted_with(Some(&craft));
+        let tested = item
+            .check(
+                &plume("tawny"),
+                at(2),
+                Some(&result),
+                Some(&commit("a")),
+                all(true),
+            )
+            .unwrap();
+        assert!(matches!(
+            &tested.item.state,
+            ItemState::Done(done) if done.craft.as_ref() == Some(&craft)
+        ));
     }
 
     #[test]

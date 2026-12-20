@@ -41,6 +41,7 @@ impl<S: ItemStore + PresenceStore, C: Clock> AssignItem<'_, S, C> {
             repos: assignee.repos.clone(),
             tags: assignee.tags.clone(),
             asked_at: at,
+            craft: assignee.craft.clone(),
         };
         self.store
             .note_plume(&presence)

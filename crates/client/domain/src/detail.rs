@@ -184,6 +184,7 @@ mod tests {
         assert_eq!(unserved(&open), ["design", "docs"]);
         let claimed = detail(
             CardState::Claimed {
+                craft: None,
                 plume: PlumeName::parse("wren").unwrap(),
                 renewed_at: UnixMillis::new(0),
                 paused: None,

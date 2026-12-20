@@ -99,6 +99,9 @@ impl<P: RoostPorts> Roost<P> {
             if let Some(chosen) = known.identity_for(own.as_ref()) {
                 ports.workspaces().use_identity(plume, &chosen.identity);
             }
+            if let Some(craft) = ledger.record().setup.craft() {
+                ports.workspaces().use_craft(plume, &craft);
+            }
         }
     }
 
@@ -200,6 +203,7 @@ impl<P: RoostPorts> Roost<P> {
                 plume,
                 harness,
                 model: None,
+                effort: None,
                 tags: Vec::new(),
                 role: Role::Designer,
             }

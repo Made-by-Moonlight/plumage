@@ -93,6 +93,7 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         checks: Vec::new(),
     };
     let seat = Seat {
+        craft: None,
         plume: "tawny".parse().map_err(fault)?,
         tags: Vec::new(),
         repo: source.clone(),

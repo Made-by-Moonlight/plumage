@@ -77,6 +77,7 @@ pub struct CardDto {
     pub kind: CardKind,
     pub status: CardStatus,
     pub holder: Option<String>,
+    pub holder_craft: Option<String>,
     pub when: String,
     pub tags: Vec<String>,
     pub question_id: Option<String>,
@@ -509,6 +510,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             CardState::Done { .. } => CardStatus::Done,
         },
         holder: card.holder().map(ToString::to_string),
+        holder_craft: card.craft().map(ToString::to_string),
         when: card.when(view.now),
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
@@ -1800,7 +1802,8 @@ fn claim_section(detail: &ItemDetail) -> Option<SectionDto> {
         | CardState::Done { .. } => None,
     };
     let holder = detail.card.holder().map(|plume| row("held by", plume));
-    section("Claim", vec![holder, failed])
+    let craft = detail.card.craft().map(|craft| row("worked with", craft));
+    section("Claim", vec![holder, craft, failed])
 }
 
 fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
@@ -1993,6 +1996,12 @@ pub struct AreaDto {
     pub open: u32,
     pub waiting: u32,
     pub plumes: Option<Vec<String>>,
+    pub plume_crafts: Option<Vec<PlumeCraftDto>>,
+}
+
+pub struct PlumeCraftDto {
+    pub plume: String,
+    pub craft: String,
 }
 
 pub struct AreaLinkDto {
@@ -2084,6 +2093,15 @@ fn area_dto(area: &Area, plumes_known: bool) -> AreaDto {
         open: count(area.open),
         waiting: count(area.waiting),
         plumes: plumes_known.then(|| all(&area.plumes)),
+        plume_crafts: plumes_known.then(|| {
+            area.crafts
+                .iter()
+                .map(|(plume, craft)| PlumeCraftDto {
+                    plume: plume.to_string(),
+                    craft: craft.to_string(),
+                })
+                .collect()
+        }),
     }
 }
 

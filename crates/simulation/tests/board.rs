@@ -23,8 +23,8 @@ mod board {
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, DraftLabels,
-        ItemField, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId,
+        CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
+        DraftLabels, ItemField, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId,
         ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
         Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
         Verdict,
@@ -364,8 +364,27 @@ mod board {
             self.api.add(&new).await.unwrap();
         }
 
+        async fn add_here_verifying(&self, name: &str, work: &str) {
+            let mut new = draft(name, Some(work));
+            new.brief.repo = Some(RepoName::parse("plumage").unwrap());
+            self.api.add(&new).await.unwrap();
+        }
+
+        async fn card(&self, name: &str) -> plumage_client_domain::Card {
+            let cards = self.api.snapshot().await.unwrap().cards;
+            cards
+                .into_iter()
+                .find(|card| card.name.as_str() == name)
+                .unwrap()
+        }
+
         async fn assign(&self, plume: &str) -> Option<String> {
+            self.assign_with(plume, None).await
+        }
+
+        async fn assign_with(&self, plume: &str, craft: Option<Craft>) -> Option<String> {
             let assignee = Assignee {
+                craft,
                 plume: PlumeName::parse(plume).unwrap(),
                 repos: vec![RepoName::parse("plumage").unwrap()],
                 tags: vec!["auth".parse().unwrap()],
@@ -493,6 +512,75 @@ mod board {
     }
 
     #[tokio::test]
+    async fn the_harness_model_and_effort_behind_work_survive_the_trip_to_every_view() {
+        let world = World::start();
+        world.add_here("token-rotation").await;
+        world
+            .add_here_verifying("verify-token-rotation", "token-rotation")
+            .await;
+        let builder = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
+        let assigned = world.assign_with("tawny", Some(builder.clone())).await;
+        assert_eq!(assigned.as_deref(), Some("token-rotation"));
+
+        let held = world.card("token-rotation").await;
+        assert!(matches!(
+            &held.state,
+            CardState::Claimed { craft, .. } if craft.as_ref() == Some(&builder)
+        ));
+        assert_eq!(held.hands(), "tawny using claude opus (high)");
+
+        let built_at = commit("a1");
+        world
+            .submit("token-rotation", "tawny", Some(built_at.clone()))
+            .await
+            .unwrap();
+        world
+            .report(
+                "token-rotation",
+                "tawny",
+                Some(built_at),
+                &[run("just check", true), run("just test", true)],
+            )
+            .await
+            .unwrap();
+        let built = world.card("token-rotation").await;
+        assert!(matches!(
+            &built.state,
+            CardState::Done { craft, .. } if craft.as_ref() == Some(&builder)
+        ));
+
+        let judge = Craft::parse("codex", None, None).unwrap();
+        world.assign_with("snowy", Some(judge.clone())).await;
+        world
+            .judge("verify-token-rotation", "snowy", Verdict::Pass)
+            .await
+            .unwrap();
+        let verified = world.card("verify-token-rotation").await;
+        assert_eq!(verified.hands(), "snowy using codex");
+
+        let listed = BoardActions { api: &world.api }.plumes().await.unwrap();
+        let crafts: Vec<_> = listed
+            .iter()
+            .map(|seen| (seen.plume.to_string(), seen.craft.clone()))
+            .collect();
+        assert_eq!(
+            crafts,
+            [
+                ("snowy".to_owned(), Some(judge)),
+                ("tawny".to_owned(), Some(builder)),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plume_that_names_no_craft_leaves_its_work_without_one() {
+        let world = World::start();
+        world.add_here("plain").await;
+        world.assign("tawny").await;
+        assert_eq!(world.card("plain").await.hands(), "tawny");
+    }
+
+    #[tokio::test]
     async fn a_builder_and_a_designer_are_listed_with_their_tags() {
         let world = World::start();
         world.assign("wren").await;
@@ -516,6 +604,7 @@ mod board {
             listed,
             [
                 PlumePresence {
+                    craft: None,
                     plume: PlumeName::parse("kite").unwrap(),
                     role: PlumeRole::Designer,
                     repos: repo.clone(),
@@ -523,6 +612,7 @@ mod board {
                     asked_at: UnixMillis::new(1_005_000),
                 },
                 PlumePresence {
+                    craft: None,
                     plume: PlumeName::parse("wren").unwrap(),
                     role: PlumeRole::Builder,
                     repos: repo,
@@ -764,6 +854,7 @@ mod board {
             .unwrap();
         let refused = raw
             .assign_item(pb::AssignItemRequest {
+                craft: None,
                 plume: String::new(),
                 repo: String::new(),
                 tags: vec!["Not A Tag".to_owned()],
@@ -788,6 +879,7 @@ mod board {
             .await
             .unwrap();
         let ask = |repo: &str, repos: &[&str], plume: &str| pb::AssignItemRequest {
+            craft: None,
             plume: plume.to_owned(),
             repo: repo.to_owned(),
             tags: Vec::new(),

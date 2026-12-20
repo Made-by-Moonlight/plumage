@@ -14,6 +14,7 @@ mod files {
 
     fn record(name: &str) -> PlumeRecord {
         PlumeRecord::new(PlumeSetup {
+            effort: None,
             plume: name.parse().unwrap(),
             harness: "claude".to_owned(),
             model: None,

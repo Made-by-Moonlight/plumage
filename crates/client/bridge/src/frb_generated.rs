@@ -1759,12 +1759,15 @@ impl SseDecode for crate::api::AreaDto {
         let mut var_open = <u32>::sse_decode(deserializer);
         let mut var_waiting = <u32>::sse_decode(deserializer);
         let mut var_plumes = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_plumeCrafts =
+            <Option<Vec<crate::api::PlumeCraftDto>>>::sse_decode(deserializer);
         return crate::api::AreaDto {
             tag: var_tag,
             items: var_items,
             open: var_open,
             waiting: var_waiting,
             plumes: var_plumes,
+            plume_crafts: var_plumeCrafts,
         };
     }
 }
@@ -1852,6 +1855,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_kind = <crate::api::CardKind>::sse_decode(deserializer);
         let mut var_status = <crate::api::CardStatus>::sse_decode(deserializer);
         let mut var_holder = <Option<String>>::sse_decode(deserializer);
+        let mut var_holderCraft = <Option<String>>::sse_decode(deserializer);
         let mut var_when = <String>::sse_decode(deserializer);
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_questionId = <Option<String>>::sse_decode(deserializer);
@@ -1865,6 +1869,7 @@ impl SseDecode for crate::api::CardDto {
             kind: var_kind,
             status: var_status,
             holder: var_holder,
+            holder_craft: var_holderCraft,
             when: var_when,
             tags: var_tags,
             question_id: var_questionId,
@@ -2556,6 +2561,18 @@ impl SseDecode for Vec<crate::api::NeighbourDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::PlumeCraftDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PlumeCraftDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2836,6 +2853,29 @@ impl SseDecode for Option<Vec<String>> {
         } else {
             return None;
         }
+    }
+}
+
+impl SseDecode for Option<Vec<crate::api::PlumeCraftDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<Vec<crate::api::PlumeCraftDto>>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for crate::api::PlumeCraftDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_plume = <String>::sse_decode(deserializer);
+        let mut var_craft = <String>::sse_decode(deserializer);
+        return crate::api::PlumeCraftDto {
+            plume: var_plume,
+            craft: var_craft,
+        };
     }
 }
 
@@ -3342,6 +3382,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::AreaDto {
             self.open.into_into_dart().into_dart(),
             self.waiting.into_into_dart().into_dart(),
             self.plumes.into_into_dart().into_dart(),
+            self.plume_crafts.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3445,6 +3486,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.kind.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
             self.holder.into_into_dart().into_dart(),
+            self.holder_craft.into_into_dart().into_dart(),
             self.when.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
             self.question_id.into_into_dart().into_dart(),
@@ -4042,6 +4084,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::NeighbourDto> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlumeCraftDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.plume.into_into_dart().into_dart(),
+            self.craft.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PlumeCraftDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlumeCraftDto> for crate::api::PlumeCraftDto {
+    fn into_into_dart(self) -> crate::api::PlumeCraftDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::ProposalDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4485,6 +4543,7 @@ impl SseEncode for crate::api::AreaDto {
         <u32>::sse_encode(self.open, serializer);
         <u32>::sse_encode(self.waiting, serializer);
         <Option<Vec<String>>>::sse_encode(self.plumes, serializer);
+        <Option<Vec<crate::api::PlumeCraftDto>>>::sse_encode(self.plume_crafts, serializer);
     }
 }
 
@@ -4566,6 +4625,7 @@ impl SseEncode for crate::api::CardDto {
         <crate::api::CardKind>::sse_encode(self.kind, serializer);
         <crate::api::CardStatus>::sse_encode(self.status, serializer);
         <Option<String>>::sse_encode(self.holder, serializer);
+        <Option<String>>::sse_encode(self.holder_craft, serializer);
         <String>::sse_encode(self.when, serializer);
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.question_id, serializer);
@@ -5101,6 +5161,16 @@ impl SseEncode for Vec<crate::api::NeighbourDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::PlumeCraftDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PlumeCraftDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5336,6 +5406,24 @@ impl SseEncode for Option<Vec<String>> {
         if let Some(value) = self {
             <Vec<String>>::sse_encode(value, serializer);
         }
+    }
+}
+
+impl SseEncode for Option<Vec<crate::api::PlumeCraftDto>> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <Vec<crate::api::PlumeCraftDto>>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for crate::api::PlumeCraftDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.plume, serializer);
+        <String>::sse_encode(self.craft, serializer);
     }
 }
 
