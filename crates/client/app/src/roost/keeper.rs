@@ -374,22 +374,69 @@ impl<P: RoostPorts> Keeper<P> {
             .is_some_and(|one| self.ports.harnesses().look_for(one, toolchain).is_ok())
     }
 
-    /// The harness and model of the first link in the level's chain that this machine can run.
+    /// The harness and model of the first link in the level's chain that this machine can run and
+    /// that is not one of `avoid`.
     fn first_usable_link(
         &self,
         level: ItemLevel,
-    ) -> Result<(HarnessDefinition, Option<String>), Trouble> {
+        avoid: &[String],
+    ) -> Option<(HarnessDefinition, Option<String>)> {
         let toolchain = self.toolchain();
         let chain = chain_for(level);
-        let usable = first_usable(&chain, |name| self.can_run(name, &toolchain));
+        let usable = first_usable(&chain, |name| {
+            !avoid.iter().any(|built_on| built_on == name) && self.can_run(name, &toolchain)
+        });
         let mut definitions = self.ports.definitions().iter();
-        let chosen = usable
+        let (harness, link) = usable
             .and_then(|link| definitions.find(|known| known.name == link.harness))
-            .zip(usable);
-        match chosen {
-            Some((harness, link)) => Ok((harness.clone(), link.model.map(str::to_owned))),
-            None => Err(Trouble::harness(&NoUsableLink { level })),
+            .zip(usable)?;
+        Some((harness.clone(), link.model.map(str::to_owned)))
+    }
+
+    async fn link_for(&self, item: &ItemDetail) -> Result<Linked, Trouble> {
+        let level = item.card.level;
+        let Some(work) = &item.card.verifies else {
+            return match self.first_usable_link(level, &[]) {
+                Some((harness, model)) => Ok(Linked::To(Box::new(harness), model)),
+                None => Err(Trouble::harness(&NoUsableLink { level })),
+            };
+        };
+        let built_on = self.built_on(work).await?;
+        Ok(match self.first_usable_link(level, &built_on) {
+            Some((harness, model)) => Linked::To(Box::new(harness), model),
+            None if built_on.is_empty() => return Err(Trouble::harness(&NoUsableLink { level })),
+            None => Linked::OnlyBuilders(built_on),
+        })
+    }
+
+    /// The harnesses that built the work a verification checks, through every earlier piece of
+    /// work it reworks. A verifier never runs on them.
+    async fn built_on(&self, work: &ItemName) -> Result<Vec<String>, Trouble> {
+        let mut harnesses: Vec<String> = Vec::new();
+        let mut next = Some(work.clone());
+        let mut seen: Vec<ItemName> = Vec::new();
+        while let Some(name) = next.take() {
+            if seen.contains(&name) {
+                break;
+            }
+            let built = self.read(&name).await?;
+            let ran: Vec<String> = built
+                .sessions
+                .iter()
+                .filter(|run| run.item.as_ref() == Some(&name))
+                .map(|run| run.harness.clone())
+                .collect();
+            if ran.is_empty() {
+                harnesses.extend(built.card.craft().map(|craft| craft.harness.to_string()));
+            } else {
+                harnesses.extend(ran);
+            }
+            next = built.links.reworks;
+            seen.push(name);
         }
+        harnesses.sort();
+        harnesses.dedup();
+        Ok(harnesses)
     }
 
     pub(super) fn board(&self) -> BoardActions<'_, P::Board> {
@@ -528,6 +575,35 @@ impl<P: RoostPorts> Keeper<P> {
         let why = format!(
             "it changes most of the same files as work in progress: {}",
             crossing.words()
+        );
+        self.hand_over(
+            item,
+            &why,
+            None,
+            Files::Saved(None),
+            ReleaseReason::Overlapping,
+        )
+        .await?;
+        self.finished()?;
+        let wait = self.ask.step();
+        self.ledger.show(Doing::Held {
+            why: format!("{} waits: {why}", item.card.name),
+            until: self.ports.clock().now().plus(wait),
+        });
+        Ok(Rest::For(wait))
+    }
+
+    /// Gives a verification back because every harness this machine can run built the work, and
+    /// looks for other work meanwhile. A plume on a machine with another harness can take it.
+    async fn wait_for_other_harness(
+        &mut self,
+        item: &ItemDetail,
+        built_on: &[String],
+    ) -> Result<Rest, Trouble> {
+        let why = format!(
+            "it must be verified on a harness that did not build the work, and this machine has \
+             none besides {}",
+            built_on.join(", ")
         );
         self.hand_over(
             item,
@@ -687,14 +763,20 @@ impl<P: RoostPorts> Keeper<P> {
             ..
         } = self.ledger.record();
         let detail = self.read(&item).await?;
-        let (harness, model) = self.first_usable_link(detail.card.level)?;
+        let (harness, model) = match self.link_for(&detail).await? {
+            Linked::To(harness, model) => (*harness, model),
+            Linked::OnlyBuilders(built_on) => {
+                drop(session);
+                return self.wait_for_other_harness(&detail, &built_on).await;
+            }
+        };
         if let Ok(craft) = Craft::parse(&harness.name, model.as_deref(), setup.effort.as_deref()) {
             self.ports.workspaces().use_craft(&setup.plume, &craft);
         }
         let builds = detail.card.verifies.is_none();
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
-        let conversation = conversation.filter(|earlier| earlier.item == item);
+        let conversation = conversation.filter(|earlier| builds && earlier.item == item);
         let news = news.filter(|_| conversation.as_ref().is_some_and(|one| one.submitted));
         let mut launch = SessionLaunch {
             harness: harness.clone(),
@@ -746,7 +828,7 @@ impl<P: RoostPorts> Keeper<P> {
         stopped?;
         ledger.clear_away().await?;
         self.close_reads().await?;
-        if ending.is_some() {
+        if ending.is_some() && builds {
             let conversation = to_carry_on(admitted.standing(), id);
             ledger.change(|record| record.conversation = conversation)?;
         } else if ledger.asks.paused() {
@@ -1069,6 +1151,11 @@ impl<P: RoostPorts> Keeper<P> {
         }
         Ok(Rest::No)
     }
+}
+
+enum Linked {
+    To(Box<HarnessDefinition>, Option<String>),
+    OnlyBuilders(Vec<String>),
 }
 
 #[derive(Debug, thiserror::Error)]
