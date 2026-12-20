@@ -213,9 +213,20 @@ class FakeDesk implements DesignDesk {
   }
 
   @override
-  Future<Started> startThread(String first, String tags) async {
-    final refused = await did('start $first|$tags');
+  Future<Started> startThread(
+    String first,
+    String tags, {
+    List<String> follows = const [],
+  }) async {
+    final following = follows.isEmpty ? '' : ' following ${follows.join(' ')}';
+    final refused = await did('start $first|$tags$following');
     return (thread: refused == null ? 'new-thread' : null, failure: refused);
+  }
+
+  @override
+  Future<Started> openBigPicture() async {
+    final refused = await did('open the big picture');
+    return (thread: refused == null ? 'big-picture' : null, failure: refused);
   }
 
   @override
@@ -331,10 +342,13 @@ ThreadDto thread({
   DesigningKind designing = DesigningKind.off,
   List<ProposalDto> proposed = const [],
   bool untitled = false,
+  bool bigPicture = false,
 }) => ThreadDto(
   id: id,
   title: title,
   untitled: untitled,
+  bigPicture: bigPicture,
+  follows: const [],
   tags: const ['auth', 'sessions'],
   repo: 'plumage',
   reads: const [],
@@ -381,6 +395,7 @@ const proposal = ProposalDto(
   why: 'A leaked token is useless within the hour.',
   considered: ['Daily rotation'],
   drafts: [tokenDraft],
+  threads: [],
   accepted: false,
 );
 
@@ -576,6 +591,7 @@ const sampleLineage = LineageDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation'],
+      follows: [],
     ),
   ],
   work: [
@@ -620,6 +636,8 @@ ThreadDto brainsThread() => const ThreadDto(
   id: 'brains',
   title: 'Where brains live',
   untitled: false,
+  bigPicture: false,
+  follows: [],
   tags: ['brains'],
   repo: 'plumage',
   reads: [],
@@ -642,11 +660,13 @@ const reworkLineage = LineageDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation', 'token-rotation-rework-1'],
+      follows: [],
     ),
     LineageDecisionDto(
       id: 'brains-d1',
       decided: 'Store brains in SQLite locally',
       work: ['brain-export'],
+      follows: [],
     ),
   ],
   work: [

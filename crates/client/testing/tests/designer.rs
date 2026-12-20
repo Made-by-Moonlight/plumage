@@ -82,6 +82,8 @@ mod designer {
             }),
             proposals: Vec::new(),
             untitled: false,
+            kind: plumage_kernel::ThreadKind::Feature,
+            follows: std::collections::BTreeSet::new(),
         }
     }
 
@@ -107,6 +109,7 @@ mod designer {
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
             }],
+            threads: Vec::new(),
         }
     }
 

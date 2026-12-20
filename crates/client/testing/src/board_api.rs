@@ -1071,7 +1071,7 @@ impl FakeBoardApi {
             text: reply.text.clone(),
             designer: true,
         });
-        if reply.ruling.is_some() || !reply.drafts.is_empty() {
+        if reply.ruling.is_some() || !reply.drafts.is_empty() || !reply.threads.is_empty() {
             let carried = reply.ruling.as_ref().map(|_| thread.next_decision());
             let proposal = Proposal {
                 id: thread.next_proposal(),
@@ -1086,6 +1086,7 @@ impl FakeBoardApi {
                         ..draft.clone()
                     })
                     .collect(),
+                threads: reply.threads.clone(),
                 handled: None,
             };
             thread.proposals.push(proposal);

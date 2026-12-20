@@ -11,7 +11,12 @@ typedef Started = ({String? thread, DesignFailure? failure});
 typedef SentItems = ({List<String> items, DesignFailure? failure});
 
 abstract interface class DesignDesk {
-  Future<Started> startThread(String first, String tags);
+  Future<Started> startThread(
+    String first,
+    String tags, {
+    List<String> follows = const [],
+  });
+  Future<Started> openBigPicture();
   Future<DesignFailure?> file(String thread, FilingInput filing);
   Future<DesignFailure?> switchAgent(String thread, {required bool on});
   Future<DesignFailure?> accept(String proposal, RulingInput? edited);
@@ -102,6 +107,9 @@ String designFailureMessage(DesignFailure failure) {
       'The server cannot reach its board database; send it again later.',
     DesignProblem.serverMisbehaved =>
       'The server answered in a way this app does not understand.',
+    DesignProblem.bigPicture =>
+      'The big picture drafts no work. Start a feature thread from one of '
+          'its decisions.',
   };
 }
 
@@ -215,17 +223,31 @@ class _DesignScreenState extends State<DesignScreen> {
     }
   }
 
-  Future<void> startThread() async {
+  Future<void> openBigPicture() async {
+    await run(() async {
+      final opened = await widget.desk.openBigPicture();
+      if (opened.thread case final thread?) {
+        widget.onSelect(thread);
+      }
+      return opened.failure;
+    });
+  }
+
+  Future<void> startThread({DecisionDto? following}) async {
     final texts = widget.texts;
+    final follows = [if (following != null) following.id];
     final start = await showDialog<bool>(
       context: context,
       builder: (context) => FormDialog(
-        title: 'New thread',
+        title: following == null ? 'New thread' : 'New feature thread',
         action: 'Start the thread',
-        intro:
-            'Say what you want to work out, in your own words. A designer '
-            'answers, and names and files the thread from the conversation; '
-            'you can change what it records.',
+        intro: [
+          if (following != null)
+            'It follows ${following.id}: ${following.now.decided}',
+          'Say what you want to work out, in your own words. A designer '
+              'answers, and names and files the thread from the conversation; '
+              'you can change what it records.',
+        ].join('\n\n'),
         fields: [
           FieldSpec(
             'What do you want to work out?',
@@ -243,6 +265,7 @@ class _DesignScreenState extends State<DesignScreen> {
       final started = await widget.desk.startThread(
         texts.textOf('new/say'),
         texts.textOf('new/tags'),
+        follows: follows,
       );
       final thread = started.thread;
       if (thread != null) {
@@ -604,6 +627,9 @@ class _DesignScreenState extends State<DesignScreen> {
                   shown: thread?.id,
                   onSelect: widget.onSelect,
                   onStart: isBusy ? null : () => unawaited(startThread()),
+                  onBigPicture: isBusy
+                      ? null
+                      : () => unawaited(openBigPicture()),
                 ),
               );
               if (thread == null) {
@@ -651,6 +677,8 @@ class _DesignScreenState extends State<DesignScreen> {
                 onSay: () => unawaited(say(thread)),
                 onDecide: () => unawaited(recordDecision(thread)),
                 onEdit: (decision) => unawaited(editDecision(decision)),
+                onFollow: (decision) =>
+                    unawaited(startThread(following: decision)),
                 onAnswer: (question, decides) =>
                     unawaited(answer(question, decides: decides)),
                 onClose: (reopen) => unawaited(
@@ -811,17 +839,26 @@ class ThreadList extends StatelessWidget {
     required this.shown,
     required this.onSelect,
     required this.onStart,
+    required this.onBigPicture,
   });
 
   final DesignDto? design;
   final String? shown;
   final ValueChanged<String> onSelect;
   final VoidCallback? onStart;
+  final VoidCallback? onBigPicture;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final threads = design?.threads ?? const <ThreadDto>[];
+    final listed = design?.threads ?? const <ThreadDto>[];
+    final threads = [
+      for (final thread in listed)
+        if (thread.bigPicture) thread,
+      for (final thread in listed)
+        if (!thread.bigPicture) thread,
+    ];
+    final hasBigPicture = threads.any((thread) => thread.bigPicture);
     final asked = [
       for (final thread in threads)
         for (final question in thread.openQuestions) (thread, question),
@@ -855,6 +892,14 @@ class ThreadList extends StatelessWidget {
             ],
           ),
         ),
+        if (!hasBigPicture)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: TextButton(
+              onPressed: onBigPicture,
+              child: const Text('Open the big picture'),
+            ),
+          ),
         for (final thread in threads)
           ThreadRow(
             thread: thread,
@@ -992,7 +1037,9 @@ class ThreadRow extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        thread.summary,
+                        thread.bigPicture
+                            ? 'Big picture · ${thread.summary}'
+                            : thread.summary,
                         style: TextStyle(color: colors.textMuted, fontSize: 12),
                       ),
                     ],
@@ -1018,6 +1065,7 @@ class Conversation extends StatelessWidget {
     required this.onSay,
     required this.onDecide,
     required this.onEdit,
+    required this.onFollow,
     required this.onAnswer,
     required this.onClose,
     required this.onFile,
@@ -1034,6 +1082,7 @@ class Conversation extends StatelessWidget {
   final VoidCallback onSay;
   final VoidCallback onDecide;
   final ValueChanged<DecisionDto> onEdit;
+  final ValueChanged<DecisionDto> onFollow;
   final void Function(QuestionDto question, bool decides) onAnswer;
   final ValueChanged<bool> onClose;
   final VoidCallback onFile;
@@ -1076,6 +1125,17 @@ class Conversation extends StatelessWidget {
                   'untitled: the designer names it',
                   style: TextStyle(color: colors.textMuted, fontSize: 12),
                 ),
+              if (thread.bigPicture)
+                Text(
+                  'big picture: decisions across features; start a feature '
+                  'thread from one',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              if (thread.follows.isNotEmpty)
+                Text(
+                  'follows ${thread.follows.join(', ')}',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
               for (final tag in thread.tags) TagChip(tag: tag),
               if (thread.repo case final repo?)
                 Text(
@@ -1093,7 +1153,7 @@ class Conversation extends StatelessWidget {
                     : 'closed by ${thread.closedBy}',
                 style: TextStyle(color: colors.textMuted, fontSize: 12),
               ),
-              if (isOpen)
+              if (isOpen && !thread.bigPicture)
                 TextButton(
                   onPressed: isBusy ? null : onFile,
                   child: const Text('Name and file'),
@@ -1129,6 +1189,9 @@ class Conversation extends StatelessWidget {
                     EntryKind.decision => DecisionCard(
                       decision: entry.decision!,
                       onEdit: isBusy ? null : () => onEdit(entry.decision!),
+                      onFollow: !thread.bigPicture || isBusy
+                          ? null
+                          : () => onFollow(entry.decision!),
                     ),
                     EntryKind.question => QuestionCard(
                       question: entry.question!,
@@ -1365,10 +1428,16 @@ String reasonWords(String? why, List<String> considered) {
 }
 
 class DecisionCard extends StatelessWidget {
-  const DecisionCard({super.key, required this.decision, required this.onEdit});
+  const DecisionCard({
+    super.key,
+    required this.decision,
+    required this.onEdit,
+    this.onFollow,
+  });
 
   final DecisionDto decision;
   final VoidCallback? onEdit;
+  final VoidCallback? onFollow;
 
   @override
   Widget build(BuildContext context) {
@@ -1435,7 +1504,19 @@ class DecisionCard extends StatelessWidget {
               ],
             ),
           ),
-          OutlinedButton(onPressed: onEdit, child: const Text('Edit')),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              OutlinedButton(onPressed: onEdit, child: const Text('Edit')),
+              if (onFollow case final follow?) ...[
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: follow,
+                  child: const Text('Start a feature from this'),
+                ),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -1522,6 +1603,15 @@ class ProposalCard extends StatelessWidget {
                         isCompact
                             ? 'Work: ${draft.name}'
                             : 'Work: ${draft.name}, ${draft.outcome}',
+                        style: TextStyle(color: colors.text2, fontSize: 13),
+                      ),
+                    ],
+                    for (final split in proposal.threads) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        isCompact
+                            ? 'Feature thread: ${split.title}'
+                            : 'Feature thread: ${split.title}, ${split.about}',
                         style: TextStyle(color: colors.text2, fontSize: 13),
                       ),
                     ],
@@ -1786,7 +1876,15 @@ class PlanPanel extends StatelessWidget {
                       ),
                     ),
                 ],
-                heading('New work for the board'),
+                if (thread.bigPicture) ...[
+                  heading('Features'),
+                  Text(
+                    'The big picture drafts no work. Start a feature thread '
+                    'from a decision, or accept one the designer proposes.',
+                    style: TextStyle(color: colors.textMuted, fontSize: 13),
+                  ),
+                ] else
+                  heading('New work for the board'),
                 for (final draft in drafts)
                   DraftRow(
                     draft: draft,
@@ -1795,7 +1893,7 @@ class PlanPanel extends StatelessWidget {
                         ? null
                         : () => onDiscard(draft),
                   ),
-                if (isOpen)
+                if (isOpen && !thread.bigPicture)
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton(
@@ -1844,31 +1942,34 @@ class PlanPanel extends StatelessWidget {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                FilledButton(
-                  onPressed: isBusy || drafts.isEmpty || !isOpen
-                      ? null
-                      : onSend,
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, 42)),
-                  child: Text(switch (drafts.length) {
-                    0 => 'Nothing to send yet',
-                    1 => 'Send 1 item to the board',
-                    final many => 'Send $many items to the board',
-                  }),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Plumes can claim them once you send. All go, or none.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.textMuted, fontSize: 12),
-                ),
-              ],
+          if (!thread.bigPicture)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  FilledButton(
+                    onPressed: isBusy || drafts.isEmpty || !isOpen
+                        ? null
+                        : onSend,
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 42),
+                    ),
+                    child: Text(switch (drafts.length) {
+                      0 => 'Nothing to send yet',
+                      1 => 'Send 1 item to the board',
+                      final many => 'Send $many items to the board',
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Plumes can claim them once you send. All go, or none.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ],
+              ),
             ),
-          ),
         ],
       ),
     );

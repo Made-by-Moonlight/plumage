@@ -1249,6 +1249,7 @@ mod board {
                 reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: None,
+                follows: BTreeSet::new(),
             }),
         )
         .unwrap();

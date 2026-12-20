@@ -343,6 +343,14 @@ enum DesignCommand {
         thread: ThreadId,
     },
     #[command(
+        about = "Print the big-picture thread, where the design as a whole is talked over before \
+                 any of it is a feature; started if there is none. Talk in it with `plumage say`."
+    )]
+    BigPicture {
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Start a design thread, to work out what to build before it goes on the board."
     )]
     NewThread {
@@ -366,6 +374,12 @@ enum DesignCommand {
                     for more"
         )]
         reads: Vec<RepoName>,
+        #[arg(
+            long = "follows",
+            help = "A decision, as of the big-picture thread, that this feature starts from; \
+                    repeat for more"
+        )]
+        follows: Vec<DecisionId>,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },

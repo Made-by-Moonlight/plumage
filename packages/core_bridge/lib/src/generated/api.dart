@@ -60,6 +60,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<BoardDto> load();
 
+  Future<String> openBigPicture();
+
   Future<QuestionsDto> questions();
 
   Future<String> recordDecision({
@@ -80,7 +82,11 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> startPlumage();
 
-  Future<String> startThread({required String first, required String tags});
+  Future<String> startThread({
+    required String first,
+    required String tags,
+    required List<String> follows,
+  });
 
   Future<void> switchDesignAgent({required String thread, required bool on_});
 
@@ -470,6 +476,7 @@ enum DesignProblem {
   serverUnreachable,
   boardUnavailable,
   serverMisbehaved,
+  bigPicture,
 }
 
 enum DesigningKind { off, ready, writing, waiting, nobodyAround }
@@ -775,15 +782,18 @@ class LineageDecisionDto {
   final String id;
   final String? decided;
   final List<String> work;
+  final List<String> follows;
 
   const LineageDecisionDto({
     required this.id,
     this.decided,
     required this.work,
+    required this.follows,
   });
 
   @override
-  int get hashCode => id.hashCode ^ decided.hashCode ^ work.hashCode;
+  int get hashCode =>
+      id.hashCode ^ decided.hashCode ^ work.hashCode ^ follows.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -792,7 +802,8 @@ class LineageDecisionDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           decided == other.decided &&
-          work == other.work;
+          work == other.work &&
+          follows == other.follows;
 }
 
 class LineageDto {
@@ -963,6 +974,7 @@ class ProposalDto {
   final String? why;
   final List<String> considered;
   final List<DraftDto> drafts;
+  final List<ProposedThreadDto> threads;
   final String? handledBy;
   final bool accepted;
 
@@ -974,6 +986,7 @@ class ProposalDto {
     this.why,
     required this.considered,
     required this.drafts,
+    required this.threads,
     this.handledBy,
     required this.accepted,
   });
@@ -987,6 +1000,7 @@ class ProposalDto {
       why.hashCode ^
       considered.hashCode ^
       drafts.hashCode ^
+      threads.hashCode ^
       handledBy.hashCode ^
       accepted.hashCode;
 
@@ -1002,8 +1016,33 @@ class ProposalDto {
           why == other.why &&
           considered == other.considered &&
           drafts == other.drafts &&
+          threads == other.threads &&
           handledBy == other.handledBy &&
           accepted == other.accepted;
+}
+
+class ProposedThreadDto {
+  final String title;
+  final String about;
+  final List<String> follows;
+
+  const ProposedThreadDto({
+    required this.title,
+    required this.about,
+    required this.follows,
+  });
+
+  @override
+  int get hashCode => title.hashCode ^ about.hashCode ^ follows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProposedThreadDto &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          about == other.about &&
+          follows == other.follows;
 }
 
 class QuestionDto {
@@ -1238,6 +1277,8 @@ class ThreadDto {
   final String id;
   final String title;
   final bool untitled;
+  final bool bigPicture;
+  final List<String> follows;
   final List<String> tags;
   final String? repo;
   final List<String> reads;
@@ -1259,6 +1300,8 @@ class ThreadDto {
     required this.id,
     required this.title,
     required this.untitled,
+    required this.bigPicture,
+    required this.follows,
     required this.tags,
     this.repo,
     required this.reads,
@@ -1282,6 +1325,8 @@ class ThreadDto {
       id.hashCode ^
       title.hashCode ^
       untitled.hashCode ^
+      bigPicture.hashCode ^
+      follows.hashCode ^
       tags.hashCode ^
       repo.hashCode ^
       reads.hashCode ^
@@ -1307,6 +1352,8 @@ class ThreadDto {
           id == other.id &&
           title == other.title &&
           untitled == other.untitled &&
+          bigPicture == other.bigPicture &&
+          follows == other.follows &&
           tags == other.tags &&
           repo == other.repo &&
           reads == other.reads &&

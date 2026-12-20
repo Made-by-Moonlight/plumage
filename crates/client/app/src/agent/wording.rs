@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
-    CheckCommand, Decision, PlumeName, Prose, Question, Remark, RepoName, Statement, Step, Tag,
-    Thread, ThreadFiling, Turn, Verdict,
+    CheckCommand, Decision, PlumeName, Proposal, Prose, Question, Remark, RepoName, Statement,
+    Step, Tag, Thread, ThreadFiling, ThreadKind, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
@@ -366,15 +366,38 @@ const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and
      decision or put anything on the board. Ask the person what you need to know instead of \
      guessing.";
 
+const BIG_PICTURE: &str = "This is the big-picture thread: people talk here about the design as \
+     a whole, across features, before any of it is a feature. Lay out how the parts fit, what \
+     each choice leads to, and which you would take and why, grounded in the code. Propose \
+     decisions that hold across features. Propose no drafts here: when a part is ready to be \
+     worked out on its own, propose feature threads in `threads`, each following the decisions \
+     it starts from. A person accepts, edits or discards what you propose.";
+
+const SPLITTING: &str = "If the conversation holds more than one feature, you may propose \
+     splitting it: `threads` lists feature threads, each following decisions of this thread.";
+
 fn design_brief(job: &DesignJob) -> String {
     let thread = &job.thread;
+    let (designing, filing, calling) = match thread.kind {
+        ThreadKind::Feature => (
+            DESIGNING,
+            FILING,
+            "Add `decision` to propose one, and `drafts` for the work. Without a `decision`, \
+             drafts carry out the decision named in `carries_out`.",
+        ),
+        ThreadKind::BigPicture => (
+            BIG_PICTURE,
+            "Its title stays; do not file it.",
+            "Add `decision` to propose one, and `threads` for the feature threads that follow \
+             from it.",
+        ),
+    };
     let mut text = format!(
         "You are {}, the designer of design thread {} (\"{}\"). A person is working out what to \
          build and waits for your answer to what they wrote last.\n\nYour folder, {}, holds a \
          fresh checkout of the latest default branch to read. Do not commit or push: nothing you \
-         change there is kept.\n\n{DESIGNING}\n\n{FILING}\n\nCall `reply` once, with your answer in `text`. \
-         Add `decision` to propose one, and `drafts` for the work. Without a `decision`, drafts \
-         carry out the decision named in `carries_out`. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
+         change there is kept.\n\n{designing}\n\n{filing}\n\n{SPLITTING}\n\nCall `reply` once, \
+         with your answer in `text`. {calling} Then end your turn.\n\n{THREAD_CONTENT}\n\n",
         job.plume,
         thread.id,
         thread.title.as_str(),
@@ -400,6 +423,11 @@ fn design_brief(job: &DesignJob) -> String {
         .map(plumage_kernel::Tag::as_str)
         .collect();
     content.field("Tags", (!tags.is_empty()).then(|| tags.join(", ")));
+    let follows: Vec<String> = thread.follows.iter().map(ToString::to_string).collect();
+    content.field(
+        "Follows decisions",
+        (!follows.is_empty()).then(|| follows.join(", ")),
+    );
     for message in &thread.messages {
         content.line("");
         let role = if message.designer {
@@ -437,7 +465,13 @@ fn design_brief(job: &DesignJob) -> String {
         .map(|sent| sent.draft.name.to_string())
         .collect();
     content.list("On the board from this thread", &sent);
-    for proposal in &thread.proposals {
+    proposals(&mut content, &thread.proposals);
+    text.push_str(&content.0);
+    text
+}
+
+fn proposals(content: &mut Content, proposals: &[Proposal]) {
+    for proposal in proposals {
         let fate = match &proposal.handled {
             None => "waits for a person".to_owned(),
             Some(handled) if handled.accepted => format!("{} accepted it", handled.by),
@@ -455,9 +489,9 @@ fn design_brief(job: &DesignJob) -> String {
         content.field("Decision proposed", decided);
         let names: Vec<String> = proposal.drafts.iter().map(|d| d.name.to_string()).collect();
         content.list("Drafts proposed", &names);
+        let splits: Vec<&str> = proposal.threads.iter().map(|t| t.title.as_str()).collect();
+        content.list("Feature threads proposed", &splits);
     }
-    text.push_str(&content.0);
-    text
 }
 
 #[derive(Default)]

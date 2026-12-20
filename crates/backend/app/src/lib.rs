@@ -21,6 +21,7 @@ mod list_questions;
 mod list_threads;
 mod offer_again;
 mod on_question;
+mod open_big_picture;
 mod ports;
 mod proposals;
 mod record_decision;
@@ -57,6 +58,7 @@ pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use offer_again::{OfferAgain, OfferAgainError};
+pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,

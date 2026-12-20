@@ -3,9 +3,9 @@ use std::future::Future;
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, Fault,
-    ItemName, PlumeName, PlumePresence, ProposalId, Prose, Question, QuestionId, ReleaseReason,
-    Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
-    Verdict,
+    ItemName, PlumeName, PlumePresence, ProposalId, ProposedThread, Prose, Question, QuestionId,
+    ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title,
+    UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -362,6 +362,8 @@ pub struct NewThread {
     pub by: PlumeName,
     /// What they say first. A thread without a title needs it.
     pub first: Option<Prose>,
+    /// Decisions of other threads, such as the big picture's, that it follows from.
+    pub follows: Vec<DecisionId>,
 }
 
 /// The design threads as the server has them, with its own clock.
@@ -431,6 +433,8 @@ pub enum DesignApiError {
     DraftedTwice(ItemName),
     #[error("{item} names no checks and the server has no default checks for {repo}")]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error("the big-picture thread drafts no work; start a feature thread from it")]
+    BigPicture,
     #[error("others kept changing this thread")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -448,6 +452,12 @@ pub enum DesignApiError {
 /// agent, would write under its own.
 pub trait DesignApi: Send + Sync {
     fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send;
+
+    /// The standing big-picture thread, started by `by` if it is not there yet.
+    fn open_big_picture(
+        &self,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
     /// Starting the very same thread again returns the first.
     fn start_thread(
@@ -553,6 +563,8 @@ pub struct Reply {
     pub text: Prose,
     pub ruling: Option<Ruling>,
     pub drafts: Vec<DraftItem>,
+    /// Feature threads to split the conversation into, each following decisions of the thread.
+    pub threads: Vec<ProposedThread>,
 }
 
 /// The design threads as a designer plume sees them: the one reply it writes, held on a lease.

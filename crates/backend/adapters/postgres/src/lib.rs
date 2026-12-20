@@ -25,7 +25,8 @@ use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow, PresenceRow};
 use thread::{
     DesignerRow, DraftColumns, MessageRow, ProposalColumns, ProposalRow, ProposedDraftRow,
-    ThreadColumns, ThreadRow, ThreadRows, WordingRow, considered,
+    ProposedThreadColumns, ProposedThreadRow, ThreadColumns, ThreadRow, ThreadRows, WordingRow,
+    considered,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -653,13 +654,13 @@ async fn write_thread_row(
     let written = match change.expected {
         None => sqlx::query(
             "INSERT INTO threads (id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-             design_agent, asked_at, held_by, held_since, held_until, reads, untitled) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
+             design_agent, asked_at, held_by, held_since, held_until, reads, untitled, kind, follows) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
         ),
         Some(_) => sqlx::query(
             "UPDATE threads SET title = $2, tags = $3, repo = $4, started_by = $5, started_at = $6, \
              closed_by = $7, closed_at = $8, design_agent = $10, asked_at = $11, held_by = $12, \
-             held_since = $13, held_until = $14, reads = $15, untitled = $16, revision = revision + 1 WHERE id = $1 AND revision = $9",
+             held_since = $13, held_until = $14, reads = $15, untitled = $16, kind = $17, follows = $18, revision = revision + 1 WHERE id = $1 AND revision = $9",
         ),
     }
     .bind(c.id)
@@ -678,6 +679,8 @@ async fn write_thread_row(
     .bind(c.held_until)
     .bind(c.reads)
     .bind(c.untitled)
+    .bind(c.kind)
+    .bind(c.follows)
     .execute(connection)
     .await;
     match written {
@@ -827,6 +830,22 @@ async fn write_proposals(
             .execute(&mut *connection)
             .await?;
         }
+        for (position, split) in (0_i64..).zip(&proposal.threads) {
+            let t = ProposedThreadColumns::of(split);
+            sqlx::query(
+                "INSERT INTO proposed_threads (thread, proposal, position, title, about, follows) \
+                 VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (thread, proposal, position) DO UPDATE SET follows = excluded.follows",
+            )
+            .bind(id)
+            .bind(c.number)
+            .bind(position)
+            .bind(t.title)
+            .bind(t.about)
+            .bind(t.follows)
+            .execute(&mut *connection)
+            .await?;
+        }
     }
     Ok(())
 }
@@ -837,7 +856,7 @@ async fn read_thread(
 ) -> Result<Option<StoredThread>, ItemStoreError> {
     let thread: Option<ThreadRow> = sqlx::query_as(
         "SELECT id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-         design_agent, asked_at, held_by, held_since, held_until, reads, untitled FROM threads WHERE id = $1",
+         design_agent, asked_at, held_by, held_since, held_until, reads, untitled, kind, follows FROM threads WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *connection)
@@ -888,6 +907,14 @@ async fn read_thread(
     .fetch_all(&mut *connection)
     .await
     .map_err(unreadable)?;
+    let splits: Vec<ProposedThreadRow> = sqlx::query_as(
+        "SELECT proposal, title, about, follows FROM proposed_threads WHERE thread = $1 \
+         ORDER BY proposal, position",
+    )
+    .bind(id)
+    .fetch_all(&mut *connection)
+    .await
+    .map_err(unreadable)?;
     let rows = ThreadRows {
         thread,
         messages,
@@ -895,6 +922,7 @@ async fn read_thread(
         drafts,
         proposals,
         proposed,
+        splits,
     };
     rows.into_stored().map(Some).map_err(corrupt)
 }

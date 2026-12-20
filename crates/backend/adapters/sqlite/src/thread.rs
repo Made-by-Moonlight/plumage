@@ -3,8 +3,9 @@ use std::collections::BTreeSet;
 use plumage_backend_app::{Revision, StoredThread};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
-    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded,
-    ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
+    QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, ThreadKind,
+    Title, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_name, bad_text, joined, lines, optional};
@@ -27,6 +28,8 @@ pub struct ThreadRow {
     held_until: Option<i64>,
     reads: String,
     untitled: bool,
+    kind: String,
+    follows: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -120,6 +123,8 @@ pub struct ThreadColumns<'a> {
     pub held_until: Option<i64>,
     pub reads: String,
     pub untitled: bool,
+    pub kind: &'static str,
+    pub follows: String,
 }
 
 impl<'a> ThreadColumns<'a> {
@@ -143,6 +148,77 @@ impl<'a> ThreadColumns<'a> {
             held_until: hold(thread).map(|hold| hold.until.get()),
             reads: joined(thread.reads.iter().map(RepoName::as_str), "\n"),
             untitled: thread.untitled,
+            kind: match thread.kind {
+                ThreadKind::Feature => FEATURE,
+                ThreadKind::BigPicture => BIG_PICTURE,
+            },
+            follows: decision_ids(&thread.follows),
+        }
+    }
+}
+
+const FEATURE: &str = "feature";
+const BIG_PICTURE: &str = "big-picture";
+
+fn decision_ids(ids: &BTreeSet<DecisionId>) -> String {
+    ids.iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn kind(row: &str, raw: &str) -> Result<ThreadKind, CorruptRow> {
+    match raw {
+        FEATURE => Ok(ThreadKind::Feature),
+        BIG_PICTURE => Ok(ThreadKind::BigPicture),
+        other => Err(CorruptRow::State {
+            row: row.to_owned(),
+            state: other.to_owned(),
+        }),
+    }
+}
+
+fn followed(row: &str, raw: &str) -> Result<BTreeSet<DecisionId>, CorruptRow> {
+    raw.split('\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| DecisionId::parse(line).map_err(bad_name(row, "follows")))
+        .collect()
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct ProposedThreadRow {
+    proposal: i64,
+    title: String,
+    about: String,
+    follows: String,
+}
+
+impl ProposedThreadRow {
+    fn into_split(self, row: &str) -> Result<(i64, ProposedThread), CorruptRow> {
+        let split = ProposedThread {
+            title: Title::parse(&self.title).map_err(|source| CorruptRow::Title {
+                row: row.to_owned(),
+                source,
+            })?,
+            about: Prose::parse(&self.about).map_err(bad_text(row, "about"))?,
+            follows: followed(row, &self.follows)?,
+        };
+        Ok((self.proposal, split))
+    }
+}
+
+pub struct ProposedThreadColumns<'a> {
+    pub title: &'a str,
+    pub about: &'a str,
+    pub follows: String,
+}
+
+impl<'a> ProposedThreadColumns<'a> {
+    pub fn of(split: &'a ProposedThread) -> Self {
+        Self {
+            title: split.title.as_str(),
+            about: split.about.as_str(),
+            follows: decision_ids(&split.follows),
         }
     }
 }
@@ -331,7 +407,12 @@ impl DraftRow {
 }
 
 impl ProposalRow {
-    fn into_proposal(self, id: &ThreadId, drafts: Vec<DraftItem>) -> Result<Proposal, CorruptRow> {
+    fn into_proposal(
+        self,
+        id: &ThreadId,
+        drafts: Vec<DraftItem>,
+        threads: Vec<ProposedThread>,
+    ) -> Result<Proposal, CorruptRow> {
         let row = id.as_str();
         let ruling = match (self.decided, self.why, self.considered) {
             (Some(decided), Some(why), Some(considered)) => Some(Ruling {
@@ -367,6 +448,7 @@ impl ProposalRow {
             at: UnixMillis::new(self.at),
             ruling,
             drafts,
+            threads,
             handled,
         })
     }
@@ -407,6 +489,7 @@ pub struct ThreadRows {
     pub drafts: Vec<DraftRow>,
     pub proposals: Vec<ProposalRow>,
     pub proposed: Vec<ProposedDraftRow>,
+    pub splits: Vec<ProposedThreadRow>,
 }
 
 impl ThreadRows {
@@ -418,6 +501,7 @@ impl ThreadRows {
             drafts,
             proposals,
             proposed,
+            splits,
         } = self;
         let row = thread.id.clone();
         let awaited = awaited(&thread)?;
@@ -448,6 +532,10 @@ impl ThreadRows {
             let (draft, _) = proposed.draft.into_draft(&id)?;
             proposed_drafts.push((proposed.proposal, draft));
         }
+        let splits = splits
+            .into_iter()
+            .map(|split| split.into_split(&row))
+            .collect::<Result<Vec<_>, _>>()?;
         let mut made = Vec::new();
         for proposal in proposals {
             let number = proposal.number;
@@ -456,7 +544,12 @@ impl ThreadRows {
                 .filter(|(of, _)| *of == number)
                 .map(|(_, draft)| draft.clone())
                 .collect();
-            made.push(proposal.into_proposal(&id, drafts)?);
+            let threads = splits
+                .iter()
+                .filter(|(of, _)| *of == number)
+                .map(|(_, split)| split.clone())
+                .collect();
+            made.push(proposal.into_proposal(&id, drafts, threads)?);
         }
         let revision = u64::try_from(thread.revision).map_err(|source| CorruptRow::Revision {
             row: row.clone(),
@@ -490,6 +583,8 @@ impl ThreadRows {
                 awaited,
                 proposals: made,
                 untitled: thread.untitled,
+                kind: kind(&row, &thread.kind)?,
+                follows: followed(&row, &thread.follows)?,
                 id,
             },
             revision: Revision(revision),

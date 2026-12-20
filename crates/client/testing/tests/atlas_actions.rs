@@ -240,6 +240,7 @@ mod atlas_actions {
             repo: None,
             by: tawny(),
             first: None,
+            follows: Vec::new(),
         }))
         .unwrap();
         block_on(designing.decide(

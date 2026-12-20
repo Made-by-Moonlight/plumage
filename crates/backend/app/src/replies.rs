@@ -177,7 +177,8 @@ impl<S: ThreadStore, C: Clock> KeepReply<'_, S, C> {
                 | ReplyError::UnknownDecision(_)
                 | ReplyError::NameTaken(_)
                 | ReplyError::DraftedTwice(_)
-                | ReplyError::UnknownNeed(_) => KeepReplyError::NotAwaited,
+                | ReplyError::UnknownNeed(_)
+                | ReplyError::BigPicture(_) => KeepReplyError::NotAwaited,
                 ReplyError::NotHeld => KeepReplyError::NotHeld,
                 ReplyError::HeldByOther { by } => KeepReplyError::HeldByOther { by },
             },
@@ -219,6 +220,8 @@ pub enum ReplyInThreadError {
     DraftedTwice(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error("the big-picture thread drafts no work; propose decisions and feature threads instead")]
+    BigPicture,
     #[error("others kept writing in this thread; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -274,6 +277,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> ReplyInThread<'_, S, C> {
                 ReplyError::NameTaken(name) => ReplyInThreadError::NameTaken(name),
                 ReplyError::DraftedTwice(name) => ReplyInThreadError::DraftedTwice(name),
                 ReplyError::UnknownNeed(name) => ReplyInThreadError::UnknownNeed(name),
+                ReplyError::BigPicture(_) => ReplyInThreadError::BigPicture,
             },
             Failed::Contended => ReplyInThreadError::Contended,
             Failed::Unavailable(fault) => ReplyInThreadError::Unavailable(fault),

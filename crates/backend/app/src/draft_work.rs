@@ -20,6 +20,10 @@ pub enum DraftWorkError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error(
+        "the big-picture thread drafts no work; start a feature thread that follows its decisions"
+    )]
+    BigPicture,
     #[error("others kept writing in this thread; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -55,6 +59,7 @@ impl<S: ItemStore + ThreadStore> DraftWork<'_, S> {
                 DraftError::AlreadySent(name) => DraftWorkError::AlreadySent(name),
                 DraftError::NameTaken(name) => DraftWorkError::NameTaken(name),
                 DraftError::UnknownNeed(name) => DraftWorkError::UnknownNeed(name),
+                DraftError::BigPicture(_) => DraftWorkError::BigPicture,
             },
             Failed::Contended => DraftWorkError::Contended,
             Failed::Unavailable(fault) => DraftWorkError::Unavailable(fault),

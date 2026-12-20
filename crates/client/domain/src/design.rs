@@ -107,6 +107,8 @@ mod tests {
                 awaited,
                 proposals: Vec::new(),
                 untitled: false,
+                kind: plumage_kernel::ThreadKind::Feature,
+                follows: std::collections::BTreeSet::new(),
             },
             questions: Vec::new(),
         }

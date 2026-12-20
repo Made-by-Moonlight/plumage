@@ -9,10 +9,11 @@ mod threads {
         CloseThread, CloseThreadError, DecideQuestion, DecideQuestionError, Decided, DiscardDraft,
         DiscardDraftError, DiscardProposal, DiscardProposalError, DraftWork, DraftWorkError,
         EditDecision, EditDecisionError, FileThread, FileThreadError, GetItem, KeepReply,
-        KeepReplyError, ListThreads, ListThreadsError, NewItem, NewThread, RecordDecision,
-        RecordDecisionError, ReplyInThread, ReplyInThreadError, RequestContext, SayInThread,
-        SayInThreadError, SendDrafts, SendDraftsError, SentDrafts, StartThread, StartThreadError,
-        SwitchDesignAgent, SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
+        KeepReplyError, ListThreads, ListThreadsError, NewItem, NewThread, OpenBigPicture,
+        OpenBigPictureError, RecordDecision, RecordDecisionError, ReplyInThread,
+        ReplyInThreadError, RequestContext, SayInThread, SayInThreadError, SendDrafts,
+        SendDraftsError, SentDrafts, StartThread, StartThreadError, SwitchDesignAgent,
+        SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Proposed, Statement, Task,
@@ -20,8 +21,8 @@ mod threads {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, thread_store_contract};
     use plumage_kernel::{
         AnswerText, CheckCommand, Choices, Decision, DecisionId, DraftItem, ItemName, Line,
-        Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, RepoName, Ruling, Tag, Thread,
-        ThreadFiling, ThreadId, Title, UnixMillis,
+        Outcome, PlumeName, ProposalId, ProposedThread, Prose, Question, QuestionId, RepoName,
+        Ruling, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
     };
 
     const LEASE: Lease = Lease {
@@ -76,6 +77,7 @@ mod threads {
                 reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: Some(Prose::parse("Plumes keep one token for life.").unwrap()),
+                follows: BTreeSet::new(),
             }))?;
             if title.starts_with("Designed") {
                 return Ok(started);
@@ -628,6 +630,7 @@ mod threads {
             reads: BTreeSet::new(),
             by: plume("ethan"),
             first: Some(Prose::parse("How should plumes pick a model for each item?").unwrap()),
+            follows: BTreeSet::new(),
         };
         let thread = block_on(start.run(new.clone())).unwrap();
         assert!(thread.untitled);
@@ -909,6 +912,7 @@ mod threads {
         Proposed {
             ruling: decided.map(ruling),
             drafts,
+            threads: Vec::new(),
         }
     }
 
@@ -1008,6 +1012,140 @@ mod threads {
             world.switch(&quiet.id, true),
             Err(SwitchDesignAgentError::Unavailable(_))
         ));
+    }
+
+    impl World {
+        fn big_picture(&self) -> Result<Thread, OpenBigPictureError> {
+            let open = OpenBigPicture {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(open.run(&plume("ethan")))
+        }
+
+        fn follow(&self, follows: &[DecisionId]) -> Result<Thread, StartThreadError> {
+            let start = StartThread {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(start.run(NewThread {
+                title: None,
+                tags: BTreeSet::new(),
+                repo: None,
+                reads: BTreeSet::new(),
+                by: plume("ethan"),
+                first: Some(Prose::parse("How the atlas shows plumes.").unwrap()),
+                follows: follows.iter().cloned().collect(),
+            }))
+        }
+    }
+
+    fn split(title: &str, follows: &[DecisionId]) -> ProposedThread {
+        ProposedThread {
+            title: Title::parse(title).unwrap(),
+            about: Prose::parse("Work out how tokens rotate.").unwrap(),
+            follows: follows.iter().cloned().collect(),
+        }
+    }
+
+    #[test]
+    fn there_is_one_big_picture_and_it_drafts_no_work() {
+        let world = World::new();
+        world.start("big picture").unwrap();
+        let big = world.big_picture().unwrap();
+        assert_eq!(big.kind, ThreadKind::BigPicture);
+        assert_eq!(big.id.as_str(), "big-picture-2");
+        assert_eq!(world.big_picture().unwrap(), big);
+        let decision = world.decide(&big.id, "Plumes are workers").unwrap();
+        assert!(matches!(
+            world.draft(&big.id, &drafted("rotate", &decision.id, &[])),
+            Err(DraftWorkError::BigPicture)
+        ));
+        world.say(&big.id, "How do tokens fit?").unwrap();
+        world.take("barn").unwrap().unwrap();
+        let drafting = proposing(vec![drafted("rotate", &decision.id, &[])], None);
+        assert!(matches!(
+            world.reply(&big.id, "barn", Some(&drafting)),
+            Err(ReplyInThreadError::BigPicture)
+        ));
+        let missing = DecisionId::of(&big.id, 9);
+        let astray = Proposed {
+            threads: vec![split("Token rotation", std::slice::from_ref(&missing))],
+            ..proposing(Vec::new(), None)
+        };
+        assert!(matches!(
+            world.reply(&big.id, "barn", Some(&astray)),
+            Err(ReplyInThreadError::UnknownDecision(_))
+        ));
+
+        let fresh = World::new();
+        fresh.store.lose_next_updates(100);
+        assert!(matches!(
+            fresh.big_picture(),
+            Err(OpenBigPictureError::Contended)
+        ));
+        fresh.store.set_unavailable(true);
+        assert!(matches!(
+            fresh.big_picture(),
+            Err(OpenBigPictureError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn a_feature_thread_follows_decisions_that_exist() {
+        let world = World::new();
+        let big = world.big_picture().unwrap();
+        let decision = world.decide(&big.id, "Plumes are workers").unwrap();
+        let feature = world.follow(std::slice::from_ref(&decision.id)).unwrap();
+        assert_eq!(feature.kind, ThreadKind::Feature);
+        assert_eq!(feature.follows, [decision.id.clone()].into());
+        assert!(feature.awaited.is_some());
+        assert!(matches!(
+            world.follow(&[DecisionId::of(&big.id, 9)]),
+            Err(StartThreadError::UnknownDecision(_))
+        ));
+    }
+
+    #[test]
+    fn accepting_a_split_starts_feature_threads_that_follow_the_decision() {
+        let world = World::new();
+        let big = world.big_picture().unwrap();
+        let earlier = world.decide(&big.id, "Plumes are workers").unwrap();
+        world
+            .say(&big.id, "Tokens and the atlas: two features?")
+            .unwrap();
+        world.take("barn").unwrap().unwrap();
+        let proposed = Proposed {
+            threads: vec![
+                split("Token rotation", std::slice::from_ref(&earlier.id)),
+                split("Atlas plumes", &[]),
+            ],
+            ..proposing(Vec::new(), Some("Tokens are their own feature"))
+        };
+        let replied = world.reply(&big.id, "barn", Some(&proposed)).unwrap();
+        let id = replied.proposals[0].id.clone();
+        let accepted = world.accept(&id, "ethan", None).unwrap();
+        assert_eq!(world.accept(&id, "ethan", None).unwrap(), accepted);
+        let recorded = accepted.decisions[1].id.clone();
+        let threads = world.threads().unwrap().threads;
+        let started: Vec<&Thread> = threads
+            .iter()
+            .map(|view| &view.thread)
+            .filter(|thread| thread.kind == ThreadKind::Feature)
+            .collect();
+        assert_eq!(started.len(), 2);
+        let rotation = started
+            .iter()
+            .find(|thread| thread.title.as_str() == "Token rotation")
+            .unwrap();
+        assert_eq!(rotation.follows, [earlier.id, recorded.clone()].into());
+        assert_eq!(rotation.started_by, plume("ethan"));
+        assert!(rotation.awaited.is_some());
+        let atlas = started
+            .iter()
+            .find(|thread| thread.title.as_str() == "Atlas plumes")
+            .unwrap();
+        assert_eq!(atlas.follows, [recorded].into());
     }
 
     #[test]

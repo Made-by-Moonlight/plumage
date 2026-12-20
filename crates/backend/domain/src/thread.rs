@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, Handled, ItemName, Message, PlumeName,
-    Proposal, ProposalId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
-    Thread, ThreadFiling, ThreadId, UnixMillis,
+    Proposal, ProposalId, ProposedThread, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
+    SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
 use crate::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
@@ -48,7 +48,13 @@ pub enum ReplyError {
     DraftedTwice(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error(transparent)]
+    BigPicture(#[from] BigPicture),
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the big-picture thread drafts no work; start a feature thread that follows its decisions")]
+pub struct BigPicture;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProposalError {
@@ -88,6 +94,8 @@ pub enum DraftError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error(transparent)]
+    BigPicture(#[from] BigPicture),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -255,6 +263,34 @@ pub fn keep_reply(
 pub struct Proposed {
     pub ruling: Option<Ruling>,
     pub drafts: Vec<DraftItem>,
+    pub threads: Vec<ProposedThread>,
+}
+
+pub fn big_picture_id(number: u32) -> ThreadId {
+    ThreadId::from_title("big picture", number)
+}
+
+pub fn big_picture(id: ThreadId, by: &PlumeName, at: UnixMillis) -> Thread {
+    Thread {
+        id,
+        title: Title::from_words("The big picture"),
+        tags: BTreeSet::new(),
+        repo: None,
+        reads: BTreeSet::new(),
+        started_by: by.clone(),
+        started_at: at,
+        messages: Vec::new(),
+        decisions: Vec::new(),
+        drafts: Vec::new(),
+        sent: Vec::new(),
+        closed: None,
+        design_agent: true,
+        awaited: None,
+        proposals: Vec::new(),
+        untitled: false,
+        kind: ThreadKind::BigPicture,
+        follows: BTreeSet::new(),
+    }
 }
 
 pub fn reply(
@@ -273,14 +309,29 @@ pub fn reply(
         text,
         designer: true,
     });
-    if let Some(proposal) = proposed.filter(|it| it.ruling.is_some() || !it.drafts.is_empty()) {
+    let worth_keeping =
+        |it: &Proposed| it.ruling.is_some() || !it.drafts.is_empty() || !it.threads.is_empty();
+    if let Some(proposal) = proposed.filter(worth_keeping) {
+        if thread.kind == ThreadKind::BigPicture && !proposal.drafts.is_empty() {
+            return Err(BigPicture.into());
+        }
         let drafts = proposed_drafts(thread, &proposal, on_board)?;
+        let known = |id: &DecisionId| thread.decision(id).is_some();
+        let unknown = proposal
+            .threads
+            .iter()
+            .flat_map(|split| &split.follows)
+            .find(|id| !known(id));
+        if let Some(unknown) = unknown {
+            return Err(UnknownDecision(unknown.clone()).into());
+        }
         replied.proposals.push(Proposal {
             id: thread.next_proposal(),
             by: plume.clone(),
             at,
             ruling: proposal.ruling,
             drafts,
+            threads: proposal.threads,
             handled: None,
         });
     }
@@ -377,6 +428,13 @@ pub fn accept(
         };
         accepted = decided;
         decision = Some(recorded);
+    }
+    if let Some(recorded) = &decision
+        && let Some(stored) = accepted.proposals.iter_mut().find(|it| &it.id == id)
+    {
+        for split in &mut stored.threads {
+            split.follows.insert(recorded.id.clone());
+        }
     }
     let proposed: BTreeSet<&ItemName> = proposal.drafts.iter().map(|draft| &draft.name).collect();
     for draft in &proposal.drafts {
@@ -508,6 +566,9 @@ pub fn draft(
     on_board: &BTreeSet<ItemName>,
 ) -> Result<Thread, DraftError> {
     open(thread)?;
+    if thread.kind == ThreadKind::BigPicture {
+        return Err(BigPicture.into());
+    }
     if is_sent(thread, &draft.name) {
         return Err(DraftError::AlreadySent(draft.name));
     }
@@ -677,15 +738,15 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Proposal, Prose, RepoName,
-        Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+        CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Proposal, ProposedThread,
+        Prose, RepoName, Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     use super::{
-        Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes, ProposalError,
-        Proposed, ReplyError, SendError, UnknownDecision, accept, close, decide, discard,
-        discard_proposal, draft, edit, items_from, keep_reply, reopen, reply, say, send, switch,
-        take_reply,
+        BigPicture, Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes,
+        ProposalError, Proposed, ReplyError, SendError, UnknownDecision, accept, big_picture,
+        big_picture_id, close, decide, discard, discard_proposal, draft, edit, items_from,
+        keep_reply, reopen, reply, say, send, switch, take_reply,
     };
     use crate::{DefaultChecks, Item, Lease, Links, Task};
 
@@ -727,6 +788,8 @@ mod tests {
             awaited: None,
             proposals: Vec::new(),
             untitled: false,
+            kind: plumage_kernel::ThreadKind::Feature,
+            follows: std::collections::BTreeSet::new(),
         }
     }
 
@@ -1100,6 +1163,7 @@ mod tests {
         let proposed = Proposed {
             ruling: Some(ruling("Daily, at midnight")),
             drafts: vec![drafted("rotate", &held, &["login"])],
+            threads: Vec::new(),
         };
         let text = Prose::parse("Rotate daily; here is the work.").unwrap();
         let replied = reply(&held, &barn(), at(13), text, Some(proposed), &board).unwrap();
@@ -1170,6 +1234,47 @@ mod tests {
     }
 
     #[test]
+    fn the_big_picture_proposes_decisions_and_feature_threads_but_no_drafts() {
+        let started = big_picture(big_picture_id(1), &ethan(), at(1));
+        assert_eq!(started.id.as_str(), "big-picture");
+        let on = say(&started, &ethan(), at(10), Prose::parse("How?").unwrap()).unwrap();
+        let held = take_reply(&[on], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let (held, _) = decide(&held, &ethan(), at(12), ruling("Workers"), None).unwrap();
+        let board = BTreeSet::new();
+        let rotate = drafted("rotate", &held, &[]);
+        assert_eq!(
+            draft(&held, rotate.clone(), &board),
+            Err(DraftError::BigPicture(BigPicture))
+        );
+        let text = || Prose::parse("Two features.").unwrap();
+        let drafting = Proposed {
+            ruling: None,
+            drafts: vec![rotate],
+            threads: Vec::new(),
+        };
+        assert_eq!(
+            reply(&held, &barn(), at(13), text(), Some(drafting), &board),
+            Err(ReplyError::BigPicture(BigPicture))
+        );
+        let first = held.decisions[0].id.clone();
+        let splitting = Proposed {
+            ruling: Some(ruling("Tokens apart")),
+            drafts: Vec::new(),
+            threads: vec![ProposedThread {
+                title: Title::parse("Token rotation").unwrap(),
+                about: Prose::parse("How tokens rotate.").unwrap(),
+                follows: [first.clone()].into(),
+            }],
+        };
+        let replied = reply(&held, &barn(), at(13), text(), Some(splitting), &board).unwrap();
+        let id = replied.proposals[0].id.clone();
+        let (accepted, _) = accept(&replied, &id, &ethan(), at(14), None, &board).unwrap();
+        let recorded = accepted.decisions[1].id.clone();
+        let stored = accepted.proposal(&id).unwrap();
+        assert_eq!(stored.threads[0].follows, [first, recorded].into());
+    }
+
+    #[test]
     fn a_designer_only_proposes() {
         let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
         let (with_decision, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
@@ -1180,6 +1285,7 @@ mod tests {
             Some(Proposed {
                 ruling: with_ruling.then(|| ruling("Daily, at midnight")),
                 drafts,
+                threads: Vec::new(),
             })
         };
         let rotate = drafted("rotate", &held, &["login"]);

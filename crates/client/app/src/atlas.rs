@@ -1,5 +1,5 @@
 use plumage_client_domain::{AreaGraph, Focus, ItemDetail, LineageGraph, PLUME_PRESENT};
-use plumage_kernel::{Decision, Fault, Tag};
+use plumage_kernel::{Decision, Fault, Tag, Thread};
 
 use crate::{BoardApi, BoardApiError, DesignApi, DesignApiError};
 
@@ -127,6 +127,7 @@ fn design_trouble(error: DesignApiError) -> Trouble {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::InvalidFields(_) => Trouble::Misbehaved(None),
     }
 }
@@ -212,6 +213,11 @@ impl<B: BoardApi, D: DesignApi> AtlasActions<'_, B, D> {
                 Err(error) => return Err(board_trouble(error)),
             }
         }
-        Ok(LineageGraph::of(&snapshot.cards, &details, &decisions))
+        let made_in: Vec<Thread> = threads
+            .threads
+            .into_iter()
+            .map(|view| view.thread)
+            .collect();
+        Ok(LineageGraph::of(&snapshot.cards, &details, &decisions).following(&made_in))
     }
 }

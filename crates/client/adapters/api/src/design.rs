@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
+
 use plumage_client_app::{
     DecidedQuestion, DesignApi, DesignApiError, NewThread, Replies, Reply, SentDrafts, ThreadView,
     Threads,
 };
 use plumage_kernel::{
     AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
-    Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose,
-    QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadFiling, ThreadId, Title,
-    UnixMillis,
+    Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId,
+    ProposedThread, Prose, QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread,
+    ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
 
@@ -105,8 +107,33 @@ fn proposal(sent: &pb::Proposal) -> Result<Proposal, WireError> {
             .map(|ruling| wire::ruling(Some(ruling)))
             .transpose()?,
         drafts: sent.drafts.iter().map(draft).collect::<Result<_, _>>()?,
+        threads: sent
+            .threads
+            .iter()
+            .map(proposed_thread)
+            .collect::<Result<_, _>>()?,
         handled,
     })
+}
+
+fn follows(field: &'static str, sent: &[String]) -> Result<BTreeSet<DecisionId>, WireError> {
+    sent.iter().map(|raw| decision_id(field, raw)).collect()
+}
+
+fn proposed_thread(sent: &pb::ProposedThread) -> Result<ProposedThread, WireError> {
+    Ok(ProposedThread {
+        title: Title::parse(&sent.title).map_err(WireError::BadTitle)?,
+        about: text("threads.about", Prose::parse)(&sent.about)?,
+        follows: follows("threads.follows", &sent.follows)?,
+    })
+}
+
+fn proposed_thread_request(split: &ProposedThread) -> pb::ProposedThread {
+    pb::ProposedThread {
+        title: split.title.as_str().to_owned(),
+        about: split.about.to_string(),
+        follows: split.follows.iter().map(ToString::to_string).collect(),
+    }
 }
 
 fn designer(sent: &pb::Designer) -> Result<DesignerSeen, WireError> {
@@ -135,6 +162,7 @@ fn reply_request(id: &ThreadId, plume: &PlumeName, reply: &Reply) -> pb::ReplyRe
                 request
             })
             .collect(),
+        threads: reply.threads.iter().map(proposed_thread_request).collect(),
     }
 }
 
@@ -191,6 +219,12 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
             .map(proposal)
             .collect::<Result<_, _>>()?,
         untitled: sent.untitled,
+        kind: match pb::ThreadKind::try_from(sent.kind) {
+            Ok(pb::ThreadKind::BigPicture) => ThreadKind::BigPicture,
+            Ok(pb::ThreadKind::Unspecified) => ThreadKind::Feature,
+            Err(_unknown) => return Err(WireError::UnknownThreadKind(sent.kind)),
+        },
+        follows: follows("follows", &sent.follows)?,
     })
 }
 
@@ -384,6 +418,16 @@ impl DesignApi for GrpcBoardApi {
         threads(&response.into_inner()).map_err(unreadable)
     }
 
+    async fn open_big_picture(&self, by: &PlumeName) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .open_big_picture(pb::OpenBigPictureRequest { by: by.to_string() })
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
     async fn start_thread(&self, new: &NewThread) -> Result<Thread, DesignApiError> {
         let response = self
             .design
@@ -400,6 +444,7 @@ impl DesignApi for GrpcBoardApi {
                 text: sent(new.first.as_ref()),
                 design_agent: true,
                 reads: new.reads.iter().map(ToString::to_string).collect(),
+                follows: new.follows.iter().map(ToString::to_string).collect(),
             })
             .await
             .map_err(into_design_error)?;

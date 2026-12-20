@@ -70,6 +70,8 @@ pub enum WireError {
     UnknownField(i32),
     #[error("plume role {0} is not one this client knows")]
     UnknownPlumeRole(i32),
+    #[error("thread kind {0} is not one this client knows")]
+    UnknownThreadKind(i32),
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {

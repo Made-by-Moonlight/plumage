@@ -615,6 +615,55 @@ void main() {
       expect(find.byKey(const Key('design-wait')), findsNothing);
     });
 
+    testWidgets('the big picture starts feature threads and drafts nothing', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(app(design: designWith(const []), desk: desk));
+      await openDesign(tester);
+      await tester.tap(find.text('Open the big picture'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, ['open the big picture']);
+      desk.calls.clear();
+
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(),
+            thread(
+              id: 'big-picture',
+              title: 'The big picture',
+              drafts: const [],
+              bigPicture: true,
+            ),
+          ]),
+          desk: desk,
+        ),
+      );
+      await tester.tap(find.text('The big picture').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Open the big picture'), findsNothing);
+      expect(find.textContaining('Big picture ·'), findsOneWidget);
+      expect(find.text('Draft work'), findsNothing);
+      expect(find.text('Nothing to send yet'), findsNothing);
+      expect(find.text('Name and file'), findsNothing);
+      await tester.tap(find.text('Start a feature from this'));
+      await tester.pumpAndSettle();
+      expect(find.text('New feature thread'), findsOneWidget);
+      await tester.enterText(
+        field('What do you want to work out?'),
+        'How tokens rotate.',
+      );
+      await tester.tap(find.text('Start the thread'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, [
+        'start How tokens rotate.| following plume-identity-d1',
+      ]);
+    });
+
     testWidgets('a person goes from a new thread to items on the board', (
       tester,
     ) async {
@@ -930,6 +979,8 @@ void main() {
         id: 'plume-identity',
         title: 'Plume identity at scale',
         untitled: false,
+        bigPicture: false,
+        follows: const [],
         tags: const [],
         reads: const [],
         startedBy: 'ana',
@@ -1447,6 +1498,7 @@ void main() {
               id: 'auth-d2',
               decided: 'Revoke on rejoin',
               work: [],
+              follows: [],
             ),
           ],
           work: [

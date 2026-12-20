@@ -1,8 +1,8 @@
 use plumage_backend_app::{
     AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
     DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
-    ListThreadsError, RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
-    StartThreadError, SwitchDesignAgentError, TakeReplyError,
+    ListThreadsError, OpenBigPictureError, RecordDecisionError, ReplyInThreadError,
+    SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -545,8 +545,26 @@ pub fn list_threads(error: &ListThreadsError) -> Status {
 pub fn start_thread(error: &StartThreadError) -> Status {
     match error {
         StartThreadError::Contended => contended(error.to_string()),
+        StartThreadError::UnknownDecision(decision) => naming(
+            Code::FailedPrecondition,
+            ErrorReason::DecisionNotFound,
+            "decision",
+            decision.to_string(),
+            error.to_string(),
+        ),
         StartThreadError::Unavailable(fault) => unavailable(fault),
     }
+}
+
+pub fn open_big_picture(error: &OpenBigPictureError) -> Status {
+    match error {
+        OpenBigPictureError::Contended => contended(error.to_string()),
+        OpenBigPictureError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+fn big_picture(message: String) -> Status {
+    status(Code::FailedPrecondition, ErrorReason::BigPicture, message)
 }
 
 pub fn say_in_thread(error: &SayInThreadError) -> Status {
@@ -616,6 +634,7 @@ pub fn draft_work(error: &DraftWorkError) -> Status {
         DraftWorkError::AlreadySent(item) => draft_sent(item, message),
         DraftWorkError::NameTaken(item) => name_taken(item, message),
         DraftWorkError::UnknownNeed(item) => unknown_need(item, message),
+        DraftWorkError::BigPicture => big_picture(message),
         DraftWorkError::Contended => contended(message),
         DraftWorkError::Unavailable(fault) => unavailable(fault),
     }
@@ -775,6 +794,7 @@ pub fn reply(error: &ReplyInThreadError) -> Status {
             message,
         ),
         ReplyInThreadError::UnknownNeed(item) => unknown_need(item, message),
+        ReplyInThreadError::BigPicture => big_picture(message),
         ReplyInThreadError::Contended => contended(message),
         ReplyInThreadError::Unavailable(fault) => unavailable(fault),
     }
@@ -813,8 +833,9 @@ mod tests {
     use plumage_backend_app::{
         AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
         DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
-        ListThreadsError, RecordDecisionError, ReplyInThreadError, SayInThreadError,
-        SendDraftsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
+        ListThreadsError, OpenBigPictureError, RecordDecisionError, ReplyInThreadError,
+        SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
+        TakeReplyError,
     };
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -1488,8 +1509,22 @@ mod tests {
                 super::start_thread(&StartThreadError::Contended)
             ),
             (
+                "StartThreadError::UnknownDecision",
+                super::start_thread(&StartThreadError::UnknownDecision(
+                    DecisionId::parse("big-picture-d1").unwrap()
+                ))
+            ),
+            (
                 "StartThreadError::Unavailable",
                 super::start_thread(&StartThreadError::Unavailable(fault()))
+            ),
+            (
+                "OpenBigPictureError::Contended",
+                super::open_big_picture(&OpenBigPictureError::Contended)
+            ),
+            (
+                "OpenBigPictureError::Unavailable",
+                super::open_big_picture(&OpenBigPictureError::Unavailable(fault()))
             ),
             (
                 "SayInThreadError::NotFound",
@@ -1579,6 +1614,10 @@ mod tests {
             (
                 "DraftWorkError::UnknownNeed",
                 super::draft_work(&DraftWorkError::UnknownNeed(item()))
+            ),
+            (
+                "DraftWorkError::BigPicture",
+                super::draft_work(&DraftWorkError::BigPicture)
             ),
             (
                 "DraftWorkError::Contended",
@@ -1815,6 +1854,10 @@ mod tests {
             (
                 "ReplyInThreadError::UnknownNeed",
                 super::reply(&ReplyInThreadError::UnknownNeed(item()))
+            ),
+            (
+                "ReplyInThreadError::BigPicture",
+                super::reply(&ReplyInThreadError::BigPicture)
             ),
             (
                 "ReplyInThreadError::Contended",
