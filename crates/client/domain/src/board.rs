@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use plumage_kernel::{
-    DecisionId, ItemKind, ItemName, Line, PlumeName, Question, Tag, Title, UnixMillis, Verdict,
-    Withdrawal,
+    Craft, DecisionId, ItemKind, ItemName, Line, PlumeName, Question, Tag, Title, UnixMillis,
+    Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -25,11 +25,13 @@ pub enum CardState {
         renewed_at: UnixMillis,
         paused: Option<Pausing>,
         failed_tries: u32,
+        craft: Option<Craft>,
     },
     Done {
         plume: PlumeName,
         at: UnixMillis,
         verdict: Option<Verdict>,
+        craft: Option<Craft>,
     },
 }
 
@@ -68,11 +70,23 @@ impl Card {
         }
     }
 
+    pub fn craft(&self) -> Option<&Craft> {
+        match &self.state {
+            CardState::Open | CardState::Waiting(_) => None,
+            CardState::Claimed { craft, .. } | CardState::Done { craft, .. } => craft.as_ref(),
+        }
+    }
+
     pub fn hands(&self) -> String {
         match &self.state {
             CardState::Open => "unclaimed".to_owned(),
             CardState::Waiting(_) => "waiting".to_owned(),
-            CardState::Claimed { plume, .. } | CardState::Done { plume, .. } => plume.to_string(),
+            CardState::Claimed { plume, craft, .. } | CardState::Done { plume, craft, .. } => {
+                match craft {
+                    Some(craft) => format!("{plume} using {craft}"),
+                    None => plume.to_string(),
+                }
+            }
         }
     }
 
@@ -271,8 +285,8 @@ fn done_at(card: &Card) -> UnixMillis {
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        Choices, ItemKind, ItemName, Opening, PlumeName, Question, QuestionId, Statement, Title,
-        UnixMillis, Verdict,
+        Choices, Craft, ItemKind, ItemName, Opening, PlumeName, Question, QuestionId, Statement,
+        Title, UnixMillis, Verdict,
     };
 
     use plumage_kernel::{Remark, Withdrawal};
@@ -301,6 +315,42 @@ mod tests {
             decision: None,
             claimed_before: false,
         }
+    }
+
+    #[test]
+    fn a_card_names_its_holder_with_the_craft_it_worked_with_when_it_has_one() {
+        let held = |craft| {
+            card(
+                "a",
+                0,
+                CardState::Claimed {
+                    plume: PlumeName::parse("tawny").unwrap(),
+                    renewed_at: UnixMillis::new(0),
+                    paused: None,
+                    failed_tries: 0,
+                    craft,
+                },
+            )
+        };
+        let craft = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
+        assert_eq!(
+            held(Some(craft.clone())).hands(),
+            "tawny using claude opus (high)"
+        );
+        assert_eq!(held(Some(craft.clone())).craft(), Some(&craft));
+        assert_eq!(held(None).hands(), "tawny");
+        assert_eq!(held(None).craft(), None);
+        let finished = card(
+            "b",
+            0,
+            CardState::Done {
+                plume: PlumeName::parse("snowy").unwrap(),
+                at: UnixMillis::new(0),
+                verdict: None,
+                craft: Some(craft),
+            },
+        );
+        assert_eq!(finished.hands(), "snowy using claude opus (high)");
     }
 
     #[test]
@@ -358,6 +408,7 @@ mod tests {
                     "working",
                     0,
                     CardState::Claimed {
+                        craft: None,
                         plume: tawny(),
                         renewed_at: now,
                         paused: None,
@@ -368,6 +419,7 @@ mod tests {
                     "done-early",
                     0,
                     CardState::Done {
+                        craft: None,
                         plume: tawny(),
                         at: UnixMillis::new(40 * HOUR),
                         verdict: None,
@@ -377,6 +429,7 @@ mod tests {
                     "done-late",
                     0,
                     CardState::Done {
+                        craft: None,
                         plume: tawny(),
                         at: UnixMillis::new(47 * HOUR),
                         verdict: None,
@@ -386,6 +439,7 @@ mod tests {
                     "done-long-ago",
                     0,
                     CardState::Done {
+                        craft: None,
                         plume: tawny(),
                         at: UnixMillis::new(HOUR),
                         verdict: None,
@@ -464,6 +518,7 @@ mod tests {
             "verify-x",
             0,
             CardState::Claimed {
+                craft: None,
                 plume: tawny(),
                 renewed_at: UnixMillis::new(HOUR - 20_000),
                 paused: None,
@@ -486,6 +541,7 @@ mod tests {
                 "x",
                 0,
                 CardState::Done {
+                    craft: None,
                     plume: tawny(),
                     at: UnixMillis::new(0),
                     verdict: None,
@@ -505,6 +561,7 @@ mod tests {
             (Verdict::Fail, "failed 1 h ago"),
         ] {
             let state = CardState::Done {
+                craft: None,
                 plume: tawny(),
                 at: UnixMillis::new(0),
                 verdict: Some(verdict),

@@ -42,6 +42,7 @@ mod designer {
 
     fn setup(role: Role) -> PlumeSetup {
         PlumeSetup {
+            effort: None,
             plume: owl(),
             harness: "fake".to_owned(),
             model: None,
@@ -329,6 +330,7 @@ mod designer {
 
     fn seat() -> Seat {
         Seat {
+            craft: None,
             plume: owl(),
             tags: Vec::new(),
             repo: source(),

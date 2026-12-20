@@ -10,7 +10,7 @@ use plumage_client_app::{
     ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
     UnsavedWork, WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, PlumeName, RepoName};
 
 use crate::InjectedFault;
 use crate::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -92,6 +92,7 @@ struct World {
     trims: Vec<(u64, Vec<Place>)>,
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
+    crafts: HashMap<PlumeName, Craft>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -406,6 +407,10 @@ impl FakeWorkspaces {
 
     pub fn identity_of(&self, plume: &PlumeName) -> Option<GitIdentity> {
         self.world().identities.get(plume).cloned()
+    }
+
+    pub fn craft_of(&self, plume: &PlumeName) -> Option<Craft> {
+        self.world().crafts.get(plume).cloned()
     }
 
     pub fn calls(&self) -> Vec<&'static str> {
@@ -1018,6 +1023,10 @@ impl Workspaces for FakeWorkspaces {
 
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
         ready(self.world().machine.clone())
+    }
+
+    fn use_craft(&self, plume: &PlumeName, craft: &Craft) {
+        self.world().crafts.insert(plume.clone(), craft.clone());
     }
 
     fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity) {

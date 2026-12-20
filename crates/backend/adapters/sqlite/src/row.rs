@@ -10,7 +10,7 @@ use plumage_kernel::{
     Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
     Verdict,
 };
-use plumage_kernel::{PlumePresence, PlumeRole, Withdrawal};
+use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
 
 use crate::question::OpenQuestions;
 
@@ -52,6 +52,9 @@ pub struct ItemRow {
     withdrawn_at: Option<i64>,
     withdrawn_reason: Option<String>,
     claimed_before: bool,
+    harness: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +166,9 @@ pub struct Columns<'a> {
     pub withdrawn_at: Option<i64>,
     pub withdrawn_reason: Option<&'a str>,
     pub claimed_before: bool,
+    pub harness: Option<&'a str>,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -216,6 +222,9 @@ impl<'a> Columns<'a> {
             withdrawn_at: item.withdrawn.as_ref().map(|w| w.at.get()),
             withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
             claimed_before: item.claimed_before,
+            harness: None,
+            model: None,
+            effort: None,
         };
         match &item.state {
             ItemState::Open | ItemState::Waiting(_) => base,
@@ -230,6 +239,15 @@ impl<'a> Columns<'a> {
                     Term::Paused { since, .. } => Some(since.get()),
                 },
                 failed_tries: i64::from(claim.failed_tries),
+                harness: claim.craft.as_ref().map(|craft| craft.harness.as_str()),
+                model: claim
+                    .craft
+                    .as_ref()
+                    .and_then(|craft| craft.model.as_ref().map(ModelName::as_str)),
+                effort: claim
+                    .craft
+                    .as_ref()
+                    .and_then(|craft| craft.effort.as_ref().map(EffortLevel::as_str)),
                 ..base
             },
             ItemState::Done(done) => Columns {
@@ -237,10 +255,31 @@ impl<'a> Columns<'a> {
                 plume: Some(done.by.as_str()),
                 done_at: Some(done.at.get()),
                 verdict: done.verdict.map(Verdict::as_str),
+                harness: done.craft.as_ref().map(|craft| craft.harness.as_str()),
+                model: done
+                    .craft
+                    .as_ref()
+                    .and_then(|craft| craft.model.as_ref().map(ModelName::as_str)),
+                effort: done
+                    .craft
+                    .as_ref()
+                    .and_then(|craft| craft.effort.as_ref().map(EffortLevel::as_str)),
                 ..base
             },
         }
     }
+}
+
+pub fn craft_of(
+    row: &str,
+    harness: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<Option<Craft>, CorruptRow> {
+    harness
+        .map(|harness| Craft::parse(harness, model, effort))
+        .transpose()
+        .map_err(bad_text(row, "harness"))
 }
 
 pub fn optional<T, E>(
@@ -421,6 +460,15 @@ impl ItemRow {
         })
     }
 
+    fn craft(&self) -> Result<Option<Craft>, CorruptRow> {
+        craft_of(
+            &self.name,
+            self.harness.as_deref(),
+            self.model.as_deref(),
+            self.effort.as_deref(),
+        )
+    }
+
     fn state(&self) -> Result<ItemState, CorruptRow> {
         let row = self.name.as_str();
         let missing = |column| CorruptRow::Missing {
@@ -459,10 +507,12 @@ impl ItemRow {
                         source,
                     }
                 })?,
+                craft: self.craft()?,
             })),
             "done" => Ok(ItemState::Done(Completion {
                 by: plume()?,
                 at: millis(self.done_at, "done_at")?,
+                craft: self.craft()?,
                 verdict: match self.verdict.as_deref() {
                     None => None,
                     Some("pass") => Some(Verdict::Pass),
@@ -490,6 +540,9 @@ pub struct PresenceRow {
     repos: String,
     tags: String,
     asked_at: i64,
+    harness: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
 }
 
 impl PresenceRow {
@@ -515,6 +568,12 @@ impl PresenceRow {
                 .collect::<Result<BTreeSet<_>, _>>()
                 .map_err(bad_name(&row, "tags"))?,
             asked_at: UnixMillis::new(self.asked_at),
+            craft: craft_of(
+                &row,
+                self.harness.as_deref(),
+                self.model.as_deref(),
+                self.effort.as_deref(),
+            )?,
         })
     }
 }

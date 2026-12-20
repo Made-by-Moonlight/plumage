@@ -256,6 +256,7 @@ mod socket {
         let (_home, roost, socket) = start();
         let tawny: PlumeName = "tawny".parse().unwrap();
         let setup = PlumeSetup {
+            effort: None,
             plume: tawny.clone(),
             harness: "claude".to_owned(),
             model: Some("small".to_owned()),

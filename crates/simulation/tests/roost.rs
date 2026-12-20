@@ -264,6 +264,7 @@ mod roost {
         async fn spawn_tagged(&self, plume: PlumeName, harness: &str, tags: &[&str]) {
             let remote = self.home.path().join("remote");
             let setup = PlumeSetup {
+                effort: None,
                 plume,
                 harness: harness.to_owned(),
                 model: None,

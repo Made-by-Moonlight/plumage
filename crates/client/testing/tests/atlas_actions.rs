@@ -48,6 +48,7 @@ mod atlas_actions {
 
     fn seen(tags: &[&str], asked_at: UnixMillis) -> PlumePresence {
         PlumePresence {
+            craft: None,
             plume: tawny(),
             role: PlumeRole::Builder,
             repos: BTreeSet::default(),

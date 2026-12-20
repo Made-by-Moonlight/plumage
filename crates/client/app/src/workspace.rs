@@ -2,7 +2,9 @@ use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
 
-use plumage_kernel::{BranchName, CheckCommand, CommitId, Fault, ItemName, PlumeName, RepoName};
+use plumage_kernel::{
+    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, PlumeName, RepoName,
+};
 
 use crate::GitIdentity;
 
@@ -611,6 +613,10 @@ pub trait Workspaces: Send + Sync {
 
     /// Has everything the plume commits from now on carry this identity, in its workspaces.
     fn use_identity(&self, plume: &PlumeName, identity: &GitIdentity);
+
+    /// Has every commit the plume makes from now on in its workspaces carry the harness, model and
+    /// effort as git trailers.
+    fn use_craft(&self, plume: &PlumeName, craft: &Craft);
 
     /// Deletes the plume's workspace, its folder for checks and the repos read beside it, and
     /// forgets what they held. What

@@ -316,6 +316,7 @@ mod tests {
             let limit = PauseLimit::default();
             assert_eq!(item.pause(&who, later, limit), Err(HoldError::NotClaimed));
             let assignee = Assignee {
+                craft: None,
                 plume: who,
                 repos: ["plumage".parse().unwrap()].into(),
                 tags: BTreeSet::new(),
@@ -558,6 +559,7 @@ mod tests {
     fn explaining_comes_first_and_only_for_plumes_that_can() {
         let offer = |item: &Item, who, explains_questions| {
             let assignee = Assignee {
+                craft: None,
                 plume: plume(who),
                 repos: ["plumage".parse().unwrap()].into(),
                 tags: BTreeSet::new(),

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use std::time::Duration;
 
-use plumage_kernel::{PlumeName, PlumePresence, Tag, UnixMillis};
+use plumage_kernel::{Craft, PlumeName, PlumePresence, Tag, UnixMillis};
 
 use crate::{Card, CardState};
 
@@ -13,6 +13,7 @@ pub struct Area {
     pub open: usize,
     pub waiting: usize,
     pub plumes: Vec<PlumeName>,
+    pub crafts: BTreeMap<PlumeName, Craft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +115,7 @@ impl AreaGraph {
                     open: 0,
                     waiting: 0,
                     plumes: Vec::new(),
+                    crafts: BTreeMap::new(),
                 });
                 area.items += 1;
                 match card.state {
@@ -138,6 +140,9 @@ impl AreaGraph {
             for tag in &seen.tags {
                 if let Some(area) = areas.get_mut(tag) {
                     area.plumes.push(seen.plume.clone());
+                    if let Some(craft) = &seen.craft {
+                        area.crafts.insert(seen.plume.clone(), craft.clone());
+                    }
                 }
             }
         }
@@ -165,7 +170,7 @@ mod tests {
         Choices, ItemKind, ItemName, Opening, PlumeName, Question, QuestionId, Statement, Tag,
         Title, UnixMillis,
     };
-    use plumage_kernel::{PlumePresence, PlumeRole};
+    use plumage_kernel::{Craft, PlumePresence, PlumeRole};
     use std::collections::BTreeSet;
     use std::time::Duration;
 
@@ -203,6 +208,7 @@ mod tests {
 
     fn presence(plume: &str, tags: &[&str], asked_at: UnixMillis) -> PlumePresence {
         PlumePresence {
+            craft: None,
             plume: PlumeName::parse(plume).unwrap(),
             role: PlumeRole::Builder,
             repos: BTreeSet::default(),
@@ -313,6 +319,7 @@ mod tests {
                 "c",
                 &["auth"],
                 CardState::Done {
+                    craft: None,
                     plume: tawny(),
                     at: UnixMillis::new(0),
                     verdict: None,
@@ -322,6 +329,7 @@ mod tests {
                 "d",
                 &["auth"],
                 CardState::Claimed {
+                    craft: None,
                     plume: tawny(),
                     renewed_at: UnixMillis::new(0),
                     paused: None,
@@ -343,6 +351,26 @@ mod tests {
         assert_eq!(
             present(&graph),
             [("auth", vec!["tawny", "wren"]), ("ui", vec!["tawny"])]
+        );
+    }
+
+    #[test]
+    fn an_area_knows_what_each_present_plume_worked_with() {
+        let cards = [card("a", &["auth"], CardState::Open)];
+        let craft = Craft::parse("claude", Some("opus"), None).unwrap();
+        let seen = [
+            PlumePresence {
+                craft: Some(craft.clone()),
+                ..presence("tawny", &["auth"], NOW)
+            },
+            presence("wren", &["auth"], NOW),
+        ];
+        let graph = AreaGraph::of(&cards, &seen, NOW, WINDOW);
+        let crafts = &graph.areas[0].crafts;
+        assert_eq!(crafts.len(), 1);
+        assert_eq!(
+            crafts.get(&PlumeName::parse("tawny").unwrap()),
+            Some(&craft)
         );
     }
 

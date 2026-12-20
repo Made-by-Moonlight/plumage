@@ -1,4 +1,5 @@
 mod commit_id;
+mod craft;
 mod curation;
 mod fault;
 mod item_kind;
@@ -14,6 +15,7 @@ mod title;
 mod verdict;
 
 pub use commit_id::{CommitId, CommitIdError};
+pub use craft::Craft;
 pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
@@ -23,8 +25,8 @@ pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;
 pub use text::{
-    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
-    Outcome, Prose, QuestionText, Remark, RepoName, TextError,
+    AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,
+    HarnessName, Line, ModelName, Outcome, Prose, QuestionText, Remark, RepoName, TextError,
 };
 pub use thread::{
     Awaited, Closing, Decision, DesignerSeen, DraftItem, DraftLabels, Handled, Message, Proposal,

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BranchName, CommitId, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
+    BranchName, CommitId, Craft, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
     ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage, Statement, Tag, ThreadId,
     Verdict,
 };
@@ -31,6 +31,8 @@ pub struct Seat {
     pub repo: RepoSource,
     /// Where items may come from, and what they may read.
     pub repos: Vec<RepoSource>,
+    /// What the plume works with, recorded on every item it is given.
+    pub craft: Option<Craft>,
 }
 
 /// How a session stands, for whoever runs it.
@@ -523,6 +525,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             plume: self.seat.plume.clone(),
             repos: self.seat.repos.iter().map(|one| one.name.clone()).collect(),
             tags: self.seat.tags.clone(),
+            craft: self.seat.craft.clone(),
         };
         let card = BoardActions { api: &self.board }
             .assign_item(&assignee)

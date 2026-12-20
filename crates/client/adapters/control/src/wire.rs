@@ -71,6 +71,8 @@ pub struct Spawning {
     harness: String,
     model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     remote: Option<String>,
@@ -285,6 +287,7 @@ impl Request {
             plume: setup.plume.to_string(),
             harness: setup.harness.clone(),
             model: setup.model.clone(),
+            effort: setup.effort.clone(),
             repo: bringing.map(|repo| repo.name.to_string()),
             remote: bringing.map(|repo| repo.remote.as_str().to_owned()),
             tags: setup.tags.iter().map(ToString::to_string).collect(),
@@ -516,6 +519,7 @@ pub fn setup(
         plume: parse("plume", &spawning.plume)?,
         harness: spawning.harness,
         model: spawning.model,
+        effort: spawning.effort,
         tags: spawning
             .tags
             .iter()

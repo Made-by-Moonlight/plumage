@@ -28,6 +28,7 @@ mod presence {
             lease: LEASE,
         };
         let assignee = Assignee {
+            craft: None,
             plume: PlumeName::parse("wren").unwrap(),
             repos: repos.clone(),
             tags: tags(&["auth"]),

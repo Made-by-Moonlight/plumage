@@ -2,10 +2,10 @@ use std::future::Future;
 
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, DraftLabels,
-    Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo, ProposedThread, Prose,
-    Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread,
-    ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
+    AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
+    DraftLabels, Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo,
+    ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
+    Statement, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -63,6 +63,8 @@ pub struct Assignee {
     pub repos: Vec<RepoName>,
     /// Items sharing any of these come first.
     pub tags: Vec<Tag>,
+    /// What the plume works with. The server records it on the item and beside the plume.
+    pub craft: Option<Craft>,
 }
 
 /// What a plume does with an item it holds.

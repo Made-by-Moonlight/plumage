@@ -386,6 +386,7 @@ mod tests {
 
     fn done(item: &Item) -> Item {
         item.with_state(ItemState::Done(Completion {
+            craft: None,
             by: plume("tawny"),
             at: at(2),
             verdict: None,
@@ -444,6 +445,7 @@ mod tests {
             Err(ClaimError::Withdrawn { by: plume("kit") })
         );
         let assignee = Assignee {
+            craft: None,
             plume: plume("tawny"),
             repos: ["plumage".parse().unwrap()].into(),
             tags: BTreeSet::new(),

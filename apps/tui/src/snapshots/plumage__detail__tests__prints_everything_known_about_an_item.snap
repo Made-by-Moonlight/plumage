@@ -3,7 +3,7 @@ source: apps/tui/src/detail.rs
 expression: item_text(&item)
 ---
 token-rotation: Rotate plume tokens daily
-tawny, renewed 20 s ago
+tawny using claude opus (high), renewed 20 s ago
 
 Goal
   outcome        No token lives longer than a day.

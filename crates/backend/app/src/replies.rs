@@ -88,6 +88,7 @@ impl<S: ThreadStore + PresenceStore, C: Clock> TakeReply<'_, S, C> {
                 .map_err(take_unavailable)?;
         }
         let presence = PlumePresence {
+            craft: None,
             plume: plume.clone(),
             role: PlumeRole::Designer,
             repos: repos.clone(),

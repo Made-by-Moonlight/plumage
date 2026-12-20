@@ -7,10 +7,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Decision, DecisionId, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    Line, NameError, Opening, Outcome, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement,
-    Step, Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
+    CommitIdError, Craft, Decision, DecisionId, FieldChange, ItemEdit, ItemField, ItemKind,
+    ItemName, Line, NameError, Opening, Outcome, PlumeName, PlumePresence, PlumeRole, Prose,
+    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage,
+    Statement, Step, Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -206,6 +206,34 @@ pub fn ask_request(name: &ItemName, plume: &PlumeName, asking: &Asking) -> pb::A
     }
 }
 
+fn craft_of(sent: &pb::Craft) -> Result<Craft, WireError> {
+    fn optional(raw: &str) -> Option<&str> {
+        (!raw.is_empty()).then_some(raw)
+    }
+    Craft::parse(&sent.harness, optional(&sent.model), optional(&sent.effort)).map_err(|source| {
+        WireError::BadText {
+            field: "craft",
+            source,
+        }
+    })
+}
+
+fn craft_to_wire(craft: &Craft) -> pb::Craft {
+    pb::Craft {
+        harness: craft.harness.to_string(),
+        model: craft
+            .model
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        effort: craft
+            .effort
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+    }
+}
+
 pub fn card(item: pb::Item) -> Result<Card, WireError> {
     let open_question = item.question.as_ref().map(question).transpose()?;
     let open_question = open_question.map(Box::new);
@@ -224,11 +252,13 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
                 until: UnixMillis::new(claim.expires_at_ms),
             }),
             failed_tries: claim.failed_tries,
+            craft: claim.craft.as_ref().map(craft_of).transpose()?,
         },
         Some(pb::item::State::Done(done)) => CardState::Done {
             plume: plume("plume", &done.plume)?,
             at: UnixMillis::new(done.done_at_ms),
             verdict: verdict(done.verdict)?,
+            craft: done.craft.as_ref().map(craft_of).transpose()?,
         },
     };
     let verifies = if item.verifies.is_empty() {
@@ -326,6 +356,7 @@ pub fn presence(sent: &pb::Plume) -> Result<PlumePresence, WireError> {
         .into_iter()
         .collect(),
         asked_at: UnixMillis::new(sent.asked_ms),
+        craft: sent.craft.as_ref().map(craft_of).transpose()?,
     })
 }
 
@@ -357,6 +388,7 @@ pub fn assign_request(assignee: &Assignee) -> pb::AssignItemRequest {
         tags: assignee.tags.iter().map(ToString::to_string).collect(),
         explains_questions: true,
         repos: assignee.repos.iter().map(ToString::to_string).collect(),
+        craft: assignee.craft.as_ref().map(craft_to_wire),
     }
 }
 
@@ -645,13 +677,13 @@ mod tests {
 
     use plumage_client_domain::{Brief, CardState, Links, RepoWanted};
     use plumage_kernel::{
-        ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
+        Craft, ItemField, ItemKind, PlumePresence, PlumeRole, RepoName, Tag, UnixMillis,
     };
     use plumage_protocol::board::v1 as pb;
 
     use plumage_client_app::Assignee;
 
-    use super::{WireError, assign_request, card, detail, presence};
+    use super::{WireError, assign_request, card, craft_of, detail, presence};
 
     fn item(state: Option<pb::item::State>) -> pb::Item {
         pb::Item {
@@ -773,6 +805,7 @@ mod tests {
     #[test]
     fn reads_items() {
         let parsed = card(item(Some(pb::item::State::Claimed(pb::Claimed {
+            craft: None,
             plume: "tawny".to_owned(),
             claimed_at_ms: 1,
             renewed_at_ms: 2,
@@ -813,6 +846,7 @@ mod tests {
     #[test]
     fn a_server_from_before_many_repos_hears_the_first_repo() {
         let assignee = Assignee {
+            craft: None,
             plume: "tawny".parse().unwrap(),
             repos: vec!["plumage".parse().unwrap(), "design".parse().unwrap()],
             tags: Vec::new(),
@@ -825,6 +859,58 @@ mod tests {
             ..assignee
         });
         assert_eq!((none.repo.as_str(), none.repos.len()), ("", 0));
+    }
+
+    #[test]
+    fn the_craft_of_a_plume_goes_out_with_its_request_and_comes_back_on_its_claim() {
+        let craft = Craft::parse("claude", Some("opus"), None).unwrap();
+        let assignee = Assignee {
+            craft: Some(craft.clone()),
+            plume: "tawny".parse().unwrap(),
+            repos: vec!["plumage".parse().unwrap()],
+            tags: Vec::new(),
+        };
+        let sent = assign_request(&assignee).craft.unwrap();
+        assert_eq!(
+            (
+                sent.harness.as_str(),
+                sent.model.as_str(),
+                sent.effort.as_str()
+            ),
+            ("claude", "opus", "")
+        );
+        let claimed = card(item(Some(pb::item::State::Claimed(pb::Claimed {
+            plume: "tawny".to_owned(),
+            claimed_at_ms: 1,
+            renewed_at_ms: 2,
+            expires_at_ms: 3,
+            paused_at_ms: None,
+            failed_tries: 0,
+            craft: Some(sent),
+        }))))
+        .unwrap();
+        assert!(matches!(
+            claimed.state,
+            CardState::Claimed { craft: held, .. } if held == Some(craft)
+        ));
+        let unsaid = assign_request(&Assignee {
+            craft: None,
+            ..assignee
+        });
+        assert_eq!(unsaid.craft, None);
+    }
+
+    #[test]
+    fn a_craft_with_no_harness_is_refused() {
+        let sent = pb::Craft {
+            harness: String::new(),
+            model: "opus".to_owned(),
+            effort: String::new(),
+        };
+        assert!(matches!(
+            craft_of(&sent),
+            Err(WireError::BadText { field: "craft", .. })
+        ));
     }
 
     #[test]
@@ -961,6 +1047,7 @@ mod tests {
         bad.title = " ".to_owned();
         assert!(matches!(card(bad), Err(WireError::BadTitle(_))));
         let from_the_future = item(Some(pb::item::State::Done(pb::Done {
+            craft: None,
             plume: "tawny".to_owned(),
             done_at_ms: 1,
             verdict: 9,
@@ -974,6 +1061,7 @@ mod tests {
     #[test]
     fn reads_and_rejects_plume_presence() {
         let valid = pb::Plume {
+            craft: None,
             plume: "wren".to_owned(),
             role: pb::PlumeRole::Builder.into(),
             repos: vec!["plumage".to_owned()],
@@ -983,6 +1071,7 @@ mod tests {
         assert_eq!(
             presence(&valid).unwrap(),
             PlumePresence {
+                craft: None,
                 plume: "wren".parse().unwrap(),
                 role: PlumeRole::Builder,
                 repos: BTreeSet::from([RepoName::parse("plumage").unwrap()]),
@@ -992,6 +1081,7 @@ mod tests {
         );
 
         let designer = pb::Plume {
+            craft: None,
             plume: "kite".to_owned(),
             role: pb::PlumeRole::Designer.into(),
             repos: Vec::new(),

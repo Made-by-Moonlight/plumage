@@ -67,6 +67,43 @@ void main() {
     );
   });
 
+  testWidgets('a card shows the craft its holder worked with', (tester) async {
+    const crafted = CardDto(
+      name: 'token-rotation',
+      subtitle: 'Rotate plume tokens daily',
+      kind: CardKind.work,
+      status: CardStatus.inProgress,
+      holder: 'ethan-tawny',
+      holderCraft: 'claude opus (high)',
+      when: 'renewed 20 s ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: [],
+      chain: [],
+    );
+    await tester.pumpWidget(
+      app(
+        board: const BoardDto(
+          decisions: [],
+          waiting: ColumnDto(
+            id: ColumnId.waiting,
+            heading: 'Waiting on a design decision',
+            cards: [],
+          ),
+          columns: [
+            ColumnDto(
+              id: ColumnId.inProgress,
+              heading: 'In progress',
+              cards: [crafted],
+            ),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('ethan-tawny using claude opus (high)'), findsOneWidget);
+  });
+
   group('an item on the board', () {
     final card = find.text('verify-token-rotation');
 
@@ -1291,6 +1328,29 @@ void main() {
         expect(panelRect.width, closeTo(fullWidth, 0.5));
         expect(panelRect.top, greaterThanOrEqualTo(graphRect.bottom - 0.5));
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'the focus view names each plume with the craft it worked with',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final desk = FakeAtlasDesk(
+          clustersData: sampleClusters,
+          focusData: craftedFocus,
+        );
+        await tester.pumpWidget(app(clusters: sampleClusters, atlasDesk: desk));
+        await openAtlas(tester);
+        await tester.tap(find.text('Focus'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('ethan-tawny using claude opus (high)'),
+          findsOneWidget,
+        );
       },
     );
 

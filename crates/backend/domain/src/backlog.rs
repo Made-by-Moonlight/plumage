@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis, Verdict,
+    CommitId, Craft, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis,
+    Verdict,
 };
 
 use crate::{
@@ -20,6 +21,7 @@ pub struct Assignee {
     pub repos: BTreeSet<RepoName>,
     pub tags: BTreeSet<Tag>,
     pub explains_questions: bool,
+    pub craft: Option<Craft>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,7 +132,7 @@ impl<'a> Backlog<'a> {
         match item.claim(&assignee.plume, self.now, lease, &builders) {
             Ok(claimed) => Some(Offer {
                 rank: Rank::of(item, assignee),
-                claimed,
+                claimed: claimed.crafted_with(assignee.craft.as_ref()),
             }),
             Err(
                 ClaimError::OwnWork
@@ -515,6 +517,7 @@ mod tests {
 
     fn assignee(tags: &[&str]) -> Assignee {
         Assignee {
+            craft: None,
             plume: plume("tawny"),
             repos: [repo("plumage")].into(),
             tags: tags.iter().map(|raw| raw.parse().unwrap()).collect(),
@@ -562,6 +565,7 @@ mod tests {
     fn closed(item: &Item, who: &str, verdict: Option<Verdict>) -> Item {
         Item {
             state: ItemState::Done(Completion {
+                craft: None,
                 by: plume(who),
                 at: NOW,
                 verdict,
@@ -1126,6 +1130,7 @@ mod tests {
         };
         let finished_at = |at: UnixMillis, item: Item| Item {
             state: ItemState::Done(Completion {
+                craft: None,
                 by: plume("snowy"),
                 at,
                 verdict: None,

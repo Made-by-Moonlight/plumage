@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
+use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{
     GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
@@ -15,8 +15,19 @@ pub struct PlumeSetup {
     pub harness: String,
     /// `None` for the harness's own default.
     pub model: Option<String>,
+    /// How hard the harness is asked to think, as it names the level. `None` for its own default.
+    pub effort: Option<String>,
     pub tags: Vec<Tag>,
     pub role: Role,
+}
+
+impl PlumeSetup {
+    /// What the plume's work is recorded with. A setup whose names are not words records nothing.
+    pub fn craft(&self) -> Option<Craft> {
+        Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref())
+            .map(Some)
+            .unwrap_or_default()
+    }
 }
 
 /// What a plume is for. It never changes.

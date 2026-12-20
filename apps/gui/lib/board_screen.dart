@@ -559,7 +559,12 @@ class BoardCard extends StatelessWidget {
       CardStatus.open || CardStatus.waiting =>
         card.withdrawn ? colors.attention : colors.textMuted,
     };
-    final holder = card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final holderName =
+        card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final holderCraft = card.holderCraft;
+    final holder = holderCraft == null
+        ? holderName
+        : '$holderName using $holderCraft';
     return Semantics(
       button: true,
       child: Material(

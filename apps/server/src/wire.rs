@@ -7,9 +7,9 @@ use plumage_backend_domain::{
     ProgressEntry, Question, Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
-    CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
-    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, Tag, UnixMillis, Verdict,
+    CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
+    HarnessName, ItemName, Line, ModelName, Outcome, PlumeName, PlumePresence, PlumeRole, Prose,
+    QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, Tag, UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -27,6 +27,7 @@ pub fn item(item: &Item) -> pb::Item {
                 Term::Paused { since, .. } => Some(since.get()),
             },
             failed_tries: claim.failed_tries,
+            craft: claim.craft.as_ref().map(craft),
         }),
         ItemState::Done(done) => pb::item::State::Done(pb::Done {
             plume: done.by.to_string(),
@@ -37,6 +38,7 @@ pub fn item(item: &Item) -> pb::Item {
                 Some(Verdict::Fail) => pb::Verdict::Fail,
             }
             .into(),
+            craft: done.craft.as_ref().map(craft),
         }),
     };
     pb::Item {
@@ -211,6 +213,15 @@ pub fn presence(presence: &PlumePresence) -> pb::Plume {
         repos: presence.repos.iter().map(RepoName::to_string).collect(),
         tags: presence.tags.iter().map(Tag::to_string).collect(),
         asked_ms: presence.asked_at.get(),
+        craft: presence.craft.as_ref().map(craft),
+    }
+}
+
+pub fn craft(craft: &Craft) -> pb::Craft {
+    pb::Craft {
+        harness: craft.harness.to_string(),
+        model: text(craft.model.as_ref()),
+        effort: text(craft.effort.as_ref()),
     }
 }
 
@@ -419,6 +430,16 @@ impl Reader {
             judge: self.many("judge", &brief.judge, Line::parse),
             reads: self.many("reads", &brief.reads, RepoName::parse),
         }
+    }
+
+    pub fn craft(&mut self, craft: Option<&pb::Craft>) -> Option<Craft> {
+        let craft = craft?;
+        let harness = self.one("craft.harness", HarnessName::parse(&craft.harness))?;
+        Some(Craft {
+            harness,
+            model: self.optional("craft.model", &craft.model, ModelName::parse),
+            effort: self.optional("craft.effort", &craft.effort, EffortLevel::parse),
+        })
     }
 
     pub fn repos(&mut self, repo: &str, repos: &[String]) -> BTreeSet<RepoName> {

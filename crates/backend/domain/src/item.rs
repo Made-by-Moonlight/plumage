@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    ItemKind, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title, UnixMillis, Verdict,
+    Craft, ItemKind, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title, UnixMillis,
+    Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question};
@@ -30,6 +31,7 @@ pub struct Claim {
     pub renewed_at: UnixMillis,
     pub term: Term,
     pub failed_tries: u32,
+    pub craft: Option<Craft>,
 }
 
 impl Claim {
@@ -69,6 +71,7 @@ pub struct Completion {
     pub by: PlumeName,
     pub at: UnixMillis,
     pub verdict: Option<Verdict>,
+    pub craft: Option<Craft>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,8 +273,20 @@ impl Item {
                 renewed_at: now,
                 term: Term::leased(now, lease),
                 failed_tries,
+                craft: None,
             }))
         })
+    }
+
+    #[must_use]
+    pub fn crafted_with(&self, craft: Option<&Craft>) -> Item {
+        match &self.state {
+            ItemState::Claimed(claim) => self.with_state(ItemState::Claimed(Claim {
+                craft: craft.cloned(),
+                ..claim.clone()
+            })),
+            ItemState::Open | ItemState::Waiting(_) | ItemState::Done(_) => self.clone(),
+        }
     }
 
     pub fn renew(
@@ -501,6 +516,7 @@ mod tests {
 
     fn done() -> Item {
         work().with_state(ItemState::Done(Completion {
+            craft: None,
             by: plume("tawny"),
             at: at(20),
             verdict: None,

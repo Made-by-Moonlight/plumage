@@ -17,7 +17,7 @@ use plumage_kernel::{
     ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
     TextError, Title, UnixMillis, Verdict,
 };
-use plumage_kernel::{FieldChange, ItemEdit, ItemField};
+use plumage_kernel::{Craft, FieldChange, ItemEdit, ItemField};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("item store contract `{check}` broken: {detail}")]
@@ -333,6 +333,7 @@ async fn applies_all_or_nothing<S: ItemStore>(store: &S) -> Result<(), Breach> {
     must(store.insert(&built).await, "inserts")?;
     let closed = Item {
         state: ItemState::Done(Completion {
+            craft: Some(must(Craft::parse("codex", None, None), "fixture craft")?),
             by: plume("tawny")?,
             at: UnixMillis::new(1),
             verdict: None,
@@ -607,6 +608,7 @@ pub async fn reads_claims_from_before_pauses<S: ItemStore>(store: &S) -> Result<
         detail: "item missing".to_owned(),
     })?;
     let expected = ItemState::Claimed(Claim {
+        craft: None,
         plume: plume("tawny")?,
         claimed_at: UnixMillis::new(10),
         renewed_at: UnixMillis::new(20),
@@ -756,6 +758,7 @@ async fn keeps_verdicts<S: ItemStore>(store: &S) -> Result<(), Breach> {
     for verdict in [None, Some(Verdict::Pass), Some(Verdict::Fail)] {
         let done = Item {
             state: ItemState::Done(Completion {
+                craft: None,
                 by: plume("snowy")?,
                 at: UnixMillis::new(3),
                 verdict,
@@ -827,6 +830,10 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     )?;
     if let ItemState::Claimed(claim) = &mut claimed.state {
         claim.failed_tries = 2;
+        claim.craft = Some(must(
+            Craft::parse("claude", Some("opus"), Some("high")),
+            "fixture craft",
+        )?);
     }
     must(
         store.update(&claimed, Revision::FIRST).await,

@@ -140,6 +140,7 @@ mod board {
                 lease: LEASE,
             };
             let assignee = Assignee {
+                craft: None,
                 plume: plume(who),
                 repos: [RepoName::parse("plumage").unwrap()].into(),
                 tags: BTreeSet::new(),

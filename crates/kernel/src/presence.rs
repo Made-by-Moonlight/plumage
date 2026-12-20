@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::{PlumeName, RepoName, Tag, UnixMillis};
+use crate::{Craft, PlumeName, RepoName, Tag, UnixMillis};
 
 /// What a plume does for its swarm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,4 +36,6 @@ pub struct PlumePresence {
     pub repos: BTreeSet<RepoName>,
     pub tags: BTreeSet<Tag>,
     pub asked_at: UnixMillis,
+    /// What the plume worked with when it last asked, if it said.
+    pub craft: Option<Craft>,
 }

@@ -236,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<NeighbourDto> dco_decode_list_neighbour_dto(dynamic raw);
 
   @protected
+  List<PlumeCraftDto> dco_decode_list_plume_craft_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -306,6 +309,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
+
+  @protected
+  List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw);
+
+  @protected
+  PlumeCraftDto dco_decode_plume_craft_dto(dynamic raw);
 
   @protected
   ProposalDto dco_decode_proposal_dto(dynamic raw);
@@ -608,6 +617,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlumeCraftDto> sse_decode_list_plume_craft_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -696,6 +710,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<PlumeCraftDto>? sse_decode_opt_list_plume_craft_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  PlumeCraftDto sse_decode_plume_craft_dto(SseDeserializer deserializer);
 
   @protected
   ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
@@ -1057,6 +1079,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plume_craft_dto(
+    List<PlumeCraftDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1178,6 +1206,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_list_plume_craft_dto(
+    List<PlumeCraftDto>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_plume_craft_dto(PlumeCraftDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);

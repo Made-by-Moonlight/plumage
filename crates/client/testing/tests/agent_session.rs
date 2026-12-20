@@ -179,6 +179,7 @@ mod agent_session {
                 checks: Vec::new(),
             };
             Seat {
+                craft: None,
                 plume: plume(who),
                 tags: Vec::new(),
                 repo: source(&self.repo),
@@ -1301,6 +1302,26 @@ mod agent_session {
     }
 
     #[test]
+    fn the_item_a_plume_is_given_records_what_the_plume_works_with() {
+        let world = World::with_item("a");
+        let craft = plumage_kernel::Craft::parse("claude", Some("opus"), Some("high")).unwrap();
+        let mut session = block_on(AgentSession::open(
+            world.board.clone(),
+            world.files.clone(),
+            Seat {
+                craft: Some(craft.clone()),
+                ..world.seat("tawny")
+            },
+        ))
+        .unwrap();
+        assigned(&mut session);
+        assert!(matches!(
+            world.item("a").card.state,
+            CardState::Claimed { craft: held, .. } if held == Some(craft)
+        ));
+    }
+
+    #[test]
     fn whoami_can_be_asked_again_after_any_server_failure() {
         for calls in 0..4 {
             let world = World::with_item("a");
@@ -1355,6 +1376,7 @@ mod agent_session {
         assigned(&mut tawny);
         assert!(matches!(block_on(snowy.whoami()), Ok(Whoami::NoWork)));
         let assignee = Assignee {
+            craft: None,
             plume: plume("snowy"),
             repos: vec![world.repo.clone()],
             tags: Vec::new(),

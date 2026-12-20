@@ -141,6 +141,12 @@ struct SpawnArgs {
     model: Option<String>,
     #[arg(
         long,
+        help = "How hard the harness is asked to think, as it names the level. Recorded with the \
+                plume's work; the harness's own choice if left out"
+    )]
+    effort: Option<String>,
+    #[arg(
+        long,
         requires = "remote",
         help = "A repo to add to this machine's roost first, unless it is there; plumes work on \
                 every repo the roost has"

@@ -588,6 +588,21 @@ const richClusters = ClustersDto(
   ],
 );
 
+const craftedFocus = FocusDto(
+  area: AreaDto(
+    tag: 'auth',
+    items: 3,
+    open: 1,
+    waiting: 1,
+    plumes: ['ethan-tawny', 'ci-pygmy'],
+    plumeCrafts: [
+      PlumeCraftDto(plume: 'ethan-tawny', craft: 'claude opus (high)'),
+    ],
+  ),
+  neighbours: [],
+  links: [],
+);
+
 const sampleFocus = FocusDto(
   area: AreaDto(
     tag: 'auth',

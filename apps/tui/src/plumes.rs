@@ -114,6 +114,7 @@ fn setup(args: SpawnArgs) -> (PlumeSetup, Option<RepoSource>) {
         plume: args.name,
         harness: args.harness,
         model: args.model,
+        effort: args.effort,
         tags: args.tags,
         role: if args.designer {
             Role::Designer

@@ -251,7 +251,7 @@ mod tests {
         RepoWanted, WorkResult,
     };
     use plumage_kernel::{
-        CommitId, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
+        CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
         Recorded, Ruling, Tag, Title, UnixMillis, Withdrawal,
     };
 
@@ -382,6 +382,7 @@ mod tests {
         let commit = CommitId::parse(&"a1".repeat(20)).unwrap();
         item.card.tags = vec![Tag::parse("auth").unwrap()];
         item.card.state = CardState::Claimed {
+            craft: Some(Craft::parse("claude", Some("opus"), Some("high")).unwrap()),
             plume: tawny.clone(),
             renewed_at: UnixMillis::new(100_000),
             paused: None,
