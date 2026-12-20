@@ -6,6 +6,7 @@ import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/settings_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -166,6 +167,7 @@ PlumageApp app({
   DesignDesk? desk,
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
+  PricesDesk? pricesDesk,
   PlumageColors colors = PlumageColors.night,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
@@ -187,6 +189,7 @@ PlumageApp app({
     desk: desk ?? FakeDesk(),
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
+    pricesDesk: pricesDesk ?? FakePricesDesk(),
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -871,3 +874,52 @@ const boardFocus = FocusDto(
   neighbours: [],
   links: [],
 );
+
+class FakePricesDesk implements PricesDesk {
+  FakePricesDesk({List<PriceDto>? prices, this.failure})
+    : table = prices ?? [sonnet];
+
+  static const sonnet = PriceDto(
+    model: 'claude-sonnet-5-5',
+    input: '2.00',
+    output: '10.00',
+    cacheRead: '0.10',
+    setOn: '2026-11-03',
+  );
+
+  List<PriceDto> table;
+  PriceFailure? failure;
+  final List<PriceInput> sent = [];
+
+  @override
+  Future<PriceTable> prices() async {
+    final refused = failure;
+    if (refused != null) {
+      return (prices: null, failure: refused);
+    }
+    return (prices: List.of(table), failure: null);
+  }
+
+  @override
+  Future<PriceSet> setPrice(PriceInput input) async {
+    sent.add(input);
+    final refused = failure;
+    if (refused != null) {
+      return (price: null, failure: refused);
+    }
+    final kept = PriceDto(
+      model: input.model,
+      input: input.input,
+      output: input.output,
+      cacheRead: input.cacheRead.isEmpty ? null : input.cacheRead,
+      cacheWrite: input.cacheWrite.isEmpty ? null : input.cacheWrite,
+      setOn: '2026-12-20',
+    );
+    table = [
+      for (final price in table)
+        if (price.model != kept.model) price,
+      kept,
+    ];
+    return (price: kept, failure: null);
+  }
+}

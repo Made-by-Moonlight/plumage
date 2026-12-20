@@ -2,17 +2,18 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_backend_app::{
-    AskedQuestion, ItemView, PricedDesign, PricedSession, Questions, SharedDesign,
+    AskedQuestion, ItemView, NewPrice, PricedDesign, PricedSession, Questions, SharedDesign,
 };
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
-    Opening, ProgressEntry, Question, SessionUsage, Statement, Step, Task, Term, WorkResult,
+    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, Step, Task, Term,
+    WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, ItemCost, ItemName, Line, ModelName, Outcome, PlumeName, PlumePresence, PlumeRole,
-    Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, Tag, ThreadId,
-    TokenUsage, UnixMillis, Verdict,
+    HarnessName, ItemCost, ItemName, Line, Micros, ModelName, Outcome, PlumeName, PlumePresence,
+    PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost,
+    Tag, ThreadId, TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -684,5 +685,26 @@ impl Reader {
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
         }
+    }
+}
+
+pub fn model_price(price: &ModelPrice) -> pb::ModelPrice {
+    pb::ModelPrice {
+        model: price.model.clone(),
+        input_micros: price.input.0,
+        output_micros: price.output.0,
+        cache_read_micros: price.cache_read.map(|price| price.0),
+        cache_write_micros: price.cache_write.map(|price| price.0),
+        set_at_ms: price.set_at.get(),
+    }
+}
+
+pub fn new_price(request: &pb::SetPriceRequest) -> NewPrice {
+    NewPrice {
+        model: request.model.clone(),
+        input: Micros(request.input_micros),
+        output: Micros(request.output_micros),
+        cache_read: request.cache_read_micros.map(Micros),
+        cache_write: request.cache_write_micros.map(Micros),
     }
 }

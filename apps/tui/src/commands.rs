@@ -3,7 +3,8 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction,
-    DesignActions, DesignApi, Draft, ItemChanges, Judgement, Links, Submission,
+    DesignActions, DesignApi, Draft, ItemChanges, Judgement, Links, ModelPrice, PriceChange,
+    Submission, date_label, price_dollars,
 };
 use plumage_kernel::{
     AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
@@ -12,7 +13,7 @@ use plumage_kernel::{
 
 use crate::detail::item_text;
 use crate::questions::questions_text;
-use crate::{AddArgs, BoardCommand, CurateCommand, EditArgs, Listed};
+use crate::{AddArgs, BoardCommand, CurateCommand, EditArgs, Listed, PriceArgs};
 
 pub fn report(error: &dyn Error) -> String {
     let mut text = error.to_string();
@@ -64,6 +65,48 @@ pub fn say<E: Error>(result: Result<String, E>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn price_line(price: &ModelPrice) -> String {
+    let kind = |label: &str, each: Option<plumage_kernel::Micros>| match each {
+        Some(each) => format!(", {label} ${}", price_dollars(each)),
+        None => String::new(),
+    };
+    format!(
+        "{}: input ${}, output ${}{}{} per million tokens, set {}",
+        price.model,
+        price_dollars(price.input),
+        price_dollars(price.output),
+        kind("cache read", price.cache_read),
+        kind("cache write", price.cache_write),
+        date_label(price.set_at),
+    )
+}
+
+async fn list_prices<A: BoardApi>(actions: &BoardActions<'_, A>) -> ExitCode {
+    print(actions.prices().await.map(|prices| prices_text(&prices)))
+}
+
+async fn set_price<A: BoardApi>(actions: &BoardActions<'_, A>, args: PriceArgs) -> ExitCode {
+    let change = PriceChange {
+        model: args.model,
+        input: args.input,
+        output: args.output,
+        cache_read: args.cache_read,
+        cache_write: args.cache_write,
+    };
+    say(actions
+        .set_price(&change)
+        .await
+        .map(|price| format!("set {}", price_line(&price))))
+}
+
+pub fn prices_text(prices: &[ModelPrice]) -> String {
+    if prices.is_empty() {
+        return "no model has a price\n".to_owned();
+    }
+    let lines: Vec<String> = prices.iter().map(price_line).collect();
+    format!("{}\n", lines.join("\n"))
 }
 
 pub fn board_text(view: &BoardView) -> String {
@@ -256,12 +299,7 @@ pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> Exi
             };
             judge(&actions, &name, &plume, &judgement).await
         }
-        BoardCommand::Questions => print(
-            actions
-                .questions()
-                .await
-                .map(|questions| questions_text(&questions)),
-        ),
+        BoardCommand::Questions => print(actions.questions().await.map(|q| questions_text(&q))),
         BoardCommand::Answer {
             question,
             answer,
@@ -292,6 +330,8 @@ pub async fn run<A: BoardApi + DesignApi>(api: &A, command: BoardCommand) -> Exi
             want_more(&actions, &question, &person, missing.as_ref()).await
         }
         BoardCommand::Allow { name } => finish(actions.allow(&name).await, "allowed"),
+        BoardCommand::Prices => list_prices(&actions).await,
+        BoardCommand::Price(args) => set_price(&actions, args).await,
     }
 }
 
@@ -370,4 +410,40 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         give_back: args.give_back,
     };
     (args.name, args.person, changes)
+}
+
+#[cfg(test)]
+mod price_tests {
+    use plumage_client_app::ModelPrice;
+    use plumage_kernel::{Micros, UnixMillis};
+
+    use super::prices_text;
+
+    #[test]
+    fn prices_show_each_model_with_the_day_it_was_set() {
+        let prices = [
+            ModelPrice {
+                model: "claude-opus-5-5".to_owned(),
+                input: Micros(4_000_000),
+                output: Micros(20_000_000),
+                cache_read: Some(Micros(200_000)),
+                cache_write: None,
+                set_at: UnixMillis::new(1_793_664_000_000),
+            },
+            ModelPrice {
+                model: "gpt".to_owned(),
+                input: Micros(1_250_000),
+                output: Micros(10_000_000),
+                cache_read: None,
+                cache_write: Some(Micros(3_000_000)),
+                set_at: UnixMillis::new(0),
+            },
+        ];
+        assert_eq!(
+            prices_text(&prices),
+            "claude-opus-5-5: input $4.00, output $20.00, cache read $0.20 per million tokens, set 2026-11-03\n\
+             gpt: input $1.25, output $10.00, cache write $3.00 per million tokens, set 1970-01-01\n"
+        );
+        assert_eq!(prices_text(&[]), "no model has a price\n");
+    }
 }

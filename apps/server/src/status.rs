@@ -7,9 +7,10 @@ use plumage_backend_app::{
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
-    ListPlumeCostsError, ListPlumesError, ListQuestionsError, OfferAgainError, OpenReworkError,
-    ReportChecksError, ReportDesignUsageError, ReportUsageError, RequestContextError,
-    SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
+    OpenReworkError, ReportChecksError, ReportDesignUsageError, ReportUsageError,
+    RequestContextError, SaveProgressError, SetPriceError, SubmitItemError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -139,6 +140,22 @@ pub fn report_design_usage(error: &ReportDesignUsageError) -> Status {
 pub fn list_plume_costs(error: &ListPlumeCostsError) -> Status {
     match error {
         ListPlumeCostsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_prices(error: &ListPricesError) -> Status {
+    match error {
+        ListPricesError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn set_price(error: &SetPriceError) -> Status {
+    match error {
+        SetPriceError::Unnamed => invalid(&[FieldViolation {
+            field: "model",
+            problem: error.to_string(),
+        }]),
+        SetPriceError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -910,10 +927,10 @@ mod tests {
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
-        ListBoardError, ListPlumeCostsError, ListPlumesError, ListQuestionsError, OfferAgainError,
-        OpenReworkError, ReportChecksError, ReportDesignUsageError, ReportUsageError,
-        RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
-        WithdrawQuestionError,
+        ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
+        OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
+        ReportUsageError, RequestContextError, SaveProgressError, SetPriceError, SubmitItemError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::Replaced;
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
@@ -1133,6 +1150,24 @@ mod tests {
                     field: "name",
                     problem: "a name cannot be empty".to_owned(),
                 }]),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_price_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ListPricesError::Unavailable",
+                super::list_prices(&ListPricesError::Unavailable(fault())),
+            ),
+            (
+                "SetPriceError::Unnamed",
+                super::set_price(&SetPriceError::Unnamed)
+            ),
+            (
+                "SetPriceError::Unavailable",
+                super::set_price(&SetPriceError::Unavailable(fault())),
             ),
         ]));
     }

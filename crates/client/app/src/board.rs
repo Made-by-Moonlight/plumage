@@ -8,7 +8,7 @@ use plumage_kernel::{
 
 use crate::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ProgressNote, Submission,
+    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Submission,
 };
 
 /// Loading the board failed.
@@ -490,6 +490,32 @@ pub enum ListPlumesError {
 pub enum OfferAgainError {
     #[error("other plumes kept changing those items; try again")]
     Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// The model prices could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum ListPricesError {
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// A model's price was not set.
+#[derive(Debug, thiserror::Error)]
+pub enum SetPriceError {
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error("could not reach the server")]
@@ -1291,6 +1317,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
         self.api.offer_again(plume).await.map_err(not_offered_again)
     }
 
+    /// What every model's tokens are priced at, ordered by model.
+    pub async fn prices(&self) -> Result<Vec<ModelPrice>, ListPricesError> {
+        self.api.prices().await.map_err(prices_not_listed)
+    }
+
+    /// A person sets the price of a model, or adds a model. Every item's cost follows it.
+    pub async fn set_price(&self, change: &PriceChange) -> Result<ModelPrice, SetPriceError> {
+        self.api.set_price(change).await.map_err(price_not_set)
+    }
+
     pub async fn allow(&self, name: &ItemName) -> Result<Card, AllowItemError> {
         self.api.allow(name).await.map_err(|error| match error {
             BoardApiError::NotFound => AllowItemError::NotFound,
@@ -1541,6 +1577,90 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
         | BoardApiError::TooLong { .. } => OfferAgainError::ServerMisbehaved(None),
+    }
+}
+
+fn prices_not_listed(error: BoardApiError) -> ListPricesError {
+    match error {
+        BoardApiError::InvalidFields(fields) => ListPricesError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => ListPricesError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => ListPricesError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => ListPricesError::ServerMisbehaved(Some(fault)),
+        BoardApiError::Contended
+        | BoardApiError::NotFound
+        | BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. } => ListPricesError::ServerMisbehaved(None),
+    }
+}
+
+fn price_not_set(error: BoardApiError) -> SetPriceError {
+    match error {
+        BoardApiError::InvalidFields(fields) => SetPriceError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => SetPriceError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => SetPriceError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => SetPriceError::ServerMisbehaved(Some(fault)),
+        BoardApiError::Contended
+        | BoardApiError::NotFound
+        | BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. } => SetPriceError::ServerMisbehaved(None),
     }
 }
 

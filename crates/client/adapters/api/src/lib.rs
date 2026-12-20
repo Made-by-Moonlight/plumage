@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ProgressNote, Questions, RunReport, Snapshot, Submission,
+    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot,
+    Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -475,6 +476,32 @@ impl BoardApi for GrpcBoardApi {
             .map(|raw| wire::name("items", raw))
             .collect::<Result<Vec<_>, _>>()
             .map_err(unreadable)
+    }
+
+    async fn prices(&self) -> Result<Vec<ModelPrice>, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .list_prices(pb::ListPricesRequest {})
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        Ok(response.prices.iter().map(wire::model_price).collect())
+    }
+
+    async fn set_price(&self, change: &PriceChange) -> Result<ModelPrice, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .set_price(wire::set_price_request(change))
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        response
+            .price
+            .as_ref()
+            .map(wire::model_price)
+            .ok_or_else(|| unreadable(wire::WireError::MissingModelPrice))
     }
 
     async fn report_usage(

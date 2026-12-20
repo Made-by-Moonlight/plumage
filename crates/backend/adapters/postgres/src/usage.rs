@@ -276,4 +276,25 @@ impl UsageStore for PgItemStore {
             .collect::<Result<_, _>>()
             .map_err(corrupt)
     }
+
+    async fn replace_price(&self, price: &ModelPrice) -> Result<(), ItemStoreError> {
+        sqlx::query(
+            "INSERT INTO model_prices (model, input_micros, output_micros, cache_read_micros, \
+             cache_write_micros, set_at) VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (model) DO UPDATE SET input_micros = excluded.input_micros, \
+             output_micros = excluded.output_micros, \
+             cache_read_micros = excluded.cache_read_micros, \
+             cache_write_micros = excluded.cache_write_micros, set_at = excluded.set_at",
+        )
+        .bind(&price.model)
+        .bind(column(price.input.0))
+        .bind(column(price.output.0))
+        .bind(price.cache_read.map(|price| column(price.0)))
+        .bind(price.cache_write.map(|price| column(price.0)))
+        .bind(price.set_at.get())
+        .execute(&self.pool)
+        .await
+        .map(|_| ())
+        .map_err(unreadable)
+    }
 }

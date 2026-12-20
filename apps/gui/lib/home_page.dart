@@ -8,6 +8,7 @@ import 'atlas_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'settings_screen.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -193,6 +194,7 @@ class _HomePageState extends State<HomePage> {
       desk: ClientDesk(client: () => client, reload: load),
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),
+      pricesDesk: ClientPricesDesk(client: () => client),
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -438,6 +440,40 @@ class ClientAtlasDesk implements AtlasDesk {
       return (lineage: await current.atlasLineage(), failure: null);
     } on AtlasFailure catch (failure) {
       return (lineage: null, failure: failure);
+    }
+  }
+}
+
+class ClientPricesDesk implements PricesDesk {
+  const ClientPricesDesk({required this.client});
+
+  final BoardClient? Function() client;
+
+  static const away = PriceFailure(reason: 'Cannot reach the server.');
+
+  @override
+  Future<PriceTable> prices() async {
+    final current = client();
+    if (current == null) {
+      return (prices: null, failure: away);
+    }
+    try {
+      return (prices: await current.prices(), failure: null);
+    } on PriceFailure catch (failure) {
+      return (prices: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<PriceSet> setPrice(PriceInput input) async {
+    final current = client();
+    if (current == null) {
+      return (price: null, failure: away);
+    }
+    try {
+      return (price: await current.setPrice(input: input), failure: null);
+    } on PriceFailure catch (failure) {
+      return (price: null, failure: failure);
     }
   }
 }

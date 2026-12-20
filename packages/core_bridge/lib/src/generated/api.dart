@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `roost_socket`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `roost_socket`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
@@ -72,6 +72,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<PlumesDto> plumes();
 
+  Future<List<PriceDto>> prices();
+
   Future<QuestionsDto> questions();
 
   Future<String> recordDecision({
@@ -91,6 +93,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<List<String>> sendDrafts({required String thread});
 
   Future<ServerHere> serverHere();
+
+  Future<PriceDto> setPrice({required PriceInput input});
 
   Future<void> startPlumage();
 
@@ -1183,6 +1187,96 @@ class PlumesDto {
           runtimeType == other.runtimeType &&
           paused == other.paused &&
           plumes == other.plumes;
+}
+
+class PriceDto {
+  final String model;
+  final String input;
+  final String output;
+  final String? cacheRead;
+  final String? cacheWrite;
+  final String setOn;
+
+  const PriceDto({
+    required this.model,
+    required this.input,
+    required this.output,
+    this.cacheRead,
+    this.cacheWrite,
+    required this.setOn,
+  });
+
+  @override
+  int get hashCode =>
+      model.hashCode ^
+      input.hashCode ^
+      output.hashCode ^
+      cacheRead.hashCode ^
+      cacheWrite.hashCode ^
+      setOn.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PriceDto &&
+          runtimeType == other.runtimeType &&
+          model == other.model &&
+          input == other.input &&
+          output == other.output &&
+          cacheRead == other.cacheRead &&
+          cacheWrite == other.cacheWrite &&
+          setOn == other.setOn;
+}
+
+class PriceFailure implements FrbException {
+  final String reason;
+
+  const PriceFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PriceFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
+}
+
+class PriceInput {
+  final String model;
+  final String input;
+  final String output;
+  final String cacheRead;
+  final String cacheWrite;
+
+  const PriceInput({
+    required this.model,
+    required this.input,
+    required this.output,
+    required this.cacheRead,
+    required this.cacheWrite,
+  });
+
+  @override
+  int get hashCode =>
+      model.hashCode ^
+      input.hashCode ^
+      output.hashCode ^
+      cacheRead.hashCode ^
+      cacheWrite.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PriceInput &&
+          runtimeType == other.runtimeType &&
+          model == other.model &&
+          input == other.input &&
+          output == other.output &&
+          cacheRead == other.cacheRead &&
+          cacheWrite == other.cacheWrite;
 }
 
 class ProposalDto {

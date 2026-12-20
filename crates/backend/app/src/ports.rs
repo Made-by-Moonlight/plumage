@@ -308,4 +308,10 @@ pub trait UsageStore: Send + Sync {
 
     /// The price of every model, ordered by model.
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;
+
+    /// Keeps the price of one model, in the place of the one it had, or adds the model.
+    fn replace_price(
+        &self,
+        price: &ModelPrice,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
 }

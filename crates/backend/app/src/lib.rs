@@ -25,6 +25,7 @@ mod open_big_picture;
 mod open_rework;
 mod plume_costs;
 mod ports;
+mod prices;
 mod proposals;
 mod question_threads;
 mod record_decision;
@@ -71,6 +72,7 @@ pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
 };
+pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use proposals::{
     AcceptProposal, AcceptProposalError, AcceptedProposal, Accepting, DiscardProposal,
     DiscardProposalError,

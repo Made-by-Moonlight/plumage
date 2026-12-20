@@ -10,6 +10,7 @@ import 'focus_view.dart';
 import 'item_sheet.dart';
 import 'plumes_screen.dart';
 import 'rail.dart';
+import 'settings_screen.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -26,6 +27,7 @@ class AppShell extends StatefulWidget {
     required this.desk,
     required this.boardDesk,
     required this.atlasDesk,
+    required this.pricesDesk,
     required this.offer,
     this.opensOnQuestions = false,
   });
@@ -42,6 +44,7 @@ class AppShell extends StatefulWidget {
   final DesignDesk desk;
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
+  final PricesDesk pricesDesk;
   final StartOffer offer;
   final bool opensOnQuestions;
 
@@ -176,6 +179,7 @@ class _AppShellState extends State<AppShell> {
                       onSelect: (id) => setState(() => thread = id),
                       desk: widget.desk,
                     ),
+                    Section.settings => SettingsScreen(desk: widget.pricesDesk),
                     Section.board => BoardScreen(
                       board: widget.board,
                       failure: widget.boardFailure,

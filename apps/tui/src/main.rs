@@ -14,10 +14,11 @@ use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
 use plumage_client_api::GrpcBoardApi;
+use plumage_client_app::parse_dollars;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Outcome, PlumeName, ProposalId,
-    Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
+    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Micros, Outcome, PlumeName,
+    ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -514,6 +515,27 @@ enum Command {
     Curate(CurateCommand),
 }
 
+#[derive(Debug, ClapArgs)]
+struct PriceArgs {
+    model: String,
+    #[arg(long, value_parser = parse_dollars, help = "Dollars per million input tokens")]
+    input: Micros,
+    #[arg(long, value_parser = parse_dollars, help = "Dollars per million output tokens")]
+    output: Micros,
+    #[arg(
+        long,
+        value_parser = parse_dollars,
+        help = "Dollars per million cached tokens read; left out, runs that read the cache stay unpriced"
+    )]
+    cache_read: Option<Micros>,
+    #[arg(
+        long,
+        value_parser = parse_dollars,
+        help = "Dollars per million tokens written to the cache; left out, runs that wrote it stay unpriced"
+    )]
+    cache_write: Option<Micros>,
+}
+
 #[derive(Debug, Subcommand)]
 enum BoardCommand {
     #[command(about = "Print the board once and exit.")]
@@ -630,6 +652,13 @@ enum BoardCommand {
     },
     #[command(about = "Let plumes take an item that waits for a person.")]
     Allow { name: ItemName },
+    #[command(about = "Print what a million tokens of each model cost, and when each was set.")]
+    Prices,
+    #[command(
+        about = "Set what a million tokens of a model cost, in dollars, or add the model. Every \
+                 item's cost is worked out again from the new price."
+    )]
+    Price(PriceArgs),
 }
 
 #[derive(Debug, Subcommand)]
