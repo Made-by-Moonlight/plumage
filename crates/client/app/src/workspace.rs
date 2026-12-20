@@ -308,7 +308,16 @@ pub enum Mergeability {
     Conflicts(Vec<PathBuf>),
 }
 
-/// Whether a commit merges could not be found out.
+/// What a commit changes against the latest default branch, and what the repo itself says needs a
+/// person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub files: Vec<PathBuf>,
+    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    pub rules: Option<String>,
+}
+
+/// Whether a commit merges, or what it changes, could not be found out.
 #[derive(Debug, thiserror::Error)]
 pub enum MergeabilityError {
     #[error("the repo has no commit {0}")]
@@ -548,6 +557,15 @@ pub trait Workspaces: Send + Sync {
         repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<Mergeability, MergeabilityError>> + Send;
+
+    /// The files the commit changes against the latest default branch, and the repo's own rules
+    /// at that commit, found out in this machine's own copy of the repo like
+    /// [`mergeability`](Self::mergeability).
+    fn changes(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
 
     /// Puts exactly the commit that [`save`](Self::save) made of the item's work on the remote, as
     /// the item's branch, uncommitted files included. An earlier such commit of the same branch is

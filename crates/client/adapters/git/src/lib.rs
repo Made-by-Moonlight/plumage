@@ -19,11 +19,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
-    Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError, Prepared,
-    PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
-    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
+    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
 
@@ -700,6 +700,21 @@ impl GitWorkspaces {
         Ok(conflicts.map_or(Mergeability::Clean, Mergeability::Conflicts))
     }
 
+    async fn changes(&self, repo: &RepoSource, commit: &CommitId) -> Result<Changes, Trouble> {
+        let mirror = self.mirror(&repo.name).await?;
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
+        let tip = mirror
+            .refresh(&repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        Ok(Changes {
+            files: mirror.changed_files(&tip, commit).await?,
+            rules: mirror.text_at(commit, "tools/rules.toml").await?,
+        })
+    }
+
     async fn open_review(&self, order: &ReviewOrder) -> Result<Review, Trouble> {
         let desk = self.ready_desk(&order.plume, &order.repo.name).await?;
         Self::load(&desk)?;
@@ -1099,6 +1114,14 @@ impl Workspaces for GitWorkspaces {
         self.mergeability(repo, commit)
             .await
             .map_err(trouble::merging)
+    }
+
+    async fn changes(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Changes, MergeabilityError> {
+        self.changes(repo, commit).await.map_err(trouble::merging)
     }
 
     async fn publish_saved(

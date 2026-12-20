@@ -134,6 +134,10 @@ message Item {
   string decided_in = 17;
   // The decision's wording the item was written against.
   string decision = 18;
+  // The brief's `verify_after_merge`, so that a board can show merged work as verifying.
+  string verify_after_merge = 19;
+  // True once a verification of `verify_after_merge` work has passed.
+  bool after_merge_verified = 20;
 }
 
 // A plume gave an item back. It is not offered the item again until `until_ms`, or until the item is
@@ -258,6 +262,10 @@ message Brief {
   // its latest default branch, and keeps nothing written there. Only roosts that have the item's
   // repo and every one of these are offered it.
   repeated string reads = 9;
+  // Why the work can only be judged once it is merged, such as packaging, an install trial or a
+  // deploy. Empty means it is verified before it is merged. The roost merges such work first and
+  // opens verification on what was merged.
+  string verify_after_merge = 10;
 }
 
 // Other items are named, and must exist when this one is added.
@@ -587,6 +595,9 @@ message ReportChecksRequest {
   string commit = 3;
   // One for each check the item names, and no others. Empty if it names none.
   repeated CheckRun checks = 4;
+  // For work verified after merge, the exact commit the merge put on the default branch. When set,
+  // the verification opens on this commit instead of `commit`.
+  string merged_commit = 5;
 }
 
 message ReportChecksResponse {

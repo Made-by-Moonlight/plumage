@@ -1,6 +1,7 @@
-use plumage_kernel::CommitId;
+use plumage_kernel::{BranchName, CommitId};
 
 use super::keeper::{Keeper, Rest};
+use super::merging::Landing;
 use super::trouble::Trouble;
 use crate::agent::pull_request_blocked;
 use crate::{
@@ -10,7 +11,9 @@ use crate::{
 
 /// Whether the pull request of submitted work can be verified.
 pub(super) enum Ready {
-    Yes,
+    /// Ready to open verification, on this merged commit on the default branch when verified after
+    /// merge, or on the submitted commit otherwise.
+    Yes(Option<CommitId>),
     /// The checks have not finished. Look again soon.
     Waiting,
     /// It cannot be merged as it is, for these reasons, which the plume has to put right.
@@ -27,19 +30,45 @@ impl<P: RoostPorts> Keeper<P> {
     ) -> Result<Ready, Trouble> {
         let repo = self.source(&self.repo_of(item).await?)?;
         let name = &item.card.name;
-        let published = self
-            .ports
-            .workspaces()
-            .publish_work(&repo, name, commit)
-            .await
-            .map_err(published)?;
         let title = item.card.title.as_str();
-        let pull = self
-            .ports
-            .forge()
-            .find_or_open(&repo, &published.branch, title)
-            .await
-            .map_err(opened)?;
+        let pull = if item.brief.verify.after_merge() {
+            let branch = BranchName::for_item(name);
+            match self.ports.forge().find_or_open(&repo, &branch, title).await {
+                Ok(pull) if pull.merged && pull.head == *commit => {
+                    return Ok(match pull.merge_commit {
+                        Some(landed) => Ready::Yes(Some(landed)),
+                        None => Ready::Waiting,
+                    });
+                }
+                Ok(pull) if !pull.merged && pull.head == *commit => pull,
+                Ok(_) | Err(OpenPullRequestError::BranchNotPushed(_)) => {
+                    let published = self
+                        .ports
+                        .workspaces()
+                        .publish_work(&repo, name, commit)
+                        .await
+                        .map_err(published)?;
+                    self.ports
+                        .forge()
+                        .find_or_open(&repo, &published.branch, title)
+                        .await
+                        .map_err(opened)?
+                }
+                Err(error) => return Err(opened(error)),
+            }
+        } else {
+            let published = self
+                .ports
+                .workspaces()
+                .publish_work(&repo, name, commit)
+                .await
+                .map_err(published)?;
+            self.ports
+                .forge()
+                .find_or_open(&repo, &published.branch, title)
+                .await
+                .map_err(opened)?
+        };
         let mergeable = self
             .ports
             .workspaces()
@@ -64,7 +93,22 @@ impl<P: RoostPorts> Keeper<P> {
             .await
             .map_err(read)?;
         match state {
-            CiState::Passed => Ok(Ready::Yes),
+            CiState::Passed if item.brief.verify.after_merge() => {
+                match self.land(&repo, commit, &pull).await? {
+                    Landing::Merged(Some(landed)) => Ok(Ready::Yes(Some(landed))),
+                    Landing::Merged(None) | Landing::Waiting => Ok(Ready::Waiting),
+                    Landing::Guarded(files) => {
+                        self.notice(format!(
+                            "{name} is ready to merge before its verification, but changes \
+                             guarded files, so a person has to merge it: {}",
+                            files.join(", ")
+                        ))?;
+                        Ok(Ready::Waiting)
+                    }
+                    Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
+                }
+            }
+            CiState::Passed => Ok(Ready::Yes(None)),
             CiState::Pending => Ok(Ready::Waiting),
             CiState::Failed if self.rerun.as_ref() != Some(commit) => {
                 self.rerun = Some(commit.clone());
@@ -128,7 +172,7 @@ fn published(error: PublishError) -> Trouble {
     }
 }
 
-fn opened(error: OpenPullRequestError) -> Trouble {
+pub(super) fn opened(error: OpenPullRequestError) -> Trouble {
     match error {
         OpenPullRequestError::ForgeUnreachable(why) => Trouble::Remote(why),
         error @ (OpenPullRequestError::BranchNotPushed(_)
@@ -136,7 +180,7 @@ fn opened(error: OpenPullRequestError) -> Trouble {
     }
 }
 
-fn merging(error: MergeabilityError) -> Trouble {
+pub(super) fn merging(error: MergeabilityError) -> Trouble {
     match error {
         MergeabilityError::RemoteUnreachable(why) => Trouble::Remote(why),
         error @ (MergeabilityError::UnknownCommit(_)
@@ -145,7 +189,7 @@ fn merging(error: MergeabilityError) -> Trouble {
     }
 }
 
-fn read(error: ReadCiError) -> Trouble {
+pub(super) fn read(error: ReadCiError) -> Trouble {
     match error {
         ReadCiError::ForgeUnreachable(why) => Trouble::Remote(why),
         error @ (ReadCiError::UnknownCommit(_) | ReadCiError::Unavailable(_)) => {

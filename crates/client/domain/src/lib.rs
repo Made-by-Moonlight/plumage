@@ -5,13 +5,14 @@ mod board_links;
 mod cost;
 mod design;
 mod detail;
+mod guarded;
 mod lineage;
 mod overlap;
 mod question;
 
 pub use age::age_label;
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
-pub use board::{BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
+pub use board::{AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
 pub use cost::{
     MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
@@ -21,6 +22,7 @@ pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
     SharedDesign, WorkResult,
 };
+pub use guarded::Guarded;
 pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };

@@ -21,6 +21,8 @@ pub struct ItemView {
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
+    /// True once a verification of this item has passed.
+    pub verified: bool,
     /// Every run of a session that worked on the item, oldest first, each priced from the price
     /// table as it stands now.
     pub sessions: Vec<PricedSession>,
@@ -130,6 +132,7 @@ impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
             .collect();
         let listed = self.store.list().await.map_err(unavailable)?;
         let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
+        let verified = backlog.has_passed_verification(&detail.item.name);
         let skipping = backlog.as_skipping(&detail.item);
         let costs = self.costs(name, &backlog, &listed).await?;
         Ok(ItemView {
@@ -141,6 +144,7 @@ impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
             decision,
             waits_on_withdrawn,
             repos,
+            verified,
             detail: Detail {
                 item: Item {
                     state: detail.item.state_at(now),

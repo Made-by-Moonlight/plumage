@@ -308,6 +308,13 @@ impl<'a> Backlog<'a> {
         found
     }
 
+    pub fn has_passed_verification(&self, work: &ItemName) -> bool {
+        self.items.get_key_value(work).is_some_and(|(name, _)| {
+            self.verifications_of(name)
+                .any(|item| verdict_on(item) == Some(Verdict::Pass))
+        })
+    }
+
     pub fn latest_verification_of(&self, work: &ItemName) -> Option<&'a ItemName> {
         let (work, _) = self.items.get_key_value(work)?;
         self.verifications_of(work)

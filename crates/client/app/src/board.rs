@@ -967,8 +967,12 @@ impl<A: BoardApi> BoardActions<'_, A> {
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
     ) -> Result<CheckReport, ReportChecksError> {
-        let reported = self.api.report_checks(name, plume, commit, runs).await;
+        let reported = self
+            .api
+            .report_checks(name, plume, commit, runs, merged_commit)
+            .await;
         reported.map_err(checks_not_reported)
     }
 
@@ -996,7 +1000,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 output: Some(CheckOutput::by_hand()),
             })
             .collect();
-        self.report_checks(name, plume, commit.as_ref(), &runs)
+        self.report_checks(name, plume, commit.as_ref(), &runs, None)
             .await
     }
 

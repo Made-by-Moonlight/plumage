@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError, RepoSource,
+    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
+    RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -314,7 +315,12 @@ impl Forge for GithubForge {
         repo: &RepoSource,
         number: u64,
         head: &CommitId,
+        method: MergeMethod,
     ) -> Result<CommitId, MergeError> {
+        let method_field = match method {
+            MergeMethod::Rebase => "merge_method=rebase",
+            MergeMethod::Squash => "merge_method=squash",
+        };
         let parsed = Repository::parse(&repo.remote).map_err(merge_unavailable)?;
         let endpoint = format!("{}/pulls/{number}/merge", parsed.api_prefix());
         let sha_field = format!("sha={head}");
@@ -328,7 +334,7 @@ impl Forge for GithubForge {
                     "PUT",
                     endpoint.as_str(),
                     "-f",
-                    "merge_method=merge",
+                    method_field,
                     "-f",
                     sha_field.as_str(),
                 ],

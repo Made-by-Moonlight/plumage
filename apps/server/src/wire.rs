@@ -13,7 +13,7 @@ use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemName, Line, Micros, ModelName, Outcome, PlumeName,
     PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling,
-    SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict,
+    SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -64,6 +64,8 @@ pub fn item(item: &Item) -> pb::Item {
         decided_in: text(item.links.decided_in.as_ref()),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
+        verify_after_merge: text(item.brief.verify.reason()),
+        after_merge_verified: false,
         given_up: item
             .given_up_by
             .iter()
@@ -76,9 +78,10 @@ pub fn item(item: &Item) -> pb::Item {
     }
 }
 
-pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>) -> pb::Item {
+pub fn waiting(item: &Item, on: Option<&Vec<ItemName>>, verified: bool) -> pb::Item {
     pb::Item {
         waits_on_withdrawn: on.map_or_else(Vec::new, texts),
+        after_merge_verified: verified,
         ..self::item(item)
     }
 }
@@ -193,6 +196,7 @@ fn brief(brief: &Brief) -> pb::Brief {
         checks: texts(&brief.checks),
         judge: texts(&brief.judge),
         reads: texts(&brief.reads),
+        verify_after_merge: text(brief.verify.reason()),
     }
 }
 
@@ -300,7 +304,11 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
     let detail = &view.detail;
     pb::GetItemResponse {
         now_ms: view.now.get(),
-        item: Some(waiting(&detail.item, Some(&view.waits_on_withdrawn))),
+        item: Some(waiting(
+            &detail.item,
+            Some(&view.waits_on_withdrawn),
+            view.verified,
+        )),
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links)),
         progress: detail.progress.iter().map(progress).collect(),
@@ -556,6 +564,11 @@ impl Reader {
             checks: self.many("checks", &brief.checks, CheckCommand::parse),
             judge: self.many("judge", &brief.judge, Line::parse),
             reads: self.many("reads", &brief.reads, RepoName::parse),
+            verify: self
+                .optional("verify_after_merge", &brief.verify_after_merge, Line::parse)
+                .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
+                    reason,
+                }),
         }
     }
 

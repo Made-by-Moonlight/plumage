@@ -367,14 +367,16 @@ pub trait BoardApi: Send + Sync {
     ) -> impl Future<Output = Result<Option<ItemName>, BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.
-    /// `commit` must be the one submitted last. The first report on a submission stands, so
-    /// repeating it is safe.
+    /// `commit` must be the one submitted last. When the work is verified after merge,
+    /// `merged_commit` is the exact commit the merge put on the default branch, and the
+    /// verification opens on it. The first report on a submission stands, so repeating it is safe.
     fn report_checks(
         &self,
         name: &ItemName,
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
     ) -> impl Future<Output = Result<CheckReport, BoardApiError>> + Send;
 
     /// Puts a question to a person, or explains one to them, and ends the plume's hold on the item,

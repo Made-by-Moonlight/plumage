@@ -1834,6 +1834,12 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
             [
                 many(each_row("checks", &brief.checks)),
                 many(each_row("judge", &brief.judge)),
+                vec![
+                    brief
+                        .verify
+                        .reason()
+                        .map(|one| row("verified after merge", one)),
+                ],
             ]
             .concat(),
         ),

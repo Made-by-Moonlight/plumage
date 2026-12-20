@@ -284,6 +284,16 @@ impl<P: RoostPorts> Keeper<P> {
             return self.design().await;
         }
         let ledger = Arc::clone(&self.ledger);
+        if let Duty::Merging { item, repo } = ledger.record().duty {
+            let Some(merged) = ledger
+                .asks
+                .unless_halted(self.merge_verified(item, repo))
+                .await
+            else {
+                return Ok(Rest::No);
+            };
+            return merged;
+        }
         self.sweep().await?;
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
@@ -335,7 +345,7 @@ impl<P: RoostPorts> Keeper<P> {
                 let toolchain = self.toolchain();
                 self.ports.harnesses().look_for(harness, &toolchain).err()
             }
-            Duty::Working { .. } | Duty::Submitted { .. } => None,
+            Duty::Working { .. } | Duty::Submitted { .. } | Duty::Merging { .. } => None,
         }
     }
 
@@ -407,6 +417,7 @@ impl<P: RoostPorts> Keeper<P> {
                     .change(|record| record.duty = Duty::Submitted { item, repo })?;
                 Ok(Found::Changed)
             }
+            Duty::Merging { .. } => Ok(Found::Changed),
             Duty::Free => {
                 let remote_answers = match self.remote_failed.clone() {
                     Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),
@@ -816,7 +827,12 @@ impl<P: RoostPorts> Keeper<P> {
                 })?;
                 Ok(Rest::No)
             }
-            Standing::Judged { .. } | Standing::GaveUp { .. } | Standing::Asked { .. } => {
+            Standing::Judged { item, verdict } => {
+                self.retry.reset();
+                self.after_verdict(item, verdict)?;
+                Ok(Rest::No)
+            }
+            Standing::GaveUp { .. } | Standing::Asked { .. } => {
                 self.retry.reset();
                 self.finished()?;
                 Ok(Rest::No)

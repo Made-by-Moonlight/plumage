@@ -15,7 +15,7 @@ fn writes_and_merges() -> FakeAgent {
 }
 
 impl World {
-    fn with_pull_request() -> Self {
+    pub(super) fn with_pull_request() -> Self {
         let world = Self::new();
         world.add_checked("a", &[CHECK]);
         let check = FakeCheck::Expects("feature", "done");
@@ -23,7 +23,7 @@ impl World {
         world
     }
 
-    fn submitted_commit(&self, raw: &str) -> CommitId {
+    pub(super) fn submitted_commit(&self, raw: &str) -> CommitId {
         self.item(raw)
             .result
             .and_then(|result| result.final_commit)

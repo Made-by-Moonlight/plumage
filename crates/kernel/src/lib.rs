@@ -15,6 +15,7 @@ mod time;
 mod title;
 mod usage;
 mod verdict;
+mod verify_when;
 
 pub use commit_id::{CommitId, CommitIdError};
 pub use craft::Craft;
@@ -40,3 +41,4 @@ pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
+pub use verify_when::VerifyWhen;

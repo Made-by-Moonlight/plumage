@@ -3,7 +3,8 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError, RepoSource,
+    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
+    RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
@@ -14,6 +15,7 @@ pub struct FakeMerge {
     pub number: u64,
     pub head: CommitId,
     pub merge_commit: CommitId,
+    pub method: MergeMethod,
 }
 
 #[derive(Debug, Default)]
@@ -23,6 +25,7 @@ struct World {
     ci: HashMap<CommitId, CiState>,
     conflicting: HashSet<BranchName>,
     forbidden: HashSet<BranchName>,
+    rebase_forbidden: HashSet<BranchName>,
     merges: Vec<FakeMerge>,
     open_failures: VecDeque<OpenPullRequestError>,
     ci_failures: VecDeque<ReadCiError>,
@@ -101,6 +104,10 @@ impl FakeForge {
         self.world().forbidden.insert(branch.clone());
     }
 
+    pub fn forbid_rebasing(&self, branch: &BranchName) {
+        self.world().rebase_forbidden.insert(branch.clone());
+    }
+
     pub fn fail_next_open(&self, error: OpenPullRequestError) {
         self.world().open_failures.push_back(error);
     }
@@ -153,6 +160,7 @@ impl FakeForge {
             branch: branch.clone(),
             head,
             merged: false,
+            merge_commit: None,
         };
         world.pulls.push(pull.clone());
         Ok(pull)
@@ -183,18 +191,26 @@ impl FakeForge {
         Ok(())
     }
 
-    fn merged(&self, number: u64, head: &CommitId) -> Result<CommitId, MergeError> {
+    fn merged(
+        &self,
+        repo: &RepoSource,
+        number: u64,
+        head: &CommitId,
+        method: MergeMethod,
+    ) -> Result<CommitId, MergeError> {
         let mut world = self.world();
         if let Some(error) = world.merge_failures.pop_front() {
             return Err(error);
         }
-        let merge_commit = CommitId::parse(&format!("{:040x}", world.merges.len() + 0xf0_0000))
+        let fallback = CommitId::parse(&format!("{:040x}", world.merges.len() + 0xf0_0000))
             .map_err(|error| MergeError::Unavailable(Fault::new(error)))?;
         let World {
             pulls,
             conflicting,
             forbidden,
+            rebase_forbidden,
             merges,
+            follows,
             ..
         } = &mut *world;
         let pull = pulls
@@ -215,8 +231,17 @@ impl FakeForge {
         if forbidden.contains(&pull.branch) {
             return Err(MergeError::MethodNotAllowed);
         }
+        if method == MergeMethod::Rebase && rebase_forbidden.contains(&pull.branch) {
+            return Err(MergeError::MethodNotAllowed);
+        }
+        let merge_commit = follows
+            .as_ref()
+            .and_then(|workspaces| workspaces.land_on_default(&repo.name, head))
+            .unwrap_or(fallback);
         pull.merged = true;
+        pull.merge_commit = Some(merge_commit.clone());
         merges.push(FakeMerge {
+            method,
             number,
             head: head.clone(),
             merge_commit: merge_commit.clone(),
@@ -253,10 +278,11 @@ impl Forge for FakeForge {
 
     fn merge(
         &self,
-        _repo: &RepoSource,
+        repo: &RepoSource,
         number: u64,
         head: &CommitId,
+        method: MergeMethod,
     ) -> impl Future<Output = Result<CommitId, MergeError>> + Send {
-        ready(self.merged(number, head))
+        ready(self.merged(repo, number, head, method))
     }
 }

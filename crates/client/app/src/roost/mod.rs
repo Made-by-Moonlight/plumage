@@ -4,6 +4,7 @@ mod designing;
 mod identity;
 mod keeper;
 mod ledger;
+mod merging;
 mod pace;
 mod pause;
 mod ports;

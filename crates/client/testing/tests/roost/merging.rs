@@ -1,0 +1,342 @@
+use plumage_client_app::{CiState, MergeError, MergeMethod};
+use plumage_client_domain::AfterMerge;
+use plumage_kernel::{BranchName, CommitId, Line, Verdict, VerifyWhen};
+
+use super::*;
+
+const CHECK: &str = "just test";
+const GUARDED_RULES: &str = "[guarded]\npaths = [\n  \"tools/\",\n  \"Cargo.toml\",\n]\n";
+
+fn branch() -> BranchName {
+    BranchName::for_item(&name("a"))
+}
+
+fn judges(verdict: Verdict) -> FakeAgent {
+    let judge = FakeStep::Call(AgentCall::Submit {
+        summary: prose("Seen it."),
+        verdict: Some(verdict),
+    });
+    agent([WHOAMI, judge])
+}
+
+impl World {
+    fn built_by_someone_else(&self) -> CommitId {
+        let commit = self
+            .0
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+            .unwrap();
+        let barn = plume("barn");
+        let submission = Submission {
+            summary: prose("Done."),
+            final_commit: Some(commit.clone()),
+        };
+        block_on(self.0.board.claim(&name("a"), &barn)).unwrap();
+        block_on(self.0.board.submit(&name("a"), &barn, &submission)).unwrap();
+        self.0.board.finish(&name("a"));
+        self.0.forge.push(&branch(), &commit);
+        self.0.forge.report_ci(&commit, CiState::Passed);
+        self.add_verification("verify-a", Some("a"));
+        commit
+    }
+
+    fn verify_with(&self, verdict: Verdict) -> PlumeStatus {
+        self.0.harnesses.every_agent(judges(verdict));
+        self.doing_after(HOUR)
+    }
+}
+
+#[test]
+fn work_a_verifier_passed_is_merged_by_rebase_exactly_as_verified() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+
+    let status = world.verify_with(Verdict::Pass);
+
+    assert_eq!(status.doing, Doing::Idle);
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, commit);
+    assert_eq!(merges[0].method, MergeMethod::Rebase);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn work_a_verifier_failed_is_not_merged() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+
+    world.verify_with(Verdict::Fail);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
+fn a_repo_that_refuses_rebase_gets_a_squash() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.forbid_rebasing(&branch());
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].method, MergeMethod::Squash);
+}
+
+#[test]
+fn a_repo_that_allows_neither_is_left_for_a_person() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.forbid_merging(&branch());
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("neither rebase nor squash"),
+        "{:?}",
+        world.record().notices
+    );
+}
+
+#[test]
+fn a_pull_request_that_is_already_merged_is_not_merged_again() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    let pull = block_on(plumage_client_app::Forge::find_or_open(
+        &world.0.forge,
+        &source(),
+        &branch(),
+        "a",
+    ))
+    .unwrap();
+    block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &commit,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1, "merged once, not twice");
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_merge_that_hit_the_forge_but_lost_its_answer_is_not_repeated() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::AlreadyMerged);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+}
+
+#[test]
+fn red_checks_conflicts_and_a_moved_branch_stop_the_merge() {
+    for trouble in ["red", "conflict", "moved"] {
+        let world = World::with_item("a");
+        let commit = world.built_by_someone_else();
+        match trouble {
+            "red" => world.0.forge.report_ci(&commit, CiState::Failed),
+            "conflict" => world.0.workspaces.conflict_next_merge(&["feature"]),
+            _ => world
+                .0
+                .forge
+                .push(&branch(), &CommitId::parse(&"c".repeat(40)).unwrap()),
+        }
+
+        world.verify_with(Verdict::Pass);
+
+        assert_eq!(world.0.forge.merges(), [], "{trouble}");
+        assert_eq!(world.record().duty, Duty::Free, "{trouble}");
+        assert!(
+            world.record().notices[0].contains("was not merged"),
+            "{trouble}: {:?}",
+            world.record().notices
+        );
+    }
+}
+
+#[test]
+fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Pending);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+}
+
+#[test]
+fn files_the_repo_guards_are_left_for_a_person_to_merge() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml"], Some(GUARDED_RULES));
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("guarded files")
+            && world.record().notices[0].contains("tools/rules.toml"),
+        "{:?}",
+        world.record().notices
+    );
+}
+
+#[test]
+fn a_repo_without_rules_guards_nothing() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["tools/rules.toml", "Cargo.toml"], None);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+fn after_merge_item(world: &World) {
+    let draft = Draft {
+        name: name("a"),
+        title: Title::parse("Package the release").unwrap(),
+        verifies: None,
+        tags: Vec::new(),
+        brief: Brief {
+            outcome: Some("It installs.".parse().unwrap()),
+            repo: Some(repo()),
+            checks: vec![CHECK.parse().unwrap()],
+            verify: VerifyWhen::AfterMerge {
+                reason: Line::parse("the install trial runs on main").unwrap(),
+            },
+            ..Brief::default()
+        },
+        links: Links::default(),
+    };
+    block_on(world.0.board.add(&draft)).unwrap();
+    world
+        .0
+        .checks
+        .on(CHECK, FakeCheck::Expects("feature", "done"));
+}
+
+#[test]
+fn work_marked_to_verify_after_merge_is_merged_before_its_checks_are_reported() {
+    let world = World::new();
+    after_merge_item(&world);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    let submitted = world.submitted_commit("a");
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, submitted);
+    assert_eq!(merges[0].method, MergeMethod::Rebase);
+    assert_ne!(merges[0].merge_commit, submitted);
+    assert_eq!(
+        world.0.workspaces.on_remote(&repo(), DEFAULT_BRANCH),
+        Some(merges[0].merge_commit.clone())
+    );
+    assert_eq!(
+        world.0.board.merged_commit(&name("a")),
+        Some(merges[0].merge_commit.clone())
+    );
+    assert_eq!(world.0.board.reports(), 1);
+    let card = world.item("a").card;
+    assert_eq!(
+        card.after_merge,
+        Some(AfterMerge {
+            reason: Line::parse("the install trial runs on main").unwrap(),
+            verified: false,
+        })
+    );
+    assert_eq!(
+        card.merged_and_verifying().map(Line::as_str),
+        Some("the install trial runs on main")
+    );
+}
+
+#[test]
+fn work_marked_to_verify_after_merge_is_not_reported_while_it_waits_for_a_person_to_merge() {
+    let world = World::new();
+    after_merge_item(&world);
+    world
+        .0
+        .workspaces
+        .change_in_every_commit(&["Cargo.toml"], Some(GUARDED_RULES));
+    world.0.harnesses.every_agent(builder());
+
+    world.doing_after(HOUR);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.0.board.reports(), 0);
+    assert!(!world.is_done("a"));
+    assert!(world.record().notices[0].contains("guarded files"));
+
+    let submitted = world.submitted_commit("a");
+    let pull = world.0.forge.pulls()[0].clone();
+    let landed = block_on(plumage_client_app::Forge::merge(
+        &world.0.forge,
+        &source(),
+        pull.number,
+        &submitted,
+        MergeMethod::Rebase,
+    ))
+    .unwrap();
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.merges().len(), 1, "merged once, not twice");
+    assert_eq!(world.0.board.merged_commit(&name("a")), Some(landed));
+}
+
+#[test]
+fn after_merge_work_already_merged_before_restart_reports_its_merge_commit_without_merging_again() {
+    let world = World::new();
+    after_merge_item(&world);
+    world.0.board.lose_next_report();
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1, "merged once across the lost report");
+    assert_eq!(
+        world.0.board.merged_commit(&name("a")),
+        Some(merges[0].merge_commit.clone())
+    );
+}
+
+#[test]
+fn work_to_verify_before_the_merge_is_not_merged_when_it_is_submitted() {
+    let world = World::with_pull_request();
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.merges(), []);
+}

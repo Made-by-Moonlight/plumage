@@ -186,6 +186,31 @@ impl<'a> Mirror<'a> {
         }
     }
 
+    pub async fn changed_files(
+        &self,
+        tip: &CommitId,
+        commit: &CommitId,
+    ) -> Result<Vec<PathBuf>, Trouble> {
+        let range = format!("{tip}...{commit}");
+        let listed = self
+            .git
+            .ask(self.call(&["diff", "--name-only", "--end-of-options", &range]))
+            .await?;
+        if !listed.success {
+            return Err(listed.failure());
+        }
+        Ok(listed.text().lines().map(PathBuf::from).collect())
+    }
+
+    pub async fn text_at(&self, commit: &CommitId, path: &str) -> Result<Option<String>, Trouble> {
+        let object = format!("{commit}:{path}");
+        let shown = self
+            .git
+            .ask(self.call(&["cat-file", "blob", "--end-of-options", &object]))
+            .await?;
+        Ok(shown.success.then(|| shown.text()))
+    }
+
     pub async fn resolve(&self, name: &str) -> Result<Option<CommitId>, Trouble> {
         if !disk::exists(&self.dir.join("plumage-ready"))? {
             return Ok(None);

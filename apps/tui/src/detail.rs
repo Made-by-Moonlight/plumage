@@ -140,7 +140,11 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
         section(
             "Done when",
-            [rows("checks", &brief.checks), rows("judge", &brief.judge)],
+            [
+                rows("checks", &brief.checks),
+                rows("judge", &brief.judge),
+                row("verified after merge", brief.verify.reason()),
+            ],
         ),
         links_text(card, links),
         decision
@@ -283,7 +287,7 @@ mod tests {
     use plumage_kernel::{
         CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, Micros,
         PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage, UnixMillis,
-        Withdrawal,
+        VerifyWhen, Withdrawal,
     };
 
     use super::item_text;
@@ -297,6 +301,7 @@ mod tests {
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
+                after_merge: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -495,6 +500,9 @@ mod tests {
             checks: vec!["just check".parse().unwrap(), "just test".parse().unwrap()],
             judge: vec!["Old tokens stop working".parse().unwrap()],
             reads: vec!["design".parse().unwrap(), "docs".parse().unwrap()],
+            verify: VerifyWhen::AfterMerge {
+                reason: "The install trial runs on main".parse().unwrap(),
+            },
         };
         item.links = Links {
             parent: Some("auth-overhaul".parse().unwrap()),

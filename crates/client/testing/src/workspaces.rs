@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
-    Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError, Prepared,
-    PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
+    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, PlumeName, RepoName};
 
@@ -82,6 +83,7 @@ struct World {
     publish_failures: VecDeque<PublishError>,
     conflicts_to_find: VecDeque<Vec<PathBuf>>,
     mergeability_failures: VecDeque<MergeabilityError>,
+    changes_found: Changes,
     delete_failures: VecDeque<DeleteBranchError>,
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
@@ -419,6 +421,38 @@ impl FakeWorkspaces {
         self.world().calls.clone()
     }
 
+    pub fn land_on_default(&self, repo: &RepoName, commit: &CommitId) -> Option<CommitId> {
+        let mut world = self.world();
+        let files = world
+            .commits
+            .iter()
+            .find(|(id, _)| id == commit)
+            .map(|(_, found)| found.files.clone())?;
+        let tip = world
+            .repos
+            .get(repo)
+            .and_then(|repo| repo.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let Ok(id) = CommitId::parse(&format!("{:040x}", world.commits.len() + 0xc0_0000)) else {
+            return None;
+        };
+        world.commits.push((
+            id.clone(),
+            Commit {
+                parents: tip.into_iter().collect(),
+                files,
+                submitted: false,
+            },
+        ));
+        world
+            .repos
+            .entry(repo.clone())
+            .or_default()
+            .remote
+            .insert(DEFAULT_BRANCH.to_owned(), id.clone());
+        Some(id)
+    }
+
     pub fn fail_next_open(&self, error: PrepareError) {
         self.world().open_failures.push_back(error);
     }
@@ -460,6 +494,13 @@ impl FakeWorkspaces {
     pub fn conflict_next_merge(&self, files: &[&str]) {
         let files = files.iter().map(PathBuf::from).collect();
         self.world().conflicts_to_find.push_back(files);
+    }
+
+    pub fn change_in_every_commit(&self, files: &[&str], rules: Option<&str>) {
+        self.world().changes_found = Changes {
+            files: files.iter().map(PathBuf::from).collect(),
+            rules: rules.map(str::to_owned),
+        };
     }
 
     pub fn fail_next_mergeability(&self, error: MergeabilityError) {
@@ -824,6 +865,18 @@ impl FakeWorkspaces {
         })
     }
 
+    fn changes_now(&self, commit: &CommitId) -> Result<Changes, MergeabilityError> {
+        let mut world = self.world();
+        world.calls.push("changes");
+        if let Some(error) = world.mergeability_failures.pop_front() {
+            return Err(error);
+        }
+        if world.commit(commit).is_none() {
+            return Err(MergeabilityError::UnknownCommit(commit.clone()));
+        }
+        Ok(world.changes_found.clone())
+    }
+
     fn publish_saved_now(
         &self,
         repo: &RepoSource,
@@ -1162,6 +1215,14 @@ impl Workspaces for FakeWorkspaces {
         commit: &CommitId,
     ) -> impl Future<Output = Result<Mergeability, MergeabilityError>> + Send {
         ready(self.mergeability_now(commit))
+    }
+
+    fn changes(
+        &self,
+        _repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send {
+        ready(self.changes_now(commit))
     }
 
     fn publish_saved(

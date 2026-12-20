@@ -13,6 +13,8 @@ pub struct Board {
     pub items: Vec<Item>,
     /// For each item that needs withdrawn items, those. Such an item waits for good.
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
+    /// Every work item with a passing verification.
+    pub verified: BTreeSet<ItemName>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -59,10 +61,16 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
                 (!gone.is_empty()).then(|| (item.name.clone(), gone))
             })
             .collect();
+        let verified: BTreeSet<ItemName> = items
+            .iter()
+            .filter(|item| backlog.has_passed_verification(&item.name))
+            .map(|item| item.name.clone())
+            .collect();
         Ok(Board {
             now,
             items,
             waits_on_withdrawn,
+            verified,
         })
     }
 }

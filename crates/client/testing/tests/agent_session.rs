@@ -2118,7 +2118,7 @@ mod agent_session {
             block_on(
                 self.world
                     .board
-                    .report_checks(&item, &by, Some(&self.commit), &runs),
+                    .report_checks(&item, &by, Some(&self.commit), &runs, None),
             )
             .unwrap();
         }
@@ -2239,7 +2239,12 @@ mod agent_session {
         };
         block_on(world.board.claim(&item, &by)).unwrap();
         block_on(world.board.submit(&item, &by, &submission)).unwrap();
-        block_on(world.board.report_checks(&item, &by, Some(&commit), &[])).unwrap();
+        block_on(
+            world
+                .board
+                .report_checks(&item, &by, Some(&commit), &[], None),
+        )
+        .unwrap();
         world.add("verify-a", Some("a"), Links::default());
         world
     }
