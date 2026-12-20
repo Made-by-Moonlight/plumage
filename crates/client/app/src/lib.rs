@@ -64,7 +64,7 @@ pub use port::{
 };
 pub use reason::full_reason;
 pub use roost::{
-    AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, Doing, Duty,
+    AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
     GitIdentity, IdentityError, IdentitySource, Keeper, LoadRecordError, NO_IDENTITY, Offered,
     OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus, Removal, Removed,
     Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus, SHIM_FOLDERS,
@@ -72,8 +72,9 @@ pub use roost::{
 };
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
-    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RemoteAddress,
-    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers, Needed,
+    Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder,
+    RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };

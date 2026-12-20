@@ -341,6 +341,26 @@ pub enum DiscardError {
     Unavailable(#[source] Fault),
 }
 
+/// Build output could not be removed from a workspace. What it held besides stays.
+#[derive(Debug, thiserror::Error)]
+pub enum CleanError {
+    #[error("another operation is still using the workspace")]
+    Busy,
+    #[error("git is still running in the workspace, as processes {0:?}")]
+    InUse(Vec<u32>),
+    #[error("build output could not be removed")]
+    Unavailable(#[source] Fault),
+}
+
+/// What [`Workspaces::trim`] left on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Trimmed {
+    /// How many workspaces had their build output removed.
+    pub cleared: usize,
+    /// What all workspaces take together now, in bytes.
+    pub size: u64,
+}
+
 /// What became of this machine's own copy of a repo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SharedCopy {
@@ -519,6 +539,23 @@ pub trait Workspaces: Send + Sync {
         place: &Place,
         holding: Option<&ItemName>,
     ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send;
+
+    /// Removes what git ignores from the workspace, such as `target`, `build` and `node_modules`,
+    /// and nothing else: tracked files, changes and new files stay. It is fine if there is no
+    /// workspace. Nothing may be running in it.
+    fn clear_build_output(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<(), CleanError>> + Send;
+
+    /// While all workspaces together take more than `limit` bytes, removes what git ignores from
+    /// the one that was used longest ago, leaving out those in `busy`. What was not removed may
+    /// leave the total above `limit`.
+    fn trim(
+        &self,
+        limit: u64,
+        busy: &[Place],
+    ) -> impl Future<Output = Result<Trimmed, CleanError>> + Send;
 
     /// The identity this machine's own git settings give, if they give one.
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send;

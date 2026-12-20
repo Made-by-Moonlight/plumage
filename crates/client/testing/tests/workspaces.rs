@@ -2,9 +2,9 @@
 mod workspaces {
     use futures_executor::block_on;
     use plumage_client_app::{
-        DeleteBranchError, DiscardError, Opening, Place, PrepareError, PublishError, RemoteAddress,
-        RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, StartFrom, UnsavedWork,
-        WorkOrder, Workspaces,
+        CleanError, DeleteBranchError, DiscardError, Opening, Place, PrepareError, PublishError,
+        RemoteAddress, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, StartFrom,
+        UnsavedWork, WorkOrder, Workspaces,
     };
     use plumage_client_testing::{FakeWorkspaces, InjectedFault, workspace_contract};
     use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
@@ -132,6 +132,11 @@ mod workspaces {
             DiscardError::NotPackedUp => DiscardError::NotPackedUp,
             DiscardError::InUse(_) => DiscardError::InUse(vec![7]),
             DiscardError::Busy => DiscardError::Busy,
+        ]);
+        comes_back!(fake.fail_next_clean, fake.clear_build_output(&place()), [
+            CleanError::Busy => CleanError::Busy,
+            CleanError::InUse(_) => CleanError::InUse(vec![7]),
+            CleanError::Unavailable(_) => CleanError::Unavailable(fault()),
         ]);
         comes_back!(fake.fail_next_discard_of_a_copy, fake.discard_copy(&repo().name), [
             DiscardError::Damaged(_) => DiscardError::Damaged("a link".to_owned()),

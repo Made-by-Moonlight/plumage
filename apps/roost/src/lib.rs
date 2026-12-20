@@ -3,7 +3,7 @@ mod running;
 mod surroundings;
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
@@ -46,6 +46,15 @@ pub enum RunError {
     Records(#[source] LoadRecordError),
 }
 
+fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
+    let programs = std::env::var_os("PATH").unwrap_or_default();
+    let installed = std::env::split_paths(&programs).any(|folder| folder.join("sccache").is_file());
+    if installed && pace.disk.compiler_cache.is_none() {
+        pace.disk.compiler_cache = Some(home.join("cache").join("sccache"));
+    }
+    pace
+}
+
 pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(), RunError> {
     let Options {
         server,
@@ -85,6 +94,7 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
     };
     eprintln!("plumage-roost: {}", ssh_agent());
     let look = pace.look;
+    let pace = shared_cache(pace, &home);
     let outside = Outside {
         board,
         workspaces,

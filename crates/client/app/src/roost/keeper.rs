@@ -75,6 +75,9 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) pause_ends: Option<UnixMillis>,
     /// The thread whose reply a designer's running session writes.
     pub(super) replying: Option<ThreadId>,
+    /// An item was held since the build output was last removed. A roost that was killed cannot
+    /// tell, so this starts out true.
+    pub(super) unswept: bool,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -101,6 +104,7 @@ impl<P: RoostPorts> Keeper<P> {
             may_hold,
             pause_ends: None,
             replying: None,
+            unswept: true,
         }
     }
 
@@ -133,7 +137,17 @@ impl<P: RoostPorts> Keeper<P> {
     /// What sessions and checks started now find first on `PATH`.
     pub(super) fn toolchain(&self) -> Toolchain {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
-        known.toolchain.clone()
+        self.with_shared_cache(known.toolchain.clone())
+    }
+
+    /// Every plume of this roost, this one included.
+    pub(super) fn known_plumes(&self) -> Vec<PlumeRecord> {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known
+            .plumes
+            .values()
+            .map(|ledger| ledger.record())
+            .collect()
     }
 
     /// Looks at the machine's own git settings again, so that what a person just set there counts,
@@ -247,6 +261,7 @@ impl<P: RoostPorts> Keeper<P> {
             return self.design().await;
         }
         let ledger = Arc::clone(&self.ledger);
+        self.sweep().await?;
         let Some(found) = ledger.asks.unless_halted(self.find_work()).await else {
             return Ok(Rest::No);
         };

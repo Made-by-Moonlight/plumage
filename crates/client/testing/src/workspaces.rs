@@ -4,10 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
-    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
+    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder,
+    ReadingOrder, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -85,6 +86,9 @@ struct World {
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
+    clean_failures: VecDeque<CleanError>,
+    cleaned: Vec<Place>,
+    trims: Vec<(u64, Vec<Place>)>,
     machine: Option<GitIdentity>,
     identities: HashMap<PlumeName, GitIdentity>,
 }
@@ -453,6 +457,18 @@ impl FakeWorkspaces {
 
     pub fn fail_next_discard_of_a_copy(&self, error: DiscardError) {
         self.world().copy_failures.push_back(error);
+    }
+
+    pub fn fail_next_clean(&self, error: CleanError) {
+        self.world().clean_failures.push_back(error);
+    }
+
+    pub fn cleaned(&self) -> Vec<Place> {
+        self.world().cleaned.clone()
+    }
+
+    pub fn trims(&self) -> Vec<(u64, Vec<Place>)> {
+        self.world().trims.clone()
     }
 
     pub fn desks(&self) -> usize {
@@ -900,6 +916,39 @@ impl FakeWorkspaces {
 }
 
 impl Workspaces for FakeWorkspaces {
+    fn clear_build_output(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<(), CleanError>> + Send {
+        let mut world = self.world();
+        world.calls.push("clear_build_output");
+        let answer = if let Some(error) = world.clean_failures.pop_front() {
+            Err(error)
+        } else {
+            world.cleaned.push(place.clone());
+            Ok(())
+        };
+        ready(answer)
+    }
+
+    fn trim(
+        &self,
+        limit: u64,
+        busy: &[Place],
+    ) -> impl Future<Output = Result<Trimmed, CleanError>> + Send {
+        let mut world = self.world();
+        world.calls.push("trim");
+        world.trims.push((limit, busy.to_vec()));
+        let answer = world.clean_failures.pop_front().map_or(
+            Ok(Trimmed {
+                cleared: 0,
+                size: 0,
+            }),
+            Err,
+        );
+        ready(answer)
+    }
+
     fn machine_identity(&self) -> impl Future<Output = Option<GitIdentity>> + Send {
         ready(self.world().machine.clone())
     }
