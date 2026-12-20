@@ -197,6 +197,7 @@ pub fn run(choices: UnboundedSender<Choice>) -> Result<(), BarError> {
     let app = NSApplication::sharedApplication(main);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.run();
+    eprintln!("plumage-tray: the application's event loop ended");
     Ok(())
 }
 
