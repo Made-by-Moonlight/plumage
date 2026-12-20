@@ -1,16 +1,17 @@
 use std::collections::HashSet;
 use std::future::ready;
 use std::pin::pin;
+use std::time::Duration;
 
-use plumage_kernel::{ItemName, UnixMillis};
+use plumage_kernel::{ItemName, Line, Phase, TextError, UnixMillis};
 
 use super::keeper::{Hold, Keeper};
 use super::pace::Watch;
 use super::signal::{First, race};
 use crate::{
     Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, LoginNeeded,
-    PermissionPolicy, PromptError, RoostPorts, SessionId, Standing, ToolKind, ToolStatus, TurnEnd,
-    full_reason,
+    PermissionPolicy, PromptError, RoostPorts, SessionId, Standing, StatusSaid, ToolCall, ToolKind,
+    ToolStatus, TurnEnd, full_reason,
 };
 
 /// For a session that was cut short and is carried on.
@@ -61,18 +62,67 @@ pub enum Ending {
 #[derive(Default)]
 struct Seen {
     open_tools: HashSet<String>,
+    current: Option<(String, ToolKind)>,
+    last_call: Option<(String, ToolKind)>,
+    repeats: u32,
     last_words: String,
 }
 
 impl Seen {
+    fn is_looping(&self, after: u32) -> bool {
+        self.repeats >= after
+    }
+
+    fn observed(&self, quiet: Duration, after: u32) -> Result<StatusSaid, TextError> {
+        let current = self.current.as_ref().map(|(_, kind)| *kind);
+        let doing = match current {
+            Some(kind) => doing_with(kind),
+            None => "between tool calls",
+        };
+        let looping = self.is_looping(after);
+        let phase = match (looping, current) {
+            (true, _) => Phase::Stuck,
+            (false, Some(ToolKind::Edit | ToolKind::Delete | ToolKind::Move)) => Phase::Building,
+            (false, Some(ToolKind::Execute)) => Phase::Checking,
+            (false, _) => Phase::Reading,
+        };
+        let issue = if looping {
+            Some(Line::parse("repeating the same tool call")?)
+        } else {
+            None
+        };
+        Ok(StatusSaid {
+            phase,
+            line: Line::parse(&format!("{doing}; quiet for {}s", quiet.as_secs()))?,
+            issue,
+        })
+    }
+
+    fn count_repeat(&mut self, call: &ToolCall) {
+        let this = (call.title.clone(), call.kind);
+        if self.last_call.as_ref() == Some(&this) {
+            self.repeats += 1;
+        } else {
+            self.repeats = 1;
+            self.last_call = Some(this);
+        }
+    }
+
     fn take_in(&mut self, event: HarnessEvent) {
+        if let HarnessEvent::ToolStarted(call) = &event {
+            self.count_repeat(call);
+        }
         match event {
             HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) => {
                 match call.status {
                     ToolStatus::Pending | ToolStatus::Running => {
+                        self.current = Some((call.id.clone(), call.kind));
                         self.open_tools.insert(call.id);
                     }
                     ToolStatus::Succeeded | ToolStatus::Failed => {
+                        if self.current.as_ref().is_some_and(|(id, _)| *id == call.id) {
+                            self.current = None;
+                        }
                         self.open_tools.remove(&call.id);
                     }
                 }
@@ -94,6 +144,21 @@ impl Seen {
 
 fn said_usage_limit(words: &str) -> bool {
     words.to_lowercase().contains("individual quota reached")
+}
+
+fn doing_with(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::Read => "reading files",
+        ToolKind::Edit => "editing files",
+        ToolKind::Delete => "deleting files",
+        ToolKind::Move => "moving files",
+        ToolKind::Search => "searching",
+        ToolKind::Execute => "running a command",
+        ToolKind::Think => "thinking",
+        ToolKind::Fetch => "fetching",
+        ToolKind::SwitchMode => "switching mode",
+        ToolKind::Other => "using a tool",
+    }
 }
 
 fn is_over(standing: &Standing) -> bool {
@@ -160,6 +225,7 @@ impl<P: RoostPorts> Keeper<P> {
         let mut watch = Watch::start(clock.now(), running.last_activity(), pace.look);
         let mut seen = Seen::default();
         let mut renewed: Option<UnixMillis> = None;
+        let mut reported: Option<UnixMillis> = None;
         let mut over_since: Option<UnixMillis> = None;
         loop {
             match race(turn.as_mut(), self.read_events(running, &mut seen)).await {
@@ -221,7 +287,14 @@ impl<P: RoostPorts> Keeper<P> {
                 self.take_note_of(item, running.id()).await;
                 self.ledger.show(Doing::Working { item: item.clone() });
             }
-            if renewed.is_none_or(|at| now.since(at) >= pace.renew) {
+            if reported.is_none_or(|at| now.since(at) >= pace.observe)
+                && self.report_observed(&seen, watch.quiet).await
+            {
+                reported = Some(now);
+            }
+            if !seen.is_looping(pace.looping_after)
+                && renewed.is_none_or(|at| now.since(at) >= pace.renew)
+            {
                 renewed = Some(now);
                 if let Duty::Working { item, .. } = self.ledger.record().duty
                     && matches!(self.keep_hold(&item).await, Ok(Hold::Done | Hold::Lost))
@@ -253,6 +326,22 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// The server may have given the agent another item than the one the roost took for it, if
     /// that claim lapsed before the agent asked.
+    async fn report_observed(&self, seen: &Seen, quiet: Duration) -> bool {
+        let Duty::Working { item, .. } = self.ledger.record().duty else {
+            return false;
+        };
+        if let Ok(said) = seen.observed(quiet, self.ports.pace().looping_after) {
+            match self
+                .board()
+                .report_status(&item, &self.ledger.record().setup.plume, &said)
+                .await
+            {
+                Ok(()) | Err(_) => {}
+            }
+        }
+        true
+    }
+
     async fn take_note_of(&self, given: &ItemName, session: &SessionId) {
         match self.ledger.record().duty {
             Duty::Working { item, .. } if item == *given => {}
