@@ -484,6 +484,37 @@ message ClaimItemRequest {
 
 message ClaimItemResponse {
   Item item = 1;
+  // Every issue the item links, as the tracker has it now. For a verification, those of the work it
+  // verifies come too.
+  repeated LinkedIssue linked_issues = 2;
+}
+
+// One linked issue as read when the item was claimed. A tracker that fails does not stop the claim:
+// that issue carries a note saying why it could not be read.
+message LinkedIssue {
+  string issue = 1;
+  oneof reading {
+    TrackedIssue found = 2;
+    IssueNote unread = 3;
+  }
+}
+
+message TrackedIssue {
+  string title = 1;
+  string body = 2;
+  // The tracker's own word for it, such as `open` or `closed`.
+  string state = 3;
+}
+
+message IssueNote {
+  IssueUnread reason = 1;
+}
+
+enum IssueUnread {
+  ISSUE_UNREAD_UNSPECIFIED = 0;
+  ISSUE_UNREAD_NOT_FOUND = 1;
+  ISSUE_UNREAD_NO_ACCESS = 2;
+  ISSUE_UNREAD_UNAVAILABLE = 3;
 }
 
 message AssignItemRequest {
@@ -506,6 +537,8 @@ message AssignItemRequest {
 message AssignItemResponse {
   // Not set when there is nothing for this plume to do now.
   Item item = 1;
+  // As in ClaimItemResponse; empty when there is no item.
+  repeated LinkedIssue linked_issues = 2;
 }
 
 message RenewClaimRequest {

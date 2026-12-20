@@ -15,6 +15,7 @@ mod draft_work;
 mod edit_decision;
 mod file_thread;
 mod get_item;
+mod linked_issues;
 mod list_board;
 mod list_plumes;
 mod list_questions;
@@ -60,6 +61,7 @@ pub use file_thread::{FileThread, FileThreadError};
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
 };
+pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
@@ -70,7 +72,8 @@ pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
+    StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError,
+    UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use proposals::{

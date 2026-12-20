@@ -872,6 +872,25 @@ mod roost {
     }
 
     #[test]
+    fn a_quota_message_as_the_last_words_without_whoami_holds_the_plume_not_faults_it() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            steps: vec![FakeStep::Event(HarnessEvent::Text(
+                "Individual quota reached. Resets in 2h30m16s.".to_owned(),
+            ))],
+            ending: FakeEnding::Ends(TurnEnd::Finished),
+        });
+        let status = world.during(HOUR * 5, |_| {
+            assert_eq!(world.sessions(), 1);
+            world.0.harnesses.every_agent(builder());
+        });
+        assert_eq!(world.sessions(), 2);
+        assert_eq!(world.record().faulty, None);
+        assert_eq!(world.record().tally, plumage_client_app::Tally::default());
+        world.has_finished("a", &status.doing);
+    }
+
+    #[test]
     fn a_login_that_is_missing_or_runs_out_never_counts_against_the_item() {
         for steps in [vec![], vec![WHOAMI]] {
             let world = World::with_item("a");

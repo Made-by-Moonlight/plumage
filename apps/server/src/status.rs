@@ -8,9 +8,9 @@ use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
-    OpenReworkError, ReportChecksError, ReportDesignUsageError, ReportUsageError,
-    RequestContextError, SaveProgressError, SetPriceError, SubmitItemError, WithdrawItemError,
-    WithdrawQuestionError,
+    OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
+    ReportUsageError, RequestContextError, SaveProgressError, SetPriceError, SubmitItemError,
+    WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -200,6 +200,12 @@ pub fn add(error: &AddItemError) -> Status {
             message,
         ),
         AddItemError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_linked_issues(error: &ReadLinkedIssuesError) -> Status {
+    match error {
+        ReadLinkedIssuesError::Unavailable(fault) => unavailable(fault),
     }
 }
 
