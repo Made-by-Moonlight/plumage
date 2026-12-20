@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use plumage_kernel::{
-    CheckCommand, FieldChange, ItemEdit, ItemField, ItemName, Line, Outcome, PlumeName, QuestionId,
-    Remark, RepoName, Tag, UnixMillis, Withdrawal,
+    CheckCommand, FieldChange, ItemEdit, ItemField, ItemLevel, ItemName, Line, Outcome, PlumeName,
+    QuestionId, Remark, RepoName, Tag, UnixMillis, Withdrawal,
 };
 
 use crate::{Item, ItemState, Task};
@@ -17,6 +17,7 @@ pub struct ItemChanges {
     pub tags: Option<BTreeSet<Tag>>,
     pub reads: Option<BTreeSet<RepoName>>,
     pub repo: Option<RepoName>,
+    pub level: Option<ItemLevel>,
     pub gives_back: bool,
 }
 
@@ -165,6 +166,10 @@ impl Item {
         {
             let was = item.brief.repo.replace(repo.clone());
             note(ItemField::Repo, texts(was.iter().map(RepoName::as_str)));
+        }
+        if let Some(level) = changes.level.filter(|new| *new != item.level) {
+            let was = std::mem::replace(&mut item.level, level);
+            note(ItemField::Level, vec![was.as_str().to_owned()]);
         }
         if made.is_empty() {
             return Ok((self.clone(), None));
@@ -495,6 +500,7 @@ mod tests {
             tags: Some(["docs".parse().unwrap()].into()),
             reads: Some(["design".parse().unwrap()].into()),
             repo: Some("notes".parse().unwrap()),
+            level: Some(plumage_kernel::ItemLevel::Deep),
             gives_back: false,
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
@@ -515,8 +521,10 @@ mod tests {
                 was(ItemField::Tags, &[]),
                 was(ItemField::Reads, &[]),
                 was(ItemField::Repo, &["plumage"]),
+                was(ItemField::Level, &["standard"]),
             ]
         );
+        assert_eq!(edited.level, plumage_kernel::ItemLevel::Deep);
         assert_eq!(edited.brief.reads, changes.reads.clone().unwrap());
         assert_eq!(edited.brief.checks, changes.checks.clone().unwrap());
         assert_eq!(edited.links.needs, BTreeSet::new());

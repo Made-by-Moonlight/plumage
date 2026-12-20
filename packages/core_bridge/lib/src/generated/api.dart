@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `roost_socket`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `card_level`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_level`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `price_dto`, `price_refused`, `price_runtime`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `roost_socket`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`
 
 Future<void> openLink({required String url}) =>
     RustLib.instance.api.crateApiOpenLink(url: url);
@@ -265,6 +265,7 @@ class CardDto {
   final String name;
   final String subtitle;
   final CardKind kind;
+  final CardLevel level;
   final CardStatus status;
   final String? holder;
   final String? holderCraft;
@@ -280,6 +281,7 @@ class CardDto {
     required this.name,
     required this.subtitle,
     required this.kind,
+    required this.level,
     required this.status,
     this.holder,
     this.holderCraft,
@@ -297,6 +299,7 @@ class CardDto {
       name.hashCode ^
       subtitle.hashCode ^
       kind.hashCode ^
+      level.hashCode ^
       status.hashCode ^
       holder.hashCode ^
       holderCraft.hashCode ^
@@ -316,6 +319,7 @@ class CardDto {
           name == other.name &&
           subtitle == other.subtitle &&
           kind == other.kind &&
+          level == other.level &&
           status == other.status &&
           holder == other.holder &&
           holderCraft == other.holderCraft &&
@@ -329,6 +333,8 @@ class CardDto {
 }
 
 enum CardKind { work, verification }
+
+enum CardLevel { light, standard, deep }
 
 enum CardStatus { open, waiting, inProgress, done }
 
@@ -688,6 +694,7 @@ class EditInput {
   final String? tags;
   final String? reads;
   final String? repo;
+  final CardLevel? level;
   final bool giveBack;
 
   const EditInput({
@@ -699,6 +706,7 @@ class EditInput {
     this.tags,
     this.reads,
     this.repo,
+    this.level,
     required this.giveBack,
   });
 
@@ -712,6 +720,7 @@ class EditInput {
       tags.hashCode ^
       reads.hashCode ^
       repo.hashCode ^
+      level.hashCode ^
       giveBack.hashCode;
 
   @override
@@ -727,6 +736,7 @@ class EditInput {
           tags == other.tags &&
           reads == other.reads &&
           repo == other.repo &&
+          level == other.level &&
           giveBack == other.giveBack;
 }
 
@@ -813,6 +823,7 @@ class ItemDto {
   final String name;
   final String title;
   final CardKind kind;
+  final CardLevel level;
   final String state;
   final WithdrawnDto? withdrawn;
   final bool canChange;
@@ -830,6 +841,7 @@ class ItemDto {
     required this.name,
     required this.title,
     required this.kind,
+    required this.level,
     required this.state,
     this.withdrawn,
     required this.canChange,
@@ -849,6 +861,7 @@ class ItemDto {
       name.hashCode ^
       title.hashCode ^
       kind.hashCode ^
+      level.hashCode ^
       state.hashCode ^
       withdrawn.hashCode ^
       canChange.hashCode ^
@@ -870,6 +883,7 @@ class ItemDto {
           name == other.name &&
           title == other.title &&
           kind == other.kind &&
+          level == other.level &&
           state == other.state &&
           withdrawn == other.withdrawn &&
           canChange == other.canChange &&

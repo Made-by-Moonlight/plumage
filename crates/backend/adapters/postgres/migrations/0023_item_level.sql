@@ -1,0 +1,1 @@
+ALTER TABLE items ADD COLUMN level TEXT NOT NULL DEFAULT 'standard';

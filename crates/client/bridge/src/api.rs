@@ -21,9 +21,9 @@ use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, CheckCommand, Decision, DecisionId, DraftItem, DraftLabels, ItemField, ItemKind,
-    ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
-    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, ThreadKind,
-    Title, Turn, UnixMillis,
+    ItemLevel, ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId,
+    Recorded, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling,
+    ThreadId, ThreadKind, Title, Turn, UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -38,6 +38,13 @@ pub enum BoardFailure {
 pub enum CardKind {
     Work,
     Verification,
+}
+
+#[derive(Clone, Copy)]
+pub enum CardLevel {
+    Light,
+    Standard,
+    Deep,
 }
 
 pub enum AnswerProblem {
@@ -78,6 +85,7 @@ pub struct CardDto {
     pub name: String,
     pub subtitle: String,
     pub kind: CardKind,
+    pub level: CardLevel,
     pub status: CardStatus,
     pub holder: Option<String>,
     pub holder_craft: Option<String>,
@@ -526,6 +534,22 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
     }
 }
 
+fn card_level(level: ItemLevel) -> CardLevel {
+    match level {
+        ItemLevel::Light => CardLevel::Light,
+        ItemLevel::Standard => CardLevel::Standard,
+        ItemLevel::Deep => CardLevel::Deep,
+    }
+}
+
+fn item_level(level: CardLevel) -> ItemLevel {
+    match level {
+        CardLevel::Light => ItemLevel::Light,
+        CardLevel::Standard => ItemLevel::Standard,
+        CardLevel::Deep => ItemLevel::Deep,
+    }
+}
+
 fn card_dto(card: &Card, view: &BoardView) -> CardDto {
     let links = view.links.get(&card.name);
     CardDto {
@@ -535,6 +559,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             ItemKind::Work => CardKind::Work,
             ItemKind::Verification => CardKind::Verification,
         },
+        level: card_level(card.level),
         status: match card.state {
             CardState::Open => CardStatus::Open,
             CardState::Waiting(_) => CardStatus::Waiting,
@@ -1547,6 +1572,7 @@ pub struct EditInput {
     pub tags: Option<String>,
     pub reads: Option<String>,
     pub repo: Option<String>,
+    pub level: Option<CardLevel>,
     pub give_back: bool,
 }
 
@@ -1554,6 +1580,7 @@ pub struct ItemDto {
     pub name: String,
     pub title: String,
     pub kind: CardKind,
+    pub level: CardLevel,
     pub state: String,
     pub withdrawn: Option<WithdrawnDto>,
     pub can_change: bool,
@@ -1771,6 +1798,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .as_ref()
             .map(|raw| RepoName::parse(raw.trim()).map_err(|error| unreadable("the repo", &error)))
             .transpose()?,
+        level: input.level.map(item_level),
         give_back: input.give_back,
     })
 }
@@ -1815,7 +1843,10 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
         section(
             "Scope",
             [
-                vec![brief.repo.as_ref().map(|one| row("repo", one))],
+                vec![
+                    Some(row("level", card.level)),
+                    brief.repo.as_ref().map(|one| row("repo", one)),
+                ],
                 many(each_row("reads", &brief.reads)),
                 vec![
                     brief
@@ -1988,6 +2019,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Tags => "tags were",
         ItemField::Reads => "repos to read were",
         ItemField::Repo => "repo was",
+        ItemField::Level => "level was",
     }
 }
 
@@ -2056,6 +2088,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             ItemKind::Work => CardKind::Work,
             ItemKind::Verification => CardKind::Verification,
         },
+        level: card_level(card.level),
         state: format!("{}, {}", card.hands(), card.when(detail.now)),
         withdrawn: card.withdrawn.as_ref().map(|withdrawal| WithdrawnDto {
             by: withdrawal.by.to_string(),
@@ -2083,6 +2116,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             tags: Some(all(&card.tags).join(" ")),
             reads: Some(all(&detail.brief.reads).join(" ")),
             repo: detail.brief.repo.as_ref().map(ToString::to_string),
+            level: Some(card_level(card.level)),
             give_back: false,
         },
         sections: sections.into_iter().flatten().collect(),

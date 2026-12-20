@@ -350,6 +350,7 @@ impl<'a> Backlog<'a> {
             name: self.first_free(|number| ItemName::for_verification(&built.name, number), 1),
             title: titled("Verify: ", &built.title),
             task: Task::Verify(built.name.clone()),
+            level: built.level,
             tags: built.tags.clone(),
             brief: Brief {
                 repo: built.brief.repo.clone(),
@@ -433,6 +434,7 @@ impl<'a> Backlog<'a> {
             name: self.first_free(|number| ItemName::for_rework(&first.name, number), number),
             title: titled("Rework: ", &first.title),
             task: Task::Work,
+            level: failed.level,
             tags: failed.tags.clone(),
             brief: Brief {
                 base_commit,
@@ -1248,5 +1250,22 @@ mod tests {
             Some(&name("c-first"))
         );
         assert_eq!(backlog.held_by(&plume("barn")), None);
+    }
+
+    #[test]
+    fn verifications_and_reworks_keep_their_works_level() {
+        let deep = work("deep-work", 0).at_level(plumage_kernel::ItemLevel::Deep);
+        let backlog = Backlog::new([&deep], NOW);
+        let verification = backlog.verification_for(&deep, None);
+        assert_eq!(verification.level, plumage_kernel::ItemLevel::Deep);
+        let judged = crate::WorkResult {
+            by: Some(plume("snowy")),
+            summary: Prose::parse("Missed a case.").unwrap(),
+            final_commit: None,
+            checked: None,
+        };
+        let (rework, _) =
+            backlog.rework_for(&deep, &verification.name, None, &judged, &plume("snowy"));
+        assert_eq!(rework.level, plumage_kernel::ItemLevel::Deep);
     }
 }

@@ -206,6 +206,7 @@ mod tests {
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind,
+            level: plumage_kernel::ItemLevel::Standard,
             verifies: match kind {
                 ItemKind::Work => None,
                 ItemKind::Verification => Some(ItemName::parse("token-rotation").unwrap()),

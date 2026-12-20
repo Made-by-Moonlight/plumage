@@ -7,8 +7,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, IssueRef, IssueRefError,
-    ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title,
-    TitleError, UnixMillis, Verdict, VerifyWhen,
+    ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag,
+    TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
 
@@ -57,6 +57,7 @@ pub struct ItemRow {
     model: Option<String>,
     effort: Option<String>,
     issues: String,
+    level: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -108,6 +109,8 @@ pub enum CorruptRow {
     State { row: String, state: String },
     #[error("stored item {row:?} has unknown verdict {verdict:?}")]
     Verdict { row: String, verdict: String },
+    #[error("stored item {row:?} has unknown level {level:?}")]
+    Level { row: String, level: String },
     #[error("stored item {row:?} has an impossible number of failed tries")]
     FailedTries {
         row: String,
@@ -187,6 +190,7 @@ pub struct Columns<'a> {
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    pub level: &'static str,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -245,6 +249,7 @@ impl<'a> Columns<'a> {
             harness: None,
             model: None,
             effort: None,
+            level: item.level.as_str(),
         };
         match &item.state {
             ItemState::Open | ItemState::Waiting(_) => base,
@@ -415,6 +420,10 @@ impl ItemRow {
             .map(Tag::parse)
             .collect::<Result<BTreeSet<_>, _>>()
             .map_err(bad_name(row, "tags"))?;
+        let level = ItemLevel::parse(&self.level).ok_or_else(|| CorruptRow::Level {
+            row: row.to_owned(),
+            level: self.level.clone(),
+        })?;
         let revision = u64::try_from(self.revision).map_err(|source| CorruptRow::Revision {
             row: row.to_owned(),
             source,
@@ -424,6 +433,7 @@ impl ItemRow {
                 name,
                 title,
                 task,
+                level,
                 tags,
                 brief: self.brief()?,
                 links: self.links()?,

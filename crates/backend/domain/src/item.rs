@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, ItemKind, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title, UnixMillis,
-    Verdict,
+    Craft, ItemKind, ItemLevel, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title,
+    UnixMillis, Verdict,
 };
 
 use crate::{Brief, Links, ProgressEntry, ProgressNote, Question};
@@ -111,6 +111,7 @@ pub struct Item {
     pub name: ItemName,
     pub title: Title,
     pub task: Task,
+    pub level: ItemLevel,
     pub tags: BTreeSet<Tag>,
     pub brief: Brief,
     pub links: Links,
@@ -176,6 +177,7 @@ impl Item {
             name,
             title,
             task,
+            level: ItemLevel::Standard,
             tags,
             brief,
             links,
@@ -188,6 +190,11 @@ impl Item {
             withdrawn: None,
             claimed_before: false,
         })
+    }
+
+    #[must_use]
+    pub fn at_level(self, level: ItemLevel) -> Self {
+        Self { level, ..self }
     }
 
     pub fn state_at(&self, now: UnixMillis) -> ItemState {

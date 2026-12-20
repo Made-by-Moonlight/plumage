@@ -17,8 +17,9 @@ use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::parse_dollars;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, DecisionId, ItemName, Line, Micros, Outcome, PlumeName,
-    ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId, Verdict,
+    AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
+    PlumeName, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId,
+    Verdict,
 };
 
 #[derive(Debug, Parser)]
@@ -99,6 +100,29 @@ struct AddArgs {
     reworks: Option<ItemName>,
     #[arg(long, help = "Where the decision behind this is written down")]
     decision: Option<Line>,
+    #[arg(
+        long,
+        value_enum,
+        help = "How hard the item is: light, standard or deep; standard if left out"
+    )]
+    level: Option<LevelArg>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LevelArg {
+    Light,
+    Standard,
+    Deep,
+}
+
+impl From<LevelArg> for ItemLevel {
+    fn from(level: LevelArg) -> Self {
+        match level {
+            LevelArg::Light => ItemLevel::Light,
+            LevelArg::Standard => ItemLevel::Standard,
+            LevelArg::Deep => ItemLevel::Deep,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -742,6 +766,12 @@ struct EditArgs {
     reads: Vec<RepoName>,
     #[arg(long, help = "The one repo it changes")]
     repo: Option<RepoName>,
+    #[arg(
+        long,
+        value_enum,
+        help = "How hard the item is: light, standard or deep"
+    )]
+    level: Option<LevelArg>,
     #[arg(
         long,
         help = "If a plume holds it, give it back so it starts again as changed; without it, \

@@ -203,6 +203,7 @@ mod roost {
                 name: name(raw),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 verifies: verifies.map(name),
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: Vec::new(),
                 brief: Brief {
                     outcome: Some("It works.".parse().unwrap()),

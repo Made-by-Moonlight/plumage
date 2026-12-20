@@ -165,6 +165,7 @@ mod tests {
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,
+                level: plumage_kernel::ItemLevel::Standard,
                 verifies: None,
                 tags: Vec::new(),
                 added_at: UnixMillis::new(0),
