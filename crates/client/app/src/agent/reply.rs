@@ -92,8 +92,8 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Ok(Whoami::Done);
         }
-        let repos: Vec<RepoName> = self.seat.repos.iter().map(|one| one.name.clone()).collect();
-        let taken = match self.board.take_reply(&self.seat.plume, &repos).await {
+        let assignee = self.seat.assignee();
+        let taken = match self.board.take_reply(&assignee).await {
             Ok(Some(held)) if &held.id == thread => {
                 let asked = self.board.open_questions(thread).await;
                 asked.map(|questions| Some((held, questions)))

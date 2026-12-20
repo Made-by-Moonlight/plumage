@@ -629,8 +629,7 @@ pub trait Replies: Send + Sync {
     /// is all that servers older than many repos look at.
     fn take_reply(
         &self,
-        plume: &PlumeName,
-        repos: &[RepoName],
+        assignee: &Assignee,
     ) -> impl Future<Output = Result<Option<Thread>, DesignApiError>> + Send;
 
     /// Renews the plume's hold on the reply, or lets go of it.

@@ -12,11 +12,11 @@ use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks};
 use crate::{
-    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
-    CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
-    GiveBackError, HarnessMissing, HarnessSession as _, Harnesses, ItemChanges, ItemDetail,
-    Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId,
-    SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, CardState,
+    ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept, GiveBackError,
+    HarnessMissing, HarnessSession as _, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered,
+    Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing,
+    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -395,13 +395,7 @@ impl<P: RoostPorts> Keeper<P> {
                     return Ok(Found::NoRepos);
                 }
                 let setup = self.ledger.record().setup;
-                let craft = setup.craft();
-                let assignee = Assignee {
-                    plume: setup.plume,
-                    repos,
-                    craft,
-                    tags: setup.tags,
-                };
+                let assignee = setup.assignee(repos);
                 self.may_hold = true;
                 let offered = self.board().assign_item(&assignee).await;
                 let Some(card) = offered.map_err(|error| Trouble::server(&error))? else {

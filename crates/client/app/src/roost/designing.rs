@@ -32,7 +32,8 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::For(wait));
         };
         let names: Vec<RepoName> = repos.iter().map(|one| one.name.clone()).collect();
-        let taking = self.ports.board().take_reply(&setup.plume, &names);
+        let assignee = setup.assignee(names);
+        let taking = self.ports.board().take_reply(&assignee);
         let Some(taken) = ledger.asks.unless_halted(taking).await else {
             return Ok(Rest::No);
         };
@@ -99,7 +100,7 @@ impl<P: RoostPorts> Keeper<P> {
             return self.give_up_on_plume(why);
         };
         let seat = Seat {
-            craft: None,
+            craft: setup.craft(),
             plume: setup.plume,
             tags: setup.tags,
             repo,

@@ -1315,17 +1315,20 @@ mod board_actions {
         .unwrap();
 
         clock.set(UnixMillis::new(2000));
-        block_on(api.take_reply(
-            &PlumeName::parse("kite").unwrap(),
-            std::slice::from_ref(&repo),
-        ))
+        let codex = plumage_kernel::Craft::parse("codex", None, None).unwrap();
+        block_on(api.take_reply(&Assignee {
+            craft: Some(codex.clone()),
+            plume: PlumeName::parse("kite").unwrap(),
+            repos: vec![repo.clone()],
+            tags: Vec::new(),
+        }))
         .unwrap();
 
         assert_eq!(
             block_on(actions.plumes()).unwrap(),
             [
                 PlumePresence {
-                    craft: None,
+                    craft: Some(codex),
                     plume: PlumeName::parse("kite").unwrap(),
                     role: PlumeRole::Designer,
                     repos: BTreeSet::from([repo.clone()]),

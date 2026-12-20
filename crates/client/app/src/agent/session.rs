@@ -35,6 +35,17 @@ pub struct Seat {
     pub craft: Option<Craft>,
 }
 
+impl Seat {
+    pub(super) fn assignee(&self) -> Assignee {
+        Assignee {
+            plume: self.plume.clone(),
+            repos: self.repos.iter().map(|one| one.name.clone()).collect(),
+            tags: self.tags.clone(),
+            craft: self.craft.clone(),
+        }
+    }
+}
+
 /// How a session stands, for whoever runs it.
 #[derive(Debug, Clone)]
 pub enum Standing {
@@ -521,12 +532,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     async fn take_item(&mut self) -> Result<Whoami, WhoamiError> {
-        let assignee = Assignee {
-            plume: self.seat.plume.clone(),
-            repos: self.seat.repos.iter().map(|one| one.name.clone()).collect(),
-            tags: self.seat.tags.clone(),
-            craft: self.seat.craft.clone(),
-        };
+        let assignee = self.seat.assignee();
         let card = BoardActions { api: &self.board }
             .assign_item(&assignee)
             .await

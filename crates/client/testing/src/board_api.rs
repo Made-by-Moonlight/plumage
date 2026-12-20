@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -1027,24 +1027,21 @@ impl State {
 }
 
 impl FakeBoardApi {
-    fn take_reply_now(
-        &self,
-        plume: &PlumeName,
-        repos: &[RepoName],
-    ) -> Result<Option<Thread>, DesignApiError> {
+    fn take_reply_now(&self, assignee: &Assignee) -> Result<Option<Thread>, DesignApiError> {
         let mut state = self.state();
         let now = state.replied("take_reply")?;
         state.plumes.insert(
-            plume.clone(),
+            assignee.plume.clone(),
             PlumePresence {
-                plume: plume.clone(),
+                plume: assignee.plume.clone(),
                 role: PlumeRole::Designer,
-                repos: repos.iter().cloned().collect(),
-                tags: BTreeSet::new(),
+                repos: assignee.repos.iter().cloned().collect(),
+                tags: assignee.tags.iter().cloned().collect(),
                 asked_at: now,
-                craft: None,
+                craft: assignee.craft.clone(),
             },
         );
+        let plume = &assignee.plume;
         let lease = state.reply_lease();
         let free = |thread: &Thread| {
             thread.closed.is_none()
@@ -1200,13 +1197,9 @@ impl Replies for FakeBoardApi {
         self.open_questions_now(id)
     }
 
-    async fn take_reply(
-        &self,
-        plume: &PlumeName,
-        repos: &[RepoName],
-    ) -> Result<Option<Thread>, DesignApiError> {
+    async fn take_reply(&self, assignee: &Assignee) -> Result<Option<Thread>, DesignApiError> {
         self.answering().await;
-        self.take_reply_now(plume, repos)
+        self.take_reply_now(assignee)
     }
 
     async fn keep_reply(

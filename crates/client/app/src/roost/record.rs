@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use plumage_kernel::{Craft, Fault, ItemName, PlumeName, RepoName, Tag, UnixMillis};
 
 use crate::{
-    GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
+    Assignee, GitIdentity, ItemDetail, RepoSource, SessionId, SessionTrace, Submission, Toolchain,
     UnsavedWork,
 };
 
@@ -27,6 +27,15 @@ impl PlumeSetup {
         Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref())
             .map(Some)
             .unwrap_or_default()
+    }
+
+    pub(crate) fn assignee(&self, repos: Vec<RepoName>) -> Assignee {
+        Assignee {
+            plume: self.plume.clone(),
+            repos,
+            tags: self.tags.clone(),
+            craft: self.craft(),
+        }
     }
 }
 

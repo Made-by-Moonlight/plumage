@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use plumage_client_app::{
-    AcceptedProposal, DecidedQuestion, DesignApi, DesignApiError, NewThread, ProposalAcceptance,
-    Replies, Reply, SentDrafts, ThreadView, Threads,
+    AcceptedProposal, Assignee, DecidedQuestion, DesignApi, DesignApiError, NewThread,
+    ProposalAcceptance, Replies, Reply, SentDrafts, ThreadView, Threads,
 };
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
@@ -16,7 +16,8 @@ use plumage_protocol::design::v1 as pb;
 use crate::GrpcBoardApi;
 use crate::status::into_design_error;
 use crate::wire::{
-    self, WireError, all_sent, decision, decision_id, each, given, name, plume, sent, text,
+    self, WireError, all_sent, craft_to_wire, decision, decision_id, each, given, name, plume,
+    sent, text,
 };
 
 fn unreadable(error: WireError) -> DesignApiError {
@@ -334,19 +335,20 @@ fn threads(response: &pb::ListThreadsResponse) -> Result<Threads, WireError> {
 }
 
 impl Replies for GrpcBoardApi {
-    async fn take_reply(
-        &self,
-        plume: &PlumeName,
-        repos: &[RepoName],
-    ) -> Result<Option<Thread>, DesignApiError> {
+    async fn take_reply(&self, assignee: &Assignee) -> Result<Option<Thread>, DesignApiError> {
         let response = self
             .design
             .clone()
             .take_reply(pb::TakeReplyRequest {
-                plume: plume.to_string(),
-                repo: repos.first().map(ToString::to_string).unwrap_or_default(),
-                repos: repos.iter().map(ToString::to_string).collect(),
-                tags: Vec::new(),
+                plume: assignee.plume.to_string(),
+                repo: assignee
+                    .repos
+                    .first()
+                    .map(ToString::to_string)
+                    .unwrap_or_default(),
+                repos: assignee.repos.iter().map(ToString::to_string).collect(),
+                tags: assignee.tags.iter().map(ToString::to_string).collect(),
+                craft: assignee.craft.as_ref().map(craft_to_wire),
             })
             .await
             .map_err(into_design_error)?;

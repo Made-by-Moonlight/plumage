@@ -581,7 +581,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn a_builder_and_a_designer_are_listed_with_their_tags() {
+    async fn a_builder_and_a_designer_are_listed_with_their_tags_and_craft() {
         let world = World::start();
         world.assign("wren").await;
         world.clock.advance(Duration::from_secs(5));
@@ -594,9 +594,32 @@ mod board {
                 repo: "plumage".to_owned(),
                 repos: Vec::new(),
                 tags: vec!["ui".to_owned()],
+                craft: Some(pb::Craft {
+                    harness: "codex".to_owned(),
+                    model: "gpt-5".to_owned(),
+                    effort: String::new(),
+                }),
             })
             .await
             .unwrap();
+        let bad_designer = designs
+            .take_reply(TakeReplyRequest {
+                plume: "kite".to_owned(),
+                repo: "plumage".to_owned(),
+                repos: Vec::new(),
+                tags: Vec::new(),
+                craft: Some(pb::Craft {
+                    harness: "two words".to_owned(),
+                    model: String::new(),
+                    effort: String::new(),
+                }),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            plumage_client_api::status_to_design_error(bad_designer),
+            DesignApiError::InvalidFields(fields) if fields == ["craft.harness"]
+        ));
         let listed = BoardActions { api: &world.api }.plumes().await.unwrap();
 
         let repo = BTreeSet::from([RepoName::parse("plumage").unwrap()]);
@@ -604,7 +627,7 @@ mod board {
             listed,
             [
                 PlumePresence {
-                    craft: None,
+                    craft: Some(Craft::parse("codex", Some("gpt-5"), None).unwrap()),
                     plume: PlumeName::parse("kite").unwrap(),
                     role: PlumeRole::Designer,
                     repos: repo.clone(),
@@ -1116,13 +1139,22 @@ mod board {
         }
     }
 
+    fn owl_asking(repos: Vec<RepoName>) -> Assignee {
+        Assignee {
+            plume: owl(),
+            repos,
+            tags: Vec::new(),
+            craft: None,
+        }
+    }
+
     async fn designer_replies(
         world: &World,
         id: &ThreadId,
         reply: &Reply,
     ) -> Result<(), DesignApiError> {
         let repo = RepoName::parse("plumage").unwrap();
-        let taken = world.api.take_reply(&owl(), &[repo]).await.unwrap();
+        let taken = world.api.take_reply(&owl_asking(vec![repo])).await.unwrap();
         assert_eq!(taken.map(|thread| thread.id).as_ref(), Some(id));
         world.api.reply(id, &owl(), reply).await.map(|_| ())
     }
@@ -1636,7 +1668,7 @@ mod board {
         let repo = RepoName::parse("plumage").unwrap();
         let taken = world
             .api
-            .take_reply(&owl(), std::slice::from_ref(&repo))
+            .take_reply(&owl_asking(vec![repo.clone()]))
             .await
             .unwrap();
         assert_eq!(taken.map(|thread| thread.id), Some(big.id.clone()));
@@ -1727,7 +1759,7 @@ mod board {
         let repo = RepoName::parse("plumage").unwrap();
         let taken = world
             .api
-            .take_reply(&owl(), std::slice::from_ref(&repo))
+            .take_reply(&owl_asking(vec![repo.clone()]))
             .await
             .unwrap();
         assert_eq!(taken.map(|thread| thread.id), Some(started.id.clone()));
@@ -1962,7 +1994,7 @@ mod board {
         let said = prose("Take that one, here.");
         design.say(&thread.id, &person(), &said).await.unwrap();
         let repo = RepoName::parse("plumage").unwrap();
-        let taken = world.api.take_reply(&owl(), &[repo]).await.unwrap();
+        let taken = world.api.take_reply(&owl_asking(vec![repo])).await.unwrap();
         assert_eq!(taken.map(|taken| taken.id), Some(thread.id.clone()));
         let open = world.api.open_questions(&thread.id).await.unwrap();
         assert_eq!(open.len(), 1);

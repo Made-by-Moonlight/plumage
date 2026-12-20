@@ -628,6 +628,7 @@ where
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
         let repos = reader.repos(&request.repo, &request.repos);
         let tags = reader.many("tags", &request.tags, Tag::parse);
+        let craft = reader.craft(request.craft.as_ref());
         let Some(plume) = plume.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));
         };
@@ -639,7 +640,7 @@ where
             clock: &*self.clock,
             lease: &self.lease,
         }
-        .run(&plume, &repos, &tags)
+        .run(&plume, &repos, &tags, craft.as_ref())
         .await
         .map_err(|error| status::take_reply(&error))?;
         Ok(Response::new(pb::TakeReplyResponse {
