@@ -12,6 +12,7 @@ mod records;
 pub mod records_contract;
 mod roost_control;
 mod roost_ports;
+mod sandbox;
 mod services;
 pub mod workspace_contract;
 mod workspaces;
@@ -28,6 +29,7 @@ pub use harnesses::{
 pub use records::{FakeRecords, Kill, Killed};
 pub use roost_control::FakeRoostControl;
 pub use roost_ports::{FakeRoostPorts, LEASE};
+pub use sandbox::FakeSandbox;
 pub use services::FakeServices;
 pub use workspaces::FakeWorkspaces;
 

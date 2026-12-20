@@ -2398,6 +2398,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-bubblewrap"
+version = "0.7.8"
+dependencies = [
+ "plumage-client-app",
+ "tempfile",
+]
+
+[[package]]
 name = "plumage-client-control"
 version = "0.7.9"
 dependencies = [
