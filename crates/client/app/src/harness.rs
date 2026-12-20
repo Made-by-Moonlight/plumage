@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use plumage_kernel::{Fault, TokenUsage, UnixMillis};
 
-use crate::{GitIdentity, SaveRecordError, Toolchain};
+use crate::{GitIdentity, SandboxError, SaveRecordError, Toolchain};
 
 /// Everything Plumage knows about one agent harness. Adding a harness means adding one of these,
 /// not code.
@@ -280,6 +280,8 @@ pub enum StartSessionError {
     Exited { last_words: String },
     #[error("the harness did not answer in time while starting")]
     TimedOut,
+    #[error("the sandbox could not be set up")]
+    LimitNotApplied(#[source] SandboxError),
     #[error(transparent)]
     LoginRequired(LoginNeeded),
     #[error("this harness cannot resume a session")]

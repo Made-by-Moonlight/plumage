@@ -2,7 +2,7 @@ use std::{error::Error, time::Duration};
 
 use crate::{
     AdmitError, CheckoutError, OpenSessionError, PrepareError, RunCheckError, SaveError,
-    SaveRecordError, StopSessionError, full_reason,
+    SaveRecordError, StartSessionError, StopSessionError, full_reason,
 };
 
 /// Something in the way that is not the item's fault. Only damage needs a person.
@@ -22,6 +22,26 @@ pub enum Trouble {
     /// Its files cannot be deleted before they are.
     Unsaved(String),
     Deleting(String),
+}
+
+impl From<StartSessionError> for Trouble {
+    fn from(error: StartSessionError) -> Self {
+        match error {
+            StartSessionError::NotRecorded(error) => error.into(),
+            error @ (StartSessionError::BadWorkspace(_)
+            | StartSessionError::CannotLaunch { .. }
+            | StartSessionError::Exited { .. }
+            | StartSessionError::TimedOut
+            | StartSessionError::LimitNotApplied(_)
+            | StartSessionError::Missing(_)
+            | StartSessionError::LoginRequired(_)
+            | StartSessionError::CannotResume
+            | StartSessionError::ModelRefused { .. }
+            | StartSessionError::ModeRefused { .. }
+            | StartSessionError::Refused(_)
+            | StartSessionError::Misbehaved(_)) => Self::harness(&error),
+        }
+    }
 }
 
 impl Trouble {

@@ -678,20 +678,7 @@ impl<P: RoostPorts> Keeper<P> {
             Some(Ok(running)) => running,
             Some(Err(error)) => {
                 ledger.clear_away().await?;
-                return Err(match error {
-                    StartSessionError::NotRecorded(error) => error.into(),
-                    error @ (StartSessionError::BadWorkspace(_)
-                    | StartSessionError::CannotLaunch { .. }
-                    | StartSessionError::Exited { .. }
-                    | StartSessionError::TimedOut
-                    | StartSessionError::Missing(_)
-                    | StartSessionError::LoginRequired(_)
-                    | StartSessionError::CannotResume
-                    | StartSessionError::ModelRefused { .. }
-                    | StartSessionError::ModeRefused { .. }
-                    | StartSessionError::Refused(_)
-                    | StartSessionError::Misbehaved(_)) => Trouble::harness(&error),
-                });
+                return Err(Trouble::from(error));
             }
             None => return ledger.clear_away().await.map(|()| Rest::No),
         };
