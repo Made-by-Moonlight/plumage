@@ -10,7 +10,7 @@ use crate::{ChosenIdentity, GitIdentity};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
     PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, Role, RoostControlError, RoostPorts,
-    RoostStatus, Tally, Toolchain, UnsavedWork, Workspaces as _, full_reason,
+    RoostStatus, Tally, Toolchain, Transcript, UnsavedWork, Workspaces as _, full_reason,
 };
 
 const DESIGNER: &str = "designer";
@@ -437,6 +437,10 @@ impl<P: RoostPorts> Roost<P> {
     fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), RoostControlError> {
         let set = self.ports.records().set_paused(since);
         set.map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))
+    }
+
+    pub fn watch(&self, plume: &PlumeName) -> Result<Transcript, RoostControlError> {
+        Ok(self.find(plume)?.transcript())
     }
 
     /// A plume that is being removed stays so, and its notices with it. That is tried again now.

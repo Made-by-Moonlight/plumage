@@ -3,8 +3,8 @@ use std::future::Future;
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
 
 use crate::{
-    ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, UnsavedWork,
-    age_label,
+    ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
+    UnsavedWork, age_label,
 };
 
 /// What a plume is busy with.
@@ -327,6 +327,14 @@ pub trait RoostControl: Send + Sync {
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// What the plume's current session has done lately: what it said, its tool calls and what they
+    /// printed. This only reads. Nothing a person does with it reaches the session, and asking
+    /// again or never asking again changes nothing for the plume.
+    fn watch(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> + Send;
 
     /// Clears a plume's faults and notices, and has it try again now.
     fn retry(

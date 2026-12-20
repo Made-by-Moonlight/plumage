@@ -150,6 +150,7 @@ impl<P: RoostPorts> Keeper<P> {
         A: Admittance<P::Board, P::Workspaces>,
     {
         let (clock, pace) = (self.ports.clock(), self.ports.pace());
+        self.ledger.begin_transcript();
         let mut turn = Box::pin(running.prompt(prompt));
         let mut asked = false;
         let mut watch = Watch::start(clock.now(), running.last_activity(), pace.look);
@@ -161,6 +162,7 @@ impl<P: RoostPorts> Keeper<P> {
                 First::Left(Ok(end)) => {
                     while let First::Left(Some(event)) = race(running.next_event(), ready(())).await
                     {
+                        self.ledger.hear(&event);
                         seen.take_in(event);
                     }
                     if !asked
@@ -229,7 +231,10 @@ impl<P: RoostPorts> Keeper<P> {
         loop {
             match race(look.as_mut(), running.next_event()).await {
                 First::Left(()) => return,
-                First::Right(Some(event)) => seen.take_in(event),
+                First::Right(Some(event)) => {
+                    self.ledger.hear(&event);
+                    seen.take_in(event);
+                }
                 First::Right(None) => return look.await,
             }
         }

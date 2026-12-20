@@ -24,6 +24,7 @@ fn tool(status: ToolStatus) -> ToolCall {
         title: "contract tool".to_owned(),
         kind: ToolKind::Execute,
         status,
+        output: String::new(),
     }
 }
 

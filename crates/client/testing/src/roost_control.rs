@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Doing, GitIdentity, PlumeSetup, PlumeStatus, Removed, RepoSource, RoostControl,
-    RoostControlError, RoostStatus, Toolchain, UnsavedWork,
+    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 
@@ -39,6 +39,7 @@ struct State {
     repos: Vec<RepoSource>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
+    transcripts: Vec<(PlumeName, Transcript)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -75,6 +76,12 @@ impl FakeRoostControl {
 
     pub fn refuse_next(&self, error: RoostControlError) {
         self.state().refusals.push_back(error);
+    }
+
+    pub fn show(&self, plume: &PlumeName, transcript: Transcript) {
+        let mut state = self.state();
+        state.transcripts.retain(|(known, _)| known != plume);
+        state.transcripts.push((plume.clone(), transcript));
     }
 
     pub fn orders(&self) -> Vec<&'static str> {
@@ -236,6 +243,23 @@ impl RoostControl for FakeRoostControl {
             state.toolchain = toolchain.clone();
             Ok(())
         })
+    }
+
+    fn watch(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+        let mut state = self.state();
+        let seen = state
+            .presence
+            .check()
+            .and_then(|()| known(&mut state, plume).map(|_| ()));
+        let shown = state.transcripts.iter().find(|(known, _)| known == plume);
+        ready(seen.map(|()| {
+            shown
+                .map(|(_, transcript)| transcript.clone())
+                .unwrap_or_default()
+        }))
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

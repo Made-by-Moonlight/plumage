@@ -300,10 +300,24 @@ fn tool_call(id: &str, known: &Value) -> Option<ToolCall> {
         title: text(known, "title")?.to_owned(),
         kind: tool_kind(known),
         status: tool_status(known),
+        output: tool_output(known),
     })
 }
 
-const REMEMBERED: [&str; 6] = ["title", "name", "kind", "status", "rawInput", "_meta"];
+fn tool_output(call: &Value) -> String {
+    let shown = call.get("content").and_then(Value::as_array);
+    shown
+        .into_iter()
+        .flatten()
+        .filter(|part| text(part, "type") == Some("content"))
+        .filter_map(|part| part.pointer("/content/text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const REMEMBERED: [&str; 7] = [
+    "title", "name", "kind", "status", "rawInput", "_meta", "content",
+];
 
 #[derive(Debug, Default)]
 pub struct ToolCalls(HashMap<String, Value>);

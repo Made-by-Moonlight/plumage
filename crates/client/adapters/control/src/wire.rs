@@ -5,9 +5,10 @@ use std::str::FromStr;
 
 use plumage_client_app::{
     ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentityError, IdentitySource, PlumeSetup,
-    PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControlError, Toolchain,
-    ToolchainError, ToolchainVariable, UnsavedWork, full_reason,
+    PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControlError, ToolCall, ToolKind,
+    ToolStatus, Toolchain, ToolchainError, ToolchainVariable, Transcript, UnsavedWork, full_reason,
 };
+use plumage_client_app::{Heard, Moment};
 use plumage_kernel::{CheckCommand, PlumeName, RepoName, UnixMillis};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,9 @@ pub enum Request {
     Spawn(Spawning),
     SpawnDesigner(Spawning),
     Plumes,
+    Watch {
+        plume: String,
+    },
     Pause,
     PauseDesign,
     Resume,
@@ -115,6 +119,9 @@ pub enum Reply {
         identity: Option<WireIdentity>,
         #[serde(default)]
         repos: Vec<WireRepo>,
+    },
+    Watching {
+        moments: Vec<WireMoment>,
     },
     Removed {
         notes: Vec<String>,
@@ -348,7 +355,134 @@ pub fn unsaved_work(delete: bool) -> UnsavedWork {
     }
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct WireMoment {
+    serial: u64,
+    heard: WireHeard,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireHeard {
+    Said(String),
+    Tool {
+        id: String,
+        title: String,
+        kind: WireKind,
+        status: WireStatus,
+        output: String,
+    },
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    SwitchMode,
+    Other,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WireStatus {
+    Pending,
+    Running,
+    Succeeded,
+    Failed,
+}
+
+impl WireMoment {
+    fn of(moment: &Moment) -> Self {
+        let heard = match &moment.heard {
+            Heard::Said(said) => WireHeard::Said(said.clone()),
+            Heard::Tool(call) => WireHeard::Tool {
+                id: call.id.clone(),
+                title: call.title.clone(),
+                kind: match call.kind {
+                    ToolKind::Read => WireKind::Read,
+                    ToolKind::Edit => WireKind::Edit,
+                    ToolKind::Delete => WireKind::Delete,
+                    ToolKind::Move => WireKind::Move,
+                    ToolKind::Search => WireKind::Search,
+                    ToolKind::Execute => WireKind::Execute,
+                    ToolKind::Think => WireKind::Think,
+                    ToolKind::Fetch => WireKind::Fetch,
+                    ToolKind::SwitchMode => WireKind::SwitchMode,
+                    ToolKind::Other => WireKind::Other,
+                },
+                status: match call.status {
+                    ToolStatus::Pending => WireStatus::Pending,
+                    ToolStatus::Running => WireStatus::Running,
+                    ToolStatus::Succeeded => WireStatus::Succeeded,
+                    ToolStatus::Failed => WireStatus::Failed,
+                },
+                output: call.output.clone(),
+            },
+        };
+        Self {
+            serial: moment.serial,
+            heard,
+        }
+    }
+
+    fn parse(self) -> Moment {
+        let heard = match self.heard {
+            WireHeard::Said(said) => Heard::Said(said),
+            WireHeard::Tool {
+                id,
+                title,
+                kind,
+                status,
+                output,
+            } => Heard::Tool(ToolCall {
+                id,
+                title,
+                kind: match kind {
+                    WireKind::Read => ToolKind::Read,
+                    WireKind::Edit => ToolKind::Edit,
+                    WireKind::Delete => ToolKind::Delete,
+                    WireKind::Move => ToolKind::Move,
+                    WireKind::Search => ToolKind::Search,
+                    WireKind::Execute => ToolKind::Execute,
+                    WireKind::Think => ToolKind::Think,
+                    WireKind::Fetch => ToolKind::Fetch,
+                    WireKind::SwitchMode => ToolKind::SwitchMode,
+                    WireKind::Other => ToolKind::Other,
+                },
+                status: match status {
+                    WireStatus::Pending => ToolStatus::Pending,
+                    WireStatus::Running => ToolStatus::Running,
+                    WireStatus::Succeeded => ToolStatus::Succeeded,
+                    WireStatus::Failed => ToolStatus::Failed,
+                },
+                output,
+            }),
+        };
+        Moment {
+            serial: self.serial,
+            heard,
+        }
+    }
+}
+
 impl Reply {
+    pub fn watching(transcript: &Transcript) -> Self {
+        Self::Watching {
+            moments: transcript.moments.iter().map(WireMoment::of).collect(),
+        }
+    }
+
+    pub fn transcript(moments: Vec<WireMoment>) -> Transcript {
+        Transcript::of(moments.into_iter().map(WireMoment::parse))
+    }
+
     pub fn removed(removed: Removed) -> Self {
         match removed {
             Removed::Gone { notes } => Self::Removed { notes },

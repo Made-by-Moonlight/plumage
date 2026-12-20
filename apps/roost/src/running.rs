@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Clock, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
-    RoostControlError, RoostStatus, Toolchain, UnsavedWork,
+    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
@@ -175,6 +175,13 @@ impl RoostControl for Running {
             eprintln!("plumage-roost: commits for {whose} carry {who}");
         }
         ready(set)
+    }
+
+    fn watch(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+        ready(self.roost.watch(plume))
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

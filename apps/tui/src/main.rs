@@ -7,6 +7,7 @@ mod plumes;
 mod questions;
 mod theme;
 mod view;
+mod watching;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -183,6 +184,16 @@ enum PlumeCommand {
     },
     #[command(about = "Have every plume on this machine carry on after `plumage pause`.")]
     Resume,
+    #[command(
+        about = "Watch a plume's session as it happens: what it says, its tool calls and what \
+                 they print. Read only: nothing typed here reaches the plume, and closing it \
+                 changes nothing for the plume."
+    )]
+    Watch {
+        name: PlumeName,
+        #[arg(long, help = "Print what the session has done so far and stop")]
+        once: bool,
+    },
     #[command(about = "Clear a plume's faults and notices, and have it try again now.")]
     Retry { name: PlumeName },
     #[command(
