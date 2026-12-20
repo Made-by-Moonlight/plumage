@@ -114,6 +114,28 @@ async fn keeps_the_last_design_report_of_each_run<S: UsageStore>(store: &S) -> R
     ensure(found == expected, check, &found)
 }
 
+async fn lists_only_the_runs_that_started_since_a_time<S: UsageStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "lists only the runs, of items and threads, that started since a time";
+    let before = report("since-item", "s1", 1_000_000, Some("m"), Some(tokens(1)))?;
+    let at = report("since-item", "s2", 2_000_000, Some("m"), Some(tokens(2)))?;
+    let after = report("since-item", "s3", 3_000_000, None, None)?;
+    let design_before = design_report("since-thread", "d1", 1_999_999, Some(tokens(3)))?;
+    let design_at = design_report("since-thread", "d2", 2_000_000, None)?;
+    for run in [&after, &before, &at] {
+        must(store.record_usage(run).await, check)?;
+    }
+    for run in [&design_at, &design_before] {
+        must(store.record_design_usage(run).await, check)?;
+    }
+    let since = UnixMillis::new(2_000_000);
+    let found = must(store.usages_since(since).await, check)?;
+    ensure(found == [at, after], check, &found)?;
+    let designs = must(store.design_usages_since(since).await, check)?;
+    ensure(designs == [design_at], check, &designs)
+}
+
 async fn orders_prices_by_model<S: UsageStore>(store: &S) -> Result<(), Breach> {
     let check = "orders prices by model";
     let prices = must(store.prices().await, check)?;
@@ -127,5 +149,6 @@ pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;
+    lists_only_the_runs_that_started_since_a_time(store).await?;
     orders_prices_by_model(store).await
 }

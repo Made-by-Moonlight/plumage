@@ -239,6 +239,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto> dco_decode_list_plume_craft_dto(dynamic raw);
 
   @protected
+  List<PlumeRowDto> dco_decode_list_plume_row_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -314,7 +317,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeCraftDto>? dco_decode_opt_list_plume_craft_dto(dynamic raw);
 
   @protected
+  PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw);
+
+  @protected
   PlumeCraftDto dco_decode_plume_craft_dto(dynamic raw);
+
+  @protected
+  PlumeRowDto dco_decode_plume_row_dto(dynamic raw);
+
+  @protected
+  PlumesDto dco_decode_plumes_dto(dynamic raw);
 
   @protected
   ProposalDto dco_decode_proposal_dto(dynamic raw);
@@ -622,6 +634,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PlumeRowDto> sse_decode_list_plume_row_dto(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -717,7 +732,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer);
+
+  @protected
   PlumeCraftDto sse_decode_plume_craft_dto(SseDeserializer deserializer);
+
+  @protected
+  PlumeRowDto sse_decode_plume_row_dto(SseDeserializer deserializer);
+
+  @protected
+  PlumesDto sse_decode_plumes_dto(SseDeserializer deserializer);
 
   @protected
   ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
@@ -1085,6 +1109,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_plume_row_dto(
+    List<PlumeRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1214,7 +1244,19 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_plume_activity_dto(
+    PlumeActivityDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_plume_craft_dto(PlumeCraftDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plume_row_dto(PlumeRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_plumes_dto(PlumesDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);

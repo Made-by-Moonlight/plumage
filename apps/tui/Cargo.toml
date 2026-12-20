@@ -16,6 +16,7 @@ plumage-client-app.workspace = true
 plumage-client-api.workspace = true
 plumage-client-control.workspace = true
 clap.workspace = true
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-concatenated"] }
 ratatui.workspace = true
 pulldown-cmark = { version = "0.13.6", default-features = false }
 thiserror.workspace = true

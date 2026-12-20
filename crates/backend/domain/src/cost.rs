@@ -1,8 +1,15 @@
+use std::collections::BTreeMap;
+
 use plumage_kernel::{
     ItemCost, ItemName, Micros, PlumeName, SessionCost, ThreadId, TokenUsage, UnixMillis,
 };
 
 const PER_MILLION: u128 = 1_000_000;
+const MILLIS_PER_DAY: i64 = 86_400_000;
+
+pub fn day_start(now: UnixMillis) -> UnixMillis {
+    UnixMillis::new(now.get().div_euclid(MILLIS_PER_DAY) * MILLIS_PER_DAY)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelPrice {
@@ -101,11 +108,30 @@ pub fn design_cost(designs: &[DesignUsage], prices: &[ModelPrice]) -> ItemCost {
     item_cost(&[], designs, prices)
 }
 
+pub fn plume_costs(
+    sessions: &[SessionUsage],
+    designs: &[DesignUsage],
+    prices: &[ModelPrice],
+) -> BTreeMap<PlumeName, ItemCost> {
+    let mut costs: BTreeMap<PlumeName, ItemCost> = BTreeMap::new();
+    for session in sessions {
+        let total = costs.entry(session.plume.clone()).or_default();
+        *total = total.with(session.cost(prices));
+    }
+    for design in designs {
+        let total = costs.entry(design.plume.clone()).or_default();
+        *total = total.with(design.cost(prices));
+    }
+    costs
+}
+
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{ItemName, Micros, PlumeName, SessionCost, TokenUsage, UnixMillis};
 
-    use super::{DesignUsage, ModelPrice, SessionUsage, design_cost, item_cost};
+    use super::{
+        DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, item_cost, plume_costs,
+    };
 
     fn price() -> ModelPrice {
         ModelPrice {
@@ -197,5 +223,30 @@ mod tests {
         let both = item_cost(&sessions, &runs, &[price()]);
         assert_eq!(both.priced, Micros(12_000_000));
         assert_eq!(both.not_reported, 1);
+    }
+
+    #[test]
+    fn each_plume_is_summed_apart_from_the_others() {
+        let mut finch = session(Some("m"), Some(tokens(1_000_000, 0, 0, 0)));
+        finch.plume = PlumeName::parse("finch").expect("valid");
+        let sessions = [
+            session(Some("m"), Some(tokens(0, 1_000_000, 0, 0))),
+            session(Some("m"), None),
+            finch,
+        ];
+        let costs = plume_costs(&sessions, &[], &[price()]);
+        let wren = costs[&PlumeName::parse("wren").expect("valid")];
+        assert_eq!(wren.priced, Micros(10_000_000));
+        assert_eq!(wren.not_reported, 1);
+        let finch = costs[&PlumeName::parse("finch").expect("valid")];
+        assert_eq!(finch.priced, Micros(2_000_000));
+        assert_eq!(finch.not_reported, 0);
+    }
+
+    #[test]
+    fn the_day_starts_at_midnight_utc() {
+        let noon = UnixMillis::new(86_400_000 * 3 + 43_200_000);
+        assert_eq!(day_start(noon), UnixMillis::new(86_400_000 * 3));
+        assert_eq!(day_start(UnixMillis::new(0)), UnixMillis::new(0));
     }
 }

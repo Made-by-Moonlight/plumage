@@ -1,7 +1,9 @@
+use std::collections::BTreeMap;
+
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemName, PlumeName, PlumePresence,
-    Question, QuestionId, Remark,
+    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, PlumeName,
+    PlumePresence, Question, QuestionId, Remark, UnixMillis,
 };
 
 use crate::{
@@ -472,7 +474,7 @@ pub enum ListQuestionsError {
     ServerMisbehaved(#[source] Option<Fault>),
 }
 
-/// Reading the plumes failed.
+/// Reading the plumes, or what they spent today, failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ListPlumesError {
     #[error("could not reach the server")]
@@ -1272,6 +1274,16 @@ impl<A: BoardApi> BoardActions<'_, A> {
     /// Every plume that asked for work, builders and designers alike, ordered by name.
     pub async fn plumes(&self) -> Result<Vec<PlumePresence>, ListPlumesError> {
         self.api.plumes().await.map_err(plumes_not_listed)
+    }
+
+    /// What each plume spent since `since` (typically local midnight on the person's machine),
+    /// from the runs of its sessions that started at or after it. A plume with no run since then
+    /// is not in it.
+    pub async fn plume_costs(
+        &self,
+        since: UnixMillis,
+    ) -> Result<BTreeMap<PlumeName, ItemCost>, ListPlumesError> {
+        self.api.plume_costs(since).await.map_err(plumes_not_listed)
     }
 
     /// A person has every item the plume gave back offered to it again, and learns which.

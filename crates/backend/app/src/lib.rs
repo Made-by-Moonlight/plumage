@@ -23,6 +23,7 @@ mod offer_again;
 mod on_question;
 mod open_big_picture;
 mod open_rework;
+mod plume_costs;
 mod ports;
 mod proposals;
 mod question_threads;
@@ -65,6 +66,7 @@ pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use offer_again::{OfferAgain, OfferAgainError};
 pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use open_rework::{OpenRework, OpenReworkError};
+pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,

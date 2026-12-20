@@ -293,6 +293,19 @@ pub trait UsageStore: Send + Sync {
         thread: &ThreadId,
     ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
 
+    /// Every run of any item that started at or after `since`, oldest first.
+    fn usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> + Send;
+
+    /// Every run of a designer's session in any thread that started at or after `since`, oldest
+    /// first.
+    fn design_usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
+
     /// The price of every model, ordered by model.
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;
 }
