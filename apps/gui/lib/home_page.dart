@@ -253,16 +253,26 @@ class ClientDesk implements DesignDesk {
   }
 
   @override
-  Future<DesignFailure?> file(String thread, FilingInput filing) =>
-      call((client) => client.fileThread(thread: thread, filing: filing));
+  Future<DesignFailure?> rename(String thread, String title) =>
+      call((client) => client.renameThread(thread: thread, title: title));
 
   @override
   Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
       call((client) => client.switchDesignAgent(thread: thread, on_: on));
 
   @override
-  Future<DesignFailure?> accept(String proposal, RulingInput? edited) => call(
-    (client) => client.acceptProposal(proposal: proposal, edited: edited),
+  Future<DesignFailure?> accept(
+    String proposal,
+    RulingInput? edited, {
+    bool replace = false,
+    List<LabelsInput> labels = const [],
+  }) => call(
+    (client) => client.acceptProposal(
+      proposal: proposal,
+      edited: edited,
+      replace: replace,
+      labels: labels,
+    ),
   );
 
   @override

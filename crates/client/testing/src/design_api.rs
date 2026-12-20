@@ -407,7 +407,7 @@ impl FakeDesignApi {
         }
         let mut splits = Vec::new();
         if let Handling::Accept(acceptance) = handling {
-            let carries = |draft: &DraftItem| {
+            let decision_of = |draft: &DraftItem| {
                 proposal
                     .ruling
                     .as_ref()
@@ -420,7 +420,7 @@ impl FakeDesignApi {
                     proposal
                         .drafts
                         .iter()
-                        .any(|new| new.name == old.name && carries(new) != old.decision)
+                        .any(|new| new.name == old.name && decision_of(new) != old.decision)
                 })
                 .map(|old| ReplacedDraft {
                     name: old.name.clone(),

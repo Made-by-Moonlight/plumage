@@ -566,9 +566,9 @@ mod tests {
 
     #[test]
     fn reads_which_drafts_an_accept_would_replace() {
-        let replaces = ErrorReason::ReplacesOtherDecision.as_str_name();
+        let reason = ErrorReason::ReplacesOtherDecision.as_str_name();
         let read = into_design_error(with_reason(
-            replaces,
+            reason,
             &[
                 ("items", "rotate audit"),
                 ("decisions", "tokens-d1 tokens-d2"),
@@ -594,7 +594,7 @@ mod tests {
             vec![("items", "Rotate!"), ("decisions", "tokens-d1")],
         ] {
             assert!(matches!(
-                into_design_error(with_reason(replaces, &metadata)),
+                into_design_error(with_reason(reason, &metadata)),
                 DesignApiError::BadResponse(_)
             ));
         }

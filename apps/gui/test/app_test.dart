@@ -135,6 +135,27 @@ void main() {
       expect(find.text('Changed.'), findsOneWidget);
     });
 
+    testWidgets('shows who found it and edits its chips', (tester) async {
+      final desk = await openItem(tester);
+      expect(find.text('found by heron in plume-identity-p1'), findsOneWidget);
+      expect(find.widgetWithText(InputChip, 'plumage'), findsOneWidget);
+      expect(find.byTooltip('Remove plumage'), findsNothing);
+      await tester.tap(find.byTooltip('Remove design'));
+      await tester.pumpAndSettle();
+      expect(desk.edits.single.reads, '');
+      expect(desk.edits.single.tags, isNull);
+      await tester.tap(find.byKey(const ValueKey('+ tags')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('add tags')),
+        'security',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(desk.edits.last.tags, 'auth security');
+      expect(desk.edits.last.reads, isNull);
+    });
+
     testWidgets('a refused delete offers to take what needs it along', (
       tester,
     ) async {
@@ -524,14 +545,14 @@ void main() {
         ),
       );
       expect(find.text('untitled: the designer names it'), findsOneWidget);
-      await tester.tap(find.text('Name and file'));
+      expect(find.text('Name and file'), findsNothing);
+      await tester.tap(find.byTooltip('Click to rename'));
       await tester.pumpAndSettle();
-      await tester.enterText(field('Title'), 'Plume identity at scale');
-      await tester.tap(find.text('Keep it'));
+      final renaming = find.byKey(const ValueKey('rename the thread'));
+      await tester.enterText(renaming, 'Plume identity at scale');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
-      expect(desk.calls, [
-        'file plume-identity Plume identity at scale|auth sessions|plumage|',
-      ]);
+      expect(desk.calls, ['rename plume-identity Plume identity at scale']);
 
       await tester.pumpWidget(
         app(
@@ -740,7 +761,13 @@ void main() {
       await openDesign(tester);
       expect(find.textContaining('Proposed by owl'), findsNWidgets(2));
       expect(find.text('Proposed by the designer'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, 'Accept').first);
+      expect(
+        find.widgetWithText(FilledButton, 'Accept and send 1 item'),
+        findsNWidgets(2),
+      );
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
+      );
       await tester.pump();
       await tester.tap(find.widgetWithText(TextButton, 'Discard').first);
       await tester.pump();
@@ -757,6 +784,141 @@ void main() {
         'put aside plume-identity-p1',
         'accept plume-identity-p1 Rotate tokens every day',
       ]);
+    });
+
+    testWidgets('a thread is renamed in place and Esc keeps the old name', (
+      tester,
+    ) async {
+      final desk = FakeDesk();
+      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
+      await openDesign(tester);
+      await tester.tap(find.byTooltip('Click to rename'));
+      await tester.pumpAndSettle();
+      final renaming = find.byKey(const ValueKey('rename the thread'));
+      await tester.enterText(renaming, 'Something else');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(renaming, findsNothing);
+      expect(desk.calls, isEmpty);
+    });
+
+    testWidgets('a proposed draft is filed with chips before it is accepted', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(proposed: [proposal]),
+          ]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      expect(find.text('found by owl'), findsOneWidget);
+      final labels = find.byKey(const ValueKey('labels token-rotation'));
+      Finder within(Finder finder) =>
+          find.descendant(of: labels, matching: finder);
+      expect(within(find.widgetWithText(InputChip, 'plumage')), findsOne);
+      expect(within(find.widgetWithText(InputChip, 'auth')), findsOne);
+      await tester.tap(within(find.byKey(const ValueKey('+ tags'))));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        within(find.byKey(const ValueKey('add tags'))),
+        'security,',
+      );
+      await tester.pumpAndSettle();
+      expect(within(find.widgetWithText(InputChip, 'security')), findsOne);
+      await tester.tap(within(find.byTooltip('Remove auth')));
+      await tester.pumpAndSettle();
+      await tester.tap(within(find.byTooltip('Remove plumage')));
+      await tester.pumpAndSettle();
+      await tester.tap(within(find.byKey(const ValueKey('+ changes'))));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        within(find.byKey(const ValueKey('add changes'))),
+        'design',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
+      );
+      await tester.pumpAndSettle();
+      final sent = desk.labelled.single.single;
+      expect(sent.name, 'token-rotation');
+      expect(sent.tags, ['security']);
+      expect(sent.repo, 'design');
+      expect(sent.reads, isEmpty);
+    });
+
+    testWidgets('accepting over another decision\'s drafts asks first', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk()
+        ..firstAccept = const DesignFailure(
+          problem: DesignProblem.replacesOtherDecision,
+          named: 'token-rotation (plume-identity-d1)',
+        );
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(proposed: [proposal]),
+          ]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Replace drafts of another decision?'), findsOneWidget);
+      expect(
+        find.textContaining('token-rotation (plume-identity-d1)'),
+        findsOneWidget,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Replace them'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, [
+        'accept plume-identity-p1 refused',
+        'accept plume-identity-p1 as proposed replacing',
+      ]);
+    });
+
+    testWidgets('a proposal that could not go says why', (tester) async {
+      const refused = ProposalDto(
+        id: 'plume-identity-p1',
+        by: 'owl',
+        age: '1 min ago',
+        considered: [],
+        drafts: [tokenDraft],
+        threads: [],
+        accepted: false,
+        refusedBy: 'ana',
+        refusal: 'token-rotation names no checks',
+      );
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(proposed: [refused]),
+          ]),
+        ),
+      );
+      await openDesign(tester);
+      expect(
+        find.textContaining(
+          'Not accepted when ana tried: token-rotation '
+          'names no checks.',
+        ),
+        findsWidgets,
+      );
     });
 
     testWidgets('a designer message is marked as the plume\'s', (tester) async {

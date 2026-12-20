@@ -1307,7 +1307,7 @@ mod threads {
         assert_eq!(world.accept(&id, "ethan", Some(&edited)).unwrap(), accepted);
         assert_eq!(accepted.decisions[0].first.by, plume("ethan"));
         assert_eq!(accepted.decisions[0].ruling(), &edited);
-        assert!(accepted.drafts.is_empty());
+        assert_eq!(accepted.drafts, [] as [plumage_kernel::DraftItem; 0]);
         assert_eq!(accepted.sent[0].draft.decision, accepted.decisions[0].id);
         let stored = block_on(world.store.get(&name("rotate"))).unwrap().unwrap();
         assert_eq!(
@@ -1559,7 +1559,7 @@ mod threads {
                 if item == name("rotate") && repo.as_str() == "ninox"
         ));
         let noted = elsewhere.threads().unwrap().threads[0].thread.clone();
-        assert!(noted.decisions.is_empty());
+        assert_eq!(noted.decisions, [] as [plumage_kernel::Decision; 0]);
         assert!(noted.proposal(&id).unwrap().refused.is_some());
     }
 
@@ -1590,7 +1590,7 @@ mod threads {
         assert!(!world.on_board("rotate"));
         let accepted = world.accepting(&id, "ethan", None, true).unwrap();
         assert_eq!(accepted.items, [name("rotate")]);
-        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(accepted.thread.drafts, [] as [plumage_kernel::DraftItem; 0]);
         assert_eq!(accepted.thread.sent[0].draft.decision, later);
     }
 }

@@ -1051,6 +1051,64 @@ mod board {
         world.api.draft(&big.id, &rotate).await.map(|_| ())
     }
 
+    async fn trigger_on_a_proposal(
+        world: &World,
+        id: &ThreadId,
+        reason: InThread,
+    ) -> Result<(), DesignApiError> {
+        let ana = person();
+        match reason {
+            InThread::ProposalHandled => {
+                designer_replies(world, id, &proposing("Rotate daily.", &["rotate"]))
+                    .await
+                    .unwrap();
+                let proposal = ProposalId::parse("token-lives-p1").unwrap();
+                world.api.discard_proposal(&proposal, &ana).await.unwrap();
+                let barn = PlumeName::parse("barn").unwrap();
+                world
+                    .api
+                    .accept_proposal(&proposal, &accepting(barn))
+                    .await
+                    .map(|_| ())
+            }
+            InThread::OnlyProposes => {
+                designer_replies(world, id, &proposing("Rotate daily.", &[]))
+                    .await
+                    .unwrap();
+                let proposal = ProposalId::parse("token-lives-p1").unwrap();
+                world
+                    .api
+                    .accept_proposal(&proposal, &accepting(owl()))
+                    .await
+                    .map(|_| ())
+            }
+            InThread::ReplacesOtherDecision => {
+                world.decide_and_draft(id, "rotate", &[]).await;
+                designer_replies(world, id, &proposing("Rotate hourly.", &["rotate"]))
+                    .await
+                    .unwrap();
+                let proposal = ProposalId::parse("token-lives-p1").unwrap();
+                world
+                    .api
+                    .accept_proposal(&proposal, &accepting(ana))
+                    .await
+                    .map(|_| ())
+            }
+            InThread::ThreadNotFound
+            | InThread::ThreadClosed
+            | InThread::DecisionNotFound
+            | InThread::DraftNotFound
+            | InThread::DraftSent
+            | InThread::NothingToSend
+            | InThread::NotFromAThread
+            | InThread::ProposalNotFound
+            | InThread::ReplyNotAwaited
+            | InThread::DraftedTwice
+            | InThread::NoChecks
+            | InThread::BigPicture => Ok(()),
+        }
+    }
+
     async fn trigger_in_a_thread(world: &World, reason: InThread) -> Result<(), DesignApiError> {
         let ana = person();
         let thread = world.start_thread("Token lives").await;
@@ -1087,29 +1145,8 @@ mod board {
                 let missing = ProposalId::parse("token-lives-p9").unwrap();
                 world.api.discard_proposal(&missing, &ana).await.map(|_| ())
             }
-            InThread::ProposalHandled => {
-                designer_replies(world, id, &proposing("Rotate daily.", &["rotate"]))
-                    .await
-                    .unwrap();
-                let proposal = ProposalId::parse("token-lives-p1").unwrap();
-                world.api.discard_proposal(&proposal, &ana).await.unwrap();
-                let barn = PlumeName::parse("barn").unwrap();
-                world
-                    .api
-                    .accept_proposal(&proposal, &accepting(barn))
-                    .await
-                    .map(|_| ())
-            }
-            InThread::OnlyProposes => {
-                designer_replies(world, id, &proposing("Rotate daily.", &[]))
-                    .await
-                    .unwrap();
-                let proposal = ProposalId::parse("token-lives-p1").unwrap();
-                world
-                    .api
-                    .accept_proposal(&proposal, &accepting(owl()))
-                    .await
-                    .map(|_| ())
+            InThread::ProposalHandled | InThread::OnlyProposes => {
+                trigger_on_a_proposal(world, id, reason).await
             }
             InThread::ReplyNotAwaited => {
                 let reply = proposing("Unasked.", &[]);
@@ -1138,18 +1175,7 @@ mod board {
                 world.api.send(id, &ana).await.map(|_| ())
             }
             InThread::BigPicture => draft_in_the_big_picture(world).await,
-            InThread::ReplacesOtherDecision => {
-                world.decide_and_draft(id, "rotate", &[]).await;
-                designer_replies(world, id, &proposing("Rotate hourly.", &["rotate"]))
-                    .await
-                    .unwrap();
-                let proposal = ProposalId::parse("token-lives-p1").unwrap();
-                world
-                    .api
-                    .accept_proposal(&proposal, &accepting(ana))
-                    .await
-                    .map(|_| ())
-            }
+            InThread::ReplacesOtherDecision => trigger_on_a_proposal(world, id, reason).await,
             InThread::NotFromAThread => {
                 world.claim("work", "tawny").await.unwrap();
                 asked_before_threads(world, "work", "tawny").await;
@@ -1501,7 +1527,7 @@ mod board {
             .accept_proposal(&proposal.id, &accepting(person()))
             .await
             .unwrap();
-        assert!(accepted.items.is_empty());
+        assert_eq!(accepted.items, [] as [plumage_kernel::ItemName; 0]);
         let decided = accepted.thread.decisions[0].id.clone();
 
         let view = design.load().await.unwrap();
@@ -1624,7 +1650,7 @@ mod board {
             .await
             .unwrap();
         assert_eq!(accepted.items, [item("clock-port"), item("token-rotation")]);
-        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(accepted.thread.drafts, [] as [plumage_kernel::DraftItem; 0]);
         let decision = accepted.thread.decisions[0].id.clone();
         assert_eq!(accepted.thread.decisions[0].first.by, person());
         let board = BoardActions { api: &world.api };
@@ -1636,7 +1662,7 @@ mod board {
             .accept_proposal(&proposal, &acceptance)
             .await
             .unwrap();
-        assert!(again.items.is_empty());
+        assert_eq!(again.items, [] as [plumage_kernel::ItemName; 0]);
         assert_eq!(world.api.snapshot().await.unwrap().cards.len(), 2);
     }
 
@@ -1658,14 +1684,17 @@ mod board {
         ));
         let view = design.load().await.unwrap();
         let thread = &view.thread(id.as_str()).unwrap().thread;
-        assert!(thread.decisions.is_empty());
+        assert_eq!(thread.decisions, [] as [plumage_kernel::Decision; 0]);
         let shown = thread.proposal(&proposal).unwrap();
         assert!(shown.handled.is_none());
         let refusal = shown.refused.as_ref().unwrap();
         assert_eq!(refusal.by, person());
         assert!(refusal.reason.as_str().contains("ninox"));
         assert!(thread.awaited.is_some());
-        assert!(world.api.snapshot().await.unwrap().cards.is_empty());
+        assert_eq!(
+            world.api.snapshot().await.unwrap().cards,
+            [] as [plumage_client_app::Card; 0]
+        );
     }
 
     #[tokio::test]
@@ -1696,7 +1725,7 @@ mod board {
         };
         let accepted = design.accept_proposal(&proposal, &replacing).await.unwrap();
         assert_eq!(accepted.items, [item("rotate")]);
-        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(accepted.thread.drafts, [] as [plumage_kernel::DraftItem; 0]);
     }
 
     #[tokio::test]

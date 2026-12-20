@@ -425,29 +425,22 @@ fn handle(thread: &mut Thread, id: &ProposalId, handled: Handled) {
     }
 }
 
-/// Who accepts a proposal, and what it is accepted against.
 pub struct Acceptance<'a> {
     pub by: &'a PlumeName,
     pub at: UnixMillis,
-    /// The decision as the person worded it, in place of the proposed one.
     pub edited: Option<Ruling>,
     pub on_board: &'a BTreeSet<ItemName>,
     pub defaults: &'a DefaultChecks,
-    /// The person was told which drafts of other decisions it replaces, and goes on.
     pub replaces: bool,
-    /// Proposed drafts as the person filed them. Labels naming no proposed draft change nothing.
     pub labels: &'a [DraftLabels],
 }
 
-/// A draft not sent yet that a proposal's draft of the same name would replace, carrying out a
-/// different decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replaced {
     pub name: ItemName,
     pub decision: DecisionId,
 }
 
-/// A proposal taken: the thread, the decision recorded, and the items to put on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Accepted {
     pub thread: Thread,
@@ -588,8 +581,6 @@ fn proposed_items(
     Ok(items)
 }
 
-/// Notes on the proposal why it could not be accepted, and asks its designer to answer, if the
-/// thread has one on.
 pub fn refuse(thread: &Thread, id: &ProposalId, refusal: Refusal) -> Thread {
     let at = refusal.at;
     let mut refused = thread.clone();
