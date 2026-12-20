@@ -645,9 +645,20 @@ impl GitWorkspaces {
     }
 
     async fn discard(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), Trouble> {
-        if !self.has_folder(place)? {
+        if self.has_folder(place)? {
+            self.discard_desk(place, unsaved).await?;
+        }
+        let mirrors = self.root.join("mirrors");
+        if !disk::exists(&mirrors)? {
             return Ok(());
         }
+        if !disk::is_folder(&mirrors)? {
+            return Err(not_ours(&mirrors));
+        }
+        self.mirror(&place.repo).await?.forget(&place.plume).await
+    }
+
+    async fn discard_desk(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), Trouble> {
         let desk = self.ready_desk(&place.plume, &place.repo).await?;
         let checks = desk.lock.folder().join(CHECKS);
         disk::wait_for_git_in(&checks, self.git.limits.running_git).await?;
