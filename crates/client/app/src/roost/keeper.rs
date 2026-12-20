@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -18,9 +18,9 @@ use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
     BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
     Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
-    Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, RepoSource, Role,
-    RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally,
-    Toolchain, Workspaces as _, full_reason,
+    Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
+    RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing,
+    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -374,38 +374,61 @@ impl<P: RoostPorts> Keeper<P> {
             .is_some_and(|one| self.ports.harnesses().look_for(one, toolchain).is_ok())
     }
 
-    /// The harness and model of the first link in the level's chain that this machine can run and
-    /// that is not one of `avoid`.
+    /// The harness and model of the first link in the level's chain that this machine can run,
+    /// that is not one of `avoid` and whose account is not at its usage limit.
     fn first_usable_link(
         &self,
         level: ItemLevel,
         avoid: &[String],
-    ) -> Option<(HarnessDefinition, Option<String>)> {
+    ) -> Result<(HarnessDefinition, Option<String>), Trouble> {
         let toolchain = self.toolchain();
         let chain = chain_for(level);
-        let usable = first_usable(&chain, |name| {
+        let now = self.ports.clock().now();
+        let limited = self.limited_until(now);
+        let allowed = |name: &str| {
             !avoid.iter().any(|built_on| built_on == name) && self.can_run(name, &toolchain)
-        });
+        };
+        let usable = first_usable(&chain, |name| allowed(name) && !limited.contains_key(name));
         let mut definitions = self.ports.definitions().iter();
-        let (harness, link) = usable
+        let chosen = usable
             .and_then(|link| definitions.find(|known| known.name == link.harness))
-            .zip(usable)?;
-        Some((harness.clone(), link.model.map(str::to_owned)))
+            .zip(usable);
+        if let Some((harness, link)) = chosen {
+            return Ok((harness.clone(), link.model.map(str::to_owned)));
+        }
+        let waiting: Vec<_> = chain
+            .iter()
+            .filter(|link| allowed(link.harness))
+            .filter_map(|link| limited.get(link.harness).map(|said| (link.harness, said)))
+            .collect();
+        let Some(soonest) = waiting.iter().map(|(_, (until, _))| *until).min() else {
+            return Err(Trouble::harness(&NoUsableLink { level }));
+        };
+        let seconds = (soonest.get() - now.get()).max(0) / 1000 + 1;
+        let said: Vec<String> = waiting
+            .iter()
+            .map(|(harness, (_, said))| format!("{harness}: {said}"))
+            .collect();
+        Err(Trouble::UsageLimit(format!(
+            "resets in {seconds}s at the earliest; every harness in the {level} chain is at its \
+             usage limit ({})",
+            said.join("; ")
+        )))
     }
 
     async fn link_for(&self, item: &ItemDetail) -> Result<Linked, Trouble> {
         let level = item.card.level;
         let Some(work) = &item.card.verifies else {
-            return match self.first_usable_link(level, &[]) {
-                Some((harness, model)) => Ok(Linked::To(Box::new(harness), model)),
-                None => Err(Trouble::harness(&NoUsableLink { level })),
-            };
+            let (harness, model) = self.first_usable_link(level, &[])?;
+            return Ok(Linked::To(Box::new(harness), model));
         };
         let built_on = self.built_on(work).await?;
         Ok(match self.first_usable_link(level, &built_on) {
-            Some((harness, model)) => Linked::To(Box::new(harness), model),
-            None if built_on.is_empty() => return Err(Trouble::harness(&NoUsableLink { level })),
-            None => Linked::OnlyBuilders(built_on),
+            Ok((harness, model)) => Linked::To(Box::new(harness), model),
+            Err(trouble) if built_on.is_empty() || matches!(trouble, Trouble::UsageLimit(_)) => {
+                return Err(trouble);
+            }
+            Err(_) => Linked::OnlyBuilders(built_on),
         })
     }
 
@@ -437,6 +460,40 @@ impl<P: RoostPorts> Keeper<P> {
         harnesses.sort();
         harnesses.dedup();
         Ok(harnesses)
+    }
+
+    fn use_craft(&self, setup: &PlumeSetup, harness: &HarnessDefinition, model: Option<&str>) {
+        if let Ok(craft) = Craft::parse(&harness.name, model, setup.effort.as_deref()) {
+            self.ports.workspaces().use_craft(&setup.plume, &craft);
+        }
+    }
+
+    fn limited_until(&self, now: UnixMillis) -> BTreeMap<String, (UnixMillis, String)> {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.limited.retain(|_, (until, _)| *until > now);
+        known.limited.clone()
+    }
+
+    fn note_limit(&mut self, harness: &str, ending: Option<&Ending>) {
+        let Some(Ending::UsageLimited(said)) = ending else {
+            return;
+        };
+        let wait = Trouble::UsageLimit(said.clone())
+            .resets_in()
+            .unwrap_or_else(|| self.retry.step());
+        let until = self.ports.clock().now().plus(wait);
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known
+            .limited
+            .insert(harness.to_owned(), (until, said.clone()));
+    }
+
+    /// Carries on with the next link of the item's chain, or waits if the chain has none left.
+    async fn hand_on_after_limit(&mut self, item: &ItemName) -> Result<Rest, Trouble> {
+        let detail = self.read(item).await?;
+        self.link_for(&detail).await?;
+        self.ledger.change(|record| record.conversation = None)?;
+        Ok(Rest::No)
     }
 
     pub(super) fn board(&self) -> BoardActions<'_, P::Board> {
@@ -770,9 +827,7 @@ impl<P: RoostPorts> Keeper<P> {
                 return self.wait_for_other_harness(&detail, &built_on).await;
             }
         };
-        if let Ok(craft) = Craft::parse(&harness.name, model.as_deref(), setup.effort.as_deref()) {
-            self.ports.workspaces().use_craft(&setup.plume, &craft);
-        }
+        self.use_craft(&setup, &harness, model.as_deref());
         let builds = detail.card.verifies.is_none();
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
@@ -816,6 +871,7 @@ impl<P: RoostPorts> Keeper<P> {
             opening_prompt(carried_on, news.as_ref()),
         );
         let ending = ledger.asks.unless_halted(following).await;
+        self.note_limit(&harness.name, ending.as_ref());
         self.note_run(&item, run_report(&running, &launch, started_at));
         let hurried = matches!(ledger.asks.order(), Order::Pause | Order::Leave);
         let stopped = if ending.is_none() && hurried {
@@ -988,8 +1044,8 @@ impl<P: RoostPorts> Keeper<P> {
                 if let Ending::LoggedOut(needed) = &ending {
                     return Err(Trouble::harness(needed));
                 }
-                if let Ending::UsageLimited(said) = ending {
-                    return Err(Trouble::UsageLimit(said));
+                if let Ending::UsageLimited(_) = ending {
+                    return self.hand_on_after_limit(&item).await;
                 }
                 let broke_off = matches!(ending, Ending::Failed(_));
                 self.ledger.change(|record| {
@@ -1069,8 +1125,7 @@ impl<P: RoostPorts> Keeper<P> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
             Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
-            Ending::UsageLimited(said) => return Err(Trouble::UsageLimit(said)),
-            Ending::ClaimLost => return Ok(Rest::No),
+            Ending::UsageLimited(_) | Ending::ClaimLost => return Ok(Rest::No),
             Ending::Turn(last_words) if last_words.is_empty() => "said nothing".to_owned(),
             Ending::Turn(last_words) => format!("ended with {last_words:?}"),
             Ending::Quiet => "went quiet".to_owned(),

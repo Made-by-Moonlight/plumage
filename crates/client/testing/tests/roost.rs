@@ -1065,30 +1065,69 @@ mod roost {
             ..agent([WHOAMI])
         });
         let status = world.during(HOUR * 5, |_| {
-            assert_eq!(world.sessions(), 1);
+            assert_eq!(world.sessions(), 3);
             world.0.harnesses.every_agent(builder());
         });
-        assert_eq!(world.sessions(), 2);
+        assert_eq!(world.sessions(), 4);
         world.has_finished("a", &status.doing);
     }
 
     #[test]
-    fn a_quota_message_as_the_last_words_without_whoami_holds_the_plume_not_faults_it() {
+    fn a_quota_message_as_the_last_words_without_whoami_is_a_limit_not_a_fault() {
         let world = World::with_item("a");
-        world.0.harnesses.every_agent(FakeAgent {
+        world.0.harnesses.next_agent(FakeAgent {
             steps: vec![FakeStep::Event(HarnessEvent::Text(
                 "Individual quota reached. Resets in 2h30m16s.".to_owned(),
             ))],
             ending: FakeEnding::Ends(TurnEnd::Finished),
         });
-        let status = world.during(HOUR * 5, |_| {
-            assert_eq!(world.sessions(), 1);
-            world.0.harnesses.every_agent(builder());
-        });
-        assert_eq!(world.sessions(), 2);
+        world.0.harnesses.every_agent(builder());
+        let status = world.doing_after(HOUR);
+        world.has_finished("a", &status.doing);
+        let ran: Vec<String> = world
+            .0
+            .harnesses
+            .launches()
+            .into_iter()
+            .map(|launch| launch.harness.name)
+            .collect();
+        assert_eq!(ran, ["claude", "antigravity"]);
         assert_eq!(world.record().faulty, None);
         assert_eq!(world.record().tally, plumage_client_app::Tally::default());
+    }
+
+    #[test]
+    fn a_usage_limit_hands_the_item_to_the_next_link_of_its_chain() {
+        let world = World::with_item("a");
+        world.0.harnesses.next_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("resets in 5h".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.0.harnesses.every_agent(builder());
+        let status = world.doing_after(HOUR);
         world.has_finished("a", &status.doing);
+        let ran: Vec<String> = world
+            .0
+            .harnesses
+            .launches()
+            .into_iter()
+            .map(|launch| launch.harness.name)
+            .collect();
+        assert_eq!(ran, ["claude", "antigravity"]);
+        assert_eq!(world.record().tally, plumage_client_app::Tally::default());
+    }
+
+    #[test]
+    fn an_item_waits_and_says_why_when_every_link_of_its_chain_is_at_its_limit() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("resets in 5h".to_owned()),
+            ..agent([WHOAMI])
+        });
+        let status = world.doing_after(HOUR);
+        let why = held_because(&status);
+        assert!(why.contains("every harness"), "{why}");
+        assert_eq!(world.sessions(), 3);
     }
 
     #[test]
