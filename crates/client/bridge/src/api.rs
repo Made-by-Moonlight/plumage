@@ -550,7 +550,6 @@ pub enum DesignProblem {
     BoardUnavailable,
     ServerMisbehaved,
     BigPicture,
-    NoChecks,
     ReplacesOtherDecision,
     NoRepo,
     RepoNotAdded,
@@ -1144,10 +1143,6 @@ fn proposal_refused(error: &ProposalActionError) -> DesignFailure {
         }
         ProposalActionError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         ProposalActionError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
-        ProposalActionError::NoChecks { item, repo } => DesignFailure {
-            field: Some(repo.to_string()),
-            ..naming(DesignProblem::NoChecks, item)
-        },
         ProposalActionError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
         ProposalActionError::Replaces(replaced) => naming(
             DesignProblem::ReplacesOtherDecision,
@@ -1227,10 +1222,6 @@ fn send_drafts_refused(error: &SendDraftsError) -> DesignFailure {
         SendDraftsError::OnlyProposes { by } => by_whom(DesignProblem::OnlyProposes, by),
         SendDraftsError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         SendDraftsError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
-        SendDraftsError::NoChecks { item, .. } => DesignFailure {
-            field: Some("checks".to_owned()),
-            ..naming(DesignProblem::Unreadable, item)
-        },
         SendDraftsError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
         SendDraftsError::Contended => refused(DesignProblem::Contended),
         SendDraftsError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),

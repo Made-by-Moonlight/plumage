@@ -2066,10 +2066,9 @@ impl SseDecode for crate::api::DesignProblem {
             23 => crate::api::DesignProblem::BoardUnavailable,
             24 => crate::api::DesignProblem::ServerMisbehaved,
             25 => crate::api::DesignProblem::BigPicture,
-            26 => crate::api::DesignProblem::NoChecks,
-            27 => crate::api::DesignProblem::ReplacesOtherDecision,
-            28 => crate::api::DesignProblem::NoRepo,
-            29 => crate::api::DesignProblem::RepoNotAdded,
+            26 => crate::api::DesignProblem::ReplacesOtherDecision,
+            27 => crate::api::DesignProblem::NoRepo,
+            28 => crate::api::DesignProblem::RepoNotAdded,
             _ => unreachable!("Invalid variant for DesignProblem: {}", inner),
         };
     }
@@ -3725,10 +3724,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::DesignProblem {
             Self::BoardUnavailable => 23.into_dart(),
             Self::ServerMisbehaved => 24.into_dart(),
             Self::BigPicture => 25.into_dart(),
-            Self::NoChecks => 26.into_dart(),
-            Self::ReplacesOtherDecision => 27.into_dart(),
-            Self::NoRepo => 28.into_dart(),
-            Self::RepoNotAdded => 29.into_dart(),
+            Self::ReplacesOtherDecision => 26.into_dart(),
+            Self::NoRepo => 27.into_dart(),
+            Self::RepoNotAdded => 28.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -4792,10 +4790,9 @@ impl SseEncode for crate::api::DesignProblem {
                 crate::api::DesignProblem::BoardUnavailable => 23,
                 crate::api::DesignProblem::ServerMisbehaved => 24,
                 crate::api::DesignProblem::BigPicture => 25,
-                crate::api::DesignProblem::NoChecks => 26,
-                crate::api::DesignProblem::ReplacesOtherDecision => 27,
-                crate::api::DesignProblem::NoRepo => 28,
-                crate::api::DesignProblem::RepoNotAdded => 29,
+                crate::api::DesignProblem::ReplacesOtherDecision => 26,
+                crate::api::DesignProblem::NoRepo => 27,
+                crate::api::DesignProblem::RepoNotAdded => 28,
                 _ => {
                     unimplemented!("");
                 }

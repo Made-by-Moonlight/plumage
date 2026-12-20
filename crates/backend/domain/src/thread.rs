@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemName, Message,
     PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId, Recorded,
-    Refusal, ReplyHold, RepoName, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind,
-    Title, UnixMillis,
+    Refusal, ReplyHold, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
+    UnixMillis,
 };
 
 use crate::brevity::{TooLong, reply_fits};
@@ -80,10 +80,6 @@ pub enum ProposalError {
     #[error("{0} is neither on the board nor proposed with it")]
     UnknownNeed(ItemName),
     #[error(
-        "{item} names no checks and the server has no default checks for {repo}; name its checks"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
-    #[error(
         "{0} names no repo; name the one repo it changes, from those the roost holds, or propose \
          adding the repo it lives in"
     )]
@@ -148,10 +144,6 @@ pub enum SendError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
-    #[error(
-        "{item} names no checks and the server has no default checks for {repo}; name its checks"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
     #[error("{0} names no repo; name the one repo it changes")]
     NoRepo(ItemName),
 }
@@ -591,17 +583,6 @@ fn proposed_items(
             return Err(ProposalError::NoRepo(draft.name.clone()));
         }
         let item = item_from(thread, draft, at, defaults);
-        if let Some(repo) = item
-            .brief
-            .repo
-            .as_ref()
-            .filter(|_| item.brief.checks.is_empty())
-        {
-            return Err(ProposalError::NoChecks {
-                item: item.name.clone(),
-                repo: repo.clone(),
-            });
-        }
         items.push(item);
     }
     Ok(items)
@@ -826,17 +807,6 @@ pub fn send(
             return Err(SendError::NoRepo(draft.name.clone()));
         }
         let item = item_from(thread, draft, at, defaults);
-        if let Some(repo) = item
-            .brief
-            .repo
-            .as_ref()
-            .filter(|_| item.brief.checks.is_empty())
-        {
-            return Err(SendError::NoChecks {
-                item: item.name.clone(),
-                repo: repo.clone(),
-            });
-        }
         items.push(item);
     }
     let mut sent = thread.clone();
@@ -1106,17 +1076,12 @@ mod tests {
     }
 
     #[test]
-    fn a_draft_for_a_repo_with_no_checks_and_no_defaults_is_not_sent() {
+    fn a_draft_with_no_checks_is_sent_and_one_with_no_repo_is_not() {
         let (decided, _) = decide(&thread(), &ethan(), at(2), ruling("Daily"), None).unwrap();
         let board = BTreeSet::new();
         let bare = draft(&decided, drafted("bare", &decided, &[]), &board).unwrap();
-        assert_eq!(
-            send(&bare, &ethan(), at(3), &board, &DefaultChecks::default()).map(|(t, _)| t),
-            Err(SendError::NoChecks {
-                item: name("bare"),
-                repo: RepoName::parse("plumage").unwrap(),
-            })
-        );
+        let (_, items) = send(&bare, &ethan(), at(3), &board, &DefaultChecks::default()).unwrap();
+        assert_eq!(items[0].brief.checks, Vec::new());
         let unfiled = DraftItem {
             repo: None,
             ..drafted("unfiled", &decided, &[])
@@ -1506,7 +1471,6 @@ mod tests {
         let (person, defaults) = (ethan(), checked());
         let taken_board = BTreeSet::from([name("login"), name("rotate")]);
         let empty = BTreeSet::new();
-        let unchecked = DefaultChecks::default();
         for (on_board, defaults, refusal) in [
             (
                 &taken_board,
@@ -1514,14 +1478,6 @@ mod tests {
                 ProposalError::NameTaken(name("rotate")),
             ),
             (&empty, &defaults, ProposalError::UnknownNeed(name("login"))),
-            (
-                &board,
-                &unchecked,
-                ProposalError::NoChecks {
-                    item: name("rotate"),
-                    repo: RepoName::parse("plumage").unwrap(),
-                },
-            ),
         ] {
             assert_eq!(
                 accept(

@@ -127,7 +127,6 @@ fn design_trouble(error: DesignApiError) -> Trouble {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)

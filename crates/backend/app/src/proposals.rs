@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Acceptance, DefaultChecks, ProposalError, Replaced, thread};
 use plumage_kernel::{
-    DraftLabels, Fault, ItemName, PlumeName, ProposalId, Prose, Refusal, RepoName, Ruling, Thread,
+    DraftLabels, Fault, ItemName, PlumeName, ProposalId, Prose, Refusal, Ruling, Thread,
 };
 
 use crate::draft_work::on_board;
@@ -25,11 +25,6 @@ pub enum AcceptProposalError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor proposed with it")]
     UnknownNeed(ItemName),
-    /// Name the draft's checks, or have the server given default checks for its repo.
-    #[error(
-        "{item} names no checks and the server has no default checks for {repo}; name its checks"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
     /// Name the one repo the draft changes.
     #[error("{0} names no repo; name the one repo it changes")]
     NoRepo(ItemName),
@@ -201,7 +196,6 @@ fn cannot_go(error: &AcceptProposalError) -> bool {
     match error {
         AcceptProposalError::NameTaken(_)
         | AcceptProposalError::UnknownNeed(_)
-        | AcceptProposalError::NoChecks { .. }
         | AcceptProposalError::NoRepo(_) => true,
         AcceptProposalError::NotFound
         | AcceptProposalError::Closed { .. }
@@ -235,9 +229,6 @@ fn accept_failed(failed: Failed<ProposalError>) -> AcceptProposalError {
         }
         Failed::Refused(ProposalError::NameTaken(name)) => AcceptProposalError::NameTaken(name),
         Failed::Refused(ProposalError::UnknownNeed(name)) => AcceptProposalError::UnknownNeed(name),
-        Failed::Refused(ProposalError::NoChecks { item, repo }) => {
-            AcceptProposalError::NoChecks { item, repo }
-        }
         Failed::Refused(ProposalError::NoRepo(name)) => AcceptProposalError::NoRepo(name),
         Failed::Refused(ProposalError::Replaces(replaced)) => {
             AcceptProposalError::Replaces(replaced)
@@ -305,7 +296,6 @@ impl<S: ThreadStore, C: Clock> DiscardProposal<'_, S, C> {
             Failed::Refused(
                 ProposalError::NameTaken(_)
                 | ProposalError::UnknownNeed(_)
-                | ProposalError::NoChecks { .. }
                 | ProposalError::NoRepo(_)
                 | ProposalError::Replaces(_),
             )

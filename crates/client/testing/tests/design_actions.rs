@@ -435,14 +435,6 @@ mod design_actions {
         assert!(matches!(accept(), Err(ProposalActionError::NameTaken(_))));
         api.fail_next(DesignApiError::UnknownNeed(item()));
         assert!(matches!(accept(), Err(ProposalActionError::UnknownNeed(_))));
-        api.fail_next(DesignApiError::NoChecks {
-            item: item(),
-            repo: "design".parse().unwrap(),
-        });
-        assert!(matches!(
-            accept(),
-            Err(ProposalActionError::NoChecks { .. })
-        ));
         api.fail_next(DesignApiError::NoRepo(item()));
         assert!(matches!(accept(), Err(ProposalActionError::NoRepo(_))));
         api.fail_next(DesignApiError::ReplacesOtherDecision(Vec::new()));
@@ -987,14 +979,6 @@ mod design_actions {
         assert!(matches!(
             block_on(actions.send(&thread_id(), &ana())),
             Err(SendDraftsError::UnknownNeed(_))
-        ));
-        api.fail_next(DesignApiError::NoChecks {
-            item: item(),
-            repo: "ninox".parse().unwrap(),
-        });
-        assert!(matches!(
-            block_on(actions.send(&thread_id(), &ana())),
-            Err(SendDraftsError::NoChecks { item: named, repo }) if named == item() && repo.as_str() == "ninox"
         ));
         api.fail_next(DesignApiError::NoRepo(item()));
         assert!(matches!(

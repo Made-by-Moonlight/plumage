@@ -183,7 +183,6 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::NameTaken(_)
             | DesignApiError::UnknownNeed(_)
             | DesignApiError::DraftedTwice(_)
-            | DesignApiError::NoChecks { .. }
             | DesignApiError::NoRepo(_)
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
@@ -261,7 +260,6 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::NameTaken(_)
             | DesignApiError::UnknownNeed(_)
             | DesignApiError::DraftedTwice(_)
-            | DesignApiError::NoChecks { .. }
             | DesignApiError::NoRepo(_)
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
