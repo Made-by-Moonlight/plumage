@@ -22,6 +22,7 @@ mod list_threads;
 mod offer_again;
 mod on_question;
 mod open_big_picture;
+mod open_rework;
 mod ports;
 mod proposals;
 mod question_threads;
@@ -60,6 +61,7 @@ pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Quest
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use offer_again::{OfferAgain, OfferAgainError};
 pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
+pub use open_rework::{OpenRework, OpenReworkError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, QuestionId};
+use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -231,6 +231,19 @@ impl Prose {
     /// For the progress log of an item whose question was answered.
     pub fn answered(id: &QuestionId, question: &QuestionText, answer: &AnswerText) -> Self {
         Self(format!("Answered {id}: {question}\nThe answer: {answer}"))
+    }
+}
+
+impl Prose {
+    /// For the progress log of a rework opened on work that was already verified.
+    pub fn rework_opened(reason: ReworkReason) -> Self {
+        Self(match reason {
+            ReworkReason::Conflict => {
+                "Opened because the verified work no longer merges cleanly into the default branch."
+            }
+            ReworkReason::CiFailed => "Opened because the checks failed for the verified work.",
+        }
+        .to_owned())
     }
 }
 

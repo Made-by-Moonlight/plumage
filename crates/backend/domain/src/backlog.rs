@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    CommitId, ItemName, PlumeName, Prose, RepoName, Tag, Title, UnixMillis, Verdict,
+    CommitId, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis, Verdict,
 };
 
 use crate::{
@@ -378,6 +378,23 @@ impl<'a> Backlog<'a> {
         if let Some(under_way) = under_way {
             return (under_way.clone(), entry);
         }
+        let (rework, first, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
+        if reworks_so_far < REWORKS_WITHOUT_NEWS {
+            return (rework, entry);
+        }
+        let verdicts = match earlier {
+            Some(earlier) => Prose::side_by_side(
+                (earlier.verification, earlier.reasons),
+                (verification, &judged.summary),
+            ),
+            None => judged.summary.clone(),
+        };
+        let waiting = rework.waiting_for_news(by, self.now, &first, verdicts);
+        (waiting, entry)
+    }
+
+    fn next_rework(&self, failed: &Item, base_commit: Option<CommitId>) -> (Item, ItemName, usize) {
+        let known = self.items.get(&failed.name).copied();
         let chain: Vec<&Item> = known
             .into_iter()
             .flat_map(|it| self.chain_from(it))
@@ -391,7 +408,7 @@ impl<'a> Backlog<'a> {
             task: Task::Work,
             tags: failed.tags.clone(),
             brief: Brief {
-                base_commit: judged.final_commit.clone(),
+                base_commit,
                 ..failed.brief.clone()
             },
             links: Links {
@@ -407,18 +424,48 @@ impl<'a> Backlog<'a> {
             withdrawn: None,
             claimed_before: false,
         };
-        if reworks_so_far < REWORKS_WITHOUT_NEWS {
-            return (rework, entry);
-        }
-        let verdicts = match earlier {
-            Some(earlier) => Prose::side_by_side(
-                (earlier.verification, earlier.reasons),
-                (verification, &judged.summary),
-            ),
-            None => judged.summary.clone(),
+        (rework, first.name.clone(), reworks_so_far)
+    }
+
+    pub fn is_verified_and_not_reworked(&self, work: &ItemName) -> bool {
+        let is_work = self
+            .items
+            .get(work)
+            .is_some_and(|item| matches!(item.task, Task::Work));
+        is_work && self.is_finished(work) && self.latest_rework_of(work).is_none()
+    }
+
+    pub fn reworks_listed(&self, work: &ItemName) -> Vec<&'a ItemName> {
+        self.items
+            .get_key_value(work)
+            .map(|(work, _)| self.reworks_of(work).map(|item| &item.name).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn rework_after(
+        &self,
+        verified: &Item,
+        commit: &CommitId,
+        reason: ReworkReason,
+        by: &PlumeName,
+    ) -> (Item, ProgressEntry) {
+        let (rework, _, _) = self.next_rework(verified, Some(commit.clone()));
+        let entry = ProgressEntry {
+            by: by.clone(),
+            at: self.now,
+            note: Self::rework_note(commit, reason),
         };
-        let waiting = rework.waiting_for_news(by, self.now, &first.name, verdicts);
-        (waiting, entry)
+        (rework, entry)
+    }
+
+    pub fn rework_note(commit: &CommitId, reason: ReworkReason) -> ProgressNote {
+        ProgressNote {
+            done: Prose::rework_opened(reason),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: Some(commit.clone()),
+        }
     }
 }
 

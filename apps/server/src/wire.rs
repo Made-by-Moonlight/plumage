@@ -8,8 +8,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Decision, ItemName, Line, Outcome,
-    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, Ruling, Tag,
-    UnixMillis, Verdict,
+    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
+    ReworkReason, Ruling, Tag, UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -339,6 +339,24 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
         pb::Verdict::Pass => Some(Verdict::Pass),
         pb::Verdict::Fail => Some(Verdict::Fail),
     })
+}
+
+pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {
+    enum Unsaid {
+        Reason,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Reason => f.write_str("say why: conflict or CI failed"),
+            }
+        }
+    }
+    match pb::ReworkReason::try_from(raw) {
+        Ok(pb::ReworkReason::Conflict) => Ok(ReworkReason::Conflict),
+        Ok(pb::ReworkReason::CiFailed) => Ok(ReworkReason::CiFailed),
+        Ok(pb::ReworkReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
+    }
 }
 
 #[derive(Debug, Default)]

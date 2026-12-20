@@ -4,8 +4,8 @@ use std::sync::Arc;
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumes,
-    ListQuestions, NewItem, OfferAgain, PresenceStore, ReportChecks, RequestContext, SaveProgress,
-    Submission, SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
+    ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks, RequestContext,
+    SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -613,6 +613,31 @@ where
         .map_err(|error| status::offer_again(&error))?;
         Ok(Response::new(pb::OfferAgainResponse {
             items: wire::texts(&items),
+        }))
+    }
+
+    async fn open_rework(
+        &self,
+        request: Request<pb::OpenReworkRequest>,
+    ) -> Result<Response<pb::OpenReworkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let work = reader.one("work", ItemName::parse(&request.work));
+        let commit = reader.one("commit", CommitId::parse(&request.commit));
+        let reason = reader.one("reason", wire::rework_reason(request.reason));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+            return Err(status::invalid(&reader.violations));
+        };
+        let rework = OpenRework {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&work, &commit, reason, &by)
+        .await
+        .map_err(|error| status::open_rework(&error))?;
+        Ok(Response::new(pb::OpenReworkResponse {
+            rework: rework.to_string(),
         }))
     }
 

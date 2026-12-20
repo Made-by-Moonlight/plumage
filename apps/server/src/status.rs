@@ -7,8 +7,9 @@ use plumage_backend_app::{
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
-    ListPlumesError, ListQuestionsError, OfferAgainError, ReportChecksError, RequestContextError,
-    SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ListPlumesError, ListQuestionsError, OfferAgainError, OpenReworkError, ReportChecksError,
+    RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, RepoName};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -104,6 +105,18 @@ pub fn offer_again(error: &OfferAgainError) -> Status {
             status(Code::Aborted, ErrorReason::Contended, error.to_string())
         }
         OfferAgainError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn open_rework(error: &OpenReworkError) -> Status {
+    let message = error.to_string();
+    match error {
+        OpenReworkError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        OpenReworkError::NotVerified => {
+            status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
+        }
+        OpenReworkError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        OpenReworkError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -889,9 +902,9 @@ mod tests {
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
-        ListBoardError, ListPlumesError, ListQuestionsError, OfferAgainError, ReportChecksError,
-        RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
-        WithdrawQuestionError,
+        ListBoardError, ListPlumesError, ListQuestionsError, OfferAgainError, OpenReworkError,
+        ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::Replaced;
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId, RepoName};
@@ -1091,6 +1104,28 @@ mod tests {
                     field: "name",
                     problem: "a name cannot be empty".to_owned(),
                 }]),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_open_rework_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "OpenReworkError::NotFound",
+                super::open_rework(&OpenReworkError::NotFound),
+            ),
+            (
+                "OpenReworkError::NotVerified",
+                super::open_rework(&OpenReworkError::NotVerified),
+            ),
+            (
+                "OpenReworkError::Contended",
+                super::open_rework(&OpenReworkError::Contended),
+            ),
+            (
+                "OpenReworkError::Unavailable",
+                super::open_rework(&OpenReworkError::Unavailable(fault())),
             ),
         ]));
     }

@@ -72,6 +72,12 @@ service BoardService {
   rpc ListPlumes(ListPlumesRequest) returns (ListPlumesResponse);
   // A person has every item a plume gave back offered to it again. Safe to repeat.
   rpc OfferAgain(OfferAgainRequest) returns (OfferAgainResponse);
+  // Opens a rework on work that was verified but cannot land: it conflicts with the default branch
+  // or its CI failed. The rework starts from the commit given, and its first progress note says why.
+  // Only work that passed its verification and was not reworked since is accepted. Asking again
+  // for the same commit and reason names the rework opened before and creates nothing, even once
+  // that rework is done.
+  rpc OpenRework(OpenReworkRequest) returns (OpenReworkResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -638,4 +644,27 @@ message OfferAgainRequest {
 message OfferAgainResponse {
   // The items it gave back, which it is offered again, ordered by name.
   repeated string items = 1;
+}
+
+enum ReworkReason {
+  REWORK_REASON_UNSPECIFIED = 0;
+  // The work no longer merges cleanly into the default branch.
+  REWORK_REASON_CONFLICT = 1;
+  // The forge's checks failed for the commit.
+  REWORK_REASON_CI_FAILED = 2;
+}
+
+message OpenReworkRequest {
+  // The verified work item.
+  string work = 1;
+  // The commit that has to be put right.
+  string commit = 2;
+  ReworkReason reason = 3;
+  // Who asks, for the progress log.
+  string by = 4;
+}
+
+message OpenReworkResponse {
+  // The rework item, opened now or before.
+  string rework = 1;
 }

@@ -1,0 +1,25 @@
+use std::fmt;
+
+/// Why work that was verified needs putting right again before it can land.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ReworkReason {
+    /// The work no longer merges cleanly into the default branch.
+    Conflict,
+    /// The forge's checks failed for the commit.
+    CiFailed,
+}
+
+impl ReworkReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReworkReason::Conflict => "conflict",
+            ReworkReason::CiFailed => "ci-failed",
+        }
+    }
+}
+
+impl fmt::Display for ReworkReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
