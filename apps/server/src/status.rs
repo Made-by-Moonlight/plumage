@@ -1,5 +1,5 @@
 use plumage_backend_app::{
-    AcceptProposalError, BriefBrainError, CloseThreadError, DecideQuestionError,
+    AcceptProposalError, BrainStoreError, BriefBrainError, CloseThreadError, DecideQuestionError,
     DesignerBrainError, DiscardDraftError, DiscardProposalError, DraftWorkError, EditDecisionError,
     FileThreadError, KeepReplyError, ListThreadsError, OpenBigPictureError, RecordDecisionError,
     ReplyInThreadError, SayInThreadError, SearchBrainError, SendDraftsError, StartThreadError,
@@ -102,6 +102,14 @@ fn brain_unavailable(fault: &Fault) -> Status {
         ErrorReason::BrainUnavailable,
         "the brain is unavailable".to_owned(),
     )
+}
+
+pub fn list_brain(error: &BrainStoreError) -> Status {
+    match error {
+        BrainStoreError::Unreachable(fault) | BrainStoreError::Unavailable(fault) => {
+            brain_unavailable(fault)
+        }
+    }
 }
 
 pub fn search_brain(error: &SearchBrainError) -> Status {

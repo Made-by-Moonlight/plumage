@@ -1,7 +1,10 @@
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+pub mod brain;
+
+use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
@@ -196,6 +199,7 @@ pub struct BoardClient {
     api: GrpcBoardApi,
     roost: Option<RoostSocket>,
     local: Option<Local>,
+    brain: Mutex<BrainState>,
 }
 
 fn roost_socket() -> Option<RoostSocket> {
@@ -246,7 +250,7 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
     }
 }
 
-fn runtime() -> Result<&'static Runtime, BoardFailure> {
+pub(crate) fn runtime() -> Result<&'static Runtime, BoardFailure> {
     static RUNTIME: OnceLock<std::io::Result<Runtime>> = OnceLock::new();
     match RUNTIME.get_or_init(Runtime::new) {
         Ok(runtime) => Ok(runtime),
@@ -283,6 +287,7 @@ impl BoardClient {
                 api,
                 roost: roost_socket(),
                 local: local(server),
+                brain: Mutex::default(),
             })
             .map_err(|_bad_url| BoardFailure::BadServerUrl)
     }

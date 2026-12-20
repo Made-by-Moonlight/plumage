@@ -673,6 +673,17 @@ mod agent_session {
         (api, home, author_dir, feature.id)
     }
 
+    fn brain_seat(source: &RepoSource, who: &str) -> Seat {
+        Seat {
+            plume: PlumeName::parse(who).unwrap(),
+            tags: Vec::new(),
+            repo: source.clone(),
+            repos: vec![source.clone()],
+            craft: None,
+            model: Some(Line::parse("gemini").unwrap()),
+        }
+    }
+
     #[tokio::test]
     async fn briefs_designers_and_plumes_read_and_update_the_brain_over_grpc() {
         let (api, home, author_dir, feature_id) = start_brain_world().await;
@@ -682,14 +693,7 @@ mod agent_session {
             remote: RemoteAddress::new(home.path().join("remote").to_str().unwrap()),
             checks: Vec::new(),
         };
-        let seat = |who: &str| Seat {
-            plume: PlumeName::parse(who).unwrap(),
-            tags: Vec::new(),
-            repo: source.clone(),
-            repos: vec![source.clone()],
-            model: Some(Line::parse("gemini").unwrap()),
-            craft: None,
-        };
+        let seat = |who: &str| brain_seat(&source, who);
 
         let mut builder = AgentSession::open(api.clone(), workspaces.clone(), seat("tawny"))
             .await
@@ -712,7 +716,6 @@ mod agent_session {
             })
             .await;
         assert!(!recalled.failed && recalled.text.contains("greeting-case"));
-
         std::fs::write(builder.folder().join("greeting"), "hello\n").unwrap();
         git(builder.folder(), &["add", "."]);
         git(builder.folder(), &["commit", "-qm", "Greet"]);
