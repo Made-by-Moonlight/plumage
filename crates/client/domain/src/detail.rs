@@ -4,7 +4,7 @@ use std::time::Duration;
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
-    ItemName, Line, Outcome, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
+    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
     TokenUsage, UnixMillis, VerifyWhen,
 };
 
@@ -72,6 +72,8 @@ pub struct ItemDetail {
     pub brief: Brief,
     pub links: Links,
     pub progress: Vec<ProgressEntry>,
+    pub reported: Option<ShownStatus>,
+    pub observed: Option<ShownStatus>,
     pub result: Option<WorkResult>,
     pub questions: Vec<Question>,
     pub decision: Option<Decision>,
@@ -80,6 +82,34 @@ pub struct ItemDetail {
     pub sessions: Vec<RunCost>,
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShownStatus {
+    pub plume: PlumeName,
+    pub at: UnixMillis,
+    pub phase: Phase,
+    pub line: Line,
+    pub issue: Option<Line>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusRow {
+    pub label: &'static str,
+    pub line: String,
+    pub age: String,
+    pub problem: Option<String>,
+}
+
+impl ShownStatus {
+    fn row(&self, label: &'static str, now: UnixMillis) -> StatusRow {
+        StatusRow {
+            label,
+            line: format!("{}: {}", self.phase.name(), self.line),
+            age: age_label(now, self.at),
+            problem: self.issue.as_ref().map(Line::to_string),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +140,13 @@ pub struct RepoWanted {
 pub const ROOST_SILENT: Duration = Duration::from_mins(10);
 
 impl ItemDetail {
+    pub fn status_rows(&self) -> Vec<StatusRow> {
+        [(&self.reported, "reported"), (&self.observed, "observed")]
+            .into_iter()
+            .filter_map(|(status, label)| Some(status.as_ref()?.row(label, self.now)))
+            .collect()
+    }
+
     pub fn repos_unserved(&self) -> Vec<&RepoWanted> {
         if !matches!(self.card.state, CardState::Open) || self.card.withdrawn.is_some() {
             return Vec::new();
@@ -197,11 +234,11 @@ fn is_reason_note(entry: &ProgressEntry) -> bool {
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        Choices, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId, Remark,
-        RepoName, Statement, Title, UnixMillis, Withdrawal,
+        Choices, ItemKind, ItemName, Line, Opening, Phase, PlumeName, Prose, Question, QuestionId,
+        Remark, RepoName, Statement, Title, UnixMillis, Withdrawal,
     };
 
-    use super::{Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted};
+    use super::{Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, ShownStatus};
     use crate::{Card, CardState, GaveUp};
 
     const MINUTE: i64 = 60_000;
@@ -236,6 +273,8 @@ mod tests {
             brief: Brief::default(),
             links: Links::default(),
             progress: Vec::new(),
+            reported: None,
+            observed: None,
             result: None,
             questions: Vec::new(),
             decision: None,
@@ -248,6 +287,37 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    fn said(phase: Phase, line: &str, issue: Option<&str>, minutes_ago: i64) -> ShownStatus {
+        ShownStatus {
+            plume: PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(60 * MINUTE - minutes_ago * MINUTE),
+            phase,
+            line: Line::parse(line).unwrap(),
+            issue: issue.map(|raw| Line::parse(raw).unwrap()),
+        }
+    }
+
+    #[test]
+    fn status_rows_show_the_plume_then_the_roost_each_with_its_age() {
+        let mut item = detail(CardState::Open, &[]);
+        assert_eq!(item.status_rows().len(), 0);
+
+        item.observed = Some(said(Phase::Stuck, "in a tool", Some("gone quiet"), 0));
+        let only_observed = item.status_rows();
+        assert_eq!(only_observed.len(), 1);
+        assert_eq!(only_observed[0].label, "observed");
+        assert_eq!(only_observed[0].problem.as_deref(), Some("gone quiet"));
+
+        item.reported = Some(said(Phase::Reading, "reading the brief", None, 7));
+        let both = item.status_rows();
+        assert_eq!(both[0].label, "reported");
+        assert_eq!(both[0].line, "reading: reading the brief");
+        assert_eq!(both[0].age, "7 min");
+        assert_eq!(both[0].problem, None);
+        assert_eq!(both[1].label, "observed");
+        assert_eq!(both[1].age, "0 s");
     }
 
     fn unserved(detail: &ItemDetail) -> Vec<&str> {

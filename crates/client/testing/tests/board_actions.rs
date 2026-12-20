@@ -19,7 +19,7 @@ mod board_actions {
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
         Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
-        RepoName, Statement, Tag, Title, UnixMillis, Verdict,
+        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -793,6 +793,7 @@ mod board_actions {
 
     fn said() -> StatusSaid {
         StatusSaid {
+            source: StatusSource::Reported,
             phase: Phase::Building,
             line: Line::parse("Writing the job.").unwrap(),
             issue: None,

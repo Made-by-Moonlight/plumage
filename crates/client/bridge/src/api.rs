@@ -1964,6 +1964,19 @@ fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
     section("Questions", rows.collect())
 }
 
+fn status_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let rows = detail.status_rows().into_iter().flat_map(|status| {
+        [
+            Some(row(
+                status.label,
+                format!("{}, {} ago", status.line, status.age),
+            )),
+            status.problem.map(|problem| row("problem", problem)),
+        ]
+    });
+    section("Status", rows.collect())
+}
+
 fn progress_section(detail: &ItemDetail) -> Option<SectionDto> {
     let rows = detail.progress.iter().flat_map(|entry| {
         [
@@ -2090,6 +2103,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         links_section(detail),
         decision_section(detail),
         claim_section(detail),
+        status_section(detail),
         questions_section(detail),
         progress_section(detail),
         result_section(detail),
@@ -2572,6 +2586,8 @@ mod tests {
             sessions: Vec::new(),
             cost: ItemCost::default(),
             shared_design: Vec::new(),
+            reported: None,
+            observed: None,
         }
     }
 

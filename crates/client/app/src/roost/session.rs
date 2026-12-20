@@ -3,7 +3,7 @@ use std::future::ready;
 use std::pin::pin;
 use std::time::Duration;
 
-use plumage_kernel::{ItemName, Line, Phase, TextError, UnixMillis};
+use plumage_kernel::{ItemName, Line, Phase, StatusSource, TextError, UnixMillis};
 
 use super::keeper::{Hold, Keeper};
 use super::pace::{Pace, Watch};
@@ -129,6 +129,7 @@ impl Seen {
         .map(Line::parse)
         .transpose()?;
         Ok(StatusSaid {
+            source: StatusSource::Observed,
             phase,
             line: Line::parse(&format!("{doing}; quiet for {}s", quiet.as_secs()))?,
             issue,

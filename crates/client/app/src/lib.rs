@@ -61,9 +61,9 @@ pub use plumage_client_domain::{
     CheckRun, Checked, Column, ColumnKind, DESIGNER_AROUND, DecisionGroup, DecisionNode,
     DesignView, Designing, FOCUS_REACH, Focus, Footprint, GaveUp, ItemDetail, LineageGraph, Links,
     MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode,
-    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ThreadView,
-    VerificationNode, Weight, WorkNode, WorkResult, age_label, date_label, dollars, overlap,
-    parse_dollars, price_dollars, tokens_label, total_text,
+    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ShownStatus,
+    StatusRow, ThreadView, VerificationNode, Weight, WorkNode, WorkResult, age_label, date_label,
+    dollars, overlap, parse_dollars, price_dollars, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

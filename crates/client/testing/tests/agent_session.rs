@@ -20,7 +20,7 @@ mod agent_session {
     use plumage_kernel::{
         BranchName, CheckCommand, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName,
         Line, Outcome, Phase, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement,
-        Title, UnixMillis, Verdict,
+        StatusSource, Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -427,6 +427,7 @@ mod agent_session {
 
     fn said(phase: Phase, line: &str, issue: Option<&str>) -> StatusSaid {
         StatusSaid {
+            source: StatusSource::Reported,
             phase,
             line: Line::parse(line).unwrap(),
             issue: issue.map(|raw| Line::parse(raw).unwrap()),

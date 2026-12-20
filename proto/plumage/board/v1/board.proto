@@ -402,6 +402,8 @@ message GetItemResponse {
   repeated SharedDesign shared_design = 13;
   // Not set until the plume holding the item reports one.
   StatusReport status = 14;
+  // What the roost running the plume sees it doing. Not set until a roost reports one.
+  StatusReport observed = 15;
 }
 
 // A design thread that sent several items, and what its designers cost altogether.
@@ -678,6 +680,14 @@ message ReportStatusRequest {
   string line = 4;
   // One line on what is in the way. Left out when nothing is.
   string issue = 5;
+  // Left out by plumes reporting for themselves.
+  StatusSource source = 6;
+}
+
+enum StatusSource {
+  STATUS_SOURCE_UNSPECIFIED = 0;
+  STATUS_SOURCE_REPORTED = 1;
+  STATUS_SOURCE_OBSERVED = 2;
 }
 
 message ReportStatusResponse {}

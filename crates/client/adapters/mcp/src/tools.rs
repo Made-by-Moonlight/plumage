@@ -5,8 +5,8 @@ use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
     NameError, Outcome, Phase, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText,
-    Remark, RepoName, Ruling, Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError,
-    Verdict,
+    Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, ThreadFiling, ThreadId,
+    Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -395,6 +395,19 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
     })
 }
 
+fn reported(arguments: StatusArguments) -> Result<StatusSaid, CallProblem> {
+    let StatusArguments { phase, line, issue } = arguments;
+    Ok(StatusSaid {
+        source: StatusSource::Reported,
+        phase: Phase::named(&phase).ok_or(CallProblem::Phase(phase))?,
+        line: text("line", Line::parse(&line))?,
+        issue: issue
+            .filter(|raw| !raw.trim().is_empty())
+            .map(|raw| text("issue", Line::parse(&raw)))
+            .transpose()?,
+    })
+}
+
 pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
     match tool {
         WHOAMI => Ok(AgentCall::Whoami),
@@ -410,17 +423,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 left: optional("left", left)?,
             }))
         }
-        STATUS => {
-            let StatusArguments { phase, line, issue } = read(arguments)?;
-            Ok(AgentCall::Status(StatusSaid {
-                phase: Phase::named(&phase).ok_or(CallProblem::Phase(phase))?,
-                line: text("line", Line::parse(&line))?,
-                issue: issue
-                    .filter(|raw| !raw.trim().is_empty())
-                    .map(|raw| text("issue", Line::parse(&raw)))
-                    .transpose()?,
-            }))
-        }
+        STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
         SUBMIT => {
             let SubmitArguments { summary, verdict } = read(arguments)?;
             Ok(AgentCall::Submit {

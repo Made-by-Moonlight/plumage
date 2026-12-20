@@ -8,8 +8,8 @@ use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
     DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName, PlumePresence,
     ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
-    RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage,
-    UnixMillis, Verdict,
+    RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling, ThreadId, Title,
+    TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -172,6 +172,8 @@ pub enum ClaimAction {
 /// How a plume says it is going with the item it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusSaid {
+    /// The plume itself, or the roost watching it.
+    pub source: StatusSource,
     pub phase: Phase,
     /// What the plume is doing now.
     pub line: Line,

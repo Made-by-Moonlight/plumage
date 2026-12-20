@@ -14,7 +14,7 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, ItemName, Line, Phase, PlumeName, Prose, QuestionId, Remark,
-    Tag, Title, UnixMillis,
+    StatusSource, Tag, Title, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -195,6 +195,7 @@ fn splitting(request: &pb::SplitItemRequest) -> Result<Splitting, Status> {
 struct Reported {
     item: ItemName,
     plume: PlumeName,
+    source: StatusSource,
     phase: Phase,
     line: Line,
     issue: Option<Line>,
@@ -207,11 +208,15 @@ fn reported(request: &pb::ReportStatusRequest) -> Result<Reported, Status> {
     let line = reader.one("line", Line::parse(&request.line));
     let issue = reader.optional("issue", &request.issue, Line::parse);
     let phase = reader.one("phase", wire::phase(request.phase));
-    match (item, plume, line, phase) {
-        (Some(item), Some(plume), Some(line), Some(phase)) if reader.violations.is_empty() => {
+    let source = reader.one("source", wire::status_source(request.source));
+    match (item, plume, line, phase, source) {
+        (Some(item), Some(plume), Some(line), Some(phase), Some(source))
+            if reader.violations.is_empty() =>
+        {
             Ok(Reported {
                 item,
                 plume,
+                source,
                 phase,
                 line,
                 issue,
@@ -637,6 +642,7 @@ where
         let Reported {
             item,
             plume,
+            source,
             phase,
             line,
             issue,
@@ -645,7 +651,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&item, &plume, phase, &line, issue.as_ref())
+        .run(&item, &plume, source, phase, &line, issue.as_ref())
         .await
         .map_err(|error| status::report_status(&error))?;
         Ok(Response::new(pb::ReportStatusResponse {}))

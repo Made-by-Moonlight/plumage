@@ -170,6 +170,8 @@ impl State {
             brief: draft.brief.clone(),
             links: draft.links.clone(),
             progress: Vec::new(),
+            reported: None,
+            observed: None,
             result: None,
             questions: Vec::new(),
             decision: None,
