@@ -1128,7 +1128,7 @@ mod board {
             InThread::BigPicture => draft_in_the_big_picture(world).await,
             InThread::NotFromAThread => {
                 world.claim("work", "tawny").await.unwrap();
-                world.ask("work", "tawny").await.unwrap();
+                asked_before_threads(world, "work", "tawny").await;
                 let question = QuestionId::parse("work-q1").unwrap();
                 let answer = "That.".parse().unwrap();
                 let ruled = ruling();
@@ -1136,6 +1136,33 @@ mod board {
                 decided.await.map(|_| ())
             }
         }
+    }
+
+    async fn asked_before_threads(world: &World, name: &str, plume: &str) {
+        let name = ItemName::parse(name).unwrap();
+        let stored = world.store.get(&name).await.unwrap().unwrap();
+        let asking = plumage_backend_domain::Asking {
+            statement: Statement {
+                question: "Which one?".parse().unwrap(),
+                why_it_matters: "It names the page.".parse().unwrap(),
+                facts: "Both fit.".parse().unwrap(),
+                choices: Choices::default(),
+            },
+            so_far: None,
+            branch: None,
+            commit: None,
+        };
+        let plume = PlumeName::parse(plume).unwrap();
+        let noted = stored
+            .item
+            .ask(&plume, world.clock.now(), &asking, 0)
+            .unwrap();
+        let change = Change {
+            progress: Some(noted.entry),
+            question: Some(noted.question),
+            ..Change::to(noted.item, Some(stored.revision))
+        };
+        world.store.apply(&[change]).await.unwrap();
     }
 
     enum Curating {
@@ -1594,6 +1621,44 @@ mod board {
         assert_eq!(view.waiting_questions(), 0);
         assert_eq!(view.threads[0].thread.decisions.len(), 2);
         world.claim("clock-port", "snowy").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_question_from_no_thread_is_answered_in_its_own_thread_and_the_item_goes_on() {
+        let world = World::start();
+        world.add("work", None).await.unwrap();
+        world.claim("work", "tawny").await.unwrap();
+        let asked = world.ask("work", "tawny").await.unwrap();
+        let design = DesignActions { api: &world.api };
+        let view = design.load().await.unwrap();
+        assert_eq!(view.waiting_questions(), 1);
+        let thread = view.threads[0].thread.clone();
+        assert_eq!(thread.opened_for, Some(item("work")));
+        assert_eq!(thread.title.as_str(), "Rotate plume tokens daily");
+        assert!(thread.design_agent);
+        assert_eq!(view.threads[0].questions[0].question.id, asked.id);
+
+        let said = prose("Take that one, here.");
+        design.say(&thread.id, &person(), &said).await.unwrap();
+        let repo = RepoName::parse("plumage").unwrap();
+        let taken = world.api.take_reply(&owl(), &[repo]).await.unwrap();
+        assert_eq!(taken.map(|taken| taken.id), Some(thread.id.clone()));
+        let open = world.api.open_questions(&thread.id).await.unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].question.id, asked.id);
+        let answer = "That, here.".parse().unwrap();
+        world.api.answer(&asked.id, &owl(), &answer).await.unwrap();
+        let reply = Reply {
+            text: prose("Recorded as the answer to tawny's question about work."),
+            ruling: None,
+            drafts: Vec::new(),
+            threads: Vec::new(),
+        };
+        world.api.reply(&thread.id, &owl(), &reply).await.unwrap();
+        let still_open = world.api.open_questions(&thread.id).await.unwrap();
+        assert_eq!(still_open.len(), 0);
+        assert_eq!(design.load().await.unwrap().waiting_questions(), 0);
+        world.claim("work", "tawny").await.unwrap();
     }
 
     #[tokio::test]

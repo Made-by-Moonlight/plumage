@@ -587,6 +587,13 @@ pub trait Replies: Send + Sync {
         let_go: bool,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
+    /// The questions plumes asked about the thread's items that are not settled yet, oldest first,
+    /// with what a person has to know to answer them.
+    fn open_questions(
+        &self,
+        id: &ThreadId,
+    ) -> impl Future<Output = Result<Vec<AskedQuestion>, DesignApiError>> + Send;
+
     /// Names and files the thread whose reply the plume holds, as a person could. Safe to repeat.
     fn file_thread(
         &self,

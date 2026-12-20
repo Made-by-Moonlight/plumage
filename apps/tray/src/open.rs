@@ -105,7 +105,20 @@ impl Surroundings {
     }
 }
 
+const ON_QUESTIONS: &str = "--design-questions";
+
 impl Opener {
+    pub fn on_questions(self) -> Self {
+        match self.window {
+            Window::App => {
+                let mut args = self.args;
+                args.push(ON_QUESTIONS.into());
+                Self { args, ..self }
+            }
+            Window::Terminal => self,
+        }
+    }
+
     pub async fn open(&self) -> Result<(), OpenError> {
         let program = || self.program.display().to_string();
         let status = Command::new(&self.program)
@@ -174,6 +187,7 @@ mod tests {
         install("systemd-run");
         let opener = surroundings(folder, false).opener().unwrap();
         assert_eq!(words(&opener, folder), in_a_terminal);
+        assert_eq!(words(&opener.clone().on_questions(), folder), in_a_terminal);
         let opener = surroundings(folder, true).opener().unwrap();
         let outside = format!("systemd-run --user --collect --quiet -- {in_a_terminal}");
         assert_eq!(words(&opener, folder), outside);
@@ -185,6 +199,9 @@ mod tests {
         let outside = format!("systemd-run --user --collect --quiet -- {app}");
         assert_eq!(words(&opener, folder), outside);
 
+        let on_questions = format!("{outside} --design-questions");
+        assert_eq!(words(&opener.on_questions(), folder), on_questions);
+
         install("open");
         create_dir_all(folder.join("Applications/Plumage.app")).unwrap();
         let opener = surroundings(folder, true).opener().unwrap();
@@ -192,6 +209,10 @@ mod tests {
         assert_eq!(
             words(&opener, folder),
             "open Applications/Plumage.app --args --server=http://127.0.0.1:1"
+        );
+        assert_eq!(
+            words(&opener.on_questions(), folder),
+            "open Applications/Plumage.app --args --server=http://127.0.0.1:1 --design-questions"
         );
     }
 

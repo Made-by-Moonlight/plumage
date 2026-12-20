@@ -105,6 +105,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 continue;
             }
             let thread = Thread {
+                opened_for: None,
                 id,
                 title: title.clone(),
                 tags: new.tags.clone(),

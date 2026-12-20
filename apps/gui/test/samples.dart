@@ -6,7 +6,6 @@ import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
-import 'package:plumage_gui/questions_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -151,10 +150,6 @@ final answered = question(
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
-  List<QuestionDto> open = const [],
-  List<QuestionDto> unclear = const [],
-  List<QuestionDto> settled = const [],
-  BoardFailure? questionsFailure,
   DesignDto? design,
   BoardFailure? designFailure,
   ClustersDto? clusters,
@@ -167,15 +162,13 @@ PlumageApp app({
   bool isStarting = false,
   String? startFailure,
   void Function()? onStart,
-  Reactor? onReact,
+  bool opensOnQuestions = false,
 }) => PlumageApp(
   colors: colors,
   home: AppShell(
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
-    questions: QuestionsDto(open: open, unclear: unclear, settled: settled),
-    questionsFailure: questionsFailure,
     design: design,
     designFailure: designFailure,
     clusters: clusters,
@@ -189,7 +182,7 @@ PlumageApp app({
       failure: startFailure,
       onStart: onStart ?? () {},
     ),
-    onReact: onReact ?? (_, _, _) async => null,
+    opensOnQuestions: opensOnQuestions,
   ),
 );
 
@@ -290,11 +283,8 @@ class FakeDesk implements DesignDesk {
   }
 
   @override
-  Future<DesignFailure?> answer(
-    String question,
-    String text,
-    RulingInput? ruling,
-  ) => did('answer $question $text ${ruling?.decided ?? '-'}');
+  Future<DesignFailure?> moreContext(String question) =>
+      did('more context $question');
 }
 
 const ruled = WordingDto(
@@ -399,13 +389,17 @@ const proposal = ProposalDto(
   accepted: false,
 );
 
-DesignDto designWith(List<ThreadDto> threads) => DesignDto(
-  threads: threads,
-  waitingQuestions: threads.fold(
-    0,
-    (sum, one) => sum + one.openQuestions.length,
-  ),
-);
+DesignDto designWith(List<ThreadDto> threads, {String? longestWaiting}) =>
+    DesignDto(
+      threads: threads,
+      waitingQuestions: threads.fold(
+        0,
+        (sum, one) => sum + one.openQuestions.length,
+      ),
+      longestWaiting:
+          longestWaiting ??
+          threads.where((one) => one.openQuestions.isNotEmpty).firstOrNull?.id,
+    );
 
 const sampleItem = ItemDto(
   name: 'verify-token-rotation',

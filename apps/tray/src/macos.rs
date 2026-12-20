@@ -41,6 +41,7 @@ fn id_of(choice: Choice) -> &'static str {
         Choice::Quit => "quit",
         Choice::Leave => "leave",
         Choice::Retry => "retry",
+        Choice::OpenQuestions => "open-questions",
     }
 }
 
@@ -52,6 +53,7 @@ fn choice_of(id: &str) -> Option<Choice> {
         Choice::Quit,
         Choice::Leave,
         Choice::Retry,
+        Choice::OpenQuestions,
     ];
     all.into_iter().find(|choice| id_of(*choice) == id)
 }
@@ -213,6 +215,7 @@ mod tests {
             Choice::Quit,
             Choice::Leave,
             Choice::Retry,
+            Choice::OpenQuestions,
         ] {
             assert_eq!(choice_of(id_of(choice)), Some(choice));
         }

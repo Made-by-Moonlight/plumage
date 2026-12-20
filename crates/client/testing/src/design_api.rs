@@ -191,6 +191,7 @@ impl FakeDesignApi {
             .find(|id| !taken(id))
             .unwrap_or_else(|| ThreadId::from_title(title.as_str(), 1));
         let thread = Thread {
+            opened_for: None,
             id,
             untitled: new.title.is_none(),
             title,
@@ -455,6 +456,7 @@ impl FakeDesignApi {
             return Ok(standing.thread.clone());
         }
         let thread = Thread {
+            opened_for: None,
             id: ThreadId::from_title("big picture", 1),
             title: Title::from_words("The big picture"),
             tags: BTreeSet::new(),

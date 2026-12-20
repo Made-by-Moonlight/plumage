@@ -8,7 +8,6 @@ import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
-import 'package:plumage_gui/questions_screen.dart';
 import 'package:plumage_gui/rail.dart';
 
 import 'samples.dart';
@@ -16,18 +15,8 @@ import 'samples.dart';
 Finder rail(Section section) =>
     find.byWidgetPredicate((one) => one is RailLink && one.section == section);
 
-final mark = find.byKey(const Key('questions-wait'));
-final answerField = find.byType(TextField);
-final moreContext = find.widgetWithText(OutlinedButton, 'Ask for more context');
-final send = find.widgetWithText(FilledButton, 'Send');
-
-String typed(WidgetTester tester) =>
-    tester.widget<TextField>(answerField).controller!.text;
-
-Future<void> openQuestions(WidgetTester tester) async {
-  await tester.tap(rail(Section.questions));
-  await tester.pump();
-}
+final mark = find.byKey(const Key('design-wait'));
+final moreContext = find.widgetWithText(TextButton, 'Ask for more context');
 
 Future<void> tapOn(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
@@ -42,63 +31,19 @@ void main() {
     expect(serverIn(['--server=http://127.0.0.1:1']), 'http://127.0.0.1:1');
   });
 
+  test('opens on the design questions when started for them', () {
+    expect(opensOnQuestions([]), isFalse);
+    expect(
+      opensOnQuestions(['--server=http://127.0.0.1:1', questionsOption]),
+      isTrue,
+    );
+  });
+
   test('explains every failure', () {
     for (final failure in BoardFailure.values) {
       expect(failureMessage(failure), isNotEmpty);
     }
-    final messages = AnswerProblem.values
-        .map(
-          (problem) => answerFailureMessage(
-            Reaction.answer,
-            AnswerFailure(problem: problem),
-          ),
-        )
-        .toSet();
-    expect(messages, hasLength(AnswerProblem.values.length));
-    const taken = AnswerFailure(
-      problem: AnswerProblem.alreadyAnswered,
-      settledBy: 'barn',
-    );
-    for (final reaction in Reaction.values) {
-      expect(
-        answerFailureMessage(reaction, taken),
-        contains('barn answered first'),
-      );
-    }
   });
-
-  test('a choice fills the answer and keeps what was typed', () {
-    const choices = ['Hello', 'Hi'];
-    expect(withChoice(' ', 'Hi', choices), 'Hi');
-    expect(withChoice('With a stop.', 'Hi', choices), 'Hi\nWith a stop.');
-    expect(
-      withChoice('Hi\nWith a stop.', 'Hello', choices),
-      'Hello\nWith a stop.',
-    );
-  });
-
-  for (final width in [800.0, 1440.0]) {
-    testWidgets('fits a ${width.toInt()} px window', (tester) async {
-      tester.view.physicalSize = Size(width, 600);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        app(
-          board: boardWith(List.filled(6, waitingCard)),
-          open: [first, second],
-          unclear: [unclear],
-          settled: [answered],
-          onReact: (_, _, _) async =>
-              const AnswerFailure(problem: AnswerProblem.serverUnreachable),
-        ),
-      );
-      await openQuestions(tester);
-      await tester.enterText(answerField, 'Hello.');
-      await tester.pump();
-      await tapOn(tester, send);
-      expect(tester.takeException(), isNull);
-    });
-  }
 
   testWidgets('renders every column and card', (tester) async {
     await tester.pumpWidget(app());
@@ -268,7 +213,7 @@ void main() {
     }) => tester.pumpWidget(
       app(
         boardFailure: failure,
-        questionsFailure: failure,
+        designFailure: failure,
         server: server,
         isStarting: isStarting,
         startFailure: startFailure,
@@ -293,7 +238,8 @@ void main() {
     await show(isStarting: true);
     expect(find.text('Starting Plumage…'), findsOneWidget);
     expect(start, findsNothing);
-    await openQuestions(tester);
+    await tester.tap(rail(Section.design));
+    await tester.pump();
     await show(failure: null, startFailure: 'the roost did not start');
     expect(find.textContaining('the roost did not start'), findsOneWidget);
     await tester.tap(start);
@@ -302,234 +248,32 @@ void main() {
     expect(start, findsNothing);
   });
 
-  testWidgets('a waiting item leads to its question', (tester) async {
+  testWidgets('a waiting item leads to its question in its thread', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      app(board: boardWith([waitingCard]), open: [second, first]),
+      app(
+        board: boardWith([waitingCard]),
+        design: designWith([
+          thread(id: 'other', title: 'Something else'),
+          thread(asked: [first]),
+        ]),
+      ),
     );
     expect(find.text('Waiting on a design decision'), findsOneWidget);
     expect(mark, findsOneWidget);
     await tester.tap(find.text('Paused on: Hello or hi?'));
     await tester.pump();
 
-    expect(find.text('tawny asked 3 min ago'), findsOneWidget);
+    expect(find.text('tawny asks about greeting, 3 min ago'), findsOneWidget);
+    expect(find.text('Hello or hi?'), findsWidgets);
     expect(find.text('The readme uses both words.'), findsOneWidget);
-    expect(find.text('A formal page.'), findsOneWidget);
-    expect(find.textContaining('The page greets'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, 'Hello'), findsOneWidget);
-  });
-
-  testWidgets('a long question leaves the answer and its buttons in view', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(800, 600);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(app(open: [longQuestion]));
-    await openQuestions(tester);
-
-    expect(answerField.hitTestable(), findsOneWidget);
-    expect(send.hitTestable(), findsOneWidget);
-    expect(find.text('Ask for more context').hitTestable(), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('a choice is sent and the question is done with', (tester) async {
-    final sent = <(String, String)>[];
-    Future<AnswerFailure?> keep(Reaction _, String id, String text) async {
-      sent.add((id, text));
-      return null;
-    }
-
-    await tester.pumpWidget(app(open: [first], onReact: keep));
-    await openQuestions(tester);
-    expect(tester.widget<FilledButton>(send).onPressed, isNull);
-    await tapOn(tester, find.widgetWithText(OutlinedButton, 'Hi'));
-    expect(typed(tester), 'Hi');
-    await tapOn(tester, send);
-    await tester.pump();
-
-    expect(sent, [('greeting-q1', 'Hi')]);
-    expect(find.textContaining('Your answer was sent'), findsOneWidget);
-    expect(mark, findsNothing);
-  });
-
-  testWidgets('typed text survives a failure, a refresh and other questions', (
-    tester,
-  ) async {
-    Future<AnswerFailure?> refuse(Reaction _, String id, String text) async =>
-        const AnswerFailure(problem: AnswerProblem.serverUnreachable);
-    Widget showing({BoardFailure? failure, List<QuestionDto>? open}) => app(
-      open: open ?? [first, second],
-      questionsFailure: failure,
-      onReact: refuse,
-    );
-
-    await tester.pumpWidget(showing());
-    await openQuestions(tester);
-    await tester.enterText(answerField, 'Hello.\nWith a stop.');
-    await tester.pump();
-    await tapOn(tester, send);
-    await tester.pump();
-    expect(find.textContaining('Your answer was not sent'), findsOneWidget);
-    expect(typed(tester), 'Hello.\nWith a stop.');
-
-    await tester.showKeyboard(answerField);
-    await tester.pumpWidget(showing(failure: BoardFailure.serverUnreachable));
-    final editor = tester.widget<EditableText>(
-      find.descendant(of: answerField, matching: find.byType(EditableText)),
-    );
-    expect(editor.focusNode.hasFocus, isTrue);
-    expect(typed(tester), 'Hello.\nWith a stop.');
-    await tester.tap(find.text('Is a footer wanted?'));
-    await tester.pump();
-    expect(typed(tester), '');
-    await tester.tap(rail(Section.board));
-    await tester.pump();
-    await openQuestions(tester);
-    await tester.tap(find.text('Hello or hi?').first);
-    await tester.pump();
-    expect(typed(tester), 'Hello.\nWith a stop.');
-
-    final taken = question(
-      'greeting-q1',
-      'Hello or hi?',
-      later: [turn(TurnKind.answered, 'barn', words: 'Hi')],
-      stage: QuestionStage.settled,
-    );
-    await tester.pumpWidget(
-      app(open: [second], settled: [taken], onReact: refuse),
-    );
-    expect(find.text('barn answered 3 min ago'), findsOneWidget);
-    expect(find.text('What you typed and did not send'), findsOneWidget);
-    expect(find.text('Hello.\nWith a stop.'), findsOneWidget);
-  });
-
-  testWidgets('answered questions can be read', (tester) async {
-    await tester.pumpWidget(app(settled: [answered]));
-    expect(mark, findsNothing);
-    await openQuestions(tester);
-    expect(find.text('Nothing waits for you.'), findsOneWidget);
-    expect(find.text('The short one.'), findsOneWidget);
-    expect(answerField, findsNothing);
-  });
-
-  testWidgets('more context is asked for without a note and only once', (
-    tester,
-  ) async {
-    final sent = <(Reaction, String)>[];
-    Future<AnswerFailure?> keep(
-      Reaction reaction,
-      String _,
-      String text,
-    ) async {
-      sent.add((reaction, text));
-      return null;
-    }
-
-    await tester.pumpWidget(app(open: [first], onReact: keep));
-    await openQuestions(tester);
-    await tapOn(tester, moreContext);
-    await tester.pump();
-    expect(sent, [(Reaction.moreContext, '')]);
-    expect(find.textContaining('A plume explains this next'), findsOneWidget);
-    expect(moreContext, findsNothing);
-    expect(mark, findsNothing);
-
-    await tester.pumpWidget(app(unclear: [unclear], onReact: keep));
-    expect(mark, findsNothing);
-    expect(find.text('Nothing waits for you.'), findsOneWidget);
-    expect(find.text('Waiting for tawny to explain'), findsNWidgets(2));
-    expect(find.text('Who reads it?'), findsOneWidget);
-    expect(moreContext, findsNothing);
-    await tester.enterText(answerField, 'Hello.');
-    await tester.pump();
-    await tapOn(tester, send);
-    await tester.pump();
-    expect(sent.last, (Reaction.answer, 'Hello.'));
-
-    await tester.pumpWidget(app(open: [explained], onReact: keep));
-    expect(mark, findsOneWidget);
-    expect(find.text('snowy explained 3 min ago'), findsOneWidget);
-    expect(find.text('Which word greets children?'), findsNWidgets(2));
-    expect(find.text('Before that'), findsOneWidget);
-    expect(find.textContaining('Hello or hi?'), findsOneWidget);
-    expect(find.text('barn wanted more context 3 min ago'), findsOneWidget);
-    expect(moreContext, findsOneWidget);
-  });
-
-  testWidgets('what is typed goes along as the note and survives a failure', (
-    tester,
-  ) async {
-    final failures = <AnswerFailure?>[
-      const AnswerFailure(problem: AnswerProblem.serverUnreachable),
-      null,
-    ];
-    final sent = <String>[];
-    Future<AnswerFailure?> react(Reaction _, String _, String text) async {
-      sent.add(text);
-      return failures.removeAt(0);
-    }
-
-    await tester.pumpWidget(app(open: [first], onReact: react));
-    await openQuestions(tester);
-    await tester.enterText(answerField, 'Who reads it?');
-    await tester.pump();
-    await tapOn(tester, moreContext);
-    await tester.pump();
-    expect(
-      find.textContaining('Your request for more context was not sent'),
-      findsOneWidget,
-    );
-    expect(typed(tester), 'Who reads it?');
-    await tapOn(tester, moreContext);
-    await tester.pump();
-    expect(sent, ['Who reads it?', 'Who reads it?']);
-    await tester.pumpWidget(app(open: [explained], onReact: react));
-    expect(typed(tester), '');
-  });
-
-  testWidgets('works with the keyboard alone', (tester) async {
-    final sent = <String>[];
-    await tester.pumpWidget(
-      app(
-        open: [first],
-        onReact: (_, _, text) async {
-          sent.add(text);
-          return null;
-        },
-      ),
-    );
-    Future<void> press(LogicalKeyboardKey key) async {
-      await tester.sendKeyEvent(key);
-      await tester.pump();
-    }
-
-    await press(LogicalKeyboardKey.tab);
-    await press(LogicalKeyboardKey.tab);
-    await press(LogicalKeyboardKey.tab);
-    await press(LogicalKeyboardKey.tab);
-    await press(LogicalKeyboardKey.enter);
-    expect(find.text('Why it matters'), findsOneWidget);
-    for (var tabs = 0; tabs < 12 && typed(tester).isEmpty; tabs++) {
-      await press(LogicalKeyboardKey.tab);
-      final focused = FocusManager.instance.primaryFocus?.context;
-      if (focused?.findAncestorWidgetOfExactType<OutlinedButton>() != null) {
-        await press(LogicalKeyboardKey.enter);
-      }
-    }
-    expect(typed(tester), 'Hello');
-    for (var tabs = 0; tabs < 3; tabs++) {
-      final focused = FocusManager.instance.primaryFocus?.context;
-      if (focused?.findAncestorWidgetOfExactType<TextField>() != null) {
-        break;
-      }
-      await press(LogicalKeyboardKey.tab);
-    }
-    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-    await tester.pump();
-    expect(sent, ['Hello']);
+    expect(find.text('Hello: A formal page.'), findsOneWidget);
+    expect(find.text('Answer here'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Hello'), findsNothing);
   });
 
   group('design', () {
@@ -569,7 +313,7 @@ void main() {
         tester.view.physicalSize = Size(width, 700);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final asked = [first, answered];
+        final asked = [first, answered, unclear];
         await tester.pumpWidget(
           app(
             design: designWith([
@@ -600,19 +344,100 @@ void main() {
       });
     }
 
-    testWidgets('marks the rail while a question from a thread waits', (
+    testWidgets('counts the waiting questions on the rail and each thread', (
       tester,
     ) async {
       await tester.pumpWidget(
         app(
           design: designWith([
-            thread(asked: [first]),
+            thread(asked: [first, second]),
+            thread(id: 'old', title: 'Where brains live', asked: [answered]),
           ]),
         ),
       );
-      expect(find.byKey(const Key('design-wait')), findsOneWidget);
+      expect(
+        find.descendant(of: mark, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Design, 2 wait for your answer'),
+        findsOneWidget,
+      );
+      await openDesign(tester);
+      final waiting = find.byKey(const Key('waiting-plume-identity'));
+      expect(
+        find.descendant(of: waiting, matching: find.text('2 questions wait')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('waiting-old')), findsNothing);
       await tester.pumpWidget(app(design: designWith([thread()])));
-      expect(find.byKey(const Key('design-wait')), findsNothing);
+      expect(mark, findsNothing);
+    });
+
+    testWidgets('a question is a message answered in the thread itself', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(asked: [first, answered]),
+          ]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      expect(find.text('tawny asks about greeting, 3 min ago'), findsWidgets);
+      expect(find.text('Hi: A casual page.'), findsOneWidget);
+      expect(
+        find.text('barn answered 3 min ago: The short one.'),
+        findsOneWidget,
+      );
+      expect(find.text('Answer here'), findsNothing);
+      expect(find.text('Answer, no decision'), findsNothing);
+      final answering = find.byWidgetPredicate(
+        (one) =>
+            one is TextField &&
+            one.decoration?.hintText ==
+                'Answer the waiting question in your own words',
+      );
+      expect(answering, findsOneWidget);
+
+      await tester.enterText(answering, 'Hello, for everyone.');
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
+      await tester.pump();
+      expect(desk.calls, ['say plume-identity Hello, for everyone.']);
+
+      expect(moreContext, findsOneWidget);
+      await tapOn(tester, moreContext);
+      await tester.pumpAndSettle();
+      expect(desk.calls.last, 'more context greeting-q1');
+      expect(find.textContaining('Asked for more context'), findsOneWidget);
+    });
+
+    testWidgets('opens on the thread whose question waited longest', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(
+          opensOnQuestions: true,
+          design: designWith([
+            thread(asked: [second]),
+            thread(
+              id: 'old',
+              title: 'Where brains live',
+              drafts: const [],
+              asked: [first],
+            ),
+          ], longestWaiting: 'old'),
+        ),
+      );
+      expect(find.text('Where brains live'), findsWidgets);
+      expect(find.text('Hello: A formal page.'), findsOneWidget);
     });
 
     testWidgets('the big picture starts feature threads and drafts nothing', (
@@ -824,46 +649,6 @@ void main() {
       expect(desk.calls.last, 'say plume-identity Daily, over the connection.');
       expect(composed(tester), '');
     });
-
-    testWidgets(
-      'a question from the swarm is answered in its thread as a decision',
-      (tester) async {
-        tester.view.physicalSize = const Size(1440, 900);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final desk = FakeDesk();
-        await tester.pumpWidget(
-          app(
-            design: designWith([
-              thread(asked: [first]),
-            ]),
-            desk: desk,
-          ),
-        );
-        await openDesign(tester);
-        expect(find.text('tawny needs a decision'), findsOneWidget);
-        await tester.ensureVisible(find.text('Answer here'));
-        await tester.tap(find.text('Answer here'));
-        await tester.pumpAndSettle();
-        await tester.enterText(field('Your answer'), 'Hello');
-        await tester.enterText(
-          field('Decided, in one line'),
-          'Greet with hello',
-        );
-        await tester.enterText(field('Why'), 'It suits every reader.');
-        await tester.tap(find.text('Answer and record the decision'));
-        await tester.pumpAndSettle();
-        expect(desk.calls, ['answer greeting-q1 Hello Greet with hello']);
-
-        await tester.ensureVisible(find.text('Answer, no decision'));
-        await tester.tap(find.text('Answer, no decision'));
-        await tester.pumpAndSettle();
-        await tester.enterText(field('Your answer'), 'Hi');
-        await tester.tap(find.text('Send the answer'));
-        await tester.pumpAndSettle();
-        expect(desk.calls.last, 'answer greeting-q1 Hi -');
-      },
-    );
 
     testWidgets(
       'a decision is worded anew and its earlier wording stays visible',
@@ -1241,8 +1026,10 @@ void main() {
         await tester.pumpWidget(
           app(
             clusters: sampleClusters,
-            design: designWith([thread(), brainsThread()]),
-            open: [first],
+            design: designWith([
+              thread(asked: [first]),
+              brainsThread(),
+            ]),
             atlasDesk: desk,
           ),
         );
@@ -1374,7 +1161,7 @@ void main() {
     );
 
     testWidgets(
-      'lineage raised question opens in Questions and zoom controls work',
+      'lineage raised question opens in its thread and zoom controls work',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1;
@@ -1387,8 +1174,10 @@ void main() {
         await tester.pumpWidget(
           app(
             clusters: sampleClusters,
-            design: designWith([thread(), brainsThread()]),
-            open: [first],
+            design: designWith([
+              thread(asked: [first]),
+              brainsThread(),
+            ]),
             atlasDesk: desk,
           ),
         );
@@ -1408,7 +1197,7 @@ void main() {
           find.text('Should a rejoining plume keep a rotated token?'),
         );
         await tester.pumpAndSettle();
-        expect(find.text('tawny asked 3 min ago'), findsOneWidget);
+        expect(find.text('tawny asks about greeting, 3 min ago'), findsWidgets);
         expect(tester.takeException(), isNull);
       },
     );

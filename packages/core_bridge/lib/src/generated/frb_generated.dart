@@ -1658,11 +1658,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DesignDto dco_decode_design_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return DesignDto(
       threads: dco_decode_list_thread_dto(arr[0]),
       waitingQuestions: dco_decode_u_32(arr[1]),
+      longestWaiting: dco_decode_opt_String(arr[2]),
     );
   }
 
@@ -2676,9 +2677,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_threads = sse_decode_list_thread_dto(deserializer);
     var var_waitingQuestions = sse_decode_u_32(deserializer);
+    var var_longestWaiting = sse_decode_opt_String(deserializer);
     return DesignDto(
       threads: var_threads,
       waitingQuestions: var_waitingQuestions,
+      longestWaiting: var_longestWaiting,
     );
   }
 
@@ -3938,6 +3941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_thread_dto(self.threads, serializer);
     sse_encode_u_32(self.waitingQuestions, serializer);
+    sse_encode_opt_String(self.longestWaiting, serializer);
   }
 
   @protected

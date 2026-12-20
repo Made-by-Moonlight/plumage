@@ -47,7 +47,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> ListThreads<'_, S, C> {
         let mut views = Vec::new();
         for stored in threads {
             let mut questions = Vec::new();
-            for name in thread::items_from(&stored.thread.id, &all) {
+            for name in thread::items_from(&stored.thread, &all) {
                 let detail = self.store.detail(name).await.map_err(unavailable)?;
                 let asked = detail.into_iter().flat_map(|detail| detail.questions);
                 questions.extend(asked.filter_map(|question| asked_about(question, &items, now)));

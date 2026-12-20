@@ -10,9 +10,14 @@ import 'failures.dart';
 import 'item_sheet.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, required this.server});
+  const HomePage({
+    super.key,
+    required this.server,
+    this.opensOnQuestions = false,
+  });
 
   final String server;
+  final bool opensOnQuestions;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -24,8 +29,6 @@ class _HomePageState extends State<HomePage> {
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
-  QuestionsDto? questions;
-  BoardFailure? questionsFailure;
   DesignDto? design;
   BoardFailure? designFailure;
   ClustersDto? clusters;
@@ -54,7 +57,6 @@ class _HomePageState extends State<HomePage> {
       if (mounted) {
         setState(() {
           boardFailure = connectFailure;
-          questionsFailure = connectFailure;
           designFailure = connectFailure;
           atlasFailure = connectFailure;
         });
@@ -72,7 +74,6 @@ class _HomePageState extends State<HomePage> {
     if (current != null) {
       await Future.wait([
         loadBoard(current),
-        loadQuestions(current),
         loadDesign(current),
         loadAtlas(current),
       ]);
@@ -125,22 +126,6 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> loadQuestions(BoardClient current) async {
-    try {
-      final loaded = await current.questions();
-      if (mounted) {
-        setState(() {
-          questions = loaded;
-          questionsFailure = null;
-        });
-      }
-    } on BoardFailure catch (failure) {
-      if (mounted) {
-        setState(() => questionsFailure = failure);
-      }
-    }
-  }
-
   Future<void> loadDesign(BoardClient current) async {
     try {
       final loaded = await current.design();
@@ -173,38 +158,12 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<AnswerFailure?> react(
-    Reaction reaction,
-    String questionId,
-    String text,
-  ) async {
-    final current = client;
-    if (current == null) {
-      return const AnswerFailure(problem: AnswerProblem.serverUnreachable);
-    }
-    try {
-      await switch (reaction) {
-        Reaction.answer => current.answer(questionId: questionId, text: text),
-        Reaction.moreContext => current.requestContext(
-          questionId: questionId,
-          missing: text,
-        ),
-      };
-    } on AnswerFailure catch (failure) {
-      return failure;
-    }
-    unawaited(load());
-    return null;
-  }
-
   @override
   Widget build(BuildContext context) {
     return AppShell(
       server: widget.server,
       board: board,
       boardFailure: boardFailure,
-      questions: questions,
-      questionsFailure: questionsFailure,
       design: design,
       designFailure: designFailure,
       clusters: clusters,
@@ -218,7 +177,7 @@ class _HomePageState extends State<HomePage> {
         failure: startFailure,
         onStart: () => unawaited(startPlumage()),
       ),
-      onReact: react,
+      opensOnQuestions: widget.opensOnQuestions,
     );
   }
 }
@@ -344,18 +303,8 @@ class ClientDesk implements DesignDesk {
   }
 
   @override
-  Future<DesignFailure?> answer(
-    String question,
-    String text,
-    RulingInput? ruling,
-  ) => call(
-    (client) => ruling == null
-        ? client.answer(questionId: question, text: text)
-        : client.decideQuestion(
-            questionId: question,
-            answer: text,
-            ruling: ruling,
-          ),
+  Future<DesignFailure?> moreContext(String question) => call(
+    (client) => client.requestContext(questionId: question, missing: ''),
   );
 }
 

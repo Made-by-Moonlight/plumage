@@ -117,6 +117,11 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         }
         .into(),
         follows: texts(&thread.follows),
+        opened_for: thread
+            .opened_for
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
     }
 }
 

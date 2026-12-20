@@ -239,6 +239,7 @@ mod relay {
                 "withdraw_question",
                 "release",
                 "file_thread",
+                "answer_question",
                 "reply"
             ]
         );

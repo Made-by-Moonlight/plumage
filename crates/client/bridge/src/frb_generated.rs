@@ -1891,9 +1891,11 @@ impl SseDecode for crate::api::DesignDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_threads = <Vec<crate::api::ThreadDto>>::sse_decode(deserializer);
         let mut var_waitingQuestions = <u32>::sse_decode(deserializer);
+        let mut var_longestWaiting = <Option<String>>::sse_decode(deserializer);
         return crate::api::DesignDto {
             threads: var_threads,
             waiting_questions: var_waitingQuestions,
+            longest_waiting: var_longestWaiting,
         };
     }
 }
@@ -3361,6 +3363,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::DesignDto {
         [
             self.threads.into_into_dart().into_dart(),
             self.waiting_questions.into_into_dart().into_dart(),
+            self.longest_waiting.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -4331,6 +4334,7 @@ impl SseEncode for crate::api::DesignDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <Vec<crate::api::ThreadDto>>::sse_encode(self.threads, serializer);
         <u32>::sse_encode(self.waiting_questions, serializer);
+        <Option<String>>::sse_encode(self.longest_waiting, serializer);
     }
 }
 

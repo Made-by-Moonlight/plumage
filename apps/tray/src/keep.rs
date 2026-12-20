@@ -61,8 +61,16 @@ where
         next
     }
 
-    async fn open(&self) -> Next {
-        if let Some(opener) = self.surroundings.opener()
+    async fn open(&self, on_questions: bool) -> Next {
+        let opener = self.surroundings.opener();
+        let opener = opener.map(|opener| {
+            if on_questions {
+                opener.on_questions()
+            } else {
+                opener
+            }
+        });
+        if let Some(opener) = opener
             && let Err(error) = opener.open().await
         {
             eprintln!("plumage-tray: {error}");
@@ -118,7 +126,11 @@ pub async fn keep<R, B, C, M>(
                 Ok(Next::Leave) => return,
                 Ok(Next::Open) => {
                     let here = Arc::clone(&screen);
-                    doing.spawn(async move { here.open().await });
+                    doing.spawn(async move { here.open(false).await });
+                }
+                Ok(Next::OpenQuestions) => {
+                    let here = Arc::clone(&screen);
+                    doing.spawn(async move { here.open(true).await });
                 }
                 Err(error) => {
                     eprintln!("plumage-tray: a task failed: {error}");

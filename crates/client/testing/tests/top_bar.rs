@@ -214,10 +214,14 @@ mod top_bar {
             [
                 "Plumage",
                 "Connected to plumage.test:7777",
-                "2 design questions waiting for you",
+                "[2 design questions waiting for you]",
                 "On this computer",
             ]
         );
+        assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
+        scene.bar.can_open(Some(Window::Terminal));
+        assert!(has(&scene.looked(), "2 design questions waiting for you"));
+        scene.bar.can_open(Some(Window::App));
 
         let answer = |id: &str| {
             let answer = "That one.".parse().unwrap();
@@ -230,14 +234,14 @@ mod top_bar {
         block_on(scene.board.ask(&"two".parse().unwrap(), &holder, &asking())).unwrap();
         assert_eq!(scene.looked().questions, 2);
         answer("one-q1");
-        assert!(has(&scene.looked(), "1 design question waiting for you"));
+        assert!(has(&scene.looked(), "[1 design question waiting for you]"));
         scene.board.go_offline(true);
         assert_eq!(scene.looked().questions, 1);
         scene.board.go_offline(false);
         answer("two-q1");
         let panel = scene.looked();
         assert_eq!((panel.questions, panel.face().is_asking), (0, false));
-        assert!(!has(&panel, "1 design question waiting for you"));
+        assert!(!has(&panel, "[1 design question waiting for you]"));
     }
 
     #[test]

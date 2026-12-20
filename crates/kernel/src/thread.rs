@@ -213,6 +213,9 @@ pub struct Thread {
     pub kind: ThreadKind,
     /// Decisions of other threads, such as the big picture's, that it follows from.
     pub follows: BTreeSet<DecisionId>,
+    /// The item it was opened for, when a plume asked about an item that came from no thread.
+    /// Questions about that item, its verifications and its reworks are answered here.
+    pub opened_for: Option<ItemName>,
 }
 
 /// How a thread is named and filed. Only what is set changes.
@@ -314,6 +317,7 @@ mod tests {
     #[test]
     fn an_edit_holds_and_keeps_what_came_before() {
         let thread = Thread {
+            opened_for: None,
             id: ThreadId::parse("tokens").unwrap(),
             title: Title::parse("Tokens").unwrap(),
             tags: BTreeSet::new(),
