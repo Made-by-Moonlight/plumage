@@ -1,13 +1,8 @@
 use plumage_kernel::Prose;
 
-use crate::brain::{Entry, over_the_limit};
+pub use plumage_kernel::BrainField as Field;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Field {
-    Kind,
-    Text,
-    ConfirmedBy,
-}
+use crate::brain::{Entry, over_the_limit};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reconciled {
@@ -58,6 +53,7 @@ pub fn reconcile(base: Option<&Entry>, ours: &Entry, theirs: &Entry) -> Reconcil
         overlaps.push(Field::ConfirmedBy);
     }
     let (stale, _) = scalar(base.map(|b| &b.stale), &ours.stale, &theirs.stale);
+    let (retired, _) = scalar(base.map(|b| &b.retired), &ours.retired, &theirs.retired);
     let (text, clash) = scalar(base.map(|b| &b.text), &ours.text, &theirs.text);
     let text = if clash {
         overlaps.push(Field::Text);
@@ -88,6 +84,7 @@ pub fn reconcile(base: Option<&Entry>, ours: &Entry, theirs: &Entry) -> Reconcil
             links: set(&base.links, &ours.links, &theirs.links),
             confirmed_by,
             stale,
+            retired,
         },
         overlaps,
     }

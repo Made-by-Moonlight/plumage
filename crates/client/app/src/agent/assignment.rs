@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{CardState, Checked, ItemDetail};
 
-use crate::{Crossing, Needed};
+use crate::{BriefBrain, Crossing, Needed};
 use plumage_kernel::{
     BranchName, CheckCommand, CommitId, Decision, ItemName, Outcome, PlumeName, Prose, Question,
     RepoName,
@@ -32,6 +32,8 @@ pub struct Assignment {
     /// `whoami`. Nothing here is a reason to stop: the plume that submits later brings the default
     /// branch in first.
     pub crossings: Vec<Crossing>,
+    /// Matching entries from the brain, ordered by exact path, tag and repo matches first.
+    pub brain: BriefBrain,
 }
 
 /// A repo to read, at its latest default branch. Nothing written there is kept or submitted.

@@ -1,7 +1,9 @@
 use std::future::Future;
 
-use plumage_backend_domain::{Entry, Field, PageError};
-use plumage_kernel::{EntryName, Fault, ItemName, Line, PlumeName, UnixMillis};
+use plumage_backend_domain::{Entry, PageError};
+use plumage_kernel::{EntryName, Fault, ItemName, Line, PlumeName};
+
+pub use plumage_kernel::{BrainFreshness as Freshness, BrainOverlap as Overlap};
 
 /// Who a write is on behalf of. A store that keeps history records it with each change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,17 +21,6 @@ pub struct Kept {
     pub entry: Result<Entry, PageError>,
 }
 
-/// How current the local copy of a brain is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Freshness {
-    /// There is no remote: the copy is the brain.
-    Local,
-    /// The remote was last reached at this time.
-    Synced(UnixMillis),
-    /// The remote has not been reached since the copy was made, or not yet.
-    NeverSynced,
-}
-
 /// What a store holds, ordered by name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Brain {
@@ -45,13 +36,6 @@ pub struct Edit {
     pub base: Option<Entry>,
     pub entry: Entry,
     pub author: Author,
-}
-
-/// Fields two edits of one entry changed differently.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Overlap {
-    pub name: EntryName,
-    pub fields: Vec<Field>,
 }
 
 /// What a write left in the store. When someone else changed the entry since the writer read it,

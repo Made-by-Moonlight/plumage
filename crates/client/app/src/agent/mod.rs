@@ -1,9 +1,11 @@
 mod assignment;
+mod brain;
 mod reply;
 mod session;
 mod wording;
 
 pub use assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
+pub use brain::{BrainCallError, BrainLearn};
 pub use reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 pub use session::{
     AgentSession, AskPersonError, Division, FilesKept, GiveBackError, Handoff, Inquiry,

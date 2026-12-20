@@ -6,14 +6,14 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use plumage_backend_app::{
     Brain, BrainStore, BrainStoreError, Clock, Edit, Freshness, Kept, Overlap, Written,
 };
-use plumage_backend_domain::{Entry, settle};
+use plumage_backend_domain::{Entry, PageError, settle};
 use plumage_kernel::{EntryName, Fault, UnixMillis};
 
 use crate::InjectedFault;
 
 #[derive(Debug, Default)]
 struct Held {
-    entries: BTreeMap<EntryName, Entry>,
+    entries: BTreeMap<EntryName, Result<Entry, PageError>>,
     synced_at: Option<UnixMillis>,
 }
 
@@ -37,6 +37,14 @@ impl<C: Clock> InMemoryBrainStore<C> {
         self.unreachable.store(unreachable, Ordering::SeqCst);
     }
 
+    pub fn put_broken(&self, name: EntryName, error: PageError) {
+        self.held().entries.insert(name, Err(error));
+    }
+
+    pub fn put_raw(&self, name: EntryName, entry: Entry) {
+        self.held().entries.insert(name, Ok(entry));
+    }
+
     fn held(&self) -> MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -51,13 +59,13 @@ impl<C: Clock> InMemoryBrainStore<C> {
     fn write_now(&self, edit: &Edit) -> Result<Written, BrainStoreError> {
         self.unreachable()?;
         let mut held = self.held();
-        let settled = settle(
-            edit.base.as_ref(),
-            &edit.entry,
-            held.entries.get(&edit.name),
-        );
+        let current = match held.entries.get(&edit.name) {
+            Some(Ok(entry)) => Some(entry),
+            Some(Err(_)) | None => None,
+        };
+        let settled = settle(edit.base.as_ref(), &edit.entry, current);
         held.entries
-            .insert(edit.name.clone(), settled.entry.clone());
+            .insert(edit.name.clone(), Ok(settled.entry.clone()));
         held.synced_at = Some(self.clock.now());
         let overlap = (!settled.overlaps.is_empty()).then(|| Overlap {
             name: edit.name.clone(),
@@ -79,7 +87,7 @@ impl<C: Clock> BrainStore for InMemoryBrainStore<C> {
                 .iter()
                 .map(|(name, entry)| Kept {
                     name: name.clone(),
-                    entry: Ok(entry.clone()),
+                    entry: entry.clone(),
                 })
                 .collect(),
             freshness: held

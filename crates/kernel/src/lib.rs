@@ -1,3 +1,4 @@
+mod brain;
 mod commit_id;
 mod craft;
 mod curation;
@@ -19,6 +20,10 @@ mod usage;
 mod verdict;
 mod verify_when;
 
+pub use brain::{
+    BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
+    FeatureItemState, FeatureSummary, ThreadDecision,
+};
 pub use commit_id::{CommitId, CommitIdError};
 pub use craft::Craft;
 pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};

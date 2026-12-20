@@ -8,10 +8,10 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Asking, BoardApi, BoardApiError, Clock,
-        DesignApiError, Doing, Draft, Keeper, PlumeSetup, ReadRepoError, RecordAnswerError,
-        RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami, WhoamiError,
-        WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Asking, BoardApi, BoardApiError, BrainCallError,
+        BrainLearn, Clock, DesignApiError, Doing, Draft, Keeper, PlumeSetup, ReadRepoError,
+        RecordAnswerError, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami,
+        WhoamiError, WriteReplyError,
     };
     use plumage_client_domain::{Brief, CardState, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -20,9 +20,10 @@ mod designer {
         InjectedFault,
     };
     use plumage_kernel::{
-        AnswerText, Awaited, Choice, Choices, Closing, DecisionId, DraftItem, Fault, ItemName,
-        Message, PlumeName, ProposedRepo, QuestionId, RepoName, Ruling, Settled, Stage, Statement,
-        Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis,
+        AnswerText, Awaited, BrainEntry, Choice, Choices, Closing, CommitId, Decision, DecisionId,
+        DraftItem, EntryKind, EntryName, Fault, ItemName, Line, Message, PlumeName, ProposedRepo,
+        QuestionId, Recorded, RepoName, Ruling, SentItem, Settled, Stage, Statement, Tag, Thread,
+        ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -377,6 +378,7 @@ mod designer {
             tags: Vec::new(),
             repo: source(),
             repos: vec![source()],
+            model: None,
         }
     }
 
@@ -799,5 +801,168 @@ mod designer {
             block_on(session.record_answer(&question, &answer)),
             Err(RecordAnswerError::SessionOver)
         ));
+    }
+
+    fn recorded_decision(
+        thread: &ThreadId,
+        by: &PlumeName,
+        at: UnixMillis,
+        decided: &str,
+        why: &str,
+    ) -> Decision {
+        Decision {
+            id: DecisionId::of(thread, 1),
+            first: Recorded {
+                by: by.clone(),
+                at,
+                ruling: Ruling {
+                    decided: decided.parse().unwrap(),
+                    why: why.parse().unwrap(),
+                    considered: Vec::new(),
+                },
+            },
+            edits: Vec::new(),
+            answers: None,
+        }
+    }
+
+    fn seed_designer_context(board: &FakeBoardApi, at: UnixMillis) {
+        let ana = PlumeName::parse("ana").unwrap();
+        let big_id = ThreadId::parse("big-picture").unwrap();
+        let big_decision = recorded_decision(
+            &big_id,
+            &ana,
+            at,
+            "Keep domain pure.",
+            "Fast deterministic tests.",
+        );
+        board.thread_waits(Thread {
+            id: big_id,
+            title: Title::parse("Big picture").unwrap(),
+            kind: ThreadKind::BigPicture,
+            decisions: vec![big_decision],
+            awaited: None,
+            ..waiting(at)
+        });
+        let other_id = ThreadId::parse("billing").unwrap();
+        let other_decision =
+            recorded_decision(&other_id, &ana, at, "Bill monthly.", "Simple invoicing.");
+        let sent_draft = DraftItem {
+            name: ItemName::parse("invoice-job").unwrap(),
+            title: Title::parse("Send monthly invoices").unwrap(),
+            decision: other_decision.id.clone(),
+            tags: BTreeSet::new(),
+            outcome: "Invoices go out monthly.".parse().unwrap(),
+            why: None,
+            repo: Some(repo()),
+            checks: Vec::new(),
+            paths: Vec::new(),
+            out_of_scope: Vec::new(),
+            reads: BTreeSet::new(),
+            needs: BTreeSet::new(),
+            issues: BTreeSet::new(),
+        };
+        block_on(board.add(&Draft {
+            name: sent_draft.name.clone(),
+            title: sent_draft.title.clone(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(sent_draft.outcome.clone()),
+                repo: Some(repo()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
+        }))
+        .unwrap();
+        board.thread_waits(Thread {
+            id: other_id,
+            title: Title::parse("Billing").unwrap(),
+            decisions: vec![other_decision],
+            sent: vec![SentItem {
+                draft: sent_draft,
+                by: ana,
+                at,
+            }],
+            awaited: None,
+            ..waiting(at)
+        });
+        board.thread_waits(waiting(at));
+        for (raw, kind, text, stale) in [
+            (
+                "arch-decision",
+                EntryKind::Decision,
+                "Use gRPC between server and roost.",
+                false,
+            ),
+            (
+                "billing-feature",
+                EntryKind::Feature,
+                "Monthly billing pipeline.",
+                true,
+            ),
+        ] {
+            board.put_brain_entry(BrainEntry {
+                name: EntryName::parse(raw).unwrap(),
+                kind,
+                text: text.parse().unwrap(),
+                repos: vec![repo()],
+                paths: Vec::new(),
+                tags: Vec::new(),
+                links: Vec::new(),
+                confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+                stale,
+                over_limit: false,
+                retired: false,
+            });
+        }
+    }
+
+    #[test]
+    fn a_designer_gets_every_decision_and_feature_and_updates_the_brain() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        seed_designer_context(&board, UnixMillis::new(100));
+
+        let mut session = replying(&board);
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
+        assert!(!failed, "{text}");
+        let big_pos = text.find("Keep domain pure.").unwrap();
+        let billing_pos = text.find("Bill monthly.").unwrap();
+        assert!(
+            big_pos < billing_pos,
+            "big picture decisions must come first"
+        );
+        for part in [
+            "Decisions across threads (big picture first):",
+            "(big picture)",
+            "Features:",
+            "Item invoice-job (\"Send monthly invoices\"): open",
+            "From the brain:",
+            "- arch-decision (decision)",
+            "- billing-feature (feature) [STALE]",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+
+        assert!(matches!(
+            block_on(session.confirm_entry(&EntryName::parse("billing-feature").unwrap(), None)),
+            Err(BrainCallError::MissingCommit)
+        ));
+        let sha = CommitId::parse(&"c".repeat(40)).unwrap();
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Learn(BrainLearn {
+            name: EntryName::parse("infra-repo").unwrap(),
+            kind: EntryKind::Repo,
+            text: "Infra deploys plumage-server.".parse().unwrap(),
+            repos: vec![RepoName::parse("infra").unwrap()],
+            paths: vec![Line::parse("deploy").unwrap()],
+            tags: Vec::new(),
+            links: Vec::new(),
+            confirmed_by: Some(sha),
+        })));
+        assert!(
+            !failed && text.contains("Recorded brain entry `infra-repo`"),
+            "{text}"
+        );
     }
 }

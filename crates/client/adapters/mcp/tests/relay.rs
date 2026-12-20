@@ -83,6 +83,7 @@ mod relay {
                 tags: Vec::new(),
                 repo: source.clone(),
                 repos: vec![source],
+                model: None,
             };
             let session = AgentSession::open(self.board.clone(), self.files.clone(), seat)
                 .await
@@ -246,7 +247,11 @@ mod relay {
                 "read_repo",
                 "file_thread",
                 "answer_question",
-                "reply"
+                "reply",
+                "recall",
+                "learn",
+                "confirm_entry",
+                "retire_entry"
             ]
         );
         assert!(matches!(guest.standing(), Standing::NothingAsked));

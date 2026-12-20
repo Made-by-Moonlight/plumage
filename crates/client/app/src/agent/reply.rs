@@ -8,9 +8,11 @@ use plumage_kernel::{
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
 use crate::{
-    BoardApi, BoardApiError, CheckoutError, DesignApiError, ReadOrder, Replies, Reply, RepoSource,
-    Workspaces, full_reason,
+    BoardApi, BoardApiError, BrainApi, BrainApiError, BrainBriefQuery, CheckoutError,
+    DesignApiError, DesignerBrain, ReadOrder, Replies, Reply, RepoSource, Workspaces, full_reason,
 };
+
+const DESIGNER_LESSON_LIMIT: usize = 12;
 
 /// Everything a designer's agent is told about the one reply it writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,9 @@ pub struct DesignJob {
     /// What plumes asked about the thread's items and nobody settled, oldest first. A person
     /// answers them in the thread, in their own words.
     pub questions: Vec<AskedQuestion>,
+    /// Every recorded decision across threads, every feature with its board items' states, and
+    /// every decision, feature, repo and relevant lesson from the brain.
+    pub brain: DesignerBrain,
 }
 
 /// A designer's reply was not written in its thread.
@@ -88,7 +93,10 @@ pub enum RecordAnswerError {
 
 impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
     /// Gives a designer's agent its thread, as it is now. The plume must still hold its reply.
-    pub async fn designer_whoami(&mut self, thread: &ThreadId) -> Result<Whoami, WhoamiError> {
+    pub async fn designer_whoami(&mut self, thread: &ThreadId) -> Result<Whoami, WhoamiError>
+    where
+        B: BrainApi,
+    {
         if let Stage::Over(_) = self.stage {
             return Ok(Whoami::Done);
         }
@@ -103,6 +111,29 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         };
         match taken {
             Ok(Some((held, questions))) => {
+                let query = designer_query(&held);
+                let brain = match self.board.designer_brain(&query).await {
+                    Ok(brain) => {
+                        for entry in &brain.entries {
+                            self.seen_entries.insert(entry.name.clone(), entry.clone());
+                        }
+                        brain
+                    }
+                    Err(BrainApiError::Unimplemented) => DesignerBrain::default(),
+                    Err(error) => {
+                        let why = full_reason(&error);
+                        self.stage = Stage::Waiting(match &self.stage {
+                            Stage::Waiting(Standing::Designing { .. }) => Standing::Designing {
+                                thread: thread.clone(),
+                                unheard: Some(why),
+                            },
+                            Stage::Waiting(_) | Stage::Working { .. } | Stage::Over(_) => {
+                                Standing::Unanswered { why }
+                            }
+                        });
+                        return Err(WhoamiError::Brain(error));
+                    }
+                };
                 self.stage = Stage::Waiting(Standing::Designing {
                     thread: thread.clone(),
                     unheard: None,
@@ -113,6 +144,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     thread: held,
                     repos: self.seat.repos.clone(),
                     questions,
+                    brain,
                 })))
             }
             Ok(None) => {
@@ -329,5 +361,26 @@ fn answer_refused(error: BoardApiError) -> RecordAnswerError {
         | BoardApiError::BoardUnavailable
         | BoardApiError::Unreachable(_)
         | BoardApiError::BadResponse(_) => RecordAnswerError::NotRecorded(error),
+    }
+}
+
+fn designer_query(thread: &Thread) -> BrainBriefQuery {
+    let mut repos: Vec<RepoName> = thread.repo.iter().cloned().collect();
+    for repo in &thread.reads {
+        if !repos.contains(repo) {
+            repos.push(repo.clone());
+        }
+    }
+    let tags = thread.tags.iter().cloned().collect();
+    let mut parts = vec![thread.title.as_str().to_owned()];
+    for message in thread.messages.iter().rev().take(4) {
+        parts.push(message.text.as_str().to_owned());
+    }
+    BrainBriefQuery {
+        repos,
+        paths: Vec::new(),
+        tags,
+        text: parts.join("\n"),
+        limit: DESIGNER_LESSON_LIMIT,
     }
 }

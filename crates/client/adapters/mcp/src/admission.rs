@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use plumage_client_app::{
-    Admittance, AgentAnswer, AgentCall, AgentSession, BoardApi, McpServer, Replies, Standing,
-    Workspaces,
+    Admittance, AgentAnswer, AgentCall, AgentSession, BoardApi, BrainApi, McpServer, Replies,
+    Standing, Workspaces,
 };
 use tokio::sync::{Mutex, watch};
 
@@ -15,7 +15,7 @@ struct Desk<B, W> {
     standing: watch::Sender<Standing>,
 }
 
-impl<B: BoardApi + Replies, W: Workspaces> Desk<B, W> {
+impl<B: BoardApi + Replies + BrainApi, W: Workspaces> Desk<B, W> {
     async fn take_call(&self, call: AgentCall) -> Option<AgentAnswer> {
         let mut session = self.session.lock().await;
         let session = session.as_mut()?;
@@ -25,7 +25,7 @@ impl<B: BoardApi + Replies, W: Workspaces> Desk<B, W> {
     }
 }
 
-impl<B: BoardApi + Replies, W: Workspaces> Answers for Desk<B, W> {
+impl<B: BoardApi + Replies + BrainApi, W: Workspaces> Answers for Desk<B, W> {
     fn answer(&self, call: AgentCall) -> Answering<'_> {
         Box::pin(self.take_call(call))
     }
@@ -54,7 +54,7 @@ impl<B, W> fmt::Debug for Admitted<B, W> {
     }
 }
 
-impl<B: BoardApi + Replies + 'static, W: Workspaces + 'static> Admitted<B, W> {
+impl<B: BoardApi + Replies + BrainApi + 'static, W: Workspaces + 'static> Admitted<B, W> {
     pub(crate) fn new(
         sessions: Sessions,
         token: Fingerprint,
@@ -74,7 +74,9 @@ impl<B: BoardApi + Replies + 'static, W: Workspaces + 'static> Admitted<B, W> {
     }
 }
 
-impl<B: BoardApi + Replies + 'static, W: Workspaces + 'static> Admittance<B, W> for Admitted<B, W> {
+impl<B: BoardApi + Replies + BrainApi + 'static, W: Workspaces + 'static> Admittance<B, W>
+    for Admitted<B, W>
+{
     fn mcp_server(&self) -> &McpServer {
         &self.server
     }

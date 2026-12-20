@@ -4,6 +4,7 @@
 mod agent;
 mod atlas;
 mod board;
+mod brain;
 mod check;
 mod crossing;
 mod design;
@@ -19,11 +20,11 @@ mod top_bar;
 mod workspace;
 
 pub use agent::{
-    AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
-    Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
-    ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError, SayStatusError, Seat,
-    SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami, WhoamiError,
-    WithdrawError, WorkspaceProblem, WriteReplyError,
+    AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
+    BrainLearn, DesignJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
+    OpenSessionError, Parent, ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError,
+    SayStatusError, Seat, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami,
+    WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
@@ -34,6 +35,10 @@ pub use board::{
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
     ReportChecksError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
     ShowItemError, SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+};
+pub use brain::{
+    BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit,
+    BrainWriteOutcome, BriefBrain, DesignerBrain, MatchedBrainEntry,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use crossing::{Crossing, crossings};

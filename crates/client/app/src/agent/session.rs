@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -6,9 +7,9 @@ use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BranchName, CommitId, Craft, Decision, ItemName, PlumeName, Prose, Question, QuestionId,
-    ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage, Statement, Tag, ThreadId,
-    UnixMillis, Verdict,
+    BrainEntry, BranchName, CommitId, Craft, Decision, EntryName, ItemName, Line, PlumeName, Prose,
+    Question, QuestionId, ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage,
+    Statement, Tag, ThreadId, UnixMillis, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
@@ -17,12 +18,13 @@ use super::wording;
 use crate::crossing;
 use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
-    BoardActions, BoardApi, CheckoutError, ClaimAction, Clock, DesignApiError, Draft,
-    JudgeItemError, Judgement, Leftovers, LoadBoardError, Needed, Opening, Place, PrepareError,
-    Prepared, ProgressNote, ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError,
-    ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
-    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError,
-    WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
+    BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
+    ClaimAction, Clock, DesignApiError, Draft, JudgeItemError, Judgement, Leftovers,
+    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
+    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
+    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
+    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces,
+    full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -34,6 +36,8 @@ pub struct Seat {
     pub repo: RepoSource,
     /// Where items may come from, and what they may read.
     pub repos: Vec<RepoSource>,
+    /// The model this plume runs on, recorded in brain commits when known.
+    pub model: Option<Line>,
     /// What the plume works with, recorded on every item it is given.
     pub craft: Option<Craft>,
 }
@@ -219,6 +223,8 @@ pub enum WhoamiError {
     Reading(#[source] ShowItemError),
     #[error("your thread could not be read")]
     Replying(#[source] DesignApiError),
+    #[error("the brain could not be read")]
+    Brain(#[source] BrainApiError),
 }
 
 /// Notes for whoever works on the item next.
@@ -430,6 +436,7 @@ pub(super) enum Stage {
 
 const MOST_EARLIER_WORK: usize = 5;
 const MOST_REWORKS: u32 = 16;
+const BRIEF_BRAIN_LIMIT: usize = 12;
 
 enum NoItem {
     Yet,
@@ -485,6 +492,8 @@ pub struct AgentSession<B, W> {
     /// Set for a designer's session, which writes one reply in this thread and does nothing else.
     pub(super) replying: Option<ThreadId>,
     pub(super) watch: Option<StatusWatch>,
+    /// Brain entries shown to or written by this session, kept as bases for later edits.
+    pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -521,6 +530,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             replying: None,
             watch: None,
+            seen_entries: BTreeMap::new(),
         })
     }
 
@@ -542,6 +552,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             replying: Some(thread),
             watch: None,
+            seen_entries: BTreeMap::new(),
         }
     }
 
@@ -584,55 +595,89 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     /// Gives the agent its item, claiming one if the plume holds none, with its files in place.
-    pub async fn whoami(&mut self) -> Result<Whoami, WhoamiError> {
-        match &mut self.stage {
+    pub async fn whoami(&mut self) -> Result<Whoami, WhoamiError>
+    where
+        B: BrainApi,
+    {
+        match &self.stage {
             Stage::Over(_) => Ok(Whoami::Done),
-            Stage::Working {
-                assignment,
-                unheard,
-                handed_off,
-            } => {
-                *handed_off = false;
+            Stage::Working { assignment, .. } => {
+                let item_name = assignment.item.card.name.clone();
                 let read = BoardActions { api: &self.board }
-                    .show(&assignment.item.card.name)
+                    .show(&item_name)
                     .await
                     .map_err(WhoamiError::Reading);
-                *unheard = read.as_ref().err().map(|error| full_reason(error));
-                assignment.item = read?;
-                let item = &assignment.item;
-                let place = Place {
-                    plume: self.seat.plume.clone(),
-                    repo: self.seat.repo.name.clone(),
-                };
-                assignment.crossings =
-                    crossing::around(&self.board, &self.workspaces, &place, item).await;
-                assignment
-                    .answered
-                    .retain(|known| known.item != item.card.name);
-                assignment.answered.extend(answered_in(&item.questions));
-                if let Some(decision) = &item.decision {
-                    assignment.decision = Some(decision.clone());
-                }
-                if let Job::Build {
-                    beginning,
-                    conflicts,
-                    unmerged,
-                    ..
-                } = &mut assignment.job
-                {
-                    match beginning {
-                        Beginning::WithoutSavedWork(_) => {}
-                        Beginning::Fresh
-                        | Beginning::Resumed
-                        | Beginning::Continued(_)
-                        | Beginning::Reworking(_) => {
-                            *beginning = Beginning::Resumed;
+                let fresh_item = match read {
+                    Ok(item) => item,
+                    Err(error) => {
+                        if let Stage::Working {
+                            unheard,
+                            handed_off,
+                            ..
+                        } = &mut self.stage
+                        {
+                            *handed_off = false;
+                            *unheard = Some(full_reason(&error));
                         }
+                        return Err(error);
                     }
-                    conflicts.clear();
-                    unmerged.clear();
+                };
+                let query = match &self.stage {
+                    Stage::Working { assignment, .. } => match &assignment.job {
+                        Job::Verify { work, .. } => {
+                            brief_query(&fresh_item, Some(work), &self.seat.repo.name)
+                        }
+                        Job::Build { .. } => brief_query(&fresh_item, None, &self.seat.repo.name),
+                    },
+                    Stage::Waiting(_) | Stage::Over(_) => {
+                        brief_query(&fresh_item, None, &self.seat.repo.name)
+                    }
+                };
+                let brain = self.read_brief_brain(&query).await?;
+                let crossings =
+                    crossing::around(&self.board, &self.workspaces, &self.place(), &fresh_item)
+                        .await;
+                if let Stage::Working {
+                    assignment,
+                    unheard,
+                    handed_off,
+                } = &mut self.stage
+                {
+                    *handed_off = false;
+                    *unheard = None;
+                    assignment.item = fresh_item;
+                    let item = &assignment.item;
+                    assignment
+                        .answered
+                        .retain(|known| known.item != item.card.name);
+                    assignment.answered.extend(answered_in(&item.questions));
+                    if let Some(decision) = &item.decision {
+                        assignment.decision = Some(decision.clone());
+                    }
+                    assignment.brain = brain;
+                    assignment.crossings = crossings;
+                    if let Job::Build {
+                        beginning,
+                        conflicts,
+                        unmerged,
+                        ..
+                    } = &mut assignment.job
+                    {
+                        match beginning {
+                            Beginning::WithoutSavedWork(_) => {}
+                            Beginning::Fresh
+                            | Beginning::Resumed
+                            | Beginning::Continued(_)
+                            | Beginning::Reworking(_) => {
+                                *beginning = Beginning::Resumed;
+                            }
+                        }
+                        conflicts.clear();
+                        unmerged.clear();
+                    }
+                    return Ok(Whoami::Assigned(assignment.clone()));
                 }
-                Ok(Whoami::Assigned(assignment.clone()))
+                Ok(Whoami::Done)
             }
             Stage::Waiting(_) => {
                 let taken = self.take_item().await;
@@ -646,7 +691,27 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
-    async fn take_item(&mut self) -> Result<Whoami, WhoamiError> {
+    async fn read_brief_brain(&mut self, query: &BrainBriefQuery) -> Result<BriefBrain, WhoamiError>
+    where
+        B: BrainApi,
+    {
+        match self.board.brief_brain(query).await {
+            Ok(brain) => {
+                for matched in &brain.entries {
+                    self.seen_entries
+                        .insert(matched.entry.name.clone(), matched.entry.clone());
+                }
+                Ok(brain)
+            }
+            Err(BrainApiError::Unimplemented) => Ok(BriefBrain::default()),
+            Err(error) => Err(WhoamiError::Brain(error)),
+        }
+    }
+
+    async fn take_item(&mut self) -> Result<Whoami, WhoamiError>
+    where
+        B: BrainApi,
+    {
         let assignee = self.seat.assignee();
         let card = BoardActions { api: &self.board }
             .assign_item(&assignee)
@@ -701,6 +766,11 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         };
         self.renew(&card.name).await?;
         let crossings = crossing::around(&self.board, &self.workspaces, &self.place(), &item).await;
+        let query = match &job {
+            Job::Verify { work, .. } => brief_query(&item, Some(work), &self.seat.repo.name),
+            Job::Build { .. } => brief_query(&item, None, &self.seat.repo.name),
+        };
+        let brain = self.read_brief_brain(&query).await?;
         let assignment = Box::new(Assignment {
             plume: self.seat.plume.clone(),
             workspace: self.folder.clone(),
@@ -712,6 +782,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             job,
             reads: beside,
             crossings,
+            brain,
         });
         self.stage = Stage::Working {
             assignment: assignment.clone(),
@@ -1042,7 +1113,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
-    fn place(&self) -> Place {
+    pub(super) fn place(&self) -> Place {
         Place {
             plume: self.seat.plume.clone(),
             repo: self.seat.repo.name.clone(),
@@ -1800,5 +1871,64 @@ fn server_failed_an_act(error: &ActOnClaimError) -> bool {
         | ActOnClaimError::LeaseExpired
         | ActOnClaimError::AlreadyDone
         | ActOnClaimError::InvalidFields(_) => false,
+    }
+}
+
+fn brief_query(
+    item: &ItemDetail,
+    work: Option<&ItemDetail>,
+    seat_repo: &RepoName,
+) -> BrainBriefQuery {
+    let mut repos = Vec::new();
+    let mut push_repo = |repo: &RepoName| {
+        if !repos.contains(repo) {
+            repos.push(repo.clone());
+        }
+    };
+    if let Some(work) = work {
+        if let Some(repo) = &work.brief.repo {
+            push_repo(repo);
+        }
+        for repo in &work.brief.reads {
+            push_repo(repo);
+        }
+    }
+    if let Some(repo) = &item.brief.repo {
+        push_repo(repo);
+    }
+    for repo in &item.brief.reads {
+        push_repo(repo);
+    }
+    if repos.is_empty() {
+        repos.push(seat_repo.clone());
+    }
+    let mut paths = Vec::new();
+    let mut tags = Vec::new();
+    let mut parts = Vec::new();
+    for source in work.into_iter().chain(std::iter::once(item)) {
+        for path in &source.brief.paths {
+            if !paths.contains(path) {
+                paths.push(path.clone());
+            }
+        }
+        for tag in &source.card.tags {
+            if !tags.contains(tag) {
+                tags.push(tag.clone());
+            }
+        }
+        parts.push(source.card.title.as_str().to_owned());
+        if let Some(outcome) = &source.brief.outcome {
+            parts.push(outcome.as_str().to_owned());
+        }
+        if let Some(why) = &source.brief.why {
+            parts.push(why.as_str().to_owned());
+        }
+    }
+    BrainBriefQuery {
+        repos,
+        paths,
+        tags,
+        text: parts.join("\n"),
+        limit: BRIEF_BRAIN_LIMIT,
     }
 }

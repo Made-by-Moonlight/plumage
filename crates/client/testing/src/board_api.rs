@@ -3,19 +3,23 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
-    DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote,
-    Questions, Replies, Reply, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, BrainApi, BrainApiError, BrainAuthor,
+    BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain, CheckReport,
+    ClaimAction, Clock as _, DesignApiError, DesignerBrain, Draft, Edited, ItemChanges, Judgement,
+    MatchedBrainEntry, ModelPrice, PriceChange, ProgressNote, Questions, Replies, Reply, RunReport,
+    Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing,
     ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
-    AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
-    ItemKind, ItemName, Message, Opening, PlumeName, PlumePresence, PlumeRole, Proposal, Prose,
-    Question, QuestionId, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread, ThreadFiling,
-    ThreadId, UnixMillis, Verdict, Withdrawal,
+    AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
+    Decision, EntryDraft, EntryKind, EntryName, Fault, FeatureItem, FeatureItemState,
+    FeatureSummary, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, Message, Opening,
+    PlumeName, PlumePresence, PlumeRole, Proposal, Prose, Question, QuestionId, Remark, ReplyHold,
+    RepoName, Settled, Stage, Step, Thread, ThreadDecision, ThreadFiling, ThreadId, ThreadKind,
+    UnixMillis, Verdict, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -118,6 +122,9 @@ struct State {
     usage: Vec<(ItemName, PlumeName, RunReport)>,
     prices: BTreeMap<String, ModelPrice>,
     design_usage: Vec<(ThreadId, PlumeName, RunReport)>,
+    brain: BTreeMap<EntryName, BrainEntry>,
+    brain_freshness: Option<BrainFreshness>,
+    brain_failures: VecDeque<BrainApiError>,
 }
 
 impl State {
@@ -1688,5 +1695,369 @@ impl BoardApi for FakeBoardApi {
                 .push((thread.clone(), plume.clone(), run.clone())),
         }
         Ok(())
+    }
+}
+
+impl FakeBoardApi {
+    pub fn put_brain_entry(&self, entry: BrainEntry) {
+        self.state().brain.insert(entry.name.clone(), entry);
+    }
+
+    pub fn brain_entry(&self, name: &EntryName) -> Option<BrainEntry> {
+        self.state().brain.get(name).cloned()
+    }
+
+    pub fn fail_next_brain(&self, error: BrainApiError) {
+        self.state().brain_failures.push_back(error);
+    }
+
+    pub fn set_brain_freshness(&self, freshness: BrainFreshness) {
+        self.state().brain_freshness = Some(freshness);
+    }
+}
+
+impl State {
+    fn take_brain_failure(&mut self) -> Result<(), BrainApiError> {
+        if let Some(error) = self.brain_failures.pop_front() {
+            return Err(error);
+        }
+        if self.offline {
+            return Err(BrainApiError::Unreachable(Fault::new(InjectedFault)));
+        }
+        Ok(())
+    }
+}
+
+fn fake_repo_matches(first: &RepoName, second: &RepoName) -> bool {
+    let a = first.as_str().to_lowercase();
+    let b = second.as_str().to_lowercase();
+    if a == b {
+        return true;
+    }
+    match (a.contains('/'), b.contains('/')) {
+        (true, false) => a.rsplit('/').next() == Some(b.as_str()),
+        (false, true) => b.rsplit('/').next() == Some(a.as_str()),
+        (true, true) | (false, false) => false,
+    }
+}
+
+fn fake_covers(entry_path: &str, wanted: &str) -> bool {
+    let entry_path = entry_path.trim_end_matches('/');
+    let wanted = wanted.trim_end_matches('/');
+    wanted == entry_path
+        || wanted
+            .strip_prefix(entry_path)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn fake_paths_overlap(a: &str, b: &str) -> bool {
+    fake_covers(a, b) || fake_covers(b, a)
+}
+
+fn fake_item_state(item: &ItemDetail) -> FeatureItemState {
+    if item.card.withdrawn.is_some() {
+        return FeatureItemState::Withdrawn;
+    }
+    match item.card.state {
+        CardState::Open => FeatureItemState::Open,
+        CardState::Waiting(_) => FeatureItemState::Waiting,
+        CardState::Claimed { .. } => FeatureItemState::InProgress,
+        CardState::Done { .. } => FeatureItemState::Done,
+    }
+}
+
+impl BrainApi for FakeBoardApi {
+    async fn search_brain(&self, query: &str, limit: usize) -> Result<BrainSearch, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("search_brain");
+        state.take_brain_failure()?;
+        let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        let mut hits = Vec::new();
+        for entry in state.brain.values() {
+            if entry.retired {
+                continue;
+            }
+            let exact = terms.iter().any(|term| {
+                entry.tags.iter().any(|tag| tag.as_str() == term.as_str())
+                    || entry.repos.iter().any(|repo| {
+                        let r = repo.as_str().to_lowercase();
+                        r == *term || r.rsplit('/').next() == Some(term.as_str())
+                    })
+                    || entry.paths.iter().any(|p| fake_covers(p.as_str(), term))
+            });
+            let text_hit = terms
+                .iter()
+                .any(|term| entry.text.as_str().to_lowercase().contains(term.as_str()));
+            if exact || text_hit {
+                hits.push(BrainSearchHit {
+                    entry: entry.clone(),
+                    exact,
+                });
+            }
+        }
+        hits.sort_by(|a, b| b.exact.cmp(&a.exact).then(a.entry.name.cmp(&b.entry.name)));
+        hits.truncate(limit);
+        Ok(BrainSearch {
+            hits,
+            freshness: state.brain_freshness.unwrap_or(BrainFreshness::Local),
+        })
+    }
+
+    async fn brief_brain(&self, query: &BrainBriefQuery) -> Result<BriefBrain, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("brief_brain");
+        state.take_brain_failure()?;
+        let mut matched = Vec::new();
+        for entry in state.brain.values() {
+            if entry.retired {
+                continue;
+            }
+            let repo_hits = query
+                .repos
+                .iter()
+                .filter(|wanted| {
+                    entry
+                        .repos
+                        .iter()
+                        .any(|repo| fake_repo_matches(repo, wanted))
+                })
+                .count();
+            let matches_repo = query.repos.is_empty() || repo_hits > 0;
+            let path_hits = if matches_repo {
+                query
+                    .paths
+                    .iter()
+                    .filter(|wanted| {
+                        entry
+                            .paths
+                            .iter()
+                            .any(|path| fake_paths_overlap(path.as_str(), wanted.as_str()))
+                    })
+                    .count()
+            } else {
+                0
+            };
+            let tag_hits = query
+                .tags
+                .iter()
+                .filter(|wanted| entry.tags.contains(wanted))
+                .count();
+            if path_hits > 0 || tag_hits > 0 || repo_hits > 0 {
+                matched.push((
+                    (path_hits, tag_hits, repo_hits),
+                    MatchedBrainEntry {
+                        entry: entry.clone(),
+                        touches_paths: path_hits > 0,
+                    },
+                ));
+            }
+        }
+        matched.sort_by(|(a, first), (b, second)| {
+            b.cmp(a).then(first.entry.name.cmp(&second.entry.name))
+        });
+        let limit = if query.limit == 0 { 12 } else { query.limit };
+        let mut entries = Vec::new();
+        for (_, one) in matched {
+            if entries.len() < limit || (one.touches_paths && one.entry.stale) {
+                entries.push(one);
+            }
+        }
+        Ok(BriefBrain {
+            entries,
+            freshness: state.brain_freshness.unwrap_or(BrainFreshness::Local),
+        })
+    }
+
+    async fn designer_brain(
+        &self,
+        query: &BrainBriefQuery,
+    ) -> Result<DesignerBrain, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("designer_brain");
+        state.take_brain_failure()?;
+        let mut threads = state.threads.clone();
+        threads.sort_by(|a, b| {
+            let rank = |kind| match kind {
+                ThreadKind::BigPicture => 0_u8,
+                ThreadKind::Feature => 1_u8,
+            };
+            rank(a.kind)
+                .cmp(&rank(b.kind))
+                .then(a.closed.is_some().cmp(&b.closed.is_some()))
+                .then(a.id.cmp(&b.id))
+        });
+        let mut decisions = Vec::new();
+        let mut features = Vec::new();
+        for thread in threads {
+            for decision in &thread.decisions {
+                decisions.push(ThreadDecision {
+                    thread: thread.id.clone(),
+                    thread_title: thread.title.clone(),
+                    thread_kind: thread.kind,
+                    decision: decision.clone(),
+                });
+            }
+            if thread.kind == ThreadKind::Feature {
+                let items = thread
+                    .sent
+                    .iter()
+                    .map(|sent| {
+                        let found = state
+                            .items
+                            .iter()
+                            .find(|detail| detail.card.name == sent.draft.name)
+                            .map_or(FeatureItemState::Open, fake_item_state);
+                        FeatureItem {
+                            name: sent.draft.name.clone(),
+                            title: sent.draft.title.clone(),
+                            state: found,
+                        }
+                    })
+                    .collect();
+                features.push(FeatureSummary {
+                    thread: thread.id,
+                    title: thread.title,
+                    tags: thread.tags.into_iter().collect(),
+                    closed: thread.closed.is_some(),
+                    decisions: thread.decisions,
+                    items,
+                });
+            }
+        }
+        let mut entries = Vec::new();
+        let mut seen = BTreeSet::new();
+        for wanted in [EntryKind::Decision, EntryKind::Feature, EntryKind::Repo] {
+            for entry in state.brain.values() {
+                if !entry.retired && entry.kind == wanted && seen.insert(entry.name.clone()) {
+                    entries.push(entry.clone());
+                }
+            }
+        }
+        for entry in state.brain.values() {
+            if entry.retired || entry.kind != EntryKind::Lesson {
+                continue;
+            }
+            let repo_hit = query.repos.iter().any(|wanted| {
+                entry
+                    .repos
+                    .iter()
+                    .any(|repo| fake_repo_matches(repo, wanted))
+            });
+            let tag_hit = query.tags.iter().any(|wanted| entry.tags.contains(wanted));
+            if (repo_hit || tag_hit) && seen.insert(entry.name.clone()) {
+                entries.push(entry.clone());
+            }
+        }
+        Ok(DesignerBrain {
+            decisions,
+            features,
+            entries,
+            freshness: state.brain_freshness.unwrap_or(BrainFreshness::Local),
+        })
+    }
+
+    async fn write_entry(
+        &self,
+        name: &EntryName,
+        draft: &EntryDraft,
+        base: Option<&BrainEntry>,
+        _author: &BrainAuthor,
+    ) -> Result<BrainWriteOutcome, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("write_entry");
+        state.take_brain_failure()?;
+        let length = draft.text.as_str().chars().count();
+        if length > 600 {
+            return Err(BrainApiError::TooLong { length, max: 600 });
+        }
+        if draft.repos.is_empty() {
+            return Err(BrainApiError::NoRepo);
+        }
+        let current = state.brain.get(name).cloned();
+        let mut overlap = None;
+        let mut text = draft.text.clone();
+        if let Some(current) = &current
+            && base != Some(current)
+            && current.text != draft.text
+        {
+            let joined = format!("{}\n\n---\n\n{}", draft.text, current.text);
+            if let Ok(both) = Prose::parse(&joined) {
+                text = both;
+            }
+            overlap = Some(BrainOverlap {
+                name: name.clone(),
+                fields: vec![BrainField::Text],
+            });
+        }
+        let entry = BrainEntry {
+            name: name.clone(),
+            kind: draft.kind,
+            over_limit: text.as_str().chars().count() > 600,
+            text,
+            repos: draft.repos.clone(),
+            paths: draft.paths.clone(),
+            tags: draft.tags.clone(),
+            links: draft.links.clone(),
+            confirmed_by: draft.confirmed_by.clone(),
+            stale: false,
+            retired: false,
+        };
+        state.brain.insert(name.clone(), entry.clone());
+        let conflict_noted = overlap.is_some();
+        Ok(BrainWriteOutcome {
+            entry,
+            overlap,
+            conflict_noted,
+        })
+    }
+
+    async fn confirm_entry(
+        &self,
+        name: &EntryName,
+        commit: &CommitId,
+        _author: &BrainAuthor,
+    ) -> Result<BrainWriteOutcome, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("confirm_entry");
+        state.take_brain_failure()?;
+        let Some(existing) = state.brain.get_mut(name) else {
+            return Err(BrainApiError::NotFound(name.clone()));
+        };
+        existing.confirmed_by = commit.clone();
+        existing.stale = false;
+        existing.retired = false;
+        Ok(BrainWriteOutcome {
+            entry: existing.clone(),
+            overlap: None,
+            conflict_noted: false,
+        })
+    }
+
+    async fn retire_entry(
+        &self,
+        name: &EntryName,
+        commit: &CommitId,
+        _author: &BrainAuthor,
+    ) -> Result<BrainWriteOutcome, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("retire_entry");
+        state.take_brain_failure()?;
+        let Some(existing) = state.brain.get_mut(name) else {
+            return Err(BrainApiError::NotFound(name.clone()));
+        };
+        existing.confirmed_by = commit.clone();
+        existing.stale = false;
+        existing.retired = true;
+        Ok(BrainWriteOutcome {
+            entry: existing.clone(),
+            overlap: None,
+            conflict_noted: false,
+        })
     }
 }

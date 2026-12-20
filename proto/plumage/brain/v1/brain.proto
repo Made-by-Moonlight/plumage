@@ -1,0 +1,205 @@
+syntax = "proto3";
+
+package plumage.brain.v1;
+
+import "plumage/board/v1/board.proto";
+import "plumage/design/v1/design.proto";
+
+// Lasting project knowledge shared across plumes and designers.
+service BrainService {
+  // Searches the local copy of the brain: exact repo, tag and path matches first, then keywords
+  // blended with similarity of meaning.
+  rpc SearchBrain(SearchBrainRequest) returns (SearchBrainResponse);
+  // Returns the brain entries matching a work item's paths, repos and tags, stale ones flagged.
+  // Syncs cheaply first without failing if the remote is unreachable.
+  rpc BriefBrain(BriefBrainRequest) returns (BriefBrainResponse);
+  // Returns every recorded decision across threads (big picture first), every feature thread with
+  // its board items' states, and every decision, feature, repo and relevant lesson in the brain.
+  rpc DesignerContext(DesignerContextRequest) returns (DesignerContextResponse);
+  // Adds a new brain entry or updates an existing one, reconciling concurrent edits and raising
+  // overlapping wordings in the big-picture thread.
+  rpc WriteEntry(WriteEntryRequest) returns (WriteEntryResponse);
+  // Confirms an existing brain entry at a commit, clearing its stale flag.
+  rpc ConfirmEntry(ConfirmEntryRequest) returns (ConfirmEntryResponse);
+  // Retires an existing brain entry so it no longer appears in briefs or searches.
+  rpc RetireEntry(RetireEntryRequest) returns (RetireEntryResponse);
+}
+
+enum EntryKind {
+  ENTRY_KIND_UNSPECIFIED = 0;
+  ENTRY_KIND_DECISION = 1;
+  ENTRY_KIND_FEATURE = 2;
+  ENTRY_KIND_LESSON = 3;
+  ENTRY_KIND_REPO = 4;
+}
+
+enum BrainFreshnessKind {
+  BRAIN_FRESHNESS_KIND_UNSPECIFIED = 0;
+  BRAIN_FRESHNESS_KIND_LOCAL = 1;
+  BRAIN_FRESHNESS_KIND_SYNCED = 2;
+  BRAIN_FRESHNESS_KIND_NEVER_SYNCED = 3;
+}
+
+enum BrainField {
+  BRAIN_FIELD_UNSPECIFIED = 0;
+  BRAIN_FIELD_KIND = 1;
+  BRAIN_FIELD_TEXT = 2;
+  BRAIN_FIELD_CONFIRMED_BY = 3;
+}
+
+enum FeatureItemState {
+  FEATURE_ITEM_STATE_UNSPECIFIED = 0;
+  FEATURE_ITEM_STATE_OPEN = 1;
+  FEATURE_ITEM_STATE_WAITING = 2;
+  FEATURE_ITEM_STATE_IN_PROGRESS = 3;
+  FEATURE_ITEM_STATE_DONE = 4;
+  FEATURE_ITEM_STATE_WITHDRAWN = 5;
+}
+
+message BrainFreshness {
+  BrainFreshnessKind kind = 1;
+  int64 synced_at_ms = 2;
+}
+
+message BrainEntry {
+  string name = 1;
+  EntryKind kind = 2;
+  string text = 3;
+  repeated string repos = 4;
+  repeated string paths = 5;
+  repeated string tags = 6;
+  repeated string links = 7;
+  string confirmed_by = 8;
+  bool stale = 9;
+  bool over_limit = 10;
+  bool retired = 11;
+}
+
+message EntryDraft {
+  EntryKind kind = 1;
+  string text = 2;
+  repeated string repos = 3;
+  repeated string paths = 4;
+  repeated string tags = 5;
+  repeated string links = 6;
+  string confirmed_by = 7;
+}
+
+message BrainAuthor {
+  string plume = 1;
+  string item = 2;
+  string model = 3;
+}
+
+message BrainOverlap {
+  string name = 1;
+  repeated BrainField fields = 2;
+}
+
+message MatchedEntry {
+  BrainEntry entry = 1;
+  bool touches_paths = 2;
+}
+
+message SearchHit {
+  BrainEntry entry = 1;
+  bool exact = 2;
+}
+
+message ThreadDecision {
+  string thread = 1;
+  string thread_title = 2;
+  plumage.design.v1.ThreadKind thread_kind = 3;
+  plumage.board.v1.Decision decision = 4;
+}
+
+message FeatureItem {
+  string name = 1;
+  string title = 2;
+  FeatureItemState state = 3;
+}
+
+message FeatureSummary {
+  string thread = 1;
+  string title = 2;
+  repeated string tags = 3;
+  bool closed = 4;
+  repeated plumage.board.v1.Decision decisions = 5;
+  repeated FeatureItem items = 6;
+}
+
+message SearchBrainRequest {
+  string query = 1;
+  uint32 limit = 2;
+}
+
+message SearchBrainResponse {
+  repeated SearchHit hits = 1;
+  BrainFreshness freshness = 2;
+}
+
+message BriefBrainRequest {
+  repeated string repos = 1;
+  repeated string paths = 2;
+  repeated string tags = 3;
+  string text = 4;
+  uint32 limit = 5;
+}
+
+message BriefBrainResponse {
+  repeated MatchedEntry entries = 1;
+  BrainFreshness freshness = 2;
+}
+
+message DesignerContextRequest {
+  repeated string repos = 1;
+  repeated string paths = 2;
+  repeated string tags = 3;
+  string text = 4;
+  uint32 lesson_limit = 5;
+}
+
+message DesignerContextResponse {
+  repeated ThreadDecision decisions = 1;
+  repeated FeatureSummary features = 2;
+  repeated BrainEntry entries = 3;
+  BrainFreshness freshness = 4;
+}
+
+message WriteEntryRequest {
+  string name = 1;
+  EntryDraft draft = 2;
+  // The entry as the writer last read it, if updating an existing entry.
+  BrainEntry base = 3;
+  BrainAuthor author = 4;
+}
+
+message WriteEntryResponse {
+  BrainEntry entry = 1;
+  BrainOverlap overlap = 2;
+  bool conflict_noted = 3;
+}
+
+message ConfirmEntryRequest {
+  string name = 1;
+  string confirmed_by = 2;
+  BrainAuthor author = 3;
+}
+
+message ConfirmEntryResponse {
+  BrainEntry entry = 1;
+  BrainOverlap overlap = 2;
+  bool conflict_noted = 3;
+}
+
+message RetireEntryRequest {
+  string name = 1;
+  string confirmed_by = 2;
+  BrainAuthor author = 3;
+}
+
+message RetireEntryResponse {
+  BrainEntry entry = 1;
+  BrainOverlap overlap = 2;
+  bool conflict_noted = 3;
+}
