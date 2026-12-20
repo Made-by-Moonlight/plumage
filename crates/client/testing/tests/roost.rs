@@ -777,6 +777,30 @@ mod roost {
     }
 
     #[test]
+    fn a_usage_limit_pauses_the_plume_without_counting_against_it_and_it_goes_on_after() {
+        for steps in [vec![], vec![WHOAMI]] {
+            let world = World::with_item("a");
+            world.0.harnesses.every_agent(FakeAgent {
+                ending: FakeEnding::UsageLimit("resets at 5pm".to_owned()),
+                ..agent(steps)
+            });
+            let status = world.doing_after(HOUR * 6);
+            assert!(held_because(&status).contains("usage limit"), "{status:?}");
+            assert!(
+                held_because(&status).contains("resets at 5pm"),
+                "{status:?}"
+            );
+            assert!(world.sessions() > 3);
+            assert_eq!(world.record().tally, plumage_client_app::Tally::default());
+            assert_eq!(world.record().faulty, None);
+            assert_eq!(world.item("a").progress, []);
+            world.0.harnesses.every_agent(builder());
+            let status = world.doing_after(HOUR);
+            world.has_finished("a", &status.doing);
+        }
+    }
+
+    #[test]
     fn a_login_that_is_missing_or_runs_out_never_counts_against_the_item() {
         for steps in [vec![], vec![WHOAMI]] {
             let world = World::with_item("a");

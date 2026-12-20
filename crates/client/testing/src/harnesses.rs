@@ -49,6 +49,7 @@ pub enum FakeEnding {
     WaitsForCancel,
     Fails(String),
     LoggedOut,
+    UsageLimit(String),
     Exits,
 }
 
@@ -455,6 +456,7 @@ impl HarnessSession for FakeSession {
             FakeEnding::Ends(end) => Ok(end),
             FakeEnding::Fails(reason) => Err(PromptError::Failed(reason)),
             FakeEnding::LoggedOut => Err(PromptError::LoginRequired(login_needed())),
+            FakeEnding::UsageLimit(said) => Err(PromptError::UsageLimit(said)),
             FakeEnding::WaitsForCancel => self.until_cancelled().await,
             FakeEnding::Exits => {
                 self.exit();

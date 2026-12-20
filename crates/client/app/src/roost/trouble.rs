@@ -13,6 +13,8 @@ pub enum Trouble {
     Workspace(String),
     Damaged(String),
     Harness(String),
+    /// The harness's usage limit. Nothing is wrong with the plume or its work.
+    UsageLimit(String),
     /// Nothing is known about the work itself.
     Checks(String),
     Processes(String),
@@ -42,6 +44,11 @@ impl Trouble {
             Self::Workspace(why) => ("its workspace is not ready", why),
             Self::Damaged(why) => ("its workspace is damaged", why),
             Self::Harness(why) => ("its harness did not work", why),
+            Self::UsageLimit(why) => (
+                "its harness has reached its usage limit and is tried again after the reset; \
+                 `plumage retry` tries at once",
+                why,
+            ),
             Self::Checks(why) => ("its work could not be checked, and nothing is lost", why),
             Self::Processes(why) => ("its last session could not be ended", why),
             Self::Unsaved(why) => ("its work could not be saved, so nothing is deleted", why),

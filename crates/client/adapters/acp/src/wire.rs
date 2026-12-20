@@ -27,6 +27,10 @@ pub struct RpcError {
 }
 
 impl RpcError {
+    pub fn is_usage_limit(&self) -> bool {
+        self.message.to_lowercase().contains("usage limit")
+    }
+
     pub fn is_login_required(&self) -> bool {
         self.code == LOGIN_REQUIRED
     }

@@ -416,6 +416,10 @@ mod sessions {
             Err(PromptError::Failed(reason)) if reason == "quota exceeded"
         ));
         assert!(matches!(
+            session.prompt("fail Usage limit reached, resets at 5pm").await,
+            Err(PromptError::UsageLimit(said)) if said.contains("resets at 5pm")
+        ));
+        assert!(matches!(
             session.prompt("log-out").await,
             Err(PromptError::LoginRequired(needed)) if needed.harness == "fake"
         ));

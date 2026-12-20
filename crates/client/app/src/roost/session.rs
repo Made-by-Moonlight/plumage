@@ -48,6 +48,8 @@ pub enum Ending {
     /// The agent ended its turn, or ran out of room. Holds the end of what it said.
     Turn(String),
     Failed(String),
+    /// The harness's usage limit was reached. Holds what the harness said about it.
+    UsageLimited(String),
     LoggedOut(LoginNeeded),
     /// Its item is behind it, but it did not end its turn.
     Lingered,
@@ -175,6 +177,9 @@ impl<P: RoostPorts> Keeper<P> {
                 }
                 First::Left(Err(PromptError::LoginRequired(needed))) => {
                     return Ending::LoggedOut(needed);
+                }
+                First::Left(Err(PromptError::UsageLimit(said))) => {
+                    return Ending::UsageLimited(said);
                 }
                 First::Left(Err(error)) => return Ending::Failed(full_reason(&error)),
                 First::Right(()) => {}

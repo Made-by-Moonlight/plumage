@@ -358,6 +358,9 @@ impl HarnessSession for AcpSession {
             Ok(Err(error)) if error.is_login_required() => {
                 return Err(PromptError::LoginRequired(self.login.clone()));
             }
+            Ok(Err(error)) if error.is_usage_limit() => {
+                return Err(PromptError::UsageLimit(error.message));
+            }
             Ok(Err(error)) => return Err(PromptError::Failed(error.message)),
             Err(_) => return Err(PromptError::HarnessGone),
         };
