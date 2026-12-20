@@ -119,6 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ -x "$(command -v brew)" ]] || eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          brew tap | grep -v '^homebrew/' | xargs -r -n 1 brew untap --force
           brew update --quiet
           tools/release/try-packages.sh target/dist target/tap
 
