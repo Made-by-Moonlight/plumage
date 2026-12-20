@@ -88,6 +88,7 @@ mod designer {
             untitled: false,
             kind: plumage_kernel::ThreadKind::Feature,
             follows: std::collections::BTreeSet::new(),
+            issues: std::collections::BTreeSet::default(),
         }
     }
 
@@ -112,6 +113,7 @@ mod designer {
                 out_of_scope: Vec::new(),
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
+                issues: std::collections::BTreeSet::default(),
             }],
             threads: Vec::new(),
             repos: Vec::new(),
@@ -487,6 +489,7 @@ mod designer {
             tags: Some([Tag::parse("auth").unwrap()].into()),
             repo: Some(Some(repo())),
             reads: None,
+            issues: None,
         };
         let AgentAnswer { text, failed } =
             block_on(session.answer(AgentCall::FileThread(filing.clone())));

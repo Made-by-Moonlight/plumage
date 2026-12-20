@@ -16,8 +16,8 @@ use plumage_protocol::design::v1 as pb;
 use crate::GrpcBoardApi;
 use crate::status::into_design_error;
 use crate::wire::{
-    self, WireError, all_sent, craft_to_wire, decision, decision_id, each, given, name, plume,
-    sent, text,
+    self, WireError, all_sent, craft_to_wire, decision, decision_id, each, given, issues, name,
+    plume, sent, text,
 };
 
 fn unreadable(error: WireError) -> DesignApiError {
@@ -50,6 +50,7 @@ fn draft(sent: &pb::DraftItem) -> Result<DraftItem, WireError> {
         needs: each(&sent.needs, |raw| name("draft.needs", raw))?
             .into_iter()
             .collect(),
+        issues: issues("draft.issues", &sent.issues)?,
     })
 }
 
@@ -67,6 +68,7 @@ fn draft_request(draft: &DraftItem) -> pb::DraftItem {
         out_of_scope: all_sent(&draft.out_of_scope),
         needs: draft.needs.iter().map(ToString::to_string).collect(),
         reads: draft.reads.iter().map(ToString::to_string).collect(),
+        issues: draft.issues.iter().map(ToString::to_string).collect(),
     }
 }
 
@@ -269,6 +271,7 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
         },
         follows: follows("follows", &sent.follows)?,
         opened_for: given(&sent.opened_for, |raw| name("opened_for", raw))?,
+        issues: issues("issues", &sent.issues)?,
     })
 }
 
@@ -289,6 +292,7 @@ fn filing_request(id: &ThreadId, filing: &ThreadFiling) -> pb::FileThreadRequest
         tags: filing.tags.as_ref().map(names),
         repo: filing.repo.as_ref().map(|repo| sent(repo.as_ref())),
         reads: filing.reads.as_ref().map(names),
+        issues: filing.issues.as_ref().map(names),
     }
 }
 

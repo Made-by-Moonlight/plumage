@@ -235,6 +235,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
             .into_iter()
             .collect(),
         needs: names("needs", draft.needs, ItemName::parse)?,
+        issues: std::collections::BTreeSet::new(),
     })
 }
 
@@ -251,6 +252,7 @@ fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
             .transpose()?,
         repo: None,
         reads: None,
+        issues: None,
     })
 }
 

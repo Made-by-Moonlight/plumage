@@ -123,6 +123,7 @@ mod tests {
                 untitled: false,
                 kind: plumage_kernel::ThreadKind::Feature,
                 follows: std::collections::BTreeSet::new(),
+                issues: std::collections::BTreeSet::new(),
             },
             questions: Vec::new(),
         }

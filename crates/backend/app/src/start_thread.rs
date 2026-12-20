@@ -127,6 +127,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 untitled,
                 kind: ThreadKind::Feature,
                 follows: new.follows.clone(),
+                issues: BTreeSet::new(),
             };
             let change = ThreadChange {
                 thread,

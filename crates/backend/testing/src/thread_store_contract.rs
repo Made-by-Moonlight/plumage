@@ -12,7 +12,7 @@ use plumage_kernel::{
 };
 
 pub use crate::item_store_contract::Breach;
-use crate::item_store_contract::{both, ensure, must};
+use crate::item_store_contract::{both, ensure, issue_refs, must};
 
 fn valid<T, E: std::fmt::Debug>(result: Result<T, E>) -> Result<T, Breach> {
     must(result, "fixture values are valid")
@@ -57,6 +57,7 @@ fn draft(name: &str, decision: &DecisionId) -> Result<DraftItem, Breach> {
         ]
         .into(),
         needs: [valid(ItemName::parse("alpha"))?].into(),
+        issues: issue_refs()?,
     })
 }
 
@@ -81,6 +82,7 @@ fn started(id: &str) -> Result<Thread, Breach> {
         kind: ThreadKind::Feature,
         follows: BTreeSet::new(),
         opened_for: None,
+        issues: std::collections::BTreeSet::default(),
     })
 }
 
@@ -122,6 +124,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
     };
     let lean = lean_draft(&first)?;
     Ok(Thread {
+        issues: issue_refs()?,
         tags: [valid(Tag::parse("auth"))?].into(),
         repo: Some(valid(RepoName::parse("made-by-moonlight/plumage"))?),
         messages: said()?,

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use crate::{
-    CheckCommand, DecisionId, ItemName, Line, Outcome, PlumeName, ProposalId, Prose, QuestionId,
-    RepoName, Tag, ThreadId, Title, UnixMillis,
+    CheckCommand, DecisionId, IssueRef, ItemName, Line, Outcome, PlumeName, ProposalId, Prose,
+    QuestionId, RepoName, Tag, ThreadId, Title, UnixMillis,
 };
 
 /// Something said in a design thread. A person writes under their login name; a plume, such as a
@@ -189,6 +189,8 @@ pub struct DraftItem {
     pub reads: BTreeSet<RepoName>,
     /// Items, or other drafts of the thread, to finish first.
     pub needs: BTreeSet<ItemName>,
+    /// Tracker issues the work is about, which stay the source of truth for what is asked.
+    pub issues: BTreeSet<IssueRef>,
 }
 
 /// How a person files one proposed draft before accepting it: its tags, repo and the repos it
@@ -268,6 +270,8 @@ pub struct Thread {
     /// The item it was opened for, when a plume asked about an item that came from no thread.
     /// Questions about that item, its verifications and its reworks are answered here.
     pub opened_for: Option<ItemName>,
+    /// Tracker issues the thread is about.
+    pub issues: BTreeSet<IssueRef>,
 }
 
 /// How a thread is named and filed. Only what is set changes.
@@ -278,6 +282,7 @@ pub struct ThreadFiling {
     /// Set to `Some(None)` to have it in no repo.
     pub repo: Option<Option<RepoName>>,
     pub reads: Option<BTreeSet<RepoName>>,
+    pub issues: Option<BTreeSet<IssueRef>>,
 }
 
 impl ThreadFiling {
@@ -297,6 +302,9 @@ impl ThreadFiling {
         }
         if let Some(reads) = &self.reads {
             filed.reads.clone_from(reads);
+        }
+        if let Some(issues) = &self.issues {
+            filed.issues.clone_from(issues);
         }
         filed
     }
@@ -393,6 +401,7 @@ mod tests {
             untitled: true,
             kind: super::ThreadKind::default(),
             follows: BTreeSet::new(),
+            issues: BTreeSet::new(),
         };
         assert!(thread.designers().is_empty());
         let filing = super::ThreadFiling {
@@ -404,6 +413,13 @@ mod tests {
         assert!(!filed.untitled);
         assert_eq!(filed.title.as_str(), "Token lives");
         assert_eq!(super::ThreadFiling::default().applied_to(&thread), thread);
+        let linked: BTreeSet<super::IssueRef> =
+            [super::IssueRef::parse("https://github.com/acme/widgets/issues/42").unwrap()].into();
+        let linking = super::ThreadFiling {
+            issues: Some(linked.clone()),
+            ..super::ThreadFiling::default()
+        };
+        assert_eq!(linking.applied_to(&thread).issues, linked);
         assert_eq!(thread.next_proposal().number(), 1);
         let id = thread.next_decision();
         assert_eq!(id, DecisionId::of(&thread.id, 1));

@@ -82,6 +82,7 @@ mod design_actions {
             out_of_scope: Vec::new(),
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
+            issues: std::collections::BTreeSet::default(),
         }
     }
 

@@ -11,9 +11,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, ItemCost, ItemName, Line, Micros, ModelName, Outcome, PlumeName, PlumePresence,
-    PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost,
-    Tag, ThreadId, TokenUsage, UnixMillis, Verdict,
+    HarnessName, IssueRef, ItemCost, ItemName, Line, Micros, ModelName, Outcome, PlumeName,
+    PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling,
+    SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -203,6 +203,7 @@ fn links(links: &Links) -> pb::Links {
         reworks: text(links.reworks.as_ref()),
         decision: text(links.decision.as_ref()),
         decided_in: text(links.decided_in.as_ref()),
+        issues: texts(&links.issues),
     }
 }
 
@@ -684,6 +685,7 @@ impl Reader {
             reworks: self.optional("reworks", &links.reworks, ItemName::parse),
             decision: self.optional("decision", &links.decision, Line::parse),
             decided_in: None,
+            issues: self.many("issues", &links.issues, IssueRef::parse),
         }
     }
 }
@@ -706,5 +708,71 @@ pub fn new_price(request: &pb::SetPriceRequest) -> NewPrice {
         output: Micros(request.output_micros),
         cache_read: request.cache_read_micros.map(Micros),
         cache_write: request.cache_write_micros.map(Micros),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_kernel::IssueRef;
+    use plumage_protocol::board::v1 as pb;
+
+    use super::{Reader, links};
+
+    fn sent(issues: &[&str]) -> pb::Links {
+        pb::Links {
+            issues: issues.iter().map(|raw| (*raw).to_owned()).collect(),
+            ..pb::Links::default()
+        }
+    }
+
+    #[test]
+    fn issue_links_come_back_as_the_same_canonical_urls() {
+        let mut reader = Reader::default();
+        let read = reader.links(Some(&sent(&[
+            "https://github.com/acme/widgets/issues/42/",
+            "https://linear.app/acme/issue/ENG-123/some-slug",
+        ])));
+
+        assert!(reader.violations.is_empty());
+        assert_eq!(
+            links(&read).issues,
+            [
+                "https://github.com/acme/widgets/issues/42",
+                "https://linear.app/acme/issue/ENG-123",
+            ]
+        );
+        assert_eq!(read.issues.len(), 2);
+        assert!(
+            read.issues
+                .contains(&IssueRef::parse("https://github.com/acme/widgets/issues/42").unwrap())
+        );
+    }
+
+    #[test]
+    fn a_bad_issue_link_is_refused_naming_the_field_and_the_problem() {
+        let mut reader = Reader::default();
+        reader.links(Some(&sent(&[
+            "https://github.com/acme/widgets/pull/3",
+            "https://example.com/acme/widgets/issues/3",
+        ])));
+
+        let found: Vec<(&str, &str)> = reader
+            .violations
+            .iter()
+            .map(|violation| (violation.field, violation.problem.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    "issues",
+                    "a GitHub issue link must look like https://github.com/OWNER/REPO/issues/NUMBER"
+                ),
+                (
+                    "issues",
+                    "issues on \"example.com\" cannot be linked; use github.com, gitlab.com or linear.app"
+                ),
+            ]
+        );
     }
 }

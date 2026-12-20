@@ -224,6 +224,7 @@ impl FakeDesignApi {
             proposals: Vec::new(),
             kind: ThreadKind::Feature,
             follows: new.follows.iter().cloned().collect(),
+            issues: BTreeSet::new(),
         };
         state.threads.push(ThreadView {
             thread: thread.clone(),
@@ -507,6 +508,7 @@ impl FakeDesignApi {
             untitled: false,
             kind: ThreadKind::BigPicture,
             follows: BTreeSet::new(),
+            issues: BTreeSet::new(),
         };
         state.threads.push(ThreadView {
             thread: thread.clone(),

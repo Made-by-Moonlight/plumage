@@ -161,6 +161,8 @@ message DraftItem {
   repeated string needs = 11;
   // Other repos to read beside the item's own.
   repeated string reads = 12;
+  // Tracker issues the work is about, as issue URLs. The item keeps them once it is sent.
+  repeated string issues = 13;
 }
 
 message SentItem {
@@ -210,6 +212,8 @@ message Thread {
   // The item it was opened for, when a plume asked about an item that came from no thread. Empty
   // for a thread a person started.
   string opened_for = 19;
+  // Tracker issues the thread is about, as canonical issue URLs.
+  repeated string issues = 20;
 }
 
 message ThreadView {
@@ -456,6 +460,8 @@ message FileThreadRequest {
   optional string repo = 4;
   // Hints for the designer only. Not set, they stay; set and empty, there are none.
   Names reads = 5;
+  // Issue URLs the thread is about. Not set, they stay; set and empty, there are none.
+  Names issues = 6;
 }
 
 message FileThreadResponse {
