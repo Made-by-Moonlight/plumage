@@ -4,6 +4,7 @@ mod roost {
     mod cleaning;
     mod identity;
     mod merging;
+    mod observed;
     mod overlap;
     mod pause;
     mod pull_request;
