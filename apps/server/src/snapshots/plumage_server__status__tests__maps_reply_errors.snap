@@ -11,6 +11,7 @@ ReplyInThreadError::UnknownDecision    FailedPrecondition   ERROR_REASON_DECISIO
 ReplyInThreadError::NameTaken          AlreadyExists        ERROR_REASON_ITEM_ALREADY_EXISTS       [("item", "rotate")]
 ReplyInThreadError::DraftedTwice       InvalidArgument      ERROR_REASON_DRAFTED_TWICE             [("name", "rotate")]
 ReplyInThreadError::UnknownNeed        FailedPrecondition   ERROR_REASON_UNKNOWN_LINKED_ITEM       [("item", "rotate")]
+ReplyInThreadError::NoRepo             FailedPrecondition   ERROR_REASON_NO_REPO                   [("item", "rotate")]
 ReplyInThreadError::BigPicture         FailedPrecondition   ERROR_REASON_BIG_PICTURE               []
 ReplyInThreadError::TooLong            InvalidArgument      ERROR_REASON_TOO_LONG                  [("max", "1200")]
 ReplyInThreadError::Contended          Aborted              ERROR_REASON_CONTENDED                 []

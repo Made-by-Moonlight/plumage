@@ -367,14 +367,6 @@ enum DesignCommand {
             help = "Work drafted in it gets these tags unless it names its own"
         )]
         tags: Vec<Tag>,
-        #[arg(long, help = "The repo the work drafted in it is for")]
-        repo: Option<RepoName>,
-        #[arg(
-            long = "read",
-            help = "Another repo the work drafted in it reads, unless a draft names its own; repeat \
-                    for more"
-        )]
-        reads: Vec<RepoName>,
         #[arg(
             long = "follows",
             help = "A decision, as of the big-picture thread, that this feature starts from; \
@@ -393,7 +385,8 @@ enum DesignCommand {
     #[command(
         about = "Take what a designer proposed, in one step: its decision is recorded under your \
                  name and its drafts go on the board, linked to it. If any cannot go, nothing is \
-                 taken and the designer is told why."
+                 taken and the designer is told why. Repos it proposes adding are added to the \
+                 roost on this machine."
     )]
     Accept {
         #[arg(help = "As `plumage thread` prints it, such as token-lives-p1")]
@@ -463,8 +456,8 @@ enum DesignCommand {
         person: Option<PlumeName>,
     },
     #[command(
-        about = "Rename or refile a design thread: its title, tags, repo and the repos work drafted \
-                 in it reads. What you leave out stays; drafts sent before keep theirs."
+        about = "Rename or retag a design thread. What you leave out stays; drafts sent before \
+                 keep their tags. A thread belongs to no repo: each draft names its own."
     )]
     EditThread {
         thread: ThreadId,
@@ -474,17 +467,6 @@ enum DesignCommand {
         tags: Vec<Tag>,
         #[arg(long, conflicts_with = "tags", help = "Have no tags")]
         no_tags: bool,
-        #[arg(long, help = "The repo the work drafted in it is for")]
-        repo: Option<RepoName>,
-        #[arg(long, conflicts_with = "repo", help = "Have it in no repo")]
-        no_repo: bool,
-        #[arg(
-            long = "read",
-            help = "Another repo to read; replaces them all; repeat for more"
-        )]
-        reads: Vec<RepoName>,
-        #[arg(long, conflicts_with = "reads", help = "Read no other repos")]
-        no_reads: bool,
     },
     #[command(about = "Close a design thread, or open it again.")]
     CloseThread {
@@ -699,6 +681,14 @@ struct EditArgs {
         help = "Another repo to read beside it; replaces them all"
     )]
     reads: Vec<RepoName>,
+    #[arg(long, help = "The one repo it changes")]
+    repo: Option<RepoName>,
+    #[arg(
+        long,
+        help = "If a plume holds it, give it back so it starts again as changed; without it, \
+                editing an item a plume holds is refused"
+    )]
+    give_back: bool,
     #[arg(long = "as", help = AS_PERSON)]
     person: Option<PlumeName>,
 }
@@ -732,7 +722,11 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
         Some(Command::Board(command)) => Some(command),
         Some(Command::Design(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(design::run(&api, command)));
+            let roost = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
+                .map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(design::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

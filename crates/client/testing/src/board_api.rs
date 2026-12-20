@@ -449,9 +449,12 @@ impl FakeBoardApi {
     ) -> Result<Edited, BoardApiError> {
         let mut state = self.state();
         state.called("edit")?;
-        if !Self::holder_gives_checks(&state, name, by, changes) {
-            Self::unheld(&state, name)?;
-        }
+        let gives_back = match Self::unheld(&state, name) {
+            Ok(()) => false,
+            Err(BoardApiError::ClaimedByOther { .. }) if changes.give_back => true,
+            Err(_) if Self::holder_gives_checks(&state, name, by, changes) => false,
+            Err(refusal) => return Err(refusal),
+        };
         for need in changes.needs.iter().flatten() {
             if need == name {
                 return Err(BoardApiError::NeedsItself);
@@ -508,6 +511,17 @@ impl FakeBoardApi {
         if let Some(reads) = &changes.reads {
             let was = std::mem::replace(&mut item.brief.reads, reads.clone());
             note(ItemField::Reads, texts(&was), texts(reads));
+        }
+        if let Some(repo) = &changes.repo {
+            let was = item.brief.repo.replace(repo.clone());
+            note(
+                ItemField::Repo,
+                was.iter().map(ToString::to_string).collect(),
+                vec![repo.to_string()],
+            );
+        }
+        if gives_back && !edited.is_empty() {
+            item.card.state = CardState::Open;
         }
         let edit = (!edited.is_empty()).then(|| ItemEdit {
             by: by.clone(),
@@ -1011,7 +1025,6 @@ impl FakeBoardApi {
         let lease = state.reply_lease();
         let free = |thread: &Thread| {
             thread.closed.is_none()
-                && thread.repo.as_ref().is_none_or(|own| repos.contains(own))
                 && thread.awaited.as_ref().is_some_and(|awaited| {
                     awaited
                         .hold
@@ -1071,7 +1084,14 @@ impl FakeBoardApi {
             text: reply.text.clone(),
             designer: true,
         });
-        if reply.ruling.is_some() || !reply.drafts.is_empty() || !reply.threads.is_empty() {
+        if let Some(draft) = reply.drafts.iter().find(|draft| draft.repo.is_none()) {
+            return Err(DesignApiError::NoRepo(draft.name.clone()));
+        }
+        if reply.ruling.is_some()
+            || !reply.drafts.is_empty()
+            || !reply.threads.is_empty()
+            || !reply.repos.is_empty()
+        {
             let carried = reply.ruling.as_ref().map(|_| thread.next_decision());
             let proposal = Proposal {
                 id: thread.next_proposal(),
@@ -1087,6 +1107,7 @@ impl FakeBoardApi {
                     })
                     .collect(),
                 threads: reply.threads.clone(),
+                repos: reply.repos.clone(),
                 handled: None,
                 refused: None,
             };

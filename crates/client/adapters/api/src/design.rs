@@ -8,8 +8,8 @@ use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
     AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
     DraftLabels, Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId,
-    ProposedThread, Prose, QuestionId, Refusal, ReplyHold, RepoName, Ruling, SentItem, Stage, Tag,
-    Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
+    ProposedRepo, ProposedThread, Prose, QuestionId, Refusal, ReplyHold, RepoName, Ruling,
+    SentItem, Stage, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
 
@@ -113,6 +113,11 @@ fn proposal(sent: &pb::Proposal) -> Result<Proposal, WireError> {
             .iter()
             .map(proposed_thread)
             .collect::<Result<_, _>>()?,
+        repos: sent
+            .repos
+            .iter()
+            .map(proposed_repo)
+            .collect::<Result<_, _>>()?,
         handled,
         refused: refusal(sent)?,
     })
@@ -150,6 +155,20 @@ fn proposed_thread(sent: &pb::ProposedThread) -> Result<ProposedThread, WireErro
     })
 }
 
+fn proposed_repo(sent: &pb::ProposedRepo) -> Result<ProposedRepo, WireError> {
+    Ok(ProposedRepo {
+        name: text("repos.name", RepoName::parse)(&sent.name)?,
+        remote: text("repos.remote", Line::parse)(&sent.remote)?,
+    })
+}
+
+fn proposed_repo_request(repo: &ProposedRepo) -> pb::ProposedRepo {
+    pb::ProposedRepo {
+        name: repo.name.to_string(),
+        remote: repo.remote.as_str().to_owned(),
+    }
+}
+
 fn proposed_thread_request(split: &ProposedThread) -> pb::ProposedThread {
     pb::ProposedThread {
         title: split.title.as_str().to_owned(),
@@ -185,6 +204,7 @@ fn reply_request(id: &ThreadId, plume: &PlumeName, reply: &Reply) -> pb::ReplyRe
             })
             .collect(),
         threads: reply.threads.iter().map(proposed_thread_request).collect(),
+        repos: reply.repos.iter().map(proposed_repo_request).collect(),
     }
 }
 

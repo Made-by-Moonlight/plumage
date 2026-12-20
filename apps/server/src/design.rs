@@ -9,8 +9,8 @@ use plumage_backend_app::{
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
     AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, DraftLabels, ItemName, Line,
-    Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, RepoName, Tag,
-    Thread, ThreadFiling, ThreadId, ThreadKind, Title,
+    Outcome, PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId,
+    RepoName, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -143,6 +143,14 @@ fn proposal(proposal: &Proposal) -> pb::Proposal {
                 follows: texts(&split.follows),
             })
             .collect(),
+        repos: proposal
+            .repos
+            .iter()
+            .map(|repo| pb::ProposedRepo {
+                name: repo.name.to_string(),
+                remote: repo.remote.as_str().to_owned(),
+            })
+            .collect(),
         handled_by: handled.map(|it| it.by.to_string()).unwrap_or_default(),
         handled_at_ms: handled.map(|it| it.at.get()).unwrap_or_default(),
         accepted: handled.is_some_and(|it| it.accepted),
@@ -219,6 +227,15 @@ fn proposed_thread(reader: &mut Reader, raw: &pb::ProposedThread) -> Option<Prop
         title: title?,
         about: about?,
         follows,
+    })
+}
+
+fn proposed_repo(reader: &mut Reader, raw: &pb::ProposedRepo) -> Option<ProposedRepo> {
+    let name = reader.one("repos.name", RepoName::parse(&raw.name));
+    let remote = reader.one("repos.remote", Line::parse(&raw.remote));
+    Some(ProposedRepo {
+        name: name?,
+        remote: remote?,
     })
 }
 
@@ -679,6 +696,11 @@ where
             .iter()
             .map(|raw| proposed_thread(&mut reader, raw))
             .collect();
+        let repos: Vec<Option<ProposedRepo>> = request
+            .repos
+            .iter()
+            .map(|raw| proposed_repo(&mut reader, raw))
+            .collect();
         let (Some(id), Some(plume), Some(text)) = (id, plume, text) else {
             return Err(invalid(&reader));
         };
@@ -688,6 +710,9 @@ where
         let Some(threads) = threads.into_iter().collect::<Option<Vec<_>>>() else {
             return Err(invalid(&reader));
         };
+        let Some(repos) = repos.into_iter().collect::<Option<Vec<_>>>() else {
+            return Err(invalid(&reader));
+        };
         if !reader.violations.is_empty() {
             return Err(invalid(&reader));
         }
@@ -695,6 +720,7 @@ where
             ruling,
             drafts,
             threads,
+            repos,
         };
         let replied = ReplyInThread {
             store: &*self.store,

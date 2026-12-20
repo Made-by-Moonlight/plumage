@@ -7,7 +7,7 @@ use plumage_kernel::{
 use crate::port::replaced_words;
 use crate::{
     AcceptedProposal, DecidedQuestion, DesignApi, DesignApiError, NewThread, ProposalAcceptance,
-    ReplacedDraft, SentDrafts,
+    RemoteAddress, ReplacedDraft, RepoSource, RoostControl, RoostControlError, SentDrafts,
 };
 
 /// Loading the design threads failed.
@@ -46,6 +46,7 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -95,6 +96,7 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -146,6 +148,7 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -195,6 +198,7 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -248,6 +252,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -299,6 +304,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -361,6 +367,7 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::TooLong { .. }
         | DesignApiError::ReplacesOtherDecision(_) => DraftWorkError::ServerMisbehaved(None),
@@ -415,6 +422,7 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -439,6 +447,8 @@ pub enum SendDraftsError {
         "{item} names no checks and the server has no default checks for {repo}; name its checks"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error("{0} names no repo; name the one repo it changes")]
+    NoRepo(ItemName),
     #[error("{by} answers in this thread as its designer, so it may only propose")]
     OnlyProposes { by: PlumeName },
     #[error("others kept changing this thread; try again")]
@@ -467,6 +477,7 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::BadResponse(fault) => SendDraftsError::ServerMisbehaved(Some(fault)),
         DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
         DesignApiError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
+        DesignApiError::NoRepo(item) => SendDraftsError::NoRepo(item),
         DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::DecisionNotFound
@@ -537,6 +548,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. }
@@ -589,6 +601,7 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::TooLong { .. } => SwitchDesignAgentError::ServerMisbehaved(None),
@@ -614,6 +627,8 @@ pub enum ProposalActionError {
         "{item} names no checks and the server has none for {repo}; ask the designer to name them"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error("{0} names no repo; give it one, or ask the designer to name it")]
+    NoRepo(ItemName),
     /// Accept again replacing them, once the person agrees.
     #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
     Replaces(Vec<ReplacedDraft>),
@@ -642,6 +657,7 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         DesignApiError::NameTaken(name) => ProposalActionError::NameTaken(name),
         DesignApiError::UnknownNeed(name) => ProposalActionError::UnknownNeed(name),
         DesignApiError::NoChecks { item, repo } => ProposalActionError::NoChecks { item, repo },
+        DesignApiError::NoRepo(item) => ProposalActionError::NoRepo(item),
         DesignApiError::ReplacesOtherDecision(replaced) => ProposalActionError::Replaces(replaced),
         DesignApiError::Contended => ProposalActionError::Contended,
         DesignApiError::InvalidFields(fields) => ProposalActionError::InvalidFields(fields),
@@ -837,4 +853,45 @@ impl<A: DesignApi> DesignActions<'_, A> {
             .await
             .map_err(proposal_failed)
     }
+}
+
+/// A repo an accepted proposal named was not added to this machine's roost.
+#[derive(Debug, thiserror::Error)]
+pub enum AddProposedReposError {
+    /// The repos before it in the proposal were added.
+    #[error("{repo} was not added to the roost")]
+    NotAdded {
+        repo: RepoName,
+        #[source]
+        source: RoostControlError,
+    },
+}
+
+/// Adds to the roost on this machine the repos a designer proposed adding, once a person accepted
+/// the proposal: the roost never clones one on its own. A repo the roost holds at that address
+/// stays as it is. Returns those it asked the roost to hold; none for a proposal nobody accepted.
+pub async fn add_proposed_repos(
+    roost: &impl RoostControl,
+    proposal: &Proposal,
+) -> Result<Vec<RepoName>, AddProposedReposError> {
+    if !proposal.handled.as_ref().is_some_and(|it| it.accepted) {
+        return Ok(Vec::new());
+    }
+    let mut added = Vec::new();
+    for proposed in &proposal.repos {
+        let repo = RepoSource {
+            name: proposed.name.clone(),
+            remote: RemoteAddress::new(proposed.remote.as_str()),
+            checks: Vec::new(),
+        };
+        roost
+            .add_repo(&repo)
+            .await
+            .map_err(|source| AddProposedReposError::NotAdded {
+                repo: repo.name.clone(),
+                source,
+            })?;
+        added.push(repo.name);
+    }
+    Ok(added)
 }

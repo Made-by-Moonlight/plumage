@@ -30,6 +30,9 @@ pub enum AcceptProposalError {
         "{item} names no checks and the server has no default checks for {repo}; name its checks"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    /// Name the one repo the draft changes.
+    #[error("{0} names no repo; name the one repo it changes")]
+    NoRepo(ItemName),
     /// Its drafts would replace drafts of other decisions, named here. Accept again replacing them.
     #[error("it replaces drafts of other decisions: {}", replaced_words(.0))]
     Replaces(Vec<Replaced>),
@@ -198,7 +201,8 @@ fn cannot_go(error: &AcceptProposalError) -> bool {
     match error {
         AcceptProposalError::NameTaken(_)
         | AcceptProposalError::UnknownNeed(_)
-        | AcceptProposalError::NoChecks { .. } => true,
+        | AcceptProposalError::NoChecks { .. }
+        | AcceptProposalError::NoRepo(_) => true,
         AcceptProposalError::NotFound
         | AcceptProposalError::Closed { .. }
         | AcceptProposalError::OnlyProposes { .. }
@@ -234,6 +238,7 @@ fn accept_failed(failed: Failed<ProposalError>) -> AcceptProposalError {
         Failed::Refused(ProposalError::NoChecks { item, repo }) => {
             AcceptProposalError::NoChecks { item, repo }
         }
+        Failed::Refused(ProposalError::NoRepo(name)) => AcceptProposalError::NoRepo(name),
         Failed::Refused(ProposalError::Replaces(replaced)) => {
             AcceptProposalError::Replaces(replaced)
         }
@@ -301,6 +306,7 @@ impl<S: ThreadStore, C: Clock> DiscardProposal<'_, S, C> {
                 ProposalError::NameTaken(_)
                 | ProposalError::UnknownNeed(_)
                 | ProposalError::NoChecks { .. }
+                | ProposalError::NoRepo(_)
                 | ProposalError::Replaces(_),
             )
             | Failed::Contended => DiscardProposalError::Contended,

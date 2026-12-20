@@ -1,0 +1,1 @@
+ALTER TABLE proposals ADD COLUMN repos TEXT NOT NULL DEFAULT '';

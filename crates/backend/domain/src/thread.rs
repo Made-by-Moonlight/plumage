@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemName, Message,
-    PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, Recorded, Refusal,
-    ReplyHold, RepoName, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
-    UnixMillis,
+    PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId, Recorded,
+    Refusal, ReplyHold, RepoName, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind,
+    Title, UnixMillis,
 };
 
 use crate::brevity::{TooLong, reply_fits};
@@ -50,6 +50,11 @@ pub enum ReplyError {
     DraftedTwice(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    #[error(
+        "{0} names no repo; name the one repo it changes, from those the roost holds, or propose \
+         adding the repo it lives in"
+    )]
+    NoRepo(ItemName),
     #[error(transparent)]
     BigPicture(#[from] BigPicture),
     #[error("the reply is too long: {0}")]
@@ -78,6 +83,11 @@ pub enum ProposalError {
         "{item} names no checks and the server has no default checks for {repo}; name its checks"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error(
+        "{0} names no repo; name the one repo it changes, from those the roost holds, or propose \
+         adding the repo it lives in"
+    )]
+    NoRepo(ItemName),
     #[error("it replaces drafts of other decisions: {}", replaced_words(.0))]
     Replaces(Vec<Replaced>),
 }
@@ -142,6 +152,8 @@ pub enum SendError {
         "{item} names no checks and the server has no default checks for {repo}; name its checks"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error("{0} names no repo; name the one repo it changes")]
+    NoRepo(ItemName),
 }
 
 fn open(thread: &Thread) -> Result<(), Closed> {
@@ -217,7 +229,6 @@ fn holder(thread: &Thread) -> Option<&PlumeName> {
 pub fn take_reply(
     threads: &[Thread],
     plume: &PlumeName,
-    repos: &BTreeSet<RepoName>,
     now: UnixMillis,
     lease: &Lease,
 ) -> Option<Thread> {
@@ -225,7 +236,6 @@ pub fn take_reply(
     let free = || {
         threads
             .iter()
-            .filter(|thread| thread.repo.as_ref().is_none_or(|own| repos.contains(own)))
             .filter_map(|thread| Some((wants_reply(thread)?, thread)))
             .filter(|(awaited, _)| awaited.hold.as_ref().is_none_or(|hold| hold.until <= now))
             .min_by_key(|(awaited, thread)| (awaited.asked_at, &thread.id))
@@ -282,6 +292,7 @@ pub struct Proposed {
     pub ruling: Option<Ruling>,
     pub drafts: Vec<DraftItem>,
     pub threads: Vec<ProposedThread>,
+    pub repos: Vec<ProposedRepo>,
 }
 
 pub fn big_picture_id(number: u32) -> ThreadId {
@@ -329,8 +340,12 @@ pub fn reply(
         text,
         designer: true,
     });
-    let worth_keeping =
-        |it: &Proposed| it.ruling.is_some() || !it.drafts.is_empty() || !it.threads.is_empty();
+    let worth_keeping = |it: &Proposed| {
+        it.ruling.is_some()
+            || !it.drafts.is_empty()
+            || !it.threads.is_empty()
+            || !it.repos.is_empty()
+    };
     if let Some(proposal) = proposed.filter(worth_keeping) {
         if thread.kind == ThreadKind::BigPicture && !proposal.drafts.is_empty() {
             return Err(BigPicture.into());
@@ -352,6 +367,7 @@ pub fn reply(
             ruling: proposal.ruling,
             drafts,
             threads: proposal.threads,
+            repos: proposal.repos,
             handled: None,
             refused: None,
         });
@@ -380,6 +396,9 @@ fn proposed_drafts(
         }
         if !names.insert(&draft.name) {
             return Err(ReplyError::DraftedTwice(draft.name.clone()));
+        }
+        if draft.repo.is_none() {
+            return Err(ReplyError::NoRepo(draft.name.clone()));
         }
         let decision = match proposal.ruling {
             Some(_) => thread.next_decision(),
@@ -567,6 +586,9 @@ fn proposed_items(
         let known = |need: &&ItemName| proposed.contains(need) || on_board.contains(*need);
         if let Some(unknown) = draft.needs.iter().find(|need| !known(need)) {
             return Err(ProposalError::UnknownNeed(unknown.clone()));
+        }
+        if draft.repo.is_none() {
+            return Err(ProposalError::NoRepo(draft.name.clone()));
         }
         let item = item_from(thread, draft, at, defaults);
         if let Some(repo) = item
@@ -800,6 +822,9 @@ pub fn send(
         {
             return Err(SendError::UnknownNeed(unknown.clone()));
         }
+        if draft.repo.is_none() {
+            return Err(SendError::NoRepo(draft.name.clone()));
+        }
         let item = item_from(thread, draft, at, defaults);
         if let Some(repo) = item
             .brief
@@ -833,15 +858,11 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
     let brief = defaults.fill(Brief {
         outcome: Some(draft.outcome.clone()),
         why: draft.why.clone(),
-        repo: draft.repo.clone().or_else(|| thread.repo.clone()),
+        repo: draft.repo.clone(),
         checks: draft.checks.clone(),
         paths: draft.paths.clone(),
         out_of_scope: draft.out_of_scope.clone(),
-        reads: if draft.reads.is_empty() {
-            thread.reads.clone()
-        } else {
-            draft.reads.clone()
-        },
+        reads: draft.reads.clone(),
         ..Brief::default()
     });
     Item {
@@ -906,8 +927,8 @@ mod tests {
 
     use plumage_kernel::{
         CheckCommand, DraftItem, DraftLabels, ItemName, Line, Outcome, PlumeName, Proposal,
-        ProposedThread, Prose, Refusal, RepoName, Ruling, Tag, Thread, ThreadFiling, ThreadId,
-        Title, UnixMillis,
+        ProposedRepo, ProposedThread, Prose, Refusal, RepoName, Ruling, Tag, Thread, ThreadFiling,
+        ThreadId, Title, UnixMillis,
     };
 
     use super::{
@@ -978,7 +999,7 @@ mod tests {
             tags: BTreeSet::new(),
             outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
             why: None,
-            repo: None,
+            repo: Some(repo()),
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
@@ -1055,7 +1076,7 @@ mod tests {
     }
 
     #[test]
-    fn drafts_read_the_threads_repos_unless_they_name_their_own() {
+    fn drafts_read_only_the_repos_they_name() {
         let design = RepoName::parse("design").unwrap();
         let notes = RepoName::parse("notes").unwrap();
         let reading = super::file(&thread(), &reads([design.clone()].into())).unwrap();
@@ -1079,8 +1100,9 @@ mod tests {
         let both = draft(&plain, own, &board).unwrap();
         let defaults = DefaultChecks::default();
         let (_, items) = send(&both, &ethan(), at(3), &board, &defaults).unwrap();
-        assert_eq!(items[0].brief.reads, [design].into());
+        assert_eq!(items[0].brief.reads, BTreeSet::new());
         assert_eq!(items[1].brief.reads, [notes].into());
+        assert_ne!(reading.reads, BTreeSet::new());
     }
 
     #[test]
@@ -1095,9 +1117,16 @@ mod tests {
                 repo: RepoName::parse("plumage").unwrap(),
             })
         );
-        let nowhere = Thread { repo: None, ..bare };
-        let sent = send(&nowhere, &ethan(), at(3), &board, &DefaultChecks::default());
-        assert_eq!(sent.unwrap().1[0].brief.checks, Vec::new());
+        let unfiled = DraftItem {
+            repo: None,
+            ..drafted("unfiled", &decided, &[])
+        };
+        let nowhere = draft(&decided, unfiled, &board).unwrap();
+        assert_eq!(nowhere.repo, Some(repo()));
+        assert_eq!(
+            send(&nowhere, &ethan(), at(3), &board, &DefaultChecks::default()).map(|(t, _)| t),
+            Err(SendError::NoRepo(name("unfiled")))
+        );
     }
 
     #[test]
@@ -1280,17 +1309,11 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_is_awaited_only_while_the_designer_is_on() {
+    fn a_reply_is_awaited_only_while_the_designer_is_on_whatever_repo_it_hints_at() {
         let off = say(&thread(), &ethan(), at(2), Prose::parse("Hi").unwrap()).unwrap();
         assert_eq!(off.awaited, None);
         assert_eq!(
-            take_reply(
-                std::slice::from_ref(&off),
-                &barn(),
-                &[repo()].into(),
-                at(3),
-                &lease()
-            ),
+            take_reply(std::slice::from_ref(&off), &barn(), at(3), &lease()),
             None
         );
         let on = switch(&off, true).unwrap();
@@ -1300,18 +1323,7 @@ mod tests {
             repo: Some(RepoName::parse("other").unwrap()),
             ..on.clone()
         };
-        assert_eq!(
-            take_reply(
-                std::slice::from_ref(&elsewhere),
-                &barn(),
-                &[repo()].into(),
-                at(3),
-                &lease()
-            ),
-            None
-        );
-        let both = [repo(), RepoName::parse("other").unwrap()].into();
-        let taken = take_reply(&[elsewhere], &barn(), &both, at(3), &lease()).unwrap();
+        let taken = take_reply(&[elsewhere], &barn(), at(3), &lease()).unwrap();
         assert_eq!(taken.repo, Some(RepoName::parse("other").unwrap()));
         assert_eq!(
             switch(&close(&on, &ethan(), at(4)), true),
@@ -1325,20 +1337,20 @@ mod tests {
         let long = || Prose::parse(&"word ".repeat(300)).unwrap();
         let on = switch(&thread(), true).unwrap();
         let asked = say(&on, &ethan(), at(2), Prose::parse("Which?").unwrap()).unwrap();
-        let held = take_reply(&[asked], &barn(), &[repo()].into(), at(3), &lease()).unwrap();
+        let held = take_reply(&[asked], &barn(), at(3), &lease()).unwrap();
         assert_eq!(
             reply(&held, &barn(), at(4), long(), None, &board),
             Err(ReplyError::TooLong(TooLong { max: SHORT_REPLY }))
         );
         let pressed = say(&on, &ethan(), at(2), Prose::parse("More detail?").unwrap()).unwrap();
-        let held = take_reply(&[pressed], &barn(), &[repo()].into(), at(3), &lease()).unwrap();
+        let held = take_reply(&[pressed], &barn(), at(3), &lease()).unwrap();
         assert!(reply(&held, &barn(), at(4), long(), None, &board).is_ok());
     }
 
     #[test]
     fn one_designer_holds_a_reply_until_it_lapses() {
         let waiting = asked();
-        let held = take_reply(&[waiting], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let held = take_reply(&[waiting], &barn(), at(11), &lease()).unwrap();
         let holding = held.awaited.as_ref().unwrap().hold.clone().unwrap();
         assert_eq!((holding.by.clone(), holding.since), (barn(), at(11)));
         let closed = close(&held, &ethan(), at(12));
@@ -1349,39 +1361,17 @@ mod tests {
         );
         let tawny = PlumeName::parse("tawny").unwrap();
         assert_eq!(
-            take_reply(
-                std::slice::from_ref(&held),
-                &tawny,
-                &[repo()].into(),
-                at(12),
-                &lease()
-            ),
+            take_reply(std::slice::from_ref(&held), &tawny, at(12), &lease()),
             None
         );
         assert_eq!(
             keep_reply(&held, &tawny, at(12), &lease(), false),
             Err(ReplyError::HeldByOther { by: barn() })
         );
-        let again = take_reply(
-            std::slice::from_ref(&held),
-            &barn(),
-            &[repo()].into(),
-            at(20),
-            &lease(),
-        )
-        .unwrap();
+        let again = take_reply(std::slice::from_ref(&held), &barn(), at(20), &lease()).unwrap();
         assert_eq!(again.awaited.unwrap().hold.unwrap().since, at(11));
         let lapsed = holding.until.plus(std::time::Duration::from_secs(1));
-        assert!(
-            take_reply(
-                std::slice::from_ref(&held),
-                &tawny,
-                &[repo()].into(),
-                lapsed,
-                &lease()
-            )
-            .is_some()
-        );
+        assert!(take_reply(std::slice::from_ref(&held), &tawny, lapsed, &lease()).is_some());
         let free = keep_reply(&held, &barn(), at(13), &lease(), true).unwrap();
         assert_eq!(
             keep_reply(&free, &barn(), at(14), &lease(), false),
@@ -1394,13 +1384,14 @@ mod tests {
     }
 
     fn proposed_in_reply() -> (Thread, Proposal, BTreeSet<ItemName>) {
-        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), at(11), &lease()).unwrap();
         let (held, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
         let board = BTreeSet::from([name("login")]);
         let proposed = Proposed {
             ruling: Some(ruling("Daily, at midnight")),
             drafts: vec![drafted("rotate", &held, &["login"])],
             threads: Vec::new(),
+            repos: Vec::new(),
         };
         let text = Prose::parse("Rotate daily; here is the work.").unwrap();
         let replied = reply(&held, &barn(), at(13), text, Some(proposed), &board).unwrap();
@@ -1542,6 +1533,24 @@ mod tests {
                 Err(refusal)
             );
         }
+        let unfiled = [DraftLabels {
+            name: name("rotate"),
+            tags: BTreeSet::new(),
+            repo: None,
+            reads: BTreeSet::new(),
+        }];
+        assert_eq!(
+            accept(
+                &replied,
+                &proposal.id,
+                &Acceptance {
+                    labels: &unfiled,
+                    ..accepting(&person, &board, &defaults)
+                },
+            )
+            .map(|it| it.thread),
+            Err(ProposalError::NoRepo(name("rotate")))
+        );
         let reason = Prose::parse("rotate names no checks").unwrap();
         let refusal = Refusal {
             by: ethan(),
@@ -1615,7 +1624,7 @@ mod tests {
         let started = big_picture(big_picture_id(1), &ethan(), at(1));
         assert_eq!(started.id.as_str(), "big-picture");
         let on = say(&started, &ethan(), at(10), Prose::parse("How?").unwrap()).unwrap();
-        let held = take_reply(&[on], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let held = take_reply(&[on], &barn(), at(11), &lease()).unwrap();
         let (held, _) = decide(&held, &ethan(), at(12), ruling("Workers"), None).unwrap();
         let board = BTreeSet::new();
         let rotate = drafted("rotate", &held, &[]);
@@ -1628,6 +1637,7 @@ mod tests {
             ruling: None,
             drafts: vec![rotate],
             threads: Vec::new(),
+            repos: Vec::new(),
         };
         assert_eq!(
             reply(&held, &barn(), at(13), text(), Some(drafting), &board),
@@ -1642,6 +1652,7 @@ mod tests {
                 about: Prose::parse("How tokens rotate.").unwrap(),
                 follows: [first.clone()].into(),
             }],
+            repos: Vec::new(),
         };
         let replied = reply(&held, &barn(), at(13), text(), Some(splitting), &board).unwrap();
         let id = replied.proposals[0].id.clone();
@@ -1655,8 +1666,36 @@ mod tests {
     }
 
     #[test]
+    fn a_designer_names_the_repo_of_every_draft() {
+        let held = take_reply(&[asked()], &barn(), at(11), &lease()).unwrap();
+        let (held, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
+        let unfiled = DraftItem {
+            repo: None,
+            ..drafted("rotate", &held, &[])
+        };
+        let proposed = Proposed {
+            ruling: Some(ruling("Daily")),
+            drafts: vec![unfiled],
+            threads: Vec::new(),
+            repos: Vec::new(),
+        };
+        let text = Prose::parse("Rotate daily.").unwrap();
+        assert_eq!(
+            reply(
+                &held,
+                &barn(),
+                at(12),
+                text,
+                Some(proposed),
+                &BTreeSet::new()
+            ),
+            Err(ReplyError::NoRepo(name("rotate")))
+        );
+    }
+
+    #[test]
     fn a_designer_only_proposes() {
-        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), at(11), &lease()).unwrap();
         let (with_decision, _) = decide(&held, &ethan(), at(12), ruling("Daily"), None).unwrap();
         let held = with_decision;
         let board = BTreeSet::from([name("login")]);
@@ -1666,6 +1705,7 @@ mod tests {
                 ruling: with_ruling.then(|| ruling("Daily, at midnight")),
                 drafts,
                 threads: Vec::new(),
+                repos: Vec::new(),
             })
         };
         let rotate = drafted("rotate", &held, &["login"]);
@@ -1758,8 +1798,44 @@ mod tests {
     }
 
     #[test]
+    fn a_designer_proposes_adding_a_repo_the_roost_does_not_hold() {
+        let held = take_reply(&[asked()], &barn(), at(11), &lease()).unwrap();
+        let elsewhere = ProposedRepo {
+            name: RepoName::parse("billing").unwrap(),
+            remote: Line::parse("git@example.com:acme/billing.git").unwrap(),
+        };
+        let proposing = Proposed {
+            ruling: None,
+            drafts: Vec::new(),
+            threads: Vec::new(),
+            repos: vec![elsewhere.clone()],
+        };
+        let text = Prose::parse("The invoices live in billing, which this roost lacks.").unwrap();
+        let board = BTreeSet::new();
+        let replied = reply(&held, &barn(), at(12), text, Some(proposing), &board).unwrap();
+        let proposal = replied.proposals[0].clone();
+        assert_eq!(proposal.repos, [elsewhere]);
+        let (person, defaults) = (ethan(), DefaultChecks::default());
+        let taken = accept(
+            &replied,
+            &proposal.id,
+            &accepting(&person, &board, &defaults),
+        )
+        .unwrap();
+        assert_eq!(taken.items, []);
+        assert!(
+            taken
+                .thread
+                .proposal(&proposal.id)
+                .unwrap()
+                .handled
+                .is_some()
+        );
+    }
+
+    #[test]
     fn a_person_who_writes_meanwhile_is_answered_next() {
-        let held = take_reply(&[asked()], &barn(), &[repo()].into(), at(11), &lease()).unwrap();
+        let held = take_reply(&[asked()], &barn(), at(11), &lease()).unwrap();
         let more = say(
             &held,
             &ethan(),

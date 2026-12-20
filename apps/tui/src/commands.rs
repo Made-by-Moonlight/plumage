@@ -343,6 +343,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::OutOfScope => "out of scope",
         ItemField::Tags => "tags",
         ItemField::Reads => "repos to read",
+        ItemField::Repo => "repo",
     }
 }
 
@@ -359,6 +360,8 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         out_of_scope: replaced(args.out_of_scope, &args.clear, Listed::OutOfScope),
         tags: replaced(args.tags, &args.clear, Listed::Tags),
         reads: replaced(args.reads, &args.clear, Listed::Reads),
+        repo: args.repo,
+        give_back: args.give_back,
     };
     (args.name, args.person, changes)
 }

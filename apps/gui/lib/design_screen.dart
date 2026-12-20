@@ -118,15 +118,21 @@ String designFailureMessage(DesignFailure failure) {
           'for $field. The designer is told, and can revise it.',
     DesignProblem.replacesOtherDecision =>
       'Accepting it replaces drafts of other decisions: $named.',
+    DesignProblem.noRepo =>
+      'Nothing was accepted: $named names no repo. Give it one, or ask the '
+          'designer to.',
+    DesignProblem.repoNotAdded =>
+      'Accepted, but the roost on this machine did not add $named. Add it '
+          'with `plumage repo add`.',
   };
 }
 
 const agentReason =
-    'A designer plume reads the repo and answers what you write here. It only '
+    'A designer plume reads any repo of the roost and answers what you write here. It only '
     'proposes: you accept, edit or discard what it suggests.';
 
 const nobodyAround =
-    'No designer plume for this repo is running, so nobody will reply. Add one '
+    'No designer plume is running, so nobody will reply. Add one '
     'with `plumage spawn NAME --designer`, or resume a paused roost.';
 
 String designingWords(ThreadDto thread) => switch (thread.designing) {
@@ -1652,6 +1658,15 @@ class ProposalCard extends StatelessWidget {
                         isCompact
                             ? 'Feature thread: ${split.title}'
                             : 'Feature thread: ${split.title}, ${split.about}',
+                        style: TextStyle(color: colors.text2, fontSize: 13),
+                      ),
+                    ],
+                    for (final repo in proposal.repos) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        isCompact
+                            ? 'Add repo: ${repo.name}'
+                            : 'Add repo: ${repo.name}, from ${repo.remote}',
                         style: TextStyle(color: colors.text2, fontSize: 13),
                       ),
                     ],

@@ -109,4 +109,7 @@ enum ErrorReason {
   // ErrorInfo.metadata["max"] is the most characters it may have. Say it shorter, and give the
   // detail when the person asks for it.
   ERROR_REASON_TOO_LONG = 49;
+  // A draft names no repo, and every draft names the one repo it changes.
+  // ErrorInfo.metadata["item"] names the draft.
+  ERROR_REASON_NO_REPO = 50;
 }

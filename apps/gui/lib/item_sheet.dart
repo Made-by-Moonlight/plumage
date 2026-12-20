@@ -179,11 +179,20 @@ class _ItemSheetState extends State<ItemSheet> {
       outOfScope: changed('out_of_scope', now.outOfScope),
       tags: changed('tags', now.tags),
       reads: null,
+      repo: null,
+      giveBack: false,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
   }
 
-  Future<void> relabel(ItemDto shown, Labels labels) {
+  Future<void> relabel(ItemDto shown, Labels labels) async {
+    final repo = labels.repo;
+    if (repo != shown.repo) {
+      if (repo != null) {
+        await move(shown, repo);
+      }
+      return;
+    }
     final readsChanged = labels.reads.join(' ') != shown.reads.join(' ');
     final changes = EditInput(
       outcome: null,
@@ -193,8 +202,57 @@ class _ItemSheetState extends State<ItemSheet> {
       outOfScope: null,
       tags: readsChanged ? null : labels.tags.join(' '),
       reads: readsChanged ? labels.reads.join(' ') : null,
+      repo: null,
+      giveBack: false,
     );
-    return act(() => widget.desk.edit(widget.name, changes), 'Changed.');
+    await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
+  }
+
+  Future<void> move(ItemDto shown, String repo) async {
+    final holder = shown.heldBy;
+    if (holder != null) {
+      final colors = PlumageTheme.of(context);
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: colors.panel,
+          title: Text(
+            'Move ${widget.name} to $repo?',
+            style: TextStyle(color: colors.text, fontSize: 18),
+          ),
+          content: Text(
+            '$holder is working on it. Moving it gives it back: their '
+            'unfinished work stops, and it starts again in $repo.',
+            style: TextStyle(color: colors.text2),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Give it back and move it'),
+            ),
+          ],
+        ),
+      );
+      if (go != true || !mounted) {
+        return;
+      }
+    }
+    final changes = EditInput(
+      outcome: null,
+      checks: null,
+      needs: null,
+      paths: null,
+      outOfScope: null,
+      tags: null,
+      reads: null,
+      repo: repo,
+      giveBack: holder != null,
+    );
+    await act(() => widget.desk.edit(widget.name, changes), 'Moved to $repo.');
   }
 
   Future<void> delete(List<String> names) async {
@@ -273,9 +331,9 @@ class _ItemSheetState extends State<ItemSheet> {
                     reads: shown.reads,
                     tags: shown.tags,
                   ),
-                  repoFixed:
-                      'The repo an item changes is set when it is accepted',
-                  onChanged: shown.canChange && !isBusy
+                  onlyRepo: !shown.canChange,
+                  onChanged:
+                      (shown.canChange || shown.heldBy != null) && !isBusy
                       ? (labels) => unawaited(relabel(shown, labels))
                       : null,
                 ),

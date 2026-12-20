@@ -9,7 +9,7 @@ use plumage_kernel::{
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
-use super::reply::{DesignJob, RecordAnswerError, WriteReplyError};
+use super::reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, SaveHandoffError,
     SubmitWorkError, Whoami, WhoamiError, WithdrawError,
@@ -61,6 +61,8 @@ pub enum AgentCall {
         question: QuestionId,
         answer: AnswerText,
     },
+    /// A designer asks to read one of its roost's repos.
+    ReadRepo(RepoName),
 }
 
 /// Text for the agent, which is a model: it says what to do next.
@@ -88,7 +90,7 @@ impl AgentAnswer {
 }
 
 const ONLY_REPLY: &str = "You are this thread's designer, so your tools besides `whoami` are \
-     `file_thread`, `answer_question` and `reply`. You hold no item. Call `reply` with your answer, \
+     `read_repo`, `file_thread`, `answer_question` and `reply`. You hold no item. Call `reply` with your answer, \
      then end your turn.";
 const NOT_A_DESIGNER: &str = "Only a designer replies in a design thread, and you are not one. \
      Call `whoami` again and follow what it returns.";
@@ -112,6 +114,10 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                         Err(error) => AgentAnswer::failed(answer_refused(&error)),
                     }
                 }
+                AgentCall::ReadRepo(repo) => match self.read_repo(&repo).await {
+                    Ok(folder) => AgentAnswer::done(repo_read(&repo, &folder)),
+                    Err(error) => AgentAnswer::failed(repo_unread(&error)),
+                },
                 AgentCall::Reply(reply) => match self.reply(reply).await {
                     Ok(()) => AgentAnswer::done(format!(
                         "Your reply is in the thread. A person decides what to take from it. {END}"
@@ -126,9 +132,10 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             };
         }
         match call {
-            AgentCall::Reply(_) | AgentCall::FileThread(_) | AgentCall::AnswerQuestion { .. } => {
-                AgentAnswer::failed(NOT_A_DESIGNER)
-            }
+            AgentCall::Reply(_)
+            | AgentCall::FileThread(_)
+            | AgentCall::AnswerQuestion { .. }
+            | AgentCall::ReadRepo(_) => AgentAnswer::failed(NOT_A_DESIGNER),
             AgentCall::Whoami => match self.whoami().await {
                 Ok(whoami) => AgentAnswer::done(introduce(&whoami)),
                 Err(error) => AgentAnswer::failed(no_answer(&error)),
@@ -323,15 +330,37 @@ fn introduce(whoami: &Whoami) -> String {
 
 fn filed(thread: &Thread) -> String {
     let tags: Vec<&str> = thread.tags.iter().map(Tag::as_str).collect();
-    let reads: Vec<&str> = thread.reads.iter().map(RepoName::as_str).collect();
     format!(
-        "The thread is filed as \"{}\", tags: {}, repo: {}, reads: {}. A person can change it. \
-         Now call `reply` with your answer.",
+        "The thread is filed as \"{}\", tags: {}. A person can change it. Now call `reply` with \
+         your answer.",
         thread.title.as_str(),
         none_if_empty(&tags),
-        thread.repo.as_ref().map_or("none", RepoName::as_str),
-        none_if_empty(&reads),
     )
+}
+
+fn repo_read(repo: &RepoName, folder: &std::path::Path) -> String {
+    format!(
+        "{repo} is checked out at {}, at its latest default branch. Read it there; nothing you \
+         change in it is kept.",
+        folder.display()
+    )
+}
+
+fn repo_unread(error: &ReadRepoError) -> String {
+    match error {
+        ReadRepoError::NotADesigner => NOT_A_DESIGNER.to_owned(),
+        ReadRepoError::SessionOver => {
+            format!("Your reply is in the thread already, and it was your one job. {END}")
+        }
+        ReadRepoError::NotHeld(repo) => format!(
+            "This roost holds no repo {repo}; `whoami` lists those it holds. If the work lives \
+             there, say so in your reply and propose adding it in `repos`, with the address it is \
+             cloned from. A person decides; nothing is cloned before."
+        ),
+        ReadRepoError::NotReadable { repo, source } => {
+            because(&format!("{repo} was not checked out"), source)
+        }
+    }
 }
 
 fn none_if_empty(names: &[&str]) -> String {
@@ -345,8 +374,8 @@ fn none_if_empty(names: &[&str]) -> String {
 fn filing_refused(error: &WriteReplyError) -> String {
     match error {
         WriteReplyError::Refused(why) => format!(
-            "The thread was not filed: {why}. A title is one line; tags and repos are lowercase \
-             words joined by hyphens, and a repo is one of this roost's. Fix that and call \
+            "The thread was not filed: {why}. A title is one line; tags are lowercase words \
+             joined by hyphens. Fix that and call \
              `file_thread` again, or leave it and call `reply`."
         ),
         WriteReplyError::NotADesigner
@@ -402,8 +431,8 @@ fn reply_refused(error: &WriteReplyError) -> String {
         ),
         WriteReplyError::Refused(why) => format!(
             "Your reply was not written: {why}. Fix that and call `reply` again. A draft's name must \
-             not be on the board, two drafts cannot share a name, and what a draft needs must be on \
-             the board or drafted in the thread."
+             not be on the board, two drafts cannot share a name, each draft names its `repo`, and \
+             what a draft needs must be on the board or drafted in the thread."
         ),
         WriteReplyError::TooLong { max } => format!(
             "Your reply was not written: `text` is over {max} characters, and a person reads it at \
@@ -415,9 +444,8 @@ fn reply_refused(error: &WriteReplyError) -> String {
 }
 
 const FILING: &str = "File the thread from the conversation, as a person would: call \
-     `file_thread` before `reply` with a short `title` that says what is being worked out, its \
-     `tags`, the `repo` the work is for, and `reads`, other repos to read. Set only what the \
-     conversation tells you, and change it when the conversation moves on. A person can change it \
+     `file_thread` before `reply` with a short `title` that says what is being worked out, and \
+     its `tags`. Set only what the conversation tells you, and change it when the conversation moves on. A person can change it \
      back. If the thread is untitled, give it a title.";
 
 const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and which you would \
@@ -438,6 +466,12 @@ const SHORT_SHAPE: &str = "lead with one or two plain sentences saying what you 
      the person needs to decide; then the options as a short list, or as a Markdown table when \
      they differ on several points; then your pick and why, in one sentence. Leave out file paths, \
      function names and API detail unless the person asks for them.";
+
+const REPOS: &str = "The thread belongs to no repo: find where the work lives. Read any repo \
+     this roost holds with `read_repo`, which checks it out the first time you ask. Each draft \
+     names in `repo` the one repo it changes, and in `reads` the others to read; work across repos \
+     is one draft per repo. If the work lives in a repo this roost does not hold, say so and \
+     propose adding it in `repos`.";
 
 const SPLITTING: &str = "If the conversation holds more than one feature, you may propose \
      splitting it: `threads` lists feature threads, each following decisions of this thread.";
@@ -504,7 +538,7 @@ fn design_brief(job: &DesignJob) -> String {
          fresh checkout of the latest default branch to read. Do not commit or push: nothing you \
          change there is kept.\n\n{designing}\n\nWrite `text` in Markdown, short enough to read at a \
          glance: {SHORT_SHAPE} Plumage refuses a reply over 1,200 characters. When the person asks \
-         for more detail, give it, in up to 4,000 characters.\n\n{filing}\n\n{SPLITTING}\n\n{questions}Call \
+         for more detail, give it, in up to 4,000 characters.\n\n{filing}\n\n{REPOS}\n\n{SPLITTING}\n\n{questions}Call \
          `reply` once, with your answer in `text`. {calling} Then end your turn.\n\n\
          {THREAD_CONTENT}\n\n",
         job.plume,
@@ -518,14 +552,7 @@ fn design_brief(job: &DesignJob) -> String {
         .then_some("untitled; its title is its first words");
     content.field("Thread", Some(thread.title.as_str()));
     content.field("Named", untitled);
-    content.field("Repo", thread.repo.as_ref());
-    let reads: Vec<&str> = thread.reads.iter().map(RepoName::as_str).collect();
-    content.field("Reads", (!reads.is_empty()).then(|| reads.join(", ")));
-    let repos: Vec<&str> = job.repos.iter().map(RepoName::as_str).collect();
-    content.field(
-        "Repos it may be filed under",
-        (!repos.is_empty()).then(|| repos.join(", ")),
-    );
+    repos(&mut content, job);
     let tags: Vec<&str> = thread
         .tags
         .iter()
@@ -578,6 +605,26 @@ fn design_brief(job: &DesignJob) -> String {
     open_questions(&mut content, job);
     text.push_str(&content.0);
     text
+}
+
+fn repos(content: &mut Content, job: &DesignJob) {
+    let thread = &job.thread;
+    let hints: Vec<&str> = thread
+        .repo
+        .iter()
+        .chain(&thread.reads)
+        .map(RepoName::as_str)
+        .collect();
+    content.field(
+        "Repos it once hinted at",
+        (!hints.is_empty()).then(|| hints.join(", ")),
+    );
+    let held: Vec<String> = job
+        .repos
+        .iter()
+        .map(|repo| format!("{} ({})", repo.name, repo.remote.shown()))
+        .collect();
+    content.list("Repos this roost holds", &held);
 }
 
 fn proposals(content: &mut Content, proposals: &[Proposal]) {

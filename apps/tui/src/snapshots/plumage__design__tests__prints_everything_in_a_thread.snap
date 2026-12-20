@@ -5,7 +5,7 @@ expression: "thread_text(&view, &design)"
 token-lives: Token lives
 open
   started        by ana 2 min ago
-  repo           made-by-moonlight/plumage
+  hints at       made-by-moonlight/plumage
   tags           auth
 
 Said

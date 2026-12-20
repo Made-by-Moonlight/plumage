@@ -496,6 +496,8 @@ enum DesignProblem {
   bigPicture,
   noChecks,
   replacesOtherDecision,
+  noRepo,
+  repoNotAdded,
 }
 
 enum DesigningKind { off, ready, writing, waiting, nobodyAround }
@@ -630,6 +632,8 @@ class EditInput {
   final String? outOfScope;
   final String? tags;
   final String? reads;
+  final String? repo;
+  final bool giveBack;
 
   const EditInput({
     this.outcome,
@@ -639,6 +643,8 @@ class EditInput {
     this.outOfScope,
     this.tags,
     this.reads,
+    this.repo,
+    required this.giveBack,
   });
 
   @override
@@ -649,7 +655,9 @@ class EditInput {
       paths.hashCode ^
       outOfScope.hashCode ^
       tags.hashCode ^
-      reads.hashCode;
+      reads.hashCode ^
+      repo.hashCode ^
+      giveBack.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -662,7 +670,9 @@ class EditInput {
           paths == other.paths &&
           outOfScope == other.outOfScope &&
           tags == other.tags &&
-          reads == other.reads;
+          reads == other.reads &&
+          repo == other.repo &&
+          giveBack == other.giveBack;
 }
 
 class EntryDto {
@@ -705,19 +715,11 @@ enum EntryKind { message, decision, question, proposal }
 class FilingInput {
   final String title;
   final String tags;
-  final String repo;
-  final String reads;
 
-  const FilingInput({
-    required this.title,
-    required this.tags,
-    required this.repo,
-    required this.reads,
-  });
+  const FilingInput({required this.title, required this.tags});
 
   @override
-  int get hashCode =>
-      title.hashCode ^ tags.hashCode ^ repo.hashCode ^ reads.hashCode;
+  int get hashCode => title.hashCode ^ tags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -725,9 +727,7 @@ class FilingInput {
       other is FilingInput &&
           runtimeType == other.runtimeType &&
           title == other.title &&
-          tags == other.tags &&
-          repo == other.repo &&
-          reads == other.reads;
+          tags == other.tags;
 }
 
 class FocusDto {
@@ -762,6 +762,7 @@ class ItemDto {
   final WithdrawnDto? withdrawn;
   final bool canChange;
   final bool canDelete;
+  final String? heldBy;
   final EditInput current;
   final List<SectionDto> sections;
   final String? repo;
@@ -778,6 +779,7 @@ class ItemDto {
     this.withdrawn,
     required this.canChange,
     required this.canDelete,
+    this.heldBy,
     required this.current,
     required this.sections,
     this.repo,
@@ -796,6 +798,7 @@ class ItemDto {
       withdrawn.hashCode ^
       canChange.hashCode ^
       canDelete.hashCode ^
+      heldBy.hashCode ^
       current.hashCode ^
       sections.hashCode ^
       repo.hashCode ^
@@ -816,6 +819,7 @@ class ItemDto {
           withdrawn == other.withdrawn &&
           canChange == other.canChange &&
           canDelete == other.canDelete &&
+          heldBy == other.heldBy &&
           current == other.current &&
           sections == other.sections &&
           repo == other.repo &&
@@ -1066,6 +1070,7 @@ class ProposalDto {
   final List<String> considered;
   final List<DraftDto> drafts;
   final List<ProposedThreadDto> threads;
+  final List<ProposedRepoDto> repos;
   final String? handledBy;
   final bool accepted;
   final String? refusedBy;
@@ -1080,6 +1085,7 @@ class ProposalDto {
     required this.considered,
     required this.drafts,
     required this.threads,
+    required this.repos,
     this.handledBy,
     required this.accepted,
     this.refusedBy,
@@ -1096,6 +1102,7 @@ class ProposalDto {
       considered.hashCode ^
       drafts.hashCode ^
       threads.hashCode ^
+      repos.hashCode ^
       handledBy.hashCode ^
       accepted.hashCode ^
       refusedBy.hashCode ^
@@ -1114,10 +1121,29 @@ class ProposalDto {
           considered == other.considered &&
           drafts == other.drafts &&
           threads == other.threads &&
+          repos == other.repos &&
           handledBy == other.handledBy &&
           accepted == other.accepted &&
           refusedBy == other.refusedBy &&
           refusal == other.refusal;
+}
+
+class ProposedRepoDto {
+  final String name;
+  final String remote;
+
+  const ProposedRepoDto({required this.name, required this.remote});
+
+  @override
+  int get hashCode => name.hashCode ^ remote.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProposedRepoDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          remote == other.remote;
 }
 
 class ProposedThreadDto {

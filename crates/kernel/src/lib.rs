@@ -26,8 +26,8 @@ pub use text::{
 };
 pub use thread::{
     Awaited, Closing, Decision, DesignerSeen, DraftItem, DraftLabels, Handled, Message, Proposal,
-    ProposedThread, Recorded, Refusal, ReplyHold, Ruling, SentItem, Thread, ThreadFiling,
-    ThreadKind,
+    ProposedRepo, ProposedThread, Recorded, Refusal, ReplyHold, Ruling, SentItem, Thread,
+    ThreadFiling, ThreadKind,
 };
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};

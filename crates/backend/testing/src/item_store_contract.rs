@@ -901,6 +901,10 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
                 field: ItemField::Tags,
                 was: Vec::new(),
             },
+            FieldChange {
+                field: ItemField::Repo,
+                was: vec!["plumage".to_owned()],
+            },
         ],
     })
 }

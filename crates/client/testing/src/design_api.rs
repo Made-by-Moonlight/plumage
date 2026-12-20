@@ -118,6 +118,7 @@ impl FakeDesignApi {
                 })
                 .collect(),
             threads: Vec::new(),
+            repos: Vec::new(),
             handled: None,
             refused: None,
         });

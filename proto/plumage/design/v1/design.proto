@@ -27,9 +27,9 @@ service DesignService {
   // Takes a draft that is not sent out of a thread.
   rpc DiscardDraft(DiscardDraftRequest) returns (DiscardDraftResponse);
   // Puts every draft of the thread on the board as open work, each linked to its decision, or none of
-  // them. Drafts are kept as sent, so sending again adds nothing. A draft for a repo with no checks of
-  // its own and no default checks on the server is refused. A draft that reads no repos reads the
-  // thread's.
+  // them. Drafts are kept as sent, so sending again adds nothing. A draft that names no repo, or one
+  // for a repo with no checks of its own and no default checks on the server, is refused. Drafts
+  // take neither the thread's repo nor the repos it reads.
   rpc SendDrafts(SendDraftsRequest) returns (SendDraftsResponse);
   // Answers a question about an item from a thread, and records the answer as a decision of that
   // thread, in one step. AnswerQuestion stays as it is and records no decision.
@@ -42,20 +42,23 @@ service DesignService {
   // For a designer plume: renews its hold on a reply, or lets go of it.
   rpc KeepReply(KeepReplyRequest) returns (KeepReplyResponse);
   // For a designer plume that holds the reply: a message, with what it proposes. Nothing proposed
-  // counts until a person accepts it. Safe to repeat.
+  // counts until a person accepts it. A proposed draft that names no repo is refused
+  // (ERROR_REASON_NO_REPO). Safe to repeat.
   rpc Reply(ReplyRequest) returns (ReplyResponse);
   // Records a proposal's decision under the person's name, worded as they edited it, and puts its
   // drafts on the board as open work linked to it, in one step, all or none. If a draft cannot go,
   // nothing is accepted and the reason is noted on the proposal for its designer to revise it.
   // Drafts not sent yet that it would replace and that carry out another decision are named
-  // (ERROR_REASON_REPLACES_OTHER_DECISION) unless the request says to replace them. Safe to repeat.
+  // (ERROR_REASON_REPLACES_OTHER_DECISION) unless the request says to replace them. Repos it
+  // proposes adding are added by the client that accepts, to its own roost. Safe to repeat.
   rpc AcceptProposal(AcceptProposalRequest) returns (AcceptProposalResponse);
   // Puts a proposal aside. Safe to repeat.
   rpc DiscardProposal(DiscardProposalRequest) returns (DiscardProposalResponse);
-  // Sets the repos that work drafted in an open thread reads, in place of those it had. Safe to repeat.
+  // Sets the repos an open thread hints at for its designer to read, in place of those it had. Drafts
+  // do not take them. Safe to repeat.
   rpc SetThreadReads(SetThreadReadsRequest) returns (SetThreadReadsResponse);
-  // Names and files an open thread: its title, tags, repo and the repos it reads. A person or the
-  // thread's designer may. Only what is set changes; its id stays. Safe to repeat.
+  // Names and files an open thread: its title and tags, and the repo hints kept for its designer. A
+  // person or the thread's designer may. Only what is set changes; its id stays. Safe to repeat.
   rpc FileThread(FileThreadRequest) returns (FileThreadResponse);
   // The standing big-picture thread, for the design as a whole, started on first use. It records
   // decisions and starts feature threads that follow them, and sends nothing to the board.
@@ -117,9 +120,19 @@ message Proposal {
   int64 refused_at_ms = 11;
   // Why its work could not go, for its designer to revise it.
   string refusal = 12;
+  // Repos the work lives in that the designer's roost does not hold. The client that accepts it
+  // adds them to its roost; nothing clones them before.
+  repeated ProposedRepo repos = 13;
 }
 
-// A designer plume that asked for replies to write, once for each repo it asked in.
+// A repo a designer found the work in that its roost does not hold.
+message ProposedRepo {
+  string name = 1;
+  // Where it is cloned from, as `plumage repo add` takes it.
+  string remote = 2;
+}
+
+// A designer plume that asked for replies to write, once for each repo its roost holds.
 message Designer {
   string plume = 1;
   string repo = 2;
@@ -137,7 +150,7 @@ message DraftItem {
   repeated string tags = 4;
   string outcome = 5;
   string why = 6;
-  // Left empty, the item is in the thread's repo.
+  // The one repo the item changes. A proposed draft must name it; nothing takes the thread's.
   string repo = 7;
   // Left empty, the repo's default checks apply.
   repeated string checks = 8;
@@ -165,6 +178,8 @@ message Thread {
   string id = 1;
   string title = 2;
   repeated string tags = 3;
+  // A hint for the designer of where the work may be, kept from when threads were filed under a
+  // repo. A thread belongs to no repo: each draft names its own.
   string repo = 4;
   string started_by = 5;
   int64 started_at_ms = 6;
@@ -184,7 +199,7 @@ message Thread {
   Awaited awaited = 13;
   // In the order they were made.
   repeated Proposal proposals = 14;
-  // Other repos that work drafted in it reads, unless a draft names its own.
+  // Hints for the designer of other repos to read. Drafts do not take them.
   repeated string reads = 15;
   // Nobody named it yet: its title is the first words said in it.
   bool untitled = 16;
@@ -216,13 +231,14 @@ message StartThreadRequest {
   // or its designer names it.
   string title = 1;
   repeated string tags = 2;
+  // A hint for the designer of where the work may be. The thread belongs to no repo.
   string repo = 3;
   string by = 4;
   // What they say first. May be left out when it has a title.
   string text = 5;
   // Ignored: a designer answers in every new thread. SwitchDesignAgent turns it off.
   bool design_agent = 6;
-  // Other repos that work drafted in it reads.
+  // Hints for the designer of other repos to read.
   repeated string reads = 7;
   // Decisions of other threads it follows from, such as `big-picture-d2`.
   repeated string follows = 8;
@@ -330,8 +346,8 @@ message SwitchDesignAgentResponse {
 
 message TakeReplyRequest {
   string plume = 1;
-  // A repo the plume reads. It takes threads in this repo, in one of `repos`, or in none. Roosts
-  // with many repos put the first here too, for servers older than `repos`.
+  // A repo the plume reads. Roosts with many repos put the first here too, for servers older than
+  // `repos`. A plume takes threads whatever repo they hint at.
   string repo = 2;
   // Every repo the plume's roost has.
   repeated string repos = 3;
@@ -364,6 +380,8 @@ message ReplyRequest {
   repeated DraftItem drafts = 5;
   // Feature threads to propose splitting the conversation into.
   repeated ProposedThread threads = 6;
+  // Repos its roost does not hold that the work lives in, to add once a person accepts.
+  repeated ProposedRepo repos = 7;
 }
 
 message ReplyResponse {
@@ -390,7 +408,7 @@ message DraftLabels {
   string name = 1;
   // Left empty, the item gets the thread's tags.
   repeated string tags = 2;
-  // Left empty, the item is in the thread's repo.
+  // Left empty, the draft has no repo and is refused.
   string repo = 3;
   repeated string reads = 4;
 }
@@ -431,9 +449,9 @@ message FileThreadRequest {
   string title = 2;
   // Not set, the tags stay; set and empty, it has none.
   Names tags = 3;
-  // Not set, the repo stays; set and empty, it is in none.
+  // A hint for the designer only. Not set, it stays; set and empty, there is none.
   optional string repo = 4;
-  // Not set, the repos it reads stay; set and empty, it reads none.
+  // Hints for the designer only. Not set, they stay; set and empty, there are none.
   Names reads = 5;
 }
 

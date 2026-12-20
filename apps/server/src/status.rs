@@ -683,6 +683,7 @@ pub fn send_drafts(error: &SendDraftsError) -> Status {
         SendDraftsError::NameTaken(item) => name_taken(item, message),
         SendDraftsError::UnknownNeed(item) => unknown_need(item, message),
         SendDraftsError::NoChecks { item, repo } => no_checks(item, repo, message),
+        SendDraftsError::NoRepo(item) => no_repo(item, message),
         SendDraftsError::Contended => contended(message),
         SendDraftsError::Unavailable(fault) => unavailable(fault),
     }
@@ -697,6 +698,16 @@ fn no_checks(item: &ItemName, repo: &RepoName, message: String) -> Status {
             ("item".to_owned(), item.to_string()),
             ("repo".to_owned(), repo.to_string()),
         ],
+    )
+}
+
+fn no_repo(item: &ItemName, message: String) -> Status {
+    naming(
+        Code::FailedPrecondition,
+        ErrorReason::NoRepo,
+        "item",
+        item.to_string(),
+        message,
     )
 }
 
@@ -813,6 +824,7 @@ pub fn reply(error: &ReplyInThreadError) -> Status {
             message,
         ),
         ReplyInThreadError::UnknownNeed(item) => unknown_need(item, message),
+        ReplyInThreadError::NoRepo(item) => no_repo(item, message),
         ReplyInThreadError::BigPicture => big_picture(message),
         ReplyInThreadError::TooLong { max } => too_long(*max, message),
         ReplyInThreadError::Contended => contended(message),
@@ -830,6 +842,7 @@ pub fn accept_proposal(error: &AcceptProposalError) -> Status {
         AcceptProposalError::NameTaken(item) => name_taken(item, message),
         AcceptProposalError::UnknownNeed(item) => unknown_need(item, message),
         AcceptProposalError::NoChecks { item, repo } => no_checks(item, repo, message),
+        AcceptProposalError::NoRepo(item) => no_repo(item, message),
         AcceptProposalError::Replaces(replaced) => status_with(
             Code::FailedPrecondition,
             ErrorReason::ReplacesOtherDecision,
@@ -1727,6 +1740,10 @@ mod tests {
                 })
             ),
             (
+                "SendDraftsError::NoRepo",
+                super::send_drafts(&SendDraftsError::NoRepo(item()))
+            ),
+            (
                 "SendDraftsError::Contended",
                 super::send_drafts(&SendDraftsError::Contended)
             ),
@@ -1897,6 +1914,10 @@ mod tests {
                 super::reply(&ReplyInThreadError::UnknownNeed(item()))
             ),
             (
+                "ReplyInThreadError::NoRepo",
+                super::reply(&ReplyInThreadError::NoRepo(item()))
+            ),
+            (
                 "ReplyInThreadError::BigPicture",
                 super::reply(&ReplyInThreadError::BigPicture)
             ),
@@ -1952,6 +1973,10 @@ mod tests {
                     item: item(),
                     repo: RepoName::parse("plumage").unwrap(),
                 })
+            ),
+            (
+                "AcceptProposalError::NoRepo",
+                super::accept_proposal(&AcceptProposalError::NoRepo(item()))
             ),
             (
                 "AcceptProposalError::Replaces",

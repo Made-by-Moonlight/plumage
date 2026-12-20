@@ -238,6 +238,7 @@ mod relay {
                 "ask",
                 "withdraw_question",
                 "release",
+                "read_repo",
                 "file_thread",
                 "answer_question",
                 "reply"

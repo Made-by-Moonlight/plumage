@@ -140,6 +140,7 @@ void main() {
       expect(find.text('found by heron in plume-identity-p1'), findsOneWidget);
       expect(find.widgetWithText(InputChip, 'plumage'), findsOneWidget);
       expect(find.byTooltip('Remove plumage'), findsNothing);
+      expect(find.byTooltip('Replace plumage'), findsOneWidget);
       await tester.tap(find.byTooltip('Remove design'));
       await tester.pumpAndSettle();
       expect(desk.edits.single.reads, '');
@@ -154,6 +155,63 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.edits.last.tags, 'auth security');
       expect(desk.edits.last.reads, isNull);
+    });
+
+    Future<void> moveTo(WidgetTester tester, String repo) async {
+      await tester.tap(find.byTooltip('Replace plumage'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const ValueKey('add changes')), repo);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('moves to another repo before anyone claims it', (
+      tester,
+    ) async {
+      final desk = await openItem(tester);
+      await moveTo(tester, 'ninox');
+      final sent = desk.edits.single;
+      expect(sent.repo, 'ninox');
+      expect(sent.giveBack, isFalse);
+      expect(sent.tags, isNull);
+      expect(find.text('Moved to ninox.'), findsOneWidget);
+    });
+
+    testWidgets('a held item moves only once the person gives it back', (
+      tester,
+    ) async {
+      final desk = FakeBoardDesk(
+        item: const ItemDto(
+          name: 'verify-token-rotation',
+          title: 'Rotate plume tokens daily',
+          kind: CardKind.work,
+          state: 'tawny, claimed 2 min ago',
+          canChange: false,
+          canDelete: false,
+          heldBy: 'tawny',
+          current: EditInput(repo: 'plumage', giveBack: false),
+          repo: 'plumage',
+          reads: ['design'],
+          tags: ['auth'],
+          sections: [],
+        ),
+      );
+      await tester.pumpWidget(app(boardDesk: desk));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Remove design'), findsNothing);
+      await moveTo(tester, 'ninox');
+      expect(find.textContaining('tawny is working on it'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+      expect(desk.edits, isEmpty);
+      await moveTo(tester, 'ninox');
+      await tester.tap(
+        find.widgetWithText(FilledButton, 'Give it back and move it'),
+      );
+      await tester.pumpAndSettle();
+      expect(desk.edits.single.repo, 'ninox');
+      expect(desk.edits.single.giveBack, isTrue);
     });
 
     testWidgets('a refused delete offers to take what needs it along', (
@@ -834,9 +892,7 @@ void main() {
       expect(within(find.widgetWithText(InputChip, 'security')), findsOne);
       await tester.tap(within(find.byTooltip('Remove auth')));
       await tester.pumpAndSettle();
-      await tester.tap(within(find.byTooltip('Remove plumage')));
-      await tester.pumpAndSettle();
-      await tester.tap(within(find.byKey(const ValueKey('+ changes'))));
+      await tester.tap(within(find.byTooltip('Replace plumage')));
       await tester.pumpAndSettle();
       await tester.enterText(
         within(find.byKey(const ValueKey('add changes'))),
@@ -900,6 +956,7 @@ void main() {
         considered: [],
         drafts: [tokenDraft],
         threads: [],
+        repos: [],
         accepted: false,
         refusedBy: 'ana',
         refusal: 'token-rotation names no checks',

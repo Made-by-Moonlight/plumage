@@ -404,6 +404,7 @@ const proposal = ProposalDto(
   considered: ['Daily rotation'],
   drafts: [tokenDraft],
   threads: [],
+  repos: [],
   accepted: false,
 );
 
@@ -426,6 +427,7 @@ const sampleItem = ItemDto(
   state: 'unclaimed, added 2 min ago',
   canChange: true,
   canDelete: true,
+  heldBy: null,
   current: EditInput(
     outcome: 'No token lives longer than a day.',
     checks: 'just test',
@@ -434,6 +436,8 @@ const sampleItem = ItemDto(
     outOfScope: '',
     tags: 'auth',
     reads: 'design',
+    repo: 'plumage',
+    giveBack: false,
   ),
   repo: 'plumage',
   reads: ['design'],

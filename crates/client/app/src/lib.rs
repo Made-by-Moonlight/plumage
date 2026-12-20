@@ -18,8 +18,8 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
     FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
-    ReadCheckout, RecordAnswerError, SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami,
-    WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
+    ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError, Seat, Standing,
+    SubmitWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
@@ -33,9 +33,10 @@ pub use board::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{
-    CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError, DraftWorkError,
-    EditDecisionError, LoadThreadsError, ProposalActionError, RecordDecisionError,
+    AddProposedReposError, CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError,
+    DraftWorkError, EditDecisionError, LoadThreadsError, ProposalActionError, RecordDecisionError,
     SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
+    add_proposed_repos,
 };
 pub use forge::{CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError};
 pub use harness::{

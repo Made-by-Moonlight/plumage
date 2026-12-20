@@ -63,6 +63,9 @@ pub struct Proposal {
     pub drafts: Vec<DraftItem>,
     /// Feature threads to split the conversation into, started once a person accepts.
     pub threads: Vec<ProposedThread>,
+    /// Repos the roost does not hold that the work lives in. Accepting it is how a person has
+    /// them added; nothing clones them before that.
+    pub repos: Vec<ProposedRepo>,
     pub handled: Option<Handled>,
     /// The last time a person tried to accept it and its work could not go. Cleared once accepted.
     pub refused: Option<Refusal>,
@@ -76,6 +79,15 @@ pub struct ProposedThread {
     pub about: Prose,
     /// Decisions it follows from. With a ruling in the proposal, it follows that one too.
     pub follows: BTreeSet<DecisionId>,
+}
+
+/// A repo a designer found the work in that the roost does not hold, to be added once a person
+/// accepts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposedRepo {
+    pub name: RepoName,
+    /// Where it is cloned from, as `plumage repo add` takes it.
+    pub remote: Line,
 }
 
 /// What a thread is for.
@@ -166,7 +178,8 @@ pub struct DraftItem {
     pub tags: BTreeSet<Tag>,
     pub outcome: Outcome,
     pub why: Option<Prose>,
-    /// Left out, the item is in the thread's repo.
+    /// The one repo the item changes. A designer must name it; nothing defaults it from the
+    /// thread.
     pub repo: Option<RepoName>,
     /// Left empty, the repo's default checks apply, as for any item.
     pub checks: Vec<CheckCommand>,
@@ -186,7 +199,7 @@ pub struct DraftLabels {
     pub name: ItemName,
     /// Left empty, the item gets the thread's tags.
     pub tags: BTreeSet<Tag>,
-    /// Left out, the item is in the thread's repo.
+    /// Left out, the draft has no repo and cannot go on the board.
     pub repo: Option<RepoName>,
     pub reads: BTreeSet<RepoName>,
 }
@@ -225,8 +238,10 @@ pub struct Thread {
     pub id: ThreadId,
     pub title: Title,
     pub tags: BTreeSet<Tag>,
+    /// A hint for its designer of where the work may be, kept from when threads were filed under
+    /// a repo. A thread belongs to no repo: each draft names its own.
     pub repo: Option<RepoName>,
-    /// Other repos that work drafted in it reads, unless a draft names its own.
+    /// Hints for its designer of other repos to read. Drafts never take them.
     pub reads: BTreeSet<RepoName>,
     pub started_by: PlumeName,
     pub started_at: UnixMillis,

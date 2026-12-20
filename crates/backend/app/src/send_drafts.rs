@@ -24,6 +24,9 @@ pub enum SendDraftsError {
         "{item} names no checks and the server has no default checks for {repo}; name its checks"
     )]
     NoChecks { item: ItemName, repo: RepoName },
+    /// Name the one repo the draft changes.
+    #[error("{0} names no repo; name the one repo it changes")]
+    NoRepo(ItemName),
     #[error("others kept writing in this thread or on the board; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -40,8 +43,8 @@ pub struct SentDrafts {
 
 /// Puts every draft of a thread on the board as open work, linked to its decision, or none of
 /// them: the items and the thread are one write. Work in a repo that names no checks gets the
-/// repo's default checks, as `AddItem` gives it, and if the repo has none nothing is sent. A draft
-/// that names no repos to read reads those of the thread. Once sent, drafts are kept in the thread as sent,
+/// repo's default checks, as `AddItem` gives it, and if the repo has none nothing is sent. Every
+/// draft names its own repo, and nothing is sent while one does not. Once sent, drafts are kept in the thread as sent,
 /// so sending again adds nothing.
 pub struct SendDrafts<'a, S, C> {
     pub store: &'a S,
@@ -112,6 +115,7 @@ fn failed(failed: Failed<SendError>) -> SendDraftsError {
             SendError::NameTaken(name) => SendDraftsError::NameTaken(name),
             SendError::UnknownNeed(name) => SendDraftsError::UnknownNeed(name),
             SendError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
+            SendError::NoRepo(name) => SendDraftsError::NoRepo(name),
         },
         Failed::Contended => SendDraftsError::Contended,
         Failed::Unavailable(fault) => SendDraftsError::Unavailable(fault),

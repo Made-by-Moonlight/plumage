@@ -6,9 +6,9 @@ use plumage_backend_app::{
 use plumage_backend_domain::{Brief, Item, Links, Task};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
-    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
-    QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
-    ThreadKind, Title, UnixMillis,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedRepo,
+    ProposedThread, Prose, QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem,
+    Tag, Thread, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -157,6 +157,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 ruling: Some(ruling("Rotate weekly")?),
                 drafts: vec![draft("token-renewal", &DecisionId::of(&thread.id, 3))?],
                 threads: splits(&first)?,
+                repos: proposed_repos()?,
                 handled: Some(Handled {
                     by: plume("ethan")?,
                     at: UnixMillis::new(13),
@@ -171,6 +172,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 ruling: None,
                 drafts: vec![lean_draft(&first)?, draft("token-audit", &first)?],
                 threads: Vec::new(),
+                repos: Vec::new(),
                 handled: None,
                 refused: Some(Refusal {
                     by: plume("ethan")?,
@@ -181,6 +183,19 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
         ],
         ..thread.clone()
     })
+}
+
+fn proposed_repos() -> Result<Vec<ProposedRepo>, Breach> {
+    Ok(vec![
+        ProposedRepo {
+            name: valid(RepoName::parse("billing"))?,
+            remote: valid(Line::parse("git@example.com:acme/billing.git"))?,
+        },
+        ProposedRepo {
+            name: valid(RepoName::parse("ledger"))?,
+            remote: valid(Line::parse("https://example.com/a b/ledger"))?,
+        },
+    ])
 }
 
 fn said() -> Result<Vec<Message>, Breach> {
