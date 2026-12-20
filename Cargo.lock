@@ -2435,6 +2435,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-github"
+version = "0.7.5"
+dependencies = [
+ "plumage-client-app",
+ "plumage-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-client-mcp"
 version = "0.7.5"
 dependencies = [
