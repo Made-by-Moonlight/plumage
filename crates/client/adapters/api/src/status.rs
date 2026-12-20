@@ -231,17 +231,11 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::MissingOutcome => BoardApiError::MissingOutcome,
         ErrorReason::UnknownLinkedItem => {
             let item = info.metadata.get("item").map_or("", String::as_str);
-            match wire::name("item", item) {
-                Ok(item) => BoardApiError::UnknownLinkedItem(item),
-                Err(error) => bad(error),
-            }
+            wire::name("item", item).map_or_else(bad, BoardApiError::UnknownLinkedItem)
         }
         ErrorReason::ClaimedByOther => {
             let holder = info.metadata.get("plume").map_or("", String::as_str);
-            match wire::plume("plume", holder) {
-                Ok(by) => BoardApiError::ClaimedByOther { by },
-                Err(error) => bad(error),
-            }
+            wire::plume("plume", holder).map_or_else(bad, |by| BoardApiError::ClaimedByOther { by })
         }
         ErrorReason::ItemDone => BoardApiError::ItemDone,
         ErrorReason::OwnWork => BoardApiError::OwnWork,
