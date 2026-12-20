@@ -1,10 +1,14 @@
 use plumage_client_domain::DesignView;
 use plumage_kernel::{
-    AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, ProposalId, Prose,
-    QuestionId, RepoName, Ruling, Thread, ThreadFiling, ThreadId,
+    AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, Proposal, ProposalId,
+    Prose, QuestionId, RepoName, Ruling, Thread, ThreadFiling, ThreadId,
 };
 
-use crate::{DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts};
+use crate::port::replaced_words;
+use crate::{
+    AcceptedProposal, DecidedQuestion, DesignApi, DesignApiError, NewThread, ProposalAcceptance,
+    ReplacedDraft, SentDrafts,
+};
 
 /// Loading the design threads failed.
 #[derive(Debug, thiserror::Error)]
@@ -43,6 +47,7 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::InvalidFields(_) => LoadThreadsError::ServerMisbehaved(None),
     }
 }
@@ -90,6 +95,7 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => StartThreadError::ServerMisbehaved(None),
     }
 }
@@ -139,6 +145,7 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => SayInThreadError::ServerMisbehaved(None),
     }
 }
@@ -186,6 +193,7 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => CloseThreadError::ServerMisbehaved(None),
     }
 }
@@ -237,6 +245,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => RecordDecisionError::ServerMisbehaved(None),
     }
 }
@@ -286,6 +295,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => EditDecisionError::ServerMisbehaved(None),
     }
 }
@@ -328,6 +338,7 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         DesignApiError::NameTaken(item) => DraftWorkError::NameTaken(item),
         DesignApiError::UnknownNeed(item) => DraftWorkError::UnknownNeed(item),
         DesignApiError::BigPicture => DraftWorkError::BigPicture,
+        DesignApiError::ReplacesOtherDecision(_) => DraftWorkError::ServerMisbehaved(None),
         DesignApiError::Contended => DraftWorkError::Contended,
         DesignApiError::InvalidFields(fields) => DraftWorkError::InvalidFields(fields),
         DesignApiError::Unreachable(fault) => DraftWorkError::ServerUnreachable(fault),
@@ -398,6 +409,7 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::QuestionWithdrawn { .. } => DiscardDraftError::ServerMisbehaved(None),
     }
 }
@@ -448,6 +460,7 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
         DesignApiError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
         DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
@@ -516,6 +529,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::UnknownNeed(_) => DecideQuestionError::ServerMisbehaved(None),
     }
 }
@@ -565,7 +579,10 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
-        | DesignApiError::BigPicture => SwitchDesignAgentError::ServerMisbehaved(None),
+        | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_) => {
+            SwitchDesignAgentError::ServerMisbehaved(None)
+        }
     }
 }
 
@@ -580,10 +597,17 @@ pub enum ProposalActionError {
     OnlyProposes { by: PlumeName },
     #[error("{by} already {} this proposal", if *accepted { "accepted" } else { "put aside" })]
     AlreadyHandled { by: PlumeName, accepted: bool },
-    #[error("an item named {0} is on the board; put the proposal aside and draft it anew")]
+    #[error("an item named {0} is on the board; ask the designer to rename it")]
     NameTaken(ItemName),
-    #[error("there is no item or draft named {0} to finish first")]
+    #[error("{0} is not on the board and not proposed with it; ask the designer to revise it")]
     UnknownNeed(ItemName),
+    #[error(
+        "{item} names no checks and the server has none for {repo}; ask the designer to name them"
+    )]
+    NoChecks { item: ItemName, repo: RepoName },
+    /// Accept again replacing them, once the person agrees.
+    #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
+    Replaces(Vec<ReplacedDraft>),
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -608,6 +632,8 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         }
         DesignApiError::NameTaken(name) => ProposalActionError::NameTaken(name),
         DesignApiError::UnknownNeed(name) => ProposalActionError::UnknownNeed(name),
+        DesignApiError::NoChecks { item, repo } => ProposalActionError::NoChecks { item, repo },
+        DesignApiError::ReplacesOtherDecision(replaced) => ProposalActionError::Replaces(replaced),
         DesignApiError::Contended => ProposalActionError::Contended,
         DesignApiError::InvalidFields(fields) => ProposalActionError::InvalidFields(fields),
         DesignApiError::Unreachable(fault) => ProposalActionError::ServerUnreachable(fault),
@@ -624,7 +650,6 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture => ProposalActionError::ServerMisbehaved(None),
     }
 }
@@ -642,6 +667,19 @@ impl<A: DesignApi> DesignActions<'_, A> {
             threads: threads.threads,
             designers: threads.designers,
         })
+    }
+
+    /// The accepted proposal an item on the board came from, if it came from one.
+    pub async fn proposal_of(&self, item: &ItemName) -> Result<Option<Proposal>, LoadThreadsError> {
+        let threads = self.api.threads().await.map_err(load_threads_failed)?;
+        Ok(threads
+            .threads
+            .into_iter()
+            .flat_map(|view| view.thread.proposals)
+            .find(|proposal| {
+                proposal.handled.as_ref().is_some_and(|it| it.accepted)
+                    && proposal.drafts.iter().any(|draft| &draft.name == item)
+            }))
     }
 
     /// The standing big-picture thread, for the design as a whole, started if it is not there.
@@ -764,16 +802,17 @@ impl<A: DesignApi> DesignActions<'_, A> {
             .map_err(switch_failed)
     }
 
-    /// Takes what a designer proposed: its decision is recorded under `by`, as `edited` words it
-    /// if given, and its drafts become ordinary drafts.
+    /// Takes what a designer proposed, in one step: its decision is recorded under the person's
+    /// name, as they worded it if they edited it, and its drafts go on the board as they filed
+    /// them, all or none. If it would replace drafts of other decisions it is refused as
+    /// `Replaces`, naming them, unless the person agreed to replace them.
     pub async fn accept_proposal(
         &self,
         id: &ProposalId,
-        by: &PlumeName,
-        edited: Option<&Ruling>,
-    ) -> Result<Thread, ProposalActionError> {
+        acceptance: &ProposalAcceptance,
+    ) -> Result<AcceptedProposal, ProposalActionError> {
         self.api
-            .accept_proposal(id, by, edited)
+            .accept_proposal(id, acceptance)
             .await
             .map_err(proposal_failed)
     }

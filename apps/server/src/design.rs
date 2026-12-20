@@ -1,16 +1,16 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
-    EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread, OpenBigPicture,
-    PresenceStore, RecordDecision, ReplyInThread, SayInThread, SendDrafts, StartThread,
-    SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
+    AcceptProposal, Accepting, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal,
+    DraftWork, EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread,
+    OpenBigPicture, PresenceStore, RecordDecision, ReplyInThread, SayInThread, SendDrafts,
+    StartThread, SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
-    AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, ItemName, Line, Outcome,
-    PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, RepoName, Tag, Thread,
-    ThreadFiling, ThreadId, ThreadKind, Title,
+    AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, DraftLabels, ItemName, Line,
+    Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, RepoName, Tag,
+    Thread, ThreadFiling, ThreadId, ThreadKind, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -127,6 +127,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
 
 fn proposal(proposal: &Proposal) -> pb::Proposal {
     let handled = proposal.handled.as_ref();
+    let refused = proposal.refused.as_ref();
     pb::Proposal {
         id: proposal.id.to_string(),
         by: proposal.by.to_string(),
@@ -145,7 +146,23 @@ fn proposal(proposal: &Proposal) -> pb::Proposal {
         handled_by: handled.map(|it| it.by.to_string()).unwrap_or_default(),
         handled_at_ms: handled.map(|it| it.at.get()).unwrap_or_default(),
         accepted: handled.is_some_and(|it| it.accepted),
+        refused_by: refused.map(|it| it.by.to_string()).unwrap_or_default(),
+        refused_at_ms: refused.map(|it| it.at.get()).unwrap_or_default(),
+        refusal: refused.map(|it| it.reason.to_string()).unwrap_or_default(),
     }
+}
+
+fn draft_labels(reader: &mut Reader, raw: &pb::DraftLabels) -> Option<DraftLabels> {
+    let name = reader.one("labels.name", ItemName::parse(&raw.name));
+    let tags = reader.many("labels.tags", &raw.tags, Tag::parse);
+    let repo = reader.optional("labels.repo", &raw.repo, RepoName::parse);
+    let reads = reader.many("labels.reads", &raw.reads, RepoName::parse);
+    Some(DraftLabels {
+        name: name?,
+        tags,
+        repo,
+        reads,
+    })
 }
 
 fn designer(seen: &DesignerSeen) -> pb::Designer {
@@ -703,21 +720,37 @@ where
             .ruling
             .as_ref()
             .and_then(|ruling| reader.ruling(Some(ruling)));
+        let labels: Vec<Option<DraftLabels>> = request
+            .labels
+            .iter()
+            .map(|raw| draft_labels(&mut reader, raw))
+            .collect();
         let (Some(id), Some(by)) = (id, by) else {
+            return Err(invalid(&reader));
+        };
+        let Some(labels) = labels.into_iter().collect::<Option<Vec<_>>>() else {
             return Err(invalid(&reader));
         };
         if !reader.violations.is_empty() {
             return Err(invalid(&reader));
         }
+        let accepting = Accepting {
+            by: &by,
+            edited: edited.as_ref(),
+            replaces: request.replace,
+            labels: &labels,
+        };
         let accepted = AcceptProposal {
             store: &*self.store,
             clock: &*self.clock,
+            default_checks: &self.default_checks,
         }
-        .run(&id, &by, edited.as_ref())
+        .run(&id, &accepting)
         .await
         .map_err(|error| status::accept_proposal(&error))?;
         Ok(Response::new(pb::AcceptProposalResponse {
-            thread: Some(thread(&accepted)),
+            thread: Some(thread(&accepted.thread)),
+            items: texts(&accepted.items),
         }))
     }
 

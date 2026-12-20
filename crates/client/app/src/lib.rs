@@ -54,9 +54,10 @@ pub use plumage_client_domain::{
     VerificationNode, WorkNode, WorkResult, age_label,
 };
 pub use port::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, DecidedQuestion,
-    DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread, ProgressNote,
-    Questions, Replies, Reply, SentDrafts, Snapshot, Submission, Threads,
+    AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
+    DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread,
+    ProgressNote, ProposalAcceptance, Questions, ReplacedDraft, Replies, Reply, SentDrafts,
+    Snapshot, Submission, Threads, replaced_words,
 };
 pub use reason::full_reason;
 pub use roost::{

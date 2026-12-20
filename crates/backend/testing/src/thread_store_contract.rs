@@ -7,8 +7,8 @@ use plumage_backend_domain::{Brief, Item, Links, Task};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
     ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
-    QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, ThreadKind,
-    Title, UnixMillis,
+    QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
+    ThreadKind, Title, UnixMillis,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -162,6 +162,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                     at: UnixMillis::new(13),
                     accepted: false,
                 }),
+                refused: None,
             },
             Proposal {
                 id: ProposalId::of(&thread.id, 2),
@@ -171,6 +172,11 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 drafts: vec![lean_draft(&first)?, draft("token-audit", &first)?],
                 threads: Vec::new(),
                 handled: None,
+                refused: Some(Refusal {
+                    by: plume("ethan")?,
+                    at: UnixMillis::new(20),
+                    reason: valid(Prose::parse("token-audit names no checks;\nname them"))?,
+                }),
             },
         ],
         ..thread.clone()
@@ -325,6 +331,7 @@ async fn keeps_threads<S: ThreadStore>(store: &S) -> Result<Thread, Breach> {
             at: UnixMillis::new(21),
             accepted: true,
         });
+        proposal.refused = None;
     }
     must(
         write(store, &redrafted, Some(Revision::FIRST.next()), &[]).await,

@@ -1,7 +1,8 @@
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    DesignActions, DesignApi, DesignView, Designing, NewThread, ThreadView, age_label,
+    AcceptedProposal, DesignActions, DesignApi, DesignView, Designing, NewThread,
+    ProposalAcceptance, ProposalActionError, ThreadView, age_label,
 };
 use plumage_kernel::{
     Decision, DraftItem, ItemName, Message, PlumeName, Proposal, ProposalId, Prose, Ruling, Tag,
@@ -179,6 +180,12 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
     let considered = ruling
         .flat_map(|ruling| &ruling.considered)
         .map(|considered| format!("    considered: {considered}\n"));
+    let refused = proposal.refused.iter().map(|refused| {
+        format!(
+            "    not accepted: {}'s try failed: {}\n",
+            refused.by, refused.reason
+        )
+    });
     let drafts = proposal
         .drafts
         .iter()
@@ -195,7 +202,13 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
             )
         }
     });
-    text.extend(decided.chain(considered).chain(drafts).chain(threads));
+    text.extend(
+        refused
+            .chain(decided)
+            .chain(considered)
+            .chain(drafts)
+            .chain(threads),
+    );
     text
 }
 
@@ -435,17 +448,28 @@ fn filed_text(thread: &Thread) -> String {
 async fn accept<A: DesignApi>(
     actions: &DesignActions<'_, A>,
     proposal: &ProposalId,
-    person: &PlumeName,
-    edited: Option<&Ruling>,
+    acceptance: &ProposalAcceptance,
 ) -> ExitCode {
-    let accepted = actions.accept_proposal(proposal, person, edited).await;
-    say(accepted.map(|thread| {
-        format!(
-            "accepted {proposal}; {} waiting to be sent from {}",
-            counted(thread.drafts.len(), "draft is", "drafts are"),
-            thread.id
-        )
-    }))
+    let accepted = actions.accept_proposal(proposal, acceptance).await;
+    if let Err(ProposalActionError::Replaces(_)) = &accepted {
+        eprintln!(
+            "plumage: accept it again with --replace to replace them; their items will not go on \
+             the board"
+        );
+    }
+    say(accepted.map(|accepted| accepted_text(proposal, &accepted)))
+}
+
+fn accepted_text(proposal: &ProposalId, accepted: &AcceptedProposal) -> String {
+    let names: Vec<&str> = accepted.items.iter().map(ItemName::as_str).collect();
+    if names.is_empty() {
+        return format!("accepted {proposal}; it put nothing on the board");
+    }
+    format!(
+        "accepted {proposal}; {} on the board, linked to its decision: {}",
+        counted(names.len(), "item is", "items are"),
+        names.join(", ")
+    )
 }
 
 async fn with_designer<A: DesignApi>(
@@ -466,6 +490,7 @@ async fn with_designer<A: DesignApi>(
             why,
             considered,
             person,
+            replace,
         } => {
             let edited = match (decided, why) {
                 (None, None) => None,
@@ -479,7 +504,13 @@ async fn with_designer<A: DesignApi>(
                     return ExitCode::FAILURE;
                 }
             };
-            accept(actions, &proposal, &named(person), edited.as_ref()).await
+            let acceptance = ProposalAcceptance {
+                by: named(person),
+                edited,
+                replace,
+                labels: Vec::new(),
+            };
+            accept(actions, &proposal, &acceptance).await
         }
         DesignCommand::PutAside { proposal, person } => {
             let discarded = actions.discard_proposal(&proposal, &named(person)).await;
@@ -648,8 +679,27 @@ mod tests {
         Thread, ThreadId, Title, UnixMillis,
     };
 
-    use super::{thread_text, threads_text};
+    use super::{accepted_text, thread_text, threads_text};
     use crate::questions::tests::answered;
+
+    #[test]
+    fn accepting_says_which_items_went_on_the_board() {
+        let proposal = "token-lives-p1".parse().unwrap();
+        let mut accepted = plumage_client_app::AcceptedProposal {
+            thread: thread().thread,
+            items: vec!["token-rotation".parse().unwrap(), "clock".parse().unwrap()],
+        };
+        assert_eq!(
+            accepted_text(&proposal, &accepted),
+            "accepted token-lives-p1; 2 items are on the board, linked to its decision: \
+             token-rotation, clock"
+        );
+        accepted.items.clear();
+        assert_eq!(
+            accepted_text(&proposal, &accepted),
+            "accepted token-lives-p1; it put nothing on the board"
+        );
+    }
 
     fn ana() -> PlumeName {
         PlumeName::parse("ana").unwrap()

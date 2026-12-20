@@ -3,16 +3,16 @@ mod design_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
         CloseThreadError, DecideQuestionError, DesignActions, DesignApiError, DiscardDraftError,
-        DraftWorkError, EditDecisionError, LoadThreadsError, NewThread, ProposalActionError,
-        RecordDecisionError, SayInThreadError, SendDraftsError, StartThreadError,
-        SwitchDesignAgentError,
+        DraftWorkError, EditDecisionError, LoadThreadsError, NewThread, ProposalAcceptance,
+        ProposalActionError, RecordDecisionError, ReplacedDraft, SayInThreadError, SendDraftsError,
+        StartThreadError, SwitchDesignAgentError,
     };
     use plumage_client_domain::AskedQuestion;
     use plumage_client_testing::{FakeClock, FakeDesignApi, InjectedFault};
     use plumage_kernel::{
-        AnswerText, Choices, DecisionId, DraftItem, Fault, ItemName, Opening, Outcome, PlumeName,
-        ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadFiling, ThreadId, Title,
-        UnixMillis,
+        AnswerText, Choices, DecisionId, DraftItem, DraftLabels, Fault, ItemName, Opening, Outcome,
+        PlumeName, ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadFiling,
+        ThreadId, Title, UnixMillis,
     };
 
     fn ana() -> PlumeName {
@@ -209,12 +209,33 @@ mod design_actions {
             decided: "Tokens live an hour.".parse().unwrap(),
             ..ruling()
         };
-        let accepted = block_on(actions.accept_proposal(&first, &ana(), Some(&edited))).unwrap();
+        let labels = DraftLabels {
+            name: item(),
+            tags: ["security".parse().unwrap()].into(),
+            repo: Some("design".parse().unwrap()),
+            reads: ["notes".parse().unwrap()].into(),
+        };
+        let acceptance = ProposalAcceptance {
+            edited: Some(edited.clone()),
+            labels: vec![labels.clone()],
+            ..accepting(ana())
+        };
+        let accepted = block_on(actions.accept_proposal(&first, &acceptance)).unwrap();
+        assert_eq!(accepted.items, [item()]);
+        let accepted = accepted.thread;
         assert_eq!(accepted.decisions.len(), 1);
         assert_eq!(accepted.decisions[0].latest().by, ana());
         assert_eq!(accepted.decisions[0].latest().ruling, edited);
-        assert_eq!(accepted.drafts.len(), 1);
-        assert_eq!(accepted.drafts[0].decision, decision_id());
+        assert!(accepted.drafts.is_empty());
+        assert_eq!(accepted.sent[0].draft.decision, decision_id());
+        assert_eq!(accepted.sent[0].draft.tags, labels.tags);
+        assert_eq!(accepted.sent[0].draft.repo, labels.repo);
+        let came_from = block_on(actions.proposal_of(&item())).unwrap().unwrap();
+        assert_eq!((came_from.id, came_from.by), (first.clone(), owl()));
+        assert_eq!(
+            block_on(actions.proposal_of(&"elsewhere".parse().unwrap())).unwrap(),
+            None
+        );
         assert!(matches!(
             block_on(actions.discard_proposal(&first, &PlumeName::parse("barn").unwrap())),
             Err(ProposalActionError::AlreadyHandled { accepted: true, .. })
@@ -225,9 +246,55 @@ mod design_actions {
         let aside = block_on(actions.discard_proposal(&second, &ana())).unwrap();
         assert_eq!(aside.decisions.len(), 1);
         assert!(matches!(
-            block_on(actions.accept_proposal(&second, &owl(), None)),
+            block_on(actions.accept_proposal(&second, &accepting(owl()))),
             Err(ProposalActionError::OnlyProposes { .. })
         ));
+    }
+
+    fn accepting(by: PlumeName) -> ProposalAcceptance {
+        ProposalAcceptance {
+            by,
+            edited: None,
+            replace: false,
+            labels: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn accepting_over_drafts_of_another_decision_names_them_first() {
+        let api = FakeDesignApi::new(&FakeClock::at(UnixMillis::new(5)));
+        let actions = DesignActions { api: &api };
+        let thread = block_on(actions.start(&new_thread())).unwrap();
+        block_on(actions.decide(&thread.id, &ana(), &ruling())).unwrap();
+        block_on(actions.draft(&thread.id, &drafted())).unwrap();
+        let proposal = api
+            .proposed(&thread.id, &owl(), Some(ruling()), vec![drafted()])
+            .unwrap();
+        let refused = block_on(actions.accept_proposal(&proposal, &accepting(ana())));
+        let Err(ProposalActionError::Replaces(replaced)) = refused else {
+            panic!("{refused:?}");
+        };
+        assert_eq!(
+            replaced,
+            [ReplacedDraft {
+                name: item(),
+                decision: decision_id()
+            }]
+        );
+        assert_eq!(
+            ProposalActionError::Replaces(replaced).to_string(),
+            "accepting it replaces drafts of other decisions: rotate (token-lives-d1)"
+        );
+        let replacing = ProposalAcceptance {
+            replace: true,
+            ..accepting(ana())
+        };
+        let accepted = block_on(actions.accept_proposal(&proposal, &replacing)).unwrap();
+        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(
+            accepted.thread.sent[0].draft.decision,
+            DecisionId::parse("token-lives-d2").unwrap()
+        );
     }
 
     #[test]
@@ -302,7 +369,8 @@ mod design_actions {
     fn proposal_failures_are_named_for_the_person() {
         let api = FakeDesignApi::default();
         let actions = DesignActions { api: &api };
-        let accept = || block_on(actions.accept_proposal(&proposal_id(), &ana(), None));
+        let acceptance = accepting(ana());
+        let accept = || block_on(actions.accept_proposal(&proposal_id(), &acceptance));
         api.fail_next(DesignApiError::ProposalNotFound);
         assert!(matches!(accept(), Err(ProposalActionError::NotFound)));
         api.fail_next(DesignApiError::ThreadClosed { by: ana() });
@@ -322,6 +390,16 @@ mod design_actions {
         assert!(matches!(accept(), Err(ProposalActionError::NameTaken(_))));
         api.fail_next(DesignApiError::UnknownNeed(item()));
         assert!(matches!(accept(), Err(ProposalActionError::UnknownNeed(_))));
+        api.fail_next(DesignApiError::NoChecks {
+            item: item(),
+            repo: "design".parse().unwrap(),
+        });
+        assert!(matches!(
+            accept(),
+            Err(ProposalActionError::NoChecks { .. })
+        ));
+        api.fail_next(DesignApiError::ReplacesOtherDecision(Vec::new()));
+        assert!(matches!(accept(), Err(ProposalActionError::Replaces(_))));
         api.fail_next(DesignApiError::Contended);
         assert!(matches!(accept(), Err(ProposalActionError::Contended)));
         api.fail_next(DesignApiError::InvalidFields(vec!["by".to_owned()]));

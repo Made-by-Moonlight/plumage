@@ -64,7 +64,10 @@ pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
-pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};
+pub use proposals::{
+    AcceptProposal, AcceptProposalError, AcceptedProposal, Accepting, DiscardProposal,
+    DiscardProposalError,
+};
 pub use question_threads::{OpenQuestionThreads, OpenQuestionThreadsError};
 pub use record_decision::{RecordDecision, RecordDecisionError};
 pub use replies::{

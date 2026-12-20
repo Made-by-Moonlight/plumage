@@ -1088,6 +1088,7 @@ impl FakeBoardApi {
                     .collect(),
                 threads: reply.threads.clone(),
                 handled: None,
+                refused: None,
             };
             thread.proposals.push(proposal);
         }

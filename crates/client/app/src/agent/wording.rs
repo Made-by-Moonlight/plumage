@@ -576,6 +576,16 @@ fn proposals(content: &mut Content, proposals: &[Proposal]) {
             proposal.id, proposal.by
         ));
         content.field("Decision proposed", decided);
+        content.field(
+            "Could not be accepted",
+            proposal.refused.as_ref().map(|refused| {
+                format!(
+                    "{} tried to accept it, and its work could not go on the board: {}. \
+                     Propose it again, revised.",
+                    refused.by, refused.reason
+                )
+            }),
+        );
         let names: Vec<String> = proposal.drafts.iter().map(|d| d.name.to_string()).collect();
         content.list("Drafts proposed", &names);
         let splits: Vec<&str> = proposal.threads.iter().map(|t| t.title.as_str()).collect();

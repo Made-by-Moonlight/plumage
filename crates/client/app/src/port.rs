@@ -2,10 +2,10 @@ use std::future::Future;
 
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, Fault,
-    ItemName, PlumeName, PlumePresence, ProposalId, ProposedThread, Prose, Question, QuestionId,
-    ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title,
-    UnixMillis, Verdict,
+    AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, DraftLabels,
+    Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedThread, Prose, Question,
+    QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling,
+    ThreadId, Title, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -384,6 +384,34 @@ pub struct SentDrafts {
     pub items: Vec<ItemName>,
 }
 
+/// How a person accepts a proposal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposalAcceptance {
+    pub by: PlumeName,
+    /// The decision as they worded it, in place of the proposed one.
+    pub edited: Option<Ruling>,
+    /// They were told which drafts of other decisions it replaces, and go on.
+    pub replace: bool,
+    /// Proposed drafts as they filed them: tags, repo and the repos each reads.
+    pub labels: Vec<DraftLabels>,
+}
+
+/// What accepting a proposal did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AcceptedProposal {
+    pub thread: Thread,
+    /// The items it put on the board; empty if an earlier accept already had.
+    pub items: Vec<ItemName>,
+}
+
+/// A draft not sent yet that accepting a proposal would replace, and the other decision it
+/// carries out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplacedDraft {
+    pub name: ItemName,
+    pub decision: DecisionId,
+}
+
 /// A question answered and recorded as a decision of the thread its item came from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecidedQuestion {
@@ -435,6 +463,8 @@ pub enum DesignApiError {
     NoChecks { item: ItemName, repo: RepoName },
     #[error("the big-picture thread drafts no work; start a feature thread from it")]
     BigPicture,
+    #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
+    ReplacesOtherDecision(Vec<ReplacedDraft>),
     #[error("others kept changing this thread")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -539,14 +569,15 @@ pub trait DesignApi: Send + Sync {
         on: bool,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
-    /// Records the proposal's decision under `by`, worded as `edited` if given, and makes its
-    /// drafts ordinary drafts. Safe to repeat.
+    /// Records the proposal's decision under the person's name, worded as they edited it, and puts
+    /// its drafts on the board linked to it, filed as they labelled them, all or none. Drafts it
+    /// would replace that carry out other decisions are refused as `ReplacesOtherDecision` unless
+    /// the acceptance says to replace them. Safe to repeat.
     fn accept_proposal(
         &self,
         id: &ProposalId,
-        by: &PlumeName,
-        edited: Option<&Ruling>,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+        acceptance: &ProposalAcceptance,
+    ) -> impl Future<Output = Result<AcceptedProposal, DesignApiError>> + Send;
 
     /// Puts the proposal aside. Safe to repeat.
     fn discard_proposal(
@@ -608,6 +639,15 @@ pub trait Replies: Send + Sync {
         plume: &PlumeName,
         reply: &Reply,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+}
+
+/// The drafts named with their decisions, such as `rotate (tokens-d1), audit (tokens-d1)`.
+pub fn replaced_words(replaced: &[ReplacedDraft]) -> String {
+    let named: Vec<String> = replaced
+        .iter()
+        .map(|it| format!("{} ({})", it.name, it.decision))
+        .collect();
+    named.join(", ")
 }
 
 fn needing(items: &[ItemName]) -> String {

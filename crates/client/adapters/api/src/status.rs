@@ -1,4 +1,4 @@
-use plumage_client_app::{BoardApiError, DesignApiError};
+use plumage_client_app::{BoardApiError, DesignApiError, ReplacedDraft};
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -73,6 +73,29 @@ fn proposal_handled(info: &ErrorInfo) -> DesignApiError {
     })
 }
 
+fn replaced(info: &ErrorInfo) -> Result<DesignApiError, WireError> {
+    let listed = |field: &str| {
+        info.metadata
+            .get(field)
+            .map_or(Vec::new(), |raw| raw.split_whitespace().collect())
+    };
+    let (items, decisions) = (listed("items"), listed("decisions"));
+    if items.is_empty() || items.len() != decisions.len() {
+        return Err(WireError::OtherReason(info.reason.clone()));
+    }
+    let replaced = items
+        .into_iter()
+        .zip(decisions)
+        .map(|(item, decision)| {
+            Ok(ReplacedDraft {
+                name: wire::name("items", item)?,
+                decision: wire::decision_id("decisions", decision)?,
+            })
+        })
+        .collect::<Result<_, WireError>>()?;
+    Ok(DesignApiError::ReplacesOtherDecision(replaced))
+}
+
 pub fn into_design_error(status: Status) -> DesignApiError {
     let details = status.get_error_details();
     let Some(info) = details.error_info() else {
@@ -140,6 +163,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
             Ok(DesignApiError::NoChecks { item, repo })
         })),
         ErrorReason::BigPicture => DesignApiError::BigPicture,
+        ErrorReason::ReplacesOtherDecision => read(replaced(info)),
         ErrorReason::ItemWithdrawn
         | ErrorReason::NeedsItself
         | ErrorReason::OutcomeOnVerification
@@ -275,7 +299,8 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
         | ErrorReason::NoChecks
-        | ErrorReason::BigPicture => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::BigPicture
+        | ErrorReason::ReplacesOtherDecision => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -283,7 +308,7 @@ pub fn into_api_error(status: Status) -> BoardApiError {
 mod tests {
     use std::collections::HashMap;
 
-    use plumage_client_app::{BoardApiError, DesignApiError};
+    use plumage_client_app::{BoardApiError, DesignApiError, ReplacedDraft};
     use plumage_protocol::errors::v1::ErrorReason;
     use tonic::{Code, Status};
     use tonic_types::{ErrorDetails, StatusExt};
@@ -534,6 +559,42 @@ mod tests {
         ] {
             assert!(matches!(
                 into_design_error(with_reason(reason, &metadata)),
+                DesignApiError::BadResponse(_)
+            ));
+        }
+    }
+
+    #[test]
+    fn reads_which_drafts_an_accept_would_replace() {
+        let replaces = ErrorReason::ReplacesOtherDecision.as_str_name();
+        let read = into_design_error(with_reason(
+            replaces,
+            &[
+                ("items", "rotate audit"),
+                ("decisions", "tokens-d1 tokens-d2"),
+            ],
+        ));
+        let DesignApiError::ReplacesOtherDecision(replaced) = read else {
+            panic!("{read:?}");
+        };
+        let named: Vec<(String, String)> = replaced
+            .iter()
+            .map(|ReplacedDraft { name, decision }| (name.to_string(), decision.to_string()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("rotate".to_owned(), "tokens-d1".to_owned()),
+                ("audit".to_owned(), "tokens-d2".to_owned())
+            ]
+        );
+        for metadata in [
+            vec![("items", "rotate")],
+            vec![("items", "rotate audit"), ("decisions", "tokens-d1")],
+            vec![("items", "Rotate!"), ("decisions", "tokens-d1")],
+        ] {
+            assert!(matches!(
+                into_design_error(with_reason(replaces, &metadata)),
                 DesignApiError::BadResponse(_)
             ));
         }

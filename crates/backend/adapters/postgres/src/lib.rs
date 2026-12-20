@@ -789,9 +789,12 @@ async fn write_proposals(
         let c = ProposalColumns::of(proposal);
         sqlx::query(
             "INSERT INTO proposals (thread, number, by_name, at, decided, why, considered, handled_by, \
-             handled_at, accepted) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+             handled_at, accepted, refused_by, refused_at, refusal) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) \
              ON CONFLICT (thread, number) DO UPDATE SET handled_by = excluded.handled_by, \
-             handled_at = excluded.handled_at, accepted = excluded.accepted",
+             handled_at = excluded.handled_at, accepted = excluded.accepted, \
+             refused_by = excluded.refused_by, refused_at = excluded.refused_at, \
+             refusal = excluded.refusal",
         )
         .bind(id)
         .bind(c.number)
@@ -803,6 +806,9 @@ async fn write_proposals(
         .bind(c.handled_by)
         .bind(c.handled_at)
         .bind(c.accepted)
+        .bind(c.refused_by)
+        .bind(c.refused_at)
+        .bind(c.refusal)
         .execute(&mut *connection)
         .await?;
         for (position, draft) in (0_i64..).zip(&proposal.drafts) {
@@ -892,8 +898,8 @@ async fn read_thread(
     .await
     .map_err(unreadable)?;
     let proposals: Vec<ProposalRow> = sqlx::query_as(
-        "SELECT number, by_name, at, decided, why, considered, handled_by, handled_at, accepted \
-         FROM proposals WHERE thread = $1 ORDER BY number",
+        "SELECT number, by_name, at, decided, why, considered, handled_by, handled_at, accepted, \
+         refused_by, refused_at, refusal FROM proposals WHERE thread = $1 ORDER BY number",
     )
     .bind(id)
     .fetch_all(&mut *connection)

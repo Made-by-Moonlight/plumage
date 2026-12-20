@@ -4,8 +4,8 @@ use plumage_backend_app::{Revision, StoredThread};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
     ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
-    QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, ThreadKind,
-    Title, UnixMillis,
+    QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
+    ThreadKind, Title, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_name, bad_text, joined, lines, optional};
@@ -52,6 +52,9 @@ pub struct ProposalRow {
     handled_by: Option<String>,
     handled_at: Option<i64>,
     accepted: Option<bool>,
+    refused_by: Option<String>,
+    refused_at: Option<i64>,
+    refusal: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -240,12 +243,16 @@ pub struct ProposalColumns<'a> {
     pub handled_by: Option<&'a str>,
     pub handled_at: Option<i64>,
     pub accepted: Option<bool>,
+    pub refused_by: Option<&'a str>,
+    pub refused_at: Option<i64>,
+    pub refusal: Option<&'a str>,
 }
 
 impl<'a> ProposalColumns<'a> {
     pub fn of(proposal: &'a Proposal) -> Self {
         let ruling = proposal.ruling.as_ref();
         let handled = proposal.handled.as_ref();
+        let refused = proposal.refused.as_ref();
         Self {
             number: i64::from(proposal.id.number()),
             by: proposal.by.as_str(),
@@ -256,6 +263,9 @@ impl<'a> ProposalColumns<'a> {
             handled_by: handled.map(|handled| handled.by.as_str()),
             handled_at: handled.map(|handled| handled.at.get()),
             accepted: handled.map(|handled| handled.accepted),
+            refused_by: refused.map(|refused| refused.by.as_str()),
+            refused_at: refused.map(|refused| refused.at.get()),
+            refusal: refused.map(|refused| refused.reason.as_str()),
         }
     }
 }
@@ -445,6 +455,20 @@ impl ProposalRow {
                 });
             }
         };
+        let refused = match (self.refused_by, self.refused_at, self.refusal) {
+            (Some(by), Some(at), Some(reason)) => Some(Refusal {
+                by: PlumeName::parse(&by).map_err(bad_name(row, "refused_by"))?,
+                at: UnixMillis::new(at),
+                reason: Prose::parse(&reason).map_err(bad_text(row, "refusal"))?,
+            }),
+            (None, None, None) => None,
+            (Some(_) | None, Some(_) | None, Some(_) | None) => {
+                return Err(CorruptRow::Missing {
+                    row: row.to_owned(),
+                    column: "refusal",
+                });
+            }
+        };
         Ok(Proposal {
             id: ProposalId::of(id, number(row, self.number)?),
             by: PlumeName::parse(&self.by_name).map_err(bad_name(row, "by_name"))?,
@@ -453,6 +477,7 @@ impl ProposalRow {
             drafts,
             threads,
             handled,
+            refused,
         })
     }
 }

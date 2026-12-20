@@ -40,8 +40,17 @@ pub struct Handled {
     pub accepted: bool,
 }
 
+/// Why a person could not accept a proposal: its work could not go on the board, so nothing of it
+/// was taken. The designer sees it and can propose again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub reason: Prose,
+}
+
 /// What a designer suggests. None of it counts until a person accepts it: the decision is then
-/// recorded under the person's name, and the drafts become ordinary drafts.
+/// recorded under the person's name, and the drafts go on the board, linked to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Proposal {
     pub id: ProposalId,
@@ -55,6 +64,8 @@ pub struct Proposal {
     /// Feature threads to split the conversation into, started once a person accepts.
     pub threads: Vec<ProposedThread>,
     pub handled: Option<Handled>,
+    /// The last time a person tried to accept it and its work could not go. Cleared once accepted.
+    pub refused: Option<Refusal>,
 }
 
 /// A feature thread a designer proposes to split out of a conversation.
@@ -165,6 +176,32 @@ pub struct DraftItem {
     pub reads: BTreeSet<RepoName>,
     /// Items, or other drafts of the thread, to finish first.
     pub needs: BTreeSet<ItemName>,
+}
+
+/// How a person files one proposed draft before accepting it: its tags, repo and the repos it
+/// reads take the place of those the designer proposed. The item keeps them once on the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftLabels {
+    /// The proposed draft it changes.
+    pub name: ItemName,
+    /// Left empty, the item gets the thread's tags.
+    pub tags: BTreeSet<Tag>,
+    /// Left out, the item is in the thread's repo.
+    pub repo: Option<RepoName>,
+    pub reads: BTreeSet<RepoName>,
+}
+
+impl DraftLabels {
+    /// The draft with these labels in the place of its own, if it is the one they name.
+    #[must_use]
+    pub fn on(&self, draft: &DraftItem) -> Option<DraftItem> {
+        (self.name == draft.name).then(|| DraftItem {
+            tags: self.tags.clone(),
+            repo: self.repo.clone(),
+            reads: self.reads.clone(),
+            ..draft.clone()
+        })
+    }
 }
 
 /// A draft that is on the board now.

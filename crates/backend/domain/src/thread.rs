@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    Awaited, Closing, Decision, DecisionId, DraftItem, Handled, ItemName, Message, PlumeName,
-    Proposal, ProposalId, ProposedThread, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
-    SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
+    Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemName, Message,
+    PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, Recorded, Refusal,
+    ReplyHold, RepoName, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
+    UnixMillis,
 };
 
 use crate::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
@@ -68,8 +69,22 @@ pub enum ProposalError {
     AlreadyHandled { by: PlumeName, accepted: bool },
     #[error("an item named {0} is on the board already")]
     NameTaken(ItemName),
-    #[error("{0} is neither on the board nor drafted in this thread")]
+    #[error("{0} is neither on the board nor proposed with it")]
     UnknownNeed(ItemName),
+    #[error(
+        "{item} names no checks and the server has no default checks for {repo}; name its checks"
+    )]
+    NoChecks { item: ItemName, repo: RepoName },
+    #[error("it replaces drafts of other decisions: {}", replaced_words(.0))]
+    Replaces(Vec<Replaced>),
+}
+
+fn replaced_words(replaced: &[Replaced]) -> String {
+    let named: Vec<String> = replaced
+        .iter()
+        .map(|it| format!("{} ({})", it.name, it.decision))
+        .collect();
+    named.join(", ")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -334,6 +349,7 @@ pub fn reply(
             drafts,
             threads: proposal.threads,
             handled: None,
+            refused: None,
         });
     }
     replied.awaited = thread
@@ -409,19 +425,56 @@ fn handle(thread: &mut Thread, id: &ProposalId, handled: Handled) {
     }
 }
 
+/// Who accepts a proposal, and what it is accepted against.
+pub struct Acceptance<'a> {
+    pub by: &'a PlumeName,
+    pub at: UnixMillis,
+    /// The decision as the person worded it, in place of the proposed one.
+    pub edited: Option<Ruling>,
+    pub on_board: &'a BTreeSet<ItemName>,
+    pub defaults: &'a DefaultChecks,
+    /// The person was told which drafts of other decisions it replaces, and goes on.
+    pub replaces: bool,
+    /// Proposed drafts as the person filed them. Labels naming no proposed draft change nothing.
+    pub labels: &'a [DraftLabels],
+}
+
+/// A draft not sent yet that a proposal's draft of the same name would replace, carrying out a
+/// different decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaced {
+    pub name: ItemName,
+    pub decision: DecisionId,
+}
+
+/// A proposal taken: the thread, the decision recorded, and the items to put on the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    pub thread: Thread,
+    pub decision: Option<Decision>,
+    pub items: Vec<Item>,
+}
+
 pub fn accept(
     thread: &Thread,
     id: &ProposalId,
-    by: &PlumeName,
-    at: UnixMillis,
-    edited: Option<Ruling>,
-    on_board: &BTreeSet<ItemName>,
-) -> Result<(Thread, Option<Decision>), ProposalError> {
+    acceptance: &Acceptance<'_>,
+) -> Result<Accepted, ProposalError> {
+    let Acceptance {
+        by,
+        at,
+        on_board,
+        defaults,
+        ..
+    } = *acceptance;
     let proposal = unhandled(thread, id, by)?.clone();
     let mut accepted = thread.clone();
     let mut decision = None;
     if let Some(proposed) = &proposal.ruling {
-        let ruling = edited.unwrap_or_else(|| proposed.clone());
+        let ruling = acceptance
+            .edited
+            .clone()
+            .unwrap_or_else(|| proposed.clone());
         let (decided, recorded) = match decide(thread, by, at, ruling, None) {
             Ok(done) => done,
             Err(DecideError::Closed(closed)) => return Err(closed.into()),
@@ -437,41 +490,119 @@ pub fn accept(
             split.follows.insert(recorded.id.clone());
         }
     }
-    let proposed: BTreeSet<&ItemName> = proposal.drafts.iter().map(|draft| &draft.name).collect();
-    for draft in &proposal.drafts {
-        if on_board.contains(&draft.name) || is_sent(thread, &draft.name) {
-            return Err(ProposalError::NameTaken(draft.name.clone()));
-        }
-        let known = |need: &&ItemName| {
-            proposed.contains(need)
-                || on_board.contains(*need)
-                || thread.drafts.iter().any(|other| &other.name == *need)
-        };
-        if let Some(unknown) = draft.needs.iter().find(|need| !known(need)) {
-            return Err(ProposalError::UnknownNeed(unknown.clone()));
-        }
-        let draft = DraftItem {
-            decision: decision
-                .as_ref()
-                .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
-            ..draft.clone()
-        };
-        match accepted
-            .drafts
-            .iter_mut()
-            .find(|old| old.name == draft.name)
-        {
-            Some(old) => *old = draft,
-            None => accepted.drafts.push(draft),
-        }
+    let drafts: Vec<DraftItem> = proposal
+        .drafts
+        .iter()
+        .map(|draft| {
+            let filed = acceptance
+                .labels
+                .iter()
+                .find_map(|labels| labels.on(draft))
+                .unwrap_or_else(|| draft.clone());
+            DraftItem {
+                decision: decision
+                    .as_ref()
+                    .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
+                ..filed
+            }
+        })
+        .collect();
+    let replaced = replaced_by(thread, &drafts);
+    if !replaced.is_empty() && !acceptance.replaces {
+        return Err(ProposalError::Replaces(replaced));
     }
+    let items = proposed_items(&accepted, &drafts, at, on_board, defaults)?;
+    accepted
+        .drafts
+        .retain(|old| !drafts.iter().any(|draft| draft.name == old.name));
+    accepted
+        .sent
+        .extend(drafts.into_iter().map(|draft| SentItem {
+            draft,
+            by: by.clone(),
+            at,
+        }));
     let handled = Handled {
         by: by.clone(),
         at,
         accepted: true,
     };
     handle(&mut accepted, id, handled);
-    Ok((accepted, decision))
+    if let Some(stored) = accepted.proposals.iter_mut().find(|it| &it.id == id) {
+        stored.refused = None;
+    }
+    Ok(Accepted {
+        thread: accepted,
+        decision,
+        items,
+    })
+}
+
+fn replaced_by(thread: &Thread, drafts: &[DraftItem]) -> Vec<Replaced> {
+    thread
+        .drafts
+        .iter()
+        .filter(|old| {
+            drafts
+                .iter()
+                .any(|draft| draft.name == old.name && draft.decision != old.decision)
+        })
+        .map(|old| Replaced {
+            name: old.name.clone(),
+            decision: old.decision.clone(),
+        })
+        .collect()
+}
+
+fn proposed_items(
+    thread: &Thread,
+    drafts: &[DraftItem],
+    at: UnixMillis,
+    on_board: &BTreeSet<ItemName>,
+    defaults: &DefaultChecks,
+) -> Result<Vec<Item>, ProposalError> {
+    let proposed: BTreeSet<&ItemName> = drafts.iter().map(|draft| &draft.name).collect();
+    let mut items = Vec::new();
+    for draft in drafts {
+        if on_board.contains(&draft.name) || is_sent(thread, &draft.name) {
+            return Err(ProposalError::NameTaken(draft.name.clone()));
+        }
+        let known = |need: &&ItemName| proposed.contains(need) || on_board.contains(*need);
+        if let Some(unknown) = draft.needs.iter().find(|need| !known(need)) {
+            return Err(ProposalError::UnknownNeed(unknown.clone()));
+        }
+        let item = item_from(thread, draft, at, defaults);
+        if let Some(repo) = item
+            .brief
+            .repo
+            .as_ref()
+            .filter(|_| item.brief.checks.is_empty())
+        {
+            return Err(ProposalError::NoChecks {
+                item: item.name.clone(),
+                repo: repo.clone(),
+            });
+        }
+        items.push(item);
+    }
+    Ok(items)
+}
+
+/// Notes on the proposal why it could not be accepted, and asks its designer to answer, if the
+/// thread has one on.
+pub fn refuse(thread: &Thread, id: &ProposalId, refusal: Refusal) -> Thread {
+    let at = refusal.at;
+    let mut refused = thread.clone();
+    if let Some(stored) = refused.proposals.iter_mut().find(|it| &it.id == id) {
+        stored.refused = Some(refusal);
+    }
+    if refused.design_agent && refused.awaited.is_none() {
+        refused.awaited = Some(Awaited {
+            asked_at: at,
+            hold: None,
+        });
+    }
+    refused
 }
 
 pub fn discard_proposal(
@@ -779,15 +910,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Proposal, ProposedThread,
-        Prose, RepoName, Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+        CheckCommand, DraftItem, DraftLabels, ItemName, Line, Outcome, PlumeName, Proposal,
+        ProposedThread, Prose, Refusal, RepoName, Ruling, Tag, Thread, ThreadFiling, ThreadId,
+        Title, UnixMillis,
     };
 
     use super::{
-        BigPicture, Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes,
-        ProposalError, Proposed, ReplyError, SendError, UnknownDecision, accept, asked_in,
-        big_picture, big_picture_id, close, decide, discard, discard_proposal, draft, edit,
-        items_from, keep_reply, opened_for, reopen, reply, say, send, switch, take_reply,
+        Acceptance, BigPicture, Closed, DecideError, DiscardError, DraftError, EditError,
+        OnlyProposes, ProposalError, Proposed, Replaced, ReplyError, SendError, UnknownDecision,
+        accept, asked_in, big_picture, big_picture_id, close, decide, discard, discard_proposal,
+        draft, edit, items_from, keep_reply, opened_for, refuse, reopen, reply, say, send, switch,
+        take_reply,
     };
     use crate::{DefaultChecks, Item, Lease, Links, Task};
 
@@ -1264,56 +1397,95 @@ mod tests {
         (replied, proposal, board)
     }
 
+    fn checked() -> DefaultChecks {
+        let mut defaults = DefaultChecks::default();
+        defaults.add(
+            RepoName::parse("plumage").unwrap(),
+            CheckCommand::parse("just check").unwrap(),
+        );
+        defaults
+    }
+
+    fn accepting<'a>(
+        by: &'a PlumeName,
+        on_board: &'a BTreeSet<ItemName>,
+        defaults: &'a DefaultChecks,
+    ) -> Acceptance<'a> {
+        Acceptance {
+            by,
+            at: at(15),
+            edited: None,
+            on_board,
+            defaults,
+            replaces: false,
+            labels: &[],
+        }
+    }
+
     #[test]
-    fn a_person_accepts_a_proposal_or_puts_it_aside() {
+    fn accepting_a_proposal_puts_its_work_on_the_board() {
         let (replied, proposal, board) = proposed_in_reply();
         let edited = ruling("Daily, at noon");
-        let (taken, decision) = accept(
+        let (person, defaults) = (ethan(), checked());
+        let taken = accept(
             &replied,
             &proposal.id,
-            &ethan(),
-            at(15),
-            Some(edited.clone()),
-            &board,
+            &Acceptance {
+                edited: Some(edited.clone()),
+                ..accepting(&person, &board, &defaults)
+            },
         )
         .unwrap();
-        let decision = decision.unwrap();
+        let decision = taken.decision.unwrap();
         assert_eq!(
             (decision.first.by.clone(), decision.ruling()),
             (ethan(), &edited)
         );
-        assert_eq!(taken.drafts[0].decision, decision.id);
+        assert_eq!(taken.items.len(), 1);
+        assert_eq!(taken.items[0].links.decided_in, Some(decision.id.clone()));
+        assert_eq!(taken.thread.drafts, [] as [DraftItem; 0]);
+        assert_eq!(taken.thread.sent[0].draft.decision, decision.id);
+        let design = RepoName::parse("design").unwrap();
+        let labels = [DraftLabels {
+            name: name("rotate"),
+            tags: [Tag::parse("security").unwrap()].into(),
+            repo: Some(design.clone()),
+            reads: [RepoName::parse("notes").unwrap()].into(),
+        }];
+        let mut on_design = checked();
+        on_design.add(design.clone(), CheckCommand::parse("just test").unwrap());
+        let filed = accept(
+            &replied,
+            &proposal.id,
+            &Acceptance {
+                labels: &labels,
+                ..accepting(&person, &board, &on_design)
+            },
+        )
+        .unwrap();
+        assert_eq!(filed.items[0].brief.repo, Some(design));
+        assert_eq!(filed.items[0].tags, labels[0].tags);
+        assert_eq!(filed.items[0].brief.reads, labels[0].reads);
+        assert_eq!(filed.thread.sent[0].draft.tags, labels[0].tags);
         assert_eq!(
-            accept(&taken, &proposal.id, &ethan(), at(16), None, &board).map(|(t, _)| t),
+            accept(
+                &taken.thread,
+                &proposal.id,
+                &accepting(&person, &board, &defaults)
+            )
+            .map(|it| it.thread),
             Err(ProposalError::AlreadyHandled {
                 by: ethan(),
                 accepted: true
             })
         );
-        let missing = taken.next_proposal();
+        let missing = taken.thread.next_proposal();
         assert_eq!(
-            discard_proposal(&taken, &missing, &ethan(), at(16)),
+            discard_proposal(&taken.thread, &missing, &ethan(), at(16)),
             Err(ProposalError::NoSuchProposal(missing))
         );
-        let taken_board = BTreeSet::from([name("login"), name("rotate")]);
-        assert_eq!(
-            accept(&replied, &proposal.id, &ethan(), at(15), None, &taken_board).map(|(t, _)| t),
-            Err(ProposalError::NameTaken(name("rotate")))
-        );
-        assert_eq!(
-            accept(
-                &replied,
-                &proposal.id,
-                &ethan(),
-                at(15),
-                None,
-                &BTreeSet::new()
-            )
-            .map(|(t, _)| t),
-            Err(ProposalError::UnknownNeed(name("login")))
-        );
         let put_aside = discard_proposal(&replied, &proposal.id, &ethan(), at(16)).unwrap();
-        assert_eq!(put_aside.drafts, [] as [plumage_kernel::DraftItem; 0]);
+        assert_eq!(put_aside.drafts, [] as [DraftItem; 0]);
         assert_eq!(
             discard_proposal(
                 &close(&put_aside, &ethan(), at(17)),
@@ -1324,6 +1496,107 @@ mod tests {
             Err(ProposalError::Closed(Closed { by: ethan() }))
         );
         assert_eq!(put_aside.last_active(), at(16));
+    }
+
+    #[test]
+    fn a_proposal_whose_work_cannot_go_is_not_accepted() {
+        let (replied, proposal, board) = proposed_in_reply();
+        let (person, defaults) = (ethan(), checked());
+        let taken_board = BTreeSet::from([name("login"), name("rotate")]);
+        let empty = BTreeSet::new();
+        let unchecked = DefaultChecks::default();
+        for (on_board, defaults, refusal) in [
+            (
+                &taken_board,
+                &defaults,
+                ProposalError::NameTaken(name("rotate")),
+            ),
+            (&empty, &defaults, ProposalError::UnknownNeed(name("login"))),
+            (
+                &board,
+                &unchecked,
+                ProposalError::NoChecks {
+                    item: name("rotate"),
+                    repo: RepoName::parse("plumage").unwrap(),
+                },
+            ),
+        ] {
+            assert_eq!(
+                accept(
+                    &replied,
+                    &proposal.id,
+                    &accepting(&person, on_board, defaults)
+                )
+                .map(|it| it.thread),
+                Err(refusal)
+            );
+        }
+        let reason = Prose::parse("rotate names no checks").unwrap();
+        let refusal = Refusal {
+            by: ethan(),
+            at: at(15),
+            reason,
+        };
+        let quiet = Thread {
+            design_agent: false,
+            ..replied.clone()
+        };
+        let unasked = refuse(&quiet, &proposal.id, refusal.clone());
+        assert_eq!(unasked.awaited, None);
+        let refused = refuse(&replied, &proposal.id, refusal.clone());
+        assert_eq!(
+            refused.proposal(&proposal.id).unwrap().refused,
+            Some(refusal.clone())
+        );
+        let asked = refuse(&replied, &proposal.id, refusal);
+        assert_eq!(asked.awaited.map(|it| it.asked_at), Some(at(15)));
+        let taken = accept(
+            &refused,
+            &proposal.id,
+            &accepting(&person, &board, &defaults),
+        );
+        let thread = taken.unwrap().thread;
+        assert_eq!(thread.proposal(&proposal.id).unwrap().refused, None);
+    }
+
+    #[test]
+    fn accepting_over_drafts_of_another_decision_asks_first() {
+        let (replied, proposal, board) = proposed_in_reply();
+        let earlier = replied.decisions[0].id.clone();
+        let hand_written = draft(&replied, drafted("rotate", &replied, &[]), &board).unwrap();
+        let (person, defaults) = (ethan(), checked());
+        assert_eq!(
+            accept(
+                &hand_written,
+                &proposal.id,
+                &accepting(&person, &board, &defaults)
+            )
+            .map(|it| it.thread),
+            Err(ProposalError::Replaces(vec![Replaced {
+                name: name("rotate"),
+                decision: earlier,
+            }]))
+        );
+        let refusal = ProposalError::Replaces(vec![Replaced {
+            name: name("rotate"),
+            decision: replied.decisions[0].id.clone(),
+        }]);
+        assert_eq!(
+            refusal.to_string(),
+            "it replaces drafts of other decisions: rotate (tokens-d1)"
+        );
+        let taken = accept(
+            &hand_written,
+            &proposal.id,
+            &Acceptance {
+                replaces: true,
+                ..accepting(&person, &board, &defaults)
+            },
+        )
+        .unwrap();
+        assert_eq!(taken.thread.drafts, [] as [DraftItem; 0]);
+        assert_eq!(taken.thread.sent.len(), 1);
+        assert_eq!(taken.items[0].name, name("rotate"));
     }
 
     #[test]
@@ -1361,7 +1634,10 @@ mod tests {
         };
         let replied = reply(&held, &barn(), at(13), text(), Some(splitting), &board).unwrap();
         let id = replied.proposals[0].id.clone();
-        let (accepted, _) = accept(&replied, &id, &ethan(), at(14), None, &board).unwrap();
+        let (person, defaults) = (ethan(), DefaultChecks::default());
+        let accepted = accept(&replied, &id, &accepting(&person, &board, &defaults))
+            .unwrap()
+            .thread;
         let recorded = accepted.decisions[1].id.clone();
         let stored = accepted.proposal(&id).unwrap();
         assert_eq!(stored.threads[0].follows, [first, recorded].into());
@@ -1453,8 +1729,14 @@ mod tests {
             .map(|(_, d)| d),
             Err(EditError::OnlyProposes(only.clone()))
         );
+        let (designer, defaults) = (barn(), DefaultChecks::default());
         assert_eq!(
-            accept(&replied, &proposal.id, &barn(), at(14), None, &board).map(|(t, _)| t),
+            accept(
+                &replied,
+                &proposal.id,
+                &accepting(&designer, &board, &defaults)
+            )
+            .map(|it| it.thread),
             Err(ProposalError::OnlyProposes(only.clone()))
         );
         let drafted = draft(&replied, drafted("frame", &replied, &[]), &board).unwrap();

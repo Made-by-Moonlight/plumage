@@ -9,15 +9,15 @@ use plumage_client_app::{
     DecideQuestionError, DeleteItemsError, DesignActions, DesignView, Designing, DiscardDraftError,
     DraftWorkError, EditDecisionError, ItemChanges, ItemDetail, LineageGraph, ListQuestionsError,
     LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError,
-    LocalServices, Machine, NewThread, ProposalActionError, QuestionsView, RecordDecisionError,
-    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
-    SwitchDesignAgentError, ThreadView, age_label, full_reason,
+    LocalServices, Machine, NewThread, ProposalAcceptance, ProposalActionError, QuestionsView,
+    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
+    StartThreadError, SwitchDesignAgentError, ThreadView, age_label, full_reason, replaced_words,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
-    AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemField, ItemKind, ItemName, Line,
-    NameError, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
+    AnswerText, CheckCommand, Decision, DecisionId, DraftItem, DraftLabels, ItemField, ItemKind,
+    ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
     RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, ThreadKind,
     Title, Turn, UnixMillis,
 };
@@ -498,6 +498,8 @@ pub enum DesignProblem {
     BoardUnavailable,
     ServerMisbehaved,
     BigPicture,
+    NoChecks,
+    ReplacesOtherDecision,
 }
 
 pub struct DesignFailure {
@@ -525,6 +527,8 @@ pub struct ProposalDto {
     pub threads: Vec<ProposedThreadDto>,
     pub handled_by: Option<String>,
     pub accepted: bool,
+    pub refused_by: Option<String>,
+    pub refusal: Option<String>,
 }
 
 pub struct ProposedThreadDto {
@@ -570,6 +574,7 @@ pub struct DraftDto {
     pub paths: Vec<String>,
     pub out_of_scope: Vec<String>,
     pub needs: Vec<String>,
+    pub reads: Vec<String>,
 }
 
 pub struct SentDto {
@@ -642,6 +647,13 @@ pub struct FilingInput {
     pub tags: String,
     pub repo: String,
     pub reads: String,
+}
+
+pub struct LabelsInput {
+    pub name: String,
+    pub tags: Vec<String>,
+    pub repo: String,
+    pub reads: Vec<String>,
 }
 
 pub struct RulingInput {
@@ -751,15 +763,35 @@ impl BoardClient {
         &self,
         proposal: &str,
         edited: Option<RulingInput>,
-    ) -> Result<(), DesignFailure> {
+        replace: bool,
+        labels: Vec<LabelsInput>,
+    ) -> Result<Vec<String>, DesignFailure> {
         let id = name_in(proposal, "proposal", ProposalId::parse)?;
-        let edited = edited.as_ref().map(ruling_in).transpose()?;
-        let accepted = design_runtime()?.block_on(
-            DesignActions { api: &self.api }.accept_proposal(&id, &person(), edited.as_ref()),
-        );
+        let acceptance = ProposalAcceptance {
+            by: person(),
+            edited: edited.as_ref().map(ruling_in).transpose()?,
+            replace,
+            labels: labels.iter().map(labels_in).collect::<Result<_, _>>()?,
+        };
+        let accepted = design_runtime()?
+            .block_on(DesignActions { api: &self.api }.accept_proposal(&id, &acceptance));
         accepted
-            .map(|_thread| ())
+            .map(|accepted| all(&accepted.items))
             .map_err(|error| proposal_refused(&error))
+    }
+
+    pub fn rename_thread(&self, thread: &str, title: &str) -> Result<(), DesignFailure> {
+        let id = thread_id(thread)?;
+        let filing = ThreadFiling {
+            title: Some(
+                Title::parse(title).map_err(|_untitled| field(DesignProblem::Blank, "title"))?,
+            ),
+            ..ThreadFiling::default()
+        };
+        let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
+        filed
+            .map(|_thread| ())
+            .map_err(|error| say_in_thread_refused(&error))
     }
 
     pub fn discard_proposal(&self, proposal: &str) -> Result<(), DesignFailure> {
@@ -959,6 +991,18 @@ fn words<T, E>(
         .collect()
 }
 
+fn labels_in(input: &LabelsInput) -> Result<DraftLabels, DesignFailure> {
+    let many = |raw: &[String], name| words(&raw.join(" "), name, RepoName::parse);
+    Ok(DraftLabels {
+        name: name_in(&input.name, "name", ItemName::parse)?,
+        tags: words(&input.tags.join(" "), "tags", Tag::parse)?
+            .into_iter()
+            .collect(),
+        repo: given(&input.repo, "repo", RepoName::parse)?,
+        reads: many(&input.reads, "reads")?.into_iter().collect(),
+    })
+}
+
 fn thread_id(raw: &str) -> Result<ThreadId, DesignFailure> {
     ThreadId::parse(raw).map_err(|_not_an_id| refused(DesignProblem::ThreadGone))
 }
@@ -1029,6 +1073,14 @@ fn proposal_refused(error: &ProposalActionError) -> DesignFailure {
         }
         ProposalActionError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         ProposalActionError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
+        ProposalActionError::NoChecks { item, repo } => DesignFailure {
+            field: Some(repo.to_string()),
+            ..naming(DesignProblem::NoChecks, item)
+        },
+        ProposalActionError::Replaces(replaced) => naming(
+            DesignProblem::ReplacesOtherDecision,
+            &replaced_words(replaced),
+        ),
         ProposalActionError::Contended => refused(DesignProblem::Contended),
         ProposalActionError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         ProposalActionError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -1179,6 +1231,7 @@ fn draft_dto(draft: &DraftItem) -> DraftDto {
         paths: all(&draft.paths),
         out_of_scope: all(&draft.out_of_scope),
         needs: all(&draft.needs),
+        reads: all(&draft.reads),
     }
 }
 
@@ -1219,6 +1272,8 @@ fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
             .handled
             .as_ref()
             .is_some_and(|handled| handled.accepted),
+        refused_by: proposal.refused.as_ref().map(|it| it.by.to_string()),
+        refusal: proposal.refused.as_ref().map(|it| it.reason.to_string()),
     }
 }
 
@@ -1384,6 +1439,7 @@ pub struct EditInput {
     pub paths: Option<String>,
     pub out_of_scope: Option<String>,
     pub tags: Option<String>,
+    pub reads: Option<String>,
 }
 
 pub struct ItemDto {
@@ -1396,6 +1452,11 @@ pub struct ItemDto {
     pub can_delete: bool,
     pub current: EditInput,
     pub sections: Vec<SectionDto>,
+    pub repo: Option<String>,
+    pub reads: Vec<String>,
+    pub tags: Vec<String>,
+    pub found_by: Option<String>,
+    pub proposal: Option<String>,
 }
 
 pub struct CurateFailure {
@@ -1409,7 +1470,14 @@ impl BoardClient {
         let detail = curate_runtime()?
             .block_on(BoardActions { api: &self.api }.show(&name))
             .map_err(|error| curate_refused(&error))?;
-        Ok(item_dto(&detail))
+        let came_from = curate_runtime()?
+            .block_on(DesignActions { api: &self.api }.proposal_of(&name))
+            .map_err(|error| curate_refused(&error))?;
+        Ok(ItemDto {
+            found_by: came_from.as_ref().map(|it| it.by.to_string()),
+            proposal: came_from.as_ref().map(|it| it.id.to_string()),
+            ..item_dto(&detail)
+        })
     }
 
     pub fn withdraw(&self, name: &str, reason: &str) -> Result<(), CurateFailure> {
@@ -1493,10 +1561,10 @@ fn listed<T>(
     .transpose()
 }
 
-fn named_words<T>(
+fn named_words<T, E: std::fmt::Display>(
     raw: Option<&String>,
     field: &'static str,
-    parse: impl Fn(&str) -> Result<T, NameError>,
+    parse: impl Fn(&str) -> Result<T, E>,
 ) -> Result<Option<Vec<T>>, CurateFailure> {
     raw.map(|text| {
         text.split([' ', ',', '\n'])
@@ -1520,7 +1588,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
         paths: listed(input.paths.as_ref(), "a path", Line::parse)?,
         out_of_scope: listed(input.out_of_scope.as_ref(), "out of scope", Line::parse)?,
         tags: named_words(input.tags.as_ref(), "tags", Tag::parse)?,
-        reads: None,
+        reads: named_words(input.reads.as_ref(), "reads", RepoName::parse)?,
     })
 }
 
@@ -1795,8 +1863,14 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             paths: Some(joined_lines(&detail.brief.paths)),
             out_of_scope: Some(joined_lines(&detail.brief.out_of_scope)),
             tags: Some(all(&card.tags).join(" ")),
+            reads: Some(all(&detail.brief.reads).join(" ")),
         },
         sections: sections.into_iter().flatten().collect(),
+        repo: detail.brief.repo.as_ref().map(ToString::to_string),
+        reads: all(&detail.brief.reads),
+        tags: all(&card.tags),
+        found_by: None,
+        proposal: None,
     }
 }
 

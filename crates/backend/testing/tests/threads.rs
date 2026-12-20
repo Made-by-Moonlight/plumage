@@ -5,15 +5,15 @@ mod threads {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AcceptProposal, AcceptProposalError, AddItem, AnswerQuestion, AskQuestion, AssignItem,
-        CloseThread, CloseThreadError, DecideQuestion, DecideQuestionError, Decided, DiscardDraft,
-        DiscardDraftError, DiscardProposal, DiscardProposalError, DraftWork, DraftWorkError,
-        EditDecision, EditDecisionError, FileThread, FileThreadError, GetItem, KeepReply,
-        KeepReplyError, ListThreads, ListThreadsError, NewItem, NewThread, OpenBigPicture,
-        OpenBigPictureError, RecordDecision, RecordDecisionError, ReplyInThread,
-        ReplyInThreadError, RequestContext, SayInThread, SayInThreadError, SendDrafts,
-        SendDraftsError, SentDrafts, StartThread, StartThreadError, SwitchDesignAgent,
-        SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
+        AcceptProposal, AcceptProposalError, AcceptedProposal, Accepting, AddItem, AnswerQuestion,
+        AskQuestion, AssignItem, CloseThread, CloseThreadError, DecideQuestion,
+        DecideQuestionError, Decided, DiscardDraft, DiscardDraftError, DiscardProposal,
+        DiscardProposalError, DraftWork, DraftWorkError, EditDecision, EditDecisionError,
+        FileThread, FileThreadError, GetItem, KeepReply, KeepReplyError, ListThreads,
+        ListThreadsError, NewItem, NewThread, OpenBigPicture, OpenBigPictureError, RecordDecision,
+        RecordDecisionError, ReplyInThread, ReplyInThreadError, RequestContext, SayInThread,
+        SayInThreadError, SendDrafts, SendDraftsError, SentDrafts, StartThread, StartThreadError,
+        SwitchDesignAgent, SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
     };
     use plumage_backend_app::{
         Change, Clock as _, ItemStore as _, OpenQuestionThreads, OpenQuestionThreadsError,
@@ -267,11 +267,34 @@ mod threads {
             who: &str,
             edited: Option<&Ruling>,
         ) -> Result<Thread, AcceptProposalError> {
+            self.accepting(id, who, edited, false)
+                .map(|accepted| accepted.thread)
+        }
+
+        fn accepting(
+            &self,
+            id: &ProposalId,
+            who: &str,
+            edited: Option<&Ruling>,
+            replaces: bool,
+        ) -> Result<AcceptedProposal, AcceptProposalError> {
             let accept = AcceptProposal {
                 store: &self.store,
                 clock: &self.clock,
+                default_checks: &self.defaults,
             };
-            block_on(accept.run(id, &plume(who), edited))
+            let by = plume(who);
+            let accepting = Accepting {
+                by: &by,
+                edited,
+                replaces,
+                labels: &[],
+            };
+            block_on(accept.run(id, &accepting))
+        }
+
+        fn on_board(&self, raw: &str) -> bool {
+            block_on(self.store.get(&name(raw))).unwrap().is_some()
         }
 
         fn put_aside(&self, id: &ProposalId, who: &str) -> Result<Thread, DiscardProposalError> {
@@ -1284,7 +1307,13 @@ mod threads {
         assert_eq!(world.accept(&id, "ethan", Some(&edited)).unwrap(), accepted);
         assert_eq!(accepted.decisions[0].first.by, plume("ethan"));
         assert_eq!(accepted.decisions[0].ruling(), &edited);
-        assert_eq!(accepted.drafts[0].decision, accepted.decisions[0].id);
+        assert!(accepted.drafts.is_empty());
+        assert_eq!(accepted.sent[0].draft.decision, accepted.decisions[0].id);
+        let stored = block_on(world.store.get(&name("rotate"))).unwrap().unwrap();
+        assert_eq!(
+            stored.item.links.decided_in,
+            Some(accepted.decisions[0].id.clone())
+        );
         assert!(matches!(
             world.accept(&id, "snowy", None),
             Err(AcceptProposalError::AlreadyHandled { accepted: true, .. })
@@ -1306,11 +1335,13 @@ mod threads {
             clock: &world.clock,
             default_checks: &world.defaults,
         };
+        world
+            .draft(&thread.id, &drafted("audit", &decision, &[]))
+            .unwrap();
         assert!(matches!(
             block_on(send.run(&thread.id, &plume("barn"))),
             Err(SendDraftsError::OnlyProposes { .. })
         ));
-        world.send(&thread.id).unwrap();
         let holder = ["tawny", "snowy", "owl"]
             .into_iter()
             .find(|who| world.assign(who) == Some(name("rotate")))
@@ -1444,16 +1475,14 @@ mod threads {
             Err(AcceptProposalError::NameTaken(taken)) if taken == name("audit")
         ));
         let lonely = World::new();
+        lonely.add("frame");
         let thread = lonely.start("Designed lonely").unwrap();
         let decision = lonely.decide(&thread.id, "Daily").unwrap().id;
-        lonely
-            .draft(&thread.id, &drafted("frame", &decision, &[]))
-            .unwrap();
         lonely.take("barn").unwrap().unwrap();
         let proposed = proposing(vec![drafted("rotate", &decision, &["frame"])], None);
         let replied = lonely.reply(&thread.id, "barn", Some(&proposed)).unwrap();
         let id = replied.proposals[0].id.clone();
-        lonely.store.lose_next_updates(3);
+        lonely.store.lose_next_updates(9);
         assert!(matches!(
             lonely.accept(&id, "ethan", None),
             Err(AcceptProposalError::Contended)
@@ -1473,10 +1502,95 @@ mod threads {
             Err(AcceptProposalError::Unavailable(_))
         ));
         lonely.store.set_unavailable(false);
-        lonely.discard(&thread.id, "frame").unwrap();
+        assert_eq!(
+            lonely.accepting(&id, "ethan", None, false).unwrap().items,
+            [name("rotate")]
+        );
+    }
+
+    #[test]
+    fn a_proposal_whose_work_cannot_go_is_noted_for_its_designer() {
+        let world = World::new();
+        let thread = world.start("Designed tokens").unwrap();
+        let decision = world.decide(&thread.id, "Daily").unwrap().id;
+        world
+            .draft(&thread.id, &drafted("frame", &decision, &[]))
+            .unwrap();
+        world.take("barn").unwrap().unwrap();
+        let proposed = proposing(vec![drafted("rotate", &decision, &["frame"])], None);
+        let replied = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let id = replied.proposals[0].id.clone();
         assert!(matches!(
-            lonely.accept(&id, "ethan", None),
+            world.accept(&id, "ethan", None),
             Err(AcceptProposalError::UnknownNeed(need)) if need == name("frame")
         ));
+        assert!(!world.on_board("rotate"));
+        let noted = world.threads().unwrap().threads[0].thread.clone();
+        let refusal = noted.proposal(&id).unwrap().refused.clone().unwrap();
+        assert_eq!(refusal.by, plume("ethan"));
+        assert!(refusal.reason.as_str().contains("frame"));
+        assert!(noted.proposal(&id).unwrap().handled.is_none());
+        assert!(noted.awaited.is_some());
+        world.send(&thread.id).unwrap();
+        let accepted = world.accepting(&id, "ethan", None, false).unwrap();
+        assert_eq!(accepted.items, [name("rotate")]);
+        assert_eq!(accepted.thread.proposal(&id).unwrap().refused, None);
+        assert_eq!(
+            world.accepting(&id, "ethan", None, false).unwrap().items,
+            Vec::<ItemName>::new()
+        );
+
+        let elsewhere = World::new();
+        let thread = elsewhere.start("Designed elsewhere").unwrap();
+        let decision = DecisionId::of(&thread.id, 1);
+        elsewhere.take("barn").unwrap().unwrap();
+        let unchecked = DraftItem {
+            repo: Some(RepoName::parse("ninox").unwrap()),
+            ..drafted("rotate", &decision, &[])
+        };
+        let proposed = proposing(vec![unchecked], Some("Daily"));
+        let replied = elsewhere
+            .reply(&thread.id, "barn", Some(&proposed))
+            .unwrap();
+        let id = replied.proposals[0].id.clone();
+        assert!(matches!(
+            elsewhere.accept(&id, "ethan", None),
+            Err(AcceptProposalError::NoChecks { item, repo })
+                if item == name("rotate") && repo.as_str() == "ninox"
+        ));
+        let noted = elsewhere.threads().unwrap().threads[0].thread.clone();
+        assert!(noted.decisions.is_empty());
+        assert!(noted.proposal(&id).unwrap().refused.is_some());
+    }
+
+    #[test]
+    fn accepting_over_drafts_of_another_decision_names_them_first() {
+        let world = World::new();
+        let thread = world.start("Designed tokens").unwrap();
+        let earlier = world.decide(&thread.id, "Daily").unwrap().id;
+        world
+            .draft(&thread.id, &drafted("rotate", &earlier, &[]))
+            .unwrap();
+        world.take("barn").unwrap().unwrap();
+        let later = DecisionId::of(&thread.id, 2);
+        let proposed = proposing(vec![drafted("rotate", &later, &[])], Some("Hourly"));
+        let replied = world.reply(&thread.id, "barn", Some(&proposed)).unwrap();
+        let id = replied.proposals[0].id.clone();
+        assert!(matches!(
+            world.accept(&id, "ethan", None),
+            Err(AcceptProposalError::Replaces(replaced))
+                if replaced.len() == 1
+                    && replaced[0].name == name("rotate")
+                    && replaced[0].decision == earlier
+        ));
+        let untouched = world.threads().unwrap().threads[0].thread.clone();
+        assert_eq!(untouched.drafts[0].decision, earlier);
+        assert!(untouched.proposal(&id).unwrap().handled.is_none());
+        assert!(untouched.proposal(&id).unwrap().refused.is_none());
+        assert!(!world.on_board("rotate"));
+        let accepted = world.accepting(&id, "ethan", None, true).unwrap();
+        assert_eq!(accepted.items, [name("rotate")]);
+        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(accepted.thread.sent[0].draft.decision, later);
     }
 }

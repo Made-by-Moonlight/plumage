@@ -10,7 +10,7 @@ use plumage_backend_app::{
     ListPlumesError, ListQuestionsError, OfferAgainError, ReportChecksError, RequestContextError,
     SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, RepoName};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt};
@@ -671,18 +671,26 @@ pub fn send_drafts(error: &SendDraftsError) -> Status {
         ),
         SendDraftsError::NameTaken(item) => name_taken(item, message),
         SendDraftsError::UnknownNeed(item) => unknown_need(item, message),
-        SendDraftsError::NoChecks { item, repo } => status_with(
-            Code::FailedPrecondition,
-            ErrorReason::NoChecks,
-            message,
-            vec![
-                ("item".to_owned(), item.to_string()),
-                ("repo".to_owned(), repo.to_string()),
-            ],
-        ),
+        SendDraftsError::NoChecks { item, repo } => no_checks(item, repo, message),
         SendDraftsError::Contended => contended(message),
         SendDraftsError::Unavailable(fault) => unavailable(fault),
     }
+}
+
+fn no_checks(item: &ItemName, repo: &RepoName, message: String) -> Status {
+    status_with(
+        Code::FailedPrecondition,
+        ErrorReason::NoChecks,
+        message,
+        vec![
+            ("item".to_owned(), item.to_string()),
+            ("repo".to_owned(), repo.to_string()),
+        ],
+    )
+}
+
+fn words(each: impl Iterator<Item = String>) -> String {
+    each.collect::<Vec<_>>().join(" ")
 }
 
 pub fn decide_question(error: &DecideQuestionError) -> Status {
@@ -809,6 +817,22 @@ pub fn accept_proposal(error: &AcceptProposalError) -> Status {
         AcceptProposalError::AlreadyHandled { by, accepted } => handled(by, *accepted, message),
         AcceptProposalError::NameTaken(item) => name_taken(item, message),
         AcceptProposalError::UnknownNeed(item) => unknown_need(item, message),
+        AcceptProposalError::NoChecks { item, repo } => no_checks(item, repo, message),
+        AcceptProposalError::Replaces(replaced) => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::ReplacesOtherDecision,
+            message,
+            vec![
+                (
+                    "items".to_owned(),
+                    words(replaced.iter().map(|it| it.name.to_string())),
+                ),
+                (
+                    "decisions".to_owned(),
+                    words(replaced.iter().map(|it| it.decision.to_string())),
+                ),
+            ],
+        ),
         AcceptProposalError::Contended => contended(message),
         AcceptProposalError::Unavailable(fault) => unavailable(fault),
     }
@@ -844,7 +868,8 @@ mod tests {
         RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
         WithdrawQuestionError,
     };
-    use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
+    use plumage_backend_domain::Replaced;
+    use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId, RepoName};
     use tonic::Status;
     use tonic_types::StatusExt;
 
@@ -1900,6 +1925,20 @@ mod tests {
             (
                 "AcceptProposalError::UnknownNeed",
                 super::accept_proposal(&AcceptProposalError::UnknownNeed(item()))
+            ),
+            (
+                "AcceptProposalError::NoChecks",
+                super::accept_proposal(&AcceptProposalError::NoChecks {
+                    item: item(),
+                    repo: RepoName::parse("plumage").unwrap(),
+                })
+            ),
+            (
+                "AcceptProposalError::Replaces",
+                super::accept_proposal(&AcceptProposalError::Replaces(vec![Replaced {
+                    name: item(),
+                    decision: DecisionId::parse("tokens-d1").unwrap(),
+                }]))
             ),
             (
                 "AcceptProposalError::Contended",
