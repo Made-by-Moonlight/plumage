@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Card, CardState, CheckRun, ItemDetail, Links, ProgressEntry, WorkResult, age_label, total_text,
+    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
 };
 use plumage_kernel::{ItemEdit, UnixMillis};
 
@@ -100,7 +100,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         now,
         card,
         brief,
-        links,
+        links: _,
         progress,
         result,
         questions,
@@ -146,7 +146,7 @@ pub fn item_text(item: &ItemDetail) -> String {
                 row("verified after merge", brief.verify.reason()),
             ],
         ),
-        links_text(card, links),
+        links_text(item),
         decision
             .as_ref()
             .map(|decision| {
@@ -186,7 +186,8 @@ pub fn item_text(item: &ItemDetail) -> String {
     .concat()
 }
 
-fn links_text(card: &Card, links: &Links) -> String {
+fn links_text(item: &ItemDetail) -> String {
+    let ItemDetail { card, links, .. } = item;
     let withdrawn_needs: Vec<String> = card
         .waits_on_withdrawn
         .iter()

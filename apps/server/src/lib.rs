@@ -3,13 +3,14 @@ mod clock;
 mod design;
 mod status;
 mod store;
+mod tracker;
 mod wire;
 
 use std::sync::Arc;
 
 use plumage_backend_app::{
     Clock, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError, PresenceStore, ThreadStore,
-    UsageStore,
+    Tracker, UsageStore,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
@@ -20,19 +21,22 @@ pub use board::BoardHandler;
 pub use clock::SystemClock;
 pub use design::DesignHandler;
 pub use store::{AnyStore, OpenStoreError};
+pub use tracker::UnconfiguredTracker;
 
-pub async fn serve<S, C>(
+pub async fn serve<S, C, T>(
     incoming: TcpIncoming,
     store: S,
     clock: C,
+    tracker: T,
     limits: ClaimLimits,
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
     S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
+    T: Tracker + 'static,
 {
-    let (store, clock) = (Arc::new(store), Arc::new(clock));
+    let (store, clock, tracker) = (Arc::new(store), Arc::new(clock), Arc::new(tracker));
     let gathering = OpenQuestionThreads {
         store: &*store,
         clock: &*clock,
@@ -60,6 +64,7 @@ where
         .add_service(BoardServiceServer::new(BoardHandler::new(
             store,
             clock,
+            tracker,
             limits,
             default_checks,
         )))

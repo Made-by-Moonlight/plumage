@@ -7,14 +7,14 @@ mod board {
 
     use plumage_backend_app::{
         Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision,
-        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore,
-        WorkAsked,
+        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker,
+        TrackerError, UpdateError, UsageStore, WorkAsked,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PauseLimit, ProgressNote,
         SessionUsage,
     };
-    use plumage_backend_testing::{FixedClock, InMemoryItemStore};
+    use plumage_backend_testing::{FixedClock, InMemoryItemStore, InMemoryTracker};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
@@ -26,10 +26,10 @@ mod board {
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
-        DraftLabels, ItemField, ItemName, Line, Micros, Outcome, PlumeName, PlumePresence,
-        PlumeRole, ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
-        RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId,
-        ThreadKind, Title, TokenUsage, UnixMillis, Verdict, VerifyWhen,
+        DraftLabels, IssueRef, ItemField, ItemName, Line, Micros, Outcome, PlumeName,
+        PlumePresence, PlumeRole, ProposalId, ProposedThread, Prose, Question, QuestionId,
+        ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag,
+        ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis, Verdict, VerifyWhen,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -190,6 +190,15 @@ mod board {
         }
     }
 
+    impl Tracker for Shared<InMemoryTracker> {
+        fn read(
+            &self,
+            issue: &IssueRef,
+        ) -> impl std::future::Future<Output = Result<TrackedIssue, TrackerError>> + Send {
+            self.0.read(issue)
+        }
+    }
+
     impl Clock for Shared<FixedClock> {
         fn now(&self) -> UnixMillis {
             self.0.now()
@@ -199,6 +208,7 @@ mod board {
     struct World {
         store: Arc<InMemoryItemStore>,
         clock: Arc<FixedClock>,
+        tracker: Arc<InMemoryTracker>,
         race: Arc<Race>,
         api: GrpcBoardApi,
         url: String,
@@ -256,6 +266,7 @@ mod board {
         fn start() -> Self {
             let store = Arc::new(InMemoryItemStore::new());
             let clock = Arc::new(FixedClock::at(UnixMillis::new(1_000_000)));
+            let tracker = Arc::new(InMemoryTracker::new());
             let race = Arc::new(Race::of_two());
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
@@ -270,6 +281,7 @@ mod board {
                     race: Arc::clone(&race),
                 },
                 Shared(Arc::clone(&clock)),
+                Shared(Arc::clone(&tracker)),
                 ClaimLimits {
                     lease: Lease {
                         ttl: Duration::from_secs(60),
@@ -282,6 +294,7 @@ mod board {
             Self {
                 store,
                 clock,
+                tracker,
                 race,
                 api,
                 url,
@@ -401,6 +414,25 @@ mod board {
             let mut new = draft(name, None);
             new.brief.repo = Some(RepoName::parse("plumage").unwrap());
             self.api.add(&new).await.unwrap();
+        }
+
+        async fn add_linking(&self, name: &str, issues: &[&IssueRef]) {
+            let mut new = draft(name, None);
+            new.brief.repo = Some(RepoName::parse("plumage").unwrap());
+            new.links.issues = issues.iter().map(|issue| (*issue).clone()).collect();
+            self.api.add(&new).await.unwrap();
+        }
+
+        async fn claim_reading(&self, name: &str, plume: &str) -> Vec<pb::LinkedIssue> {
+            let mut raw = BoardServiceClient::connect(self.url.clone()).await.unwrap();
+            let claimed = raw
+                .claim_item(pb::ClaimItemRequest {
+                    name: name.to_owned(),
+                    plume: plume.to_owned(),
+                })
+                .await
+                .unwrap();
+            claimed.into_inner().linked_issues
         }
 
         async fn add_here_verifying(&self, name: &str, work: &str) {
@@ -1099,6 +1131,131 @@ mod board {
         ));
         raw.release_claim(release(0)).await.unwrap();
         assert_eq!(world.assign("tawny").await, None);
+    }
+
+    fn issue(number: u32) -> IssueRef {
+        IssueRef::parse(&format!("https://github.com/acme/widgets/issues/{number}")).unwrap()
+    }
+
+    fn tracked(title: &str, body: &str) -> TrackedIssue {
+        TrackedIssue {
+            title: title.to_owned(),
+            body: body.to_owned(),
+            state: "open".to_owned(),
+        }
+    }
+
+    fn found(linked: &pb::LinkedIssue) -> &pb::TrackedIssue {
+        match linked.reading.as_ref().unwrap() {
+            pb::linked_issue::Reading::Found(found) => found,
+            pb::linked_issue::Reading::Unread(note) => panic!("unread: {note:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_edited_issue_is_seen_on_the_next_claim() {
+        let world = World::start();
+        let linked = issue(42);
+        world
+            .tracker
+            .set_issue(linked.clone(), tracked("Tokens leak", "They live a week."));
+        world.add_linking("a", &[&linked]).await;
+
+        let first = world.claim_reading("a", "tawny").await;
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].issue, linked.to_string());
+        assert_eq!(found(&first[0]).title, "Tokens leak");
+        assert_eq!(found(&first[0]).body, "They live a week.");
+
+        world.tracker.set_issue(
+            linked.clone(),
+            tracked("Tokens leak", "They must live a day."),
+        );
+        let second = world.claim_reading("a", "tawny").await;
+        assert_eq!(found(&second[0]).body, "They must live a day.");
+    }
+
+    #[tokio::test]
+    async fn an_issue_the_tracker_cannot_give_is_a_note_and_does_not_block_the_claim() {
+        let world = World::start();
+        let (fine, gone, shut, down) = (issue(1), issue(2), issue(3), issue(4));
+        world
+            .tracker
+            .set_issue(fine.clone(), tracked("Fine", "Ok."));
+        world
+            .tracker
+            .set_error(gone.clone(), TrackerError::NotFound);
+        world
+            .tracker
+            .set_error(shut.clone(), TrackerError::NoAccess);
+        world
+            .tracker
+            .set_error(down.clone(), TrackerError::Unavailable);
+        world.add_linking("a", &[&fine, &gone, &shut, &down]).await;
+
+        let read = world.claim_reading("a", "tawny").await;
+
+        let reason = |linked: &IssueRef| {
+            let one = read
+                .iter()
+                .find(|one| one.issue == linked.to_string())
+                .unwrap();
+            match one.reading.as_ref().unwrap() {
+                pb::linked_issue::Reading::Unread(note) => note.reason(),
+                pb::linked_issue::Reading::Found(_) => pb::IssueUnread::Unspecified,
+            }
+        };
+        assert_eq!(read.len(), 4);
+        assert_eq!(reason(&gone), pb::IssueUnread::NotFound);
+        assert_eq!(reason(&shut), pb::IssueUnread::NoAccess);
+        assert_eq!(reason(&down), pb::IssueUnread::Unavailable);
+        assert_eq!(reason(&fine), pb::IssueUnread::Unspecified);
+        assert!(matches!(
+            world.card("a").await.state,
+            CardState::Claimed { plume, .. } if plume == PlumeName::parse("tawny").unwrap()
+        ));
+    }
+
+    #[tokio::test]
+    async fn claiming_a_verification_reads_the_issues_of_the_work_it_verifies() {
+        let world = World::start();
+        let linked = issue(42);
+        world
+            .tracker
+            .set_issue(linked.clone(), tracked("Tokens leak", "They live a week."));
+        world.add_linking("a", &[&linked]).await;
+        world.add_here_verifying("a-v1", "a").await;
+
+        let read = world.claim_reading("a-v1", "owl").await;
+
+        assert_eq!(read.len(), 1);
+        assert_eq!(found(&read[0]).title, "Tokens leak");
+    }
+
+    #[tokio::test]
+    async fn assigning_an_item_returns_its_linked_issues() {
+        let world = World::start();
+        let linked = issue(42);
+        world
+            .tracker
+            .set_issue(linked.clone(), tracked("Tokens leak", "They live a week."));
+        world.add_linking("a", &[&linked]).await;
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+
+        let assigned = raw
+            .assign_item(pb::AssignItemRequest {
+                plume: "tawny".to_owned(),
+                repo: "plumage".to_owned(),
+                ..pb::AssignItemRequest::default()
+            })
+            .await
+            .unwrap()
+            .into_inner();
+
+        assert_eq!(assigned.linked_issues.len(), 1);
+        assert_eq!(found(&assigned.linked_issues[0]).body, "They live a week.");
     }
 
     #[tokio::test]
