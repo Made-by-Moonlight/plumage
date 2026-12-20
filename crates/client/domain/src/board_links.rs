@@ -1,0 +1,460 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use plumage_kernel::{DecisionId, ItemName, Line};
+
+use crate::{Card, CardState};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedState {
+    Pending,
+    Done,
+    Withdrawn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Need {
+    pub name: ItemName,
+    pub state: NeedState,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardLinks {
+    pub waits_on: Vec<Need>,
+    pub holds_up: Vec<ItemName>,
+    pub held_up_blocked: bool,
+    pub reworks: Option<ItemName>,
+    pub verifies: Option<ItemName>,
+    pub carries_out: Option<Line>,
+    pub chain: BTreeSet<ItemName>,
+}
+
+impl CardLinks {
+    pub fn lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        for need in &self.waits_on {
+            lines.push(match need.state {
+                NeedState::Pending => format!("waits on {}", need.name),
+                NeedState::Done => format!("waits on {} ✓", need.name),
+                NeedState::Withdrawn => {
+                    format!("waits on {}: withdrawn, blocked until put back", need.name)
+                }
+            });
+        }
+        if !self.holds_up.is_empty() {
+            let names: Vec<&str> = self.holds_up.iter().map(ItemName::as_str).collect();
+            let line = format!("holds up {}", names.join(", "));
+            lines.push(if self.held_up_blocked {
+                format!("{line}: blocked until put back")
+            } else {
+                line
+            });
+        }
+        if let Some(work) = &self.reworks {
+            lines.push(format!("reworks {work}"));
+        }
+        if let Some(work) = &self.verifies {
+            lines.push(format!("verifies {work}"));
+        }
+        if let Some(decision) = &self.carries_out {
+            lines.push(format!("carries out: {decision}"));
+        }
+        lines
+    }
+
+    pub fn summary(&self) -> Option<String> {
+        let waiting = self
+            .waits_on
+            .iter()
+            .filter(|need| need.state != NeedState::Done)
+            .count();
+        match waiting {
+            0 => None,
+            1 => Some("waits on 1 item".to_owned()),
+            count => Some(format!("waits on {count} items")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    pub name: ItemName,
+    pub depth: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionGroup {
+    pub decision: Option<DecisionId>,
+    pub wording: Option<Line>,
+    pub rows: Vec<TreeRow>,
+}
+
+pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
+    let by_name: BTreeMap<&ItemName, &Card> = cards.iter().map(|card| (&card.name, card)).collect();
+    let mut held: BTreeMap<&ItemName, Vec<&Card>> = BTreeMap::new();
+    for card in cards {
+        for need in &card.needs {
+            held.entry(need).or_default().push(card);
+        }
+    }
+    let mut links = BTreeMap::new();
+    for card in cards {
+        let waits_on = card
+            .needs
+            .iter()
+            .map(|name| Need {
+                name: name.clone(),
+                state: match by_name.get(name) {
+                    Some(needed) if needed.withdrawn.is_some() => NeedState::Withdrawn,
+                    Some(Card {
+                        state: CardState::Done { .. },
+                        ..
+                    }) => NeedState::Done,
+                    Some(_) | None => NeedState::Pending,
+                },
+            })
+            .collect();
+        let mut holds_up: Vec<ItemName> = held
+            .get(&card.name)
+            .map(|holders| holders.iter().map(|holder| holder.name.clone()).collect())
+            .unwrap_or_default();
+        holds_up.sort();
+        links.insert(
+            card.name.clone(),
+            CardLinks {
+                waits_on,
+                holds_up,
+                held_up_blocked: card.withdrawn.is_some(),
+                reworks: card.reworks.clone(),
+                verifies: card.verifies.clone(),
+                carries_out: card.decision.clone(),
+                chain: chain_of(card, &by_name, &held),
+            },
+        );
+    }
+    links
+}
+
+fn upstream(card: &Card) -> impl Iterator<Item = &ItemName> {
+    card.needs
+        .iter()
+        .chain(card.reworks.iter())
+        .chain(card.verifies.iter())
+}
+
+fn chain_of(
+    start: &Card,
+    by_name: &BTreeMap<&ItemName, &Card>,
+    held: &BTreeMap<&ItemName, Vec<&Card>>,
+) -> BTreeSet<ItemName> {
+    let mut chain = BTreeSet::from([start.name.clone()]);
+    let mut pending = vec![start];
+    while let Some(card) = pending.pop() {
+        for name in upstream(card) {
+            if let Some(next) = by_name.get(name)
+                && chain.insert(name.clone())
+            {
+                pending.push(next);
+            }
+        }
+    }
+    let mut pending = vec![&start.name];
+    while let Some(name) = pending.pop() {
+        for dependent in dependents(name, held, by_name) {
+            if chain.insert(dependent.name.clone()) {
+                pending.push(&dependent.name);
+            }
+        }
+    }
+    chain
+}
+
+fn dependents<'a>(
+    name: &ItemName,
+    held: &BTreeMap<&ItemName, Vec<&'a Card>>,
+    by_name: &BTreeMap<&ItemName, &'a Card>,
+) -> Vec<&'a Card> {
+    let mut found: Vec<&Card> = held.get(name).cloned().unwrap_or_default();
+    found.extend(by_name.values().filter(|card| {
+        card.reworks.as_ref() == Some(name) || card.verifies.as_ref() == Some(name)
+    }));
+    found
+}
+
+pub fn decision_groups(cards: &[&Card]) -> Vec<DecisionGroup> {
+    let mut grouped: BTreeMap<Option<&DecisionId>, Vec<&Card>> = BTreeMap::new();
+    for card in cards {
+        grouped
+            .entry(card.decided_in.as_ref())
+            .or_default()
+            .push(card);
+    }
+    let mut groups: Vec<DecisionGroup> = grouped
+        .into_iter()
+        .map(|(decision, members)| DecisionGroup {
+            decision: decision.cloned(),
+            wording: members.iter().find_map(|card| card.decision.clone()),
+            rows: tree_rows(&members),
+        })
+        .collect();
+    groups.sort_by_key(|group| (group.decision.is_none(), group.decision.clone()));
+    groups
+}
+
+fn tree_rows(members: &[&Card]) -> Vec<TreeRow> {
+    let mut sorted: Vec<&Card> = members.to_vec();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    let names: BTreeSet<&ItemName> = sorted.iter().map(|card| &card.name).collect();
+    let parents: BTreeMap<ItemName, ItemName> = sorted
+        .iter()
+        .filter_map(|card| {
+            let parent = card
+                .needs
+                .iter()
+                .filter(|need| names.contains(need))
+                .min()?;
+            Some((card.name.clone(), parent.clone()))
+        })
+        .collect();
+    let mut rows = Vec::new();
+    let mut seen = BTreeSet::new();
+    let roots = sorted
+        .iter()
+        .filter(|card| !parents.contains_key(&card.name));
+    for root in roots {
+        place(&root.name, 0, &parents, &mut seen, &mut rows);
+    }
+    for card in &sorted {
+        place(&card.name, 0, &parents, &mut seen, &mut rows);
+    }
+    rows
+}
+
+fn place(
+    name: &ItemName,
+    depth: usize,
+    parents: &BTreeMap<ItemName, ItemName>,
+    seen: &mut BTreeSet<ItemName>,
+    rows: &mut Vec<TreeRow>,
+) {
+    if !seen.insert(name.clone()) {
+        return;
+    }
+    rows.push(TreeRow {
+        name: name.clone(),
+        depth,
+    });
+    let children = parents
+        .iter()
+        .filter(|(_, parent)| *parent == name)
+        .map(|(child, _)| child);
+    for child in children {
+        place(child, depth + 1, parents, seen, rows);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_kernel::{
+        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, ThreadId, Title, UnixMillis,
+        Withdrawal,
+    };
+
+    use super::NeedState;
+    use crate::{BoardView, Card, CardState};
+
+    const HOUR: i64 = 3_600_000;
+
+    fn item(name: &str) -> ItemName {
+        ItemName::parse(name).unwrap()
+    }
+
+    fn card(name: &str, needs: &[&str]) -> Card {
+        Card {
+            name: item(name),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            kind: ItemKind::Work,
+            verifies: None,
+            tags: Vec::new(),
+            added_at: UnixMillis::new(0),
+            state: CardState::Open,
+            needs_person: false,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            needs: needs.iter().map(|need| item(need)).collect(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
+            claimed_before: false,
+            given_up: Vec::new(),
+        }
+    }
+
+    fn done(card: Card) -> Card {
+        Card {
+            state: CardState::Done {
+                plume: PlumeName::parse("wren").unwrap(),
+                at: UnixMillis::new(HOUR),
+                verdict: None,
+            },
+            ..card
+        }
+    }
+
+    fn withdrawn(card: Card) -> Card {
+        Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(HOUR),
+                reason: Remark::parse("Not wanted.").unwrap(),
+            }),
+            ..card
+        }
+    }
+
+    fn view(cards: Vec<Card>) -> BoardView {
+        BoardView::arrange(UnixMillis::new(2 * HOUR), cards)
+    }
+
+    #[test]
+    fn a_card_lists_what_it_waits_on_and_what_it_holds_up() {
+        let view = view(vec![
+            done(card("port", &[])),
+            card("adapter", &["port"]),
+            card("budget", &["adapter"]),
+            card("merges", &["adapter"]),
+        ]);
+
+        let adapter = &view.links[&item("adapter")];
+
+        assert_eq!(adapter.waits_on[0].state, NeedState::Done);
+        assert_eq!(adapter.holds_up, [item("budget"), item("merges")]);
+        assert_eq!(
+            adapter.lines(),
+            ["waits on port ✓", "holds up budget, merges"]
+        );
+        assert_eq!(adapter.summary(), None);
+        assert_eq!(
+            view.links[&item("budget")].summary().as_deref(),
+            Some("waits on 1 item")
+        );
+    }
+
+    #[test]
+    fn a_card_waiting_on_a_withdrawn_item_is_blocked_until_it_is_put_back() {
+        let view = view(vec![
+            withdrawn(card("old", &[])),
+            card("next", &["old"]),
+            card("last", &["next", "old"]),
+        ]);
+
+        assert_eq!(
+            view.links[&item("next")].lines(),
+            [
+                "waits on old: withdrawn, blocked until put back",
+                "holds up last"
+            ]
+        );
+        assert_eq!(
+            view.links[&item("old")].lines(),
+            ["holds up last, next: blocked until put back"]
+        );
+        assert_eq!(
+            view.links[&item("last")].summary().as_deref(),
+            Some("waits on 2 items")
+        );
+    }
+
+    #[test]
+    fn reworks_and_verifications_name_the_work_they_follow() {
+        let rework = Card {
+            reworks: Some(item("built")),
+            ..card("fix-built", &[])
+        };
+        let check = Card {
+            kind: ItemKind::Verification,
+            verifies: Some(item("built")),
+            decision: Some(Line::parse("Merge verified work").unwrap()),
+            ..card("verify-built", &[])
+        };
+        let view = view(vec![card("built", &[]), rework, check]);
+
+        assert_eq!(view.links[&item("fix-built")].lines(), ["reworks built"]);
+        assert_eq!(
+            view.links[&item("verify-built")].lines(),
+            ["verifies built", "carries out: Merge verified work"]
+        );
+    }
+
+    #[test]
+    fn the_chain_runs_up_and_down_but_not_sideways() {
+        let rework = Card {
+            reworks: Some(item("middle")),
+            ..card("fix-middle", &[])
+        };
+        let view = view(vec![
+            card("root", &[]),
+            card("middle", &["root"]),
+            card("leaf", &["middle"]),
+            card("sibling", &["root"]),
+            rework,
+            card("alone", &[]),
+        ]);
+
+        let chain: Vec<&str> = view.links[&item("middle")]
+            .chain
+            .iter()
+            .map(ItemName::as_str)
+            .collect();
+
+        assert_eq!(chain, ["fix-middle", "leaf", "middle", "root"]);
+        assert_eq!(view.links[&item("alone")].chain.len(), 1);
+    }
+
+    #[test]
+    fn decisions_group_their_items_as_a_tree_of_needs() {
+        let thread = ThreadId::parse("merging").unwrap();
+        let first = DecisionId::of(&thread, 1);
+        let second = DecisionId::of(&thread, 2);
+        let decided = |card: Card, id: &DecisionId| Card {
+            decided_in: Some(id.clone()),
+            ..card
+        };
+        let view = view(vec![
+            decided(card("port", &[]), &first),
+            decided(card("adapter", &["port"]), &first),
+            decided(card("budget", &["adapter"]), &first),
+            decided(card("other", &[]), &second),
+            card("loose", &[]),
+        ]);
+
+        let shape: Vec<(Option<String>, Vec<String>)> = view
+            .decisions
+            .iter()
+            .map(|group| {
+                let rows = group
+                    .rows
+                    .iter()
+                    .map(|row| format!("{}@{}", row.name, row.depth))
+                    .collect();
+                (group.decision.as_ref().map(ToString::to_string), rows)
+            })
+            .collect();
+
+        assert_eq!(
+            shape,
+            [
+                (
+                    Some(first.to_string()),
+                    vec![
+                        "port@0".to_owned(),
+                        "adapter@1".to_owned(),
+                        "budget@2".to_owned()
+                    ]
+                ),
+                (Some(second.to_string()), vec!["other@0".to_owned()]),
+                (None, vec!["loose@0".to_owned()]),
+            ]
+        );
+    }
+}

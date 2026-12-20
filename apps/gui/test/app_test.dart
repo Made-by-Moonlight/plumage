@@ -255,15 +255,172 @@ void main() {
                     when: 'withdrawn by kit 1 min ago',
                     tags: [],
                     withdrawn: true,
+                    linkLines: [],
+                    chain: [],
                   ),
                 ],
               ),
             ],
+            decisions: const [],
           ),
         ),
       );
       expect(find.text('withdrawn'), findsOneWidget);
       expect(find.text('Withdrawn: The plan changed.'), findsOneWidget);
+    });
+  });
+
+  group('links on the board', () {
+    const port = CardDto(
+      name: 'port',
+      subtitle: 'The forge port',
+      kind: CardKind.work,
+      status: CardStatus.done,
+      holder: 'wren',
+      when: 'done 1 min ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: ['holds up adapter'],
+      chain: ['adapter', 'budget', 'port'],
+    );
+    const adapter = CardDto(
+      name: 'adapter',
+      subtitle: 'The forge adapter',
+      kind: CardKind.work,
+      status: CardStatus.open,
+      when: 'added 2 min ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: ['waits on port ✓', 'holds up budget'],
+      chain: ['adapter', 'budget', 'port'],
+    );
+    const budget = CardDto(
+      name: 'budget',
+      subtitle: 'The CI budget',
+      kind: CardKind.work,
+      status: CardStatus.open,
+      when: 'added 1 min ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: ['waits on adapter'],
+      waitsSummary: 'waits on 1 item',
+      chain: ['adapter', 'budget', 'port'],
+    );
+    const alone = CardDto(
+      name: 'alone',
+      subtitle: 'Unrelated',
+      kind: CardKind.work,
+      status: CardStatus.open,
+      when: 'added 3 min ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: [],
+      chain: ['alone'],
+    );
+    final linked = BoardDto(
+      waiting: boardWith(const []).waiting,
+      columns: const [
+        ColumnDto(
+          id: ColumnId.open,
+          heading: 'Open',
+          cards: [adapter, budget, alone],
+        ),
+        ColumnDto(
+          id: ColumnId.doneRecently,
+          heading: 'Done in the last day',
+          cards: [port],
+        ),
+      ],
+      decisions: const [
+        DecisionGroupDto(
+          heading: 'Merge verified work',
+          decisionId: 'merge-d1',
+          rows: [
+            TreeRowDto(depth: 0, card: port),
+            TreeRowDto(depth: 1, card: adapter),
+            TreeRowDto(depth: 2, card: budget),
+          ],
+        ),
+      ],
+    );
+
+    void roomy(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1600, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    double opacityOf(WidgetTester tester, String name) => tester
+        .widget<Opacity>(
+          find
+              .ancestor(of: find.text(name), matching: find.byType(Opacity))
+              .last,
+        )
+        .opacity;
+
+    testWidgets('each card says what it waits on and holds up', (tester) async {
+      await tester.pumpWidget(app(board: linked));
+
+      expect(find.text('waits on port ✓'), findsOneWidget);
+      expect(find.text('holds up budget'), findsOneWidget);
+      expect(find.text('waits on 1 item'), findsOneWidget);
+    });
+
+    testWidgets('a key picks a chain, dims the rest and Escape clears it', (
+      tester,
+    ) async {
+      roomy(tester);
+      await tester.pumpWidget(app(board: linked));
+
+      Focus.of(tester.element(find.text('adapter'))).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+      await tester.pump();
+
+      expect(find.textContaining('Chain of '), findsOneWidget);
+      final dimmed = [
+        for (final name in ['adapter', 'budget', 'port', 'alone'])
+          opacityOf(tester, name),
+      ];
+      expect(dimmed.where((opacity) => opacity < 1), hasLength(1));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+
+      expect(find.textContaining('Chain of '), findsNothing);
+      expect(opacityOf(tester, 'alone'), 1);
+    });
+
+    testWidgets('a button picks the chain and Clear drops it', (tester) async {
+      roomy(tester);
+      await tester.pumpWidget(app(board: linked));
+
+      await tester.tap(find.text('Show chain of adapter'));
+      await tester.pump();
+
+      expect(find.text('Chain of adapter'), findsOneWidget);
+      expect(opacityOf(tester, 'alone'), lessThan(1));
+
+      await tester.tap(find.text('Clear'));
+      await tester.pump();
+
+      expect(find.text('Chain of adapter'), findsNothing);
+      expect(opacityOf(tester, 'alone'), 1);
+    });
+
+    testWidgets('By decision lists each decision with its items below it', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app(board: linked));
+
+      await tester.tap(find.text('By decision'));
+      await tester.pump();
+
+      expect(find.text('Merge verified work'), findsOneWidget);
+      expect(find.text('port · wren'), findsOneWidget);
+      expect(find.text('adapter · unclaimed'), findsOneWidget);
+      expect(find.text('budget · unclaimed · waits on 1 item'), findsOneWidget);
+      expect(find.text('Open'), findsNothing);
     });
   });
 

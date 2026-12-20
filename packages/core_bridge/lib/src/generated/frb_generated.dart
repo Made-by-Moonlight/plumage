@@ -1554,11 +1554,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BoardDto dco_decode_board_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return BoardDto(
       waiting: dco_decode_column_dto(arr[0]),
       columns: dco_decode_list_column_dto(arr[1]),
+      decisions: dco_decode_list_decision_group_dto(arr[2]),
     );
   }
 
@@ -1638,8 +1639,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       subtitle: dco_decode_String(arr[1]),
@@ -1650,6 +1651,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tags: dco_decode_list_String(arr[6]),
       questionId: dco_decode_opt_String(arr[7]),
       withdrawn: dco_decode_bool(arr[8]),
+      linkLines: dco_decode_list_String(arr[9]),
+      waitsSummary: dco_decode_opt_String(arr[10]),
+      chain: dco_decode_list_String(arr[11]),
     );
   }
 
@@ -1733,6 +1737,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       firstAge: dco_decode_String(arr[3]),
       now: dco_decode_wording_dto(arr[4]),
       earlier: dco_decode_list_wording_dto(arr[5]),
+    );
+  }
+
+  @protected
+  DecisionGroupDto dco_decode_decision_group_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return DecisionGroupDto(
+      heading: dco_decode_String(arr[0]),
+      decisionId: dco_decode_opt_String(arr[1]),
+      rows: dco_decode_list_tree_row_dto(arr[2]),
     );
   }
 
@@ -2042,6 +2059,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<DecisionGroupDto> dco_decode_list_decision_group_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_decision_group_dto).toList();
+  }
+
+  @protected
   List<DraftDto> dco_decode_list_draft_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_draft_dto).toList();
@@ -2141,6 +2164,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<ThreadDto> dco_decode_list_thread_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_thread_dto).toList();
+  }
+
+  @protected
+  List<TreeRowDto> dco_decode_list_tree_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_tree_row_dto).toList();
   }
 
   @protected
@@ -2445,6 +2474,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TreeRowDto dco_decode_tree_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return TreeRowDto(
+      depth: dco_decode_u_32(arr[0]),
+      card: dco_decode_card_dto(arr[1]),
+    );
+  }
+
+  @protected
   TurnDto dco_decode_turn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2624,7 +2665,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_waiting = sse_decode_column_dto(deserializer);
     var var_columns = sse_decode_list_column_dto(deserializer);
-    return BoardDto(waiting: var_waiting, columns: var_columns);
+    var var_decisions = sse_decode_list_decision_group_dto(deserializer);
+    return BoardDto(
+      waiting: var_waiting,
+      columns: var_columns,
+      decisions: var_decisions,
+    );
   }
 
   @protected
@@ -2726,6 +2772,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tags = sse_decode_list_String(deserializer);
     var var_questionId = sse_decode_opt_String(deserializer);
     var var_withdrawn = sse_decode_bool(deserializer);
+    var var_linkLines = sse_decode_list_String(deserializer);
+    var var_waitsSummary = sse_decode_opt_String(deserializer);
+    var var_chain = sse_decode_list_String(deserializer);
     return CardDto(
       name: var_name,
       subtitle: var_subtitle,
@@ -2736,6 +2785,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tags: var_tags,
       questionId: var_questionId,
       withdrawn: var_withdrawn,
+      linkLines: var_linkLines,
+      waitsSummary: var_waitsSummary,
+      chain: var_chain,
     );
   }
 
@@ -2809,6 +2861,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       firstAge: var_firstAge,
       now: var_now,
       earlier: var_earlier,
+    );
+  }
+
+  @protected
+  DecisionGroupDto sse_decode_decision_group_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_heading = sse_decode_String(deserializer);
+    var var_decisionId = sse_decode_opt_String(deserializer);
+    var var_rows = sse_decode_list_tree_row_dto(deserializer);
+    return DecisionGroupDto(
+      heading: var_heading,
+      decisionId: var_decisionId,
+      rows: var_rows,
     );
   }
 
@@ -3212,6 +3277,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<DecisionGroupDto> sse_decode_list_decision_group_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <DecisionGroupDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_decision_group_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<DraftDto> sse_decode_list_draft_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3418,6 +3497,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <ThreadDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_thread_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<TreeRowDto> sse_decode_list_tree_row_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TreeRowDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_tree_row_dto(deserializer));
     }
     return ans_;
   }
@@ -3810,6 +3901,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TreeRowDto sse_decode_tree_row_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_depth = sse_decode_u_32(deserializer);
+    var var_card = sse_decode_card_dto(deserializer);
+    return TreeRowDto(depth: var_depth, card: var_card);
+  }
+
+  @protected
   TurnDto sse_decode_turn_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_kind = sse_decode_turn_kind(deserializer);
@@ -3975,6 +4074,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_column_dto(self.waiting, serializer);
     sse_encode_list_column_dto(self.columns, serializer);
+    sse_encode_list_decision_group_dto(self.decisions, serializer);
   }
 
   @protected
@@ -4091,6 +4191,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.tags, serializer);
     sse_encode_opt_String(self.questionId, serializer);
     sse_encode_bool(self.withdrawn, serializer);
+    sse_encode_list_String(self.linkLines, serializer);
+    sse_encode_opt_String(self.waitsSummary, serializer);
+    sse_encode_list_String(self.chain, serializer);
   }
 
   @protected
@@ -4149,6 +4252,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.firstAge, serializer);
     sse_encode_wording_dto(self.now, serializer);
     sse_encode_list_wording_dto(self.earlier, serializer);
+  }
+
+  @protected
+  void sse_encode_decision_group_dto(
+    DecisionGroupDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.heading, serializer);
+    sse_encode_opt_String(self.decisionId, serializer);
+    sse_encode_list_tree_row_dto(self.rows, serializer);
   }
 
   @protected
@@ -4426,6 +4540,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_decision_group_dto(
+    List<DecisionGroupDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_decision_group_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_draft_dto(
     List<DraftDto> self,
     SseSerializer serializer,
@@ -4618,6 +4744,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_thread_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_tree_row_dto(
+    List<TreeRowDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_tree_row_dto(item, serializer);
     }
   }
 
@@ -4922,6 +5060,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_designing_kind(self.designing, serializer);
     sse_encode_opt_String(self.designingBy, serializer);
     sse_encode_list_proposal_dto(self.openProposals, serializer);
+  }
+
+  @protected
+  void sse_encode_tree_row_dto(TreeRowDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.depth, serializer);
+    sse_encode_card_dto(self.card, serializer);
   }
 
   @protected

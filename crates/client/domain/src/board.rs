@@ -1,10 +1,14 @@
 use std::time::Duration;
 
 use plumage_kernel::{
-    ItemKind, ItemName, PlumeName, Question, Tag, Title, UnixMillis, Verdict, Withdrawal,
+    DecisionId, ItemKind, ItemName, Line, PlumeName, Question, Tag, Title, UnixMillis, Verdict,
+    Withdrawal,
 };
 
+use std::collections::BTreeMap;
+
 use crate::age_label;
+use crate::board_links::{CardLinks, DecisionGroup, decision_groups, links_of};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pausing {
@@ -48,6 +52,10 @@ pub struct Card {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub waits_on_withdrawn: Vec<ItemName>,
+    pub needs: Vec<ItemName>,
+    pub reworks: Option<ItemName>,
+    pub decided_in: Option<DecisionId>,
+    pub decision: Option<Line>,
     pub claimed_before: bool,
     pub given_up: Vec<GaveUp>,
 }
@@ -180,12 +188,15 @@ pub struct BoardView {
     pub now: UnixMillis,
     pub waiting: Column,
     pub columns: [Column; 3],
+    pub links: BTreeMap<ItemName, CardLinks>,
+    pub decisions: Vec<DecisionGroup>,
 }
 
 const RECENT: Duration = Duration::from_hours(24);
 
 impl BoardView {
     pub fn arrange(now: UnixMillis, cards: Vec<Card>) -> Self {
+        let links = links_of(&cards);
         let mut waiting = Vec::new();
         let mut in_progress = Vec::new();
         let mut open = Vec::new();
@@ -207,6 +218,11 @@ impl BoardView {
                 .then_with(|| a.name.cmp(&b.name))
         });
         done.sort_by_key(|card| std::cmp::Reverse(done_at(card)));
+        let shown: Vec<&Card> = [&waiting, &in_progress, &open, &done]
+            .into_iter()
+            .flatten()
+            .collect();
+        let decisions = decision_groups(&shown);
         Self {
             now,
             waiting: Column {
@@ -227,7 +243,16 @@ impl BoardView {
                     cards: done,
                 },
             ],
+            links,
+            decisions,
         }
+    }
+
+    pub fn card(&self, name: &ItemName) -> Option<&Card> {
+        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        columns
+            .flat_map(|column| &column.cards)
+            .find(|card| &card.name == name)
     }
 
     pub fn card_count(&self) -> usize {
@@ -270,6 +295,10 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
             claimed_before: false,
         }
     }
@@ -293,6 +322,10 @@ mod tests {
         assert!(withdrawn.can_delete());
         let waiting = Card {
             waits_on_withdrawn: vec![ItemName::parse("first").unwrap()],
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
             claimed_before: true,
             ..card("second", 0, CardState::Open)
         };

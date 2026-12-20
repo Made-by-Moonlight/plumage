@@ -46,6 +46,8 @@ CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
       when: 'tawny asked 3 min ago',
       tags: tags,
       withdrawn: false,
+      linkLines: [],
+      chain: [],
     );
 
 void main() {

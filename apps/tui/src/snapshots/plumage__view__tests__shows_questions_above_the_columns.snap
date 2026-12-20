@@ -13,7 +13,7 @@ expression: "render(&Screen\n{\n    server: \"http://127.0.0.1:7457\", board: So
 "                                  Checks token-rotation                                         "
 "                                  unclaimed  added 2 min ago                                    "
 "                                  auth                                                          "
-"                                                                                                "
+"                                  ↳ verifies token-rotation                                     "
 "                                                                                                "
 "                                                                                                "
 "                                                                                                "

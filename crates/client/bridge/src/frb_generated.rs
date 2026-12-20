@@ -1813,9 +1813,11 @@ impl SseDecode for crate::api::BoardDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_waiting = <crate::api::ColumnDto>::sse_decode(deserializer);
         let mut var_columns = <Vec<crate::api::ColumnDto>>::sse_decode(deserializer);
+        let mut var_decisions = <Vec<crate::api::DecisionGroupDto>>::sse_decode(deserializer);
         return crate::api::BoardDto {
             waiting: var_waiting,
             columns: var_columns,
+            decisions: var_decisions,
         };
     }
 }
@@ -1854,6 +1856,9 @@ impl SseDecode for crate::api::CardDto {
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_questionId = <Option<String>>::sse_decode(deserializer);
         let mut var_withdrawn = <bool>::sse_decode(deserializer);
+        let mut var_linkLines = <Vec<String>>::sse_decode(deserializer);
+        let mut var_waitsSummary = <Option<String>>::sse_decode(deserializer);
+        let mut var_chain = <Vec<String>>::sse_decode(deserializer);
         return crate::api::CardDto {
             name: var_name,
             subtitle: var_subtitle,
@@ -1864,6 +1869,9 @@ impl SseDecode for crate::api::CardDto {
             tags: var_tags,
             question_id: var_questionId,
             withdrawn: var_withdrawn,
+            link_lines: var_linkLines,
+            waits_summary: var_waitsSummary,
+            chain: var_chain,
         };
     }
 }
@@ -1974,6 +1982,20 @@ impl SseDecode for crate::api::DecisionDto {
             first_age: var_firstAge,
             now: var_now,
             earlier: var_earlier,
+        };
+    }
+}
+
+impl SseDecode for crate::api::DecisionGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_heading = <String>::sse_decode(deserializer);
+        let mut var_decisionId = <Option<String>>::sse_decode(deserializer);
+        let mut var_rows = <Vec<crate::api::TreeRowDto>>::sse_decode(deserializer);
+        return crate::api::DecisionGroupDto {
+            heading: var_heading,
+            decision_id: var_decisionId,
+            rows: var_rows,
         };
     }
 }
@@ -2438,6 +2460,18 @@ impl SseDecode for Vec<crate::api::DecisionDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::DecisionGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::DecisionGroupDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::DraftDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2637,6 +2671,18 @@ impl SseDecode for Vec<crate::api::ThreadDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::ThreadDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::TreeRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::TreeRowDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -3059,6 +3105,18 @@ impl SseDecode for crate::api::ThreadDto {
     }
 }
 
+impl SseDecode for crate::api::TreeRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_depth = <u32>::sse_decode(deserializer);
+        let mut var_card = <crate::api::CardDto>::sse_decode(deserializer);
+        return crate::api::TreeRowDto {
+            depth: var_depth,
+            card: var_card,
+        };
+    }
+}
+
 impl SseDecode for crate::api::TurnDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3348,6 +3406,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::BoardDto {
         [
             self.waiting.into_into_dart().into_dart(),
             self.columns.into_into_dart().into_dart(),
+            self.decisions.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3390,6 +3449,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.tags.into_into_dart().into_dart(),
             self.question_id.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
+            self.link_lines.into_into_dart().into_dart(),
+            self.waits_summary.into_into_dart().into_dart(),
+            self.chain.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3534,6 +3596,25 @@ impl flutter_rust_bridge::IntoDart for crate::api::DecisionDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DecisionDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::DecisionDto> for crate::api::DecisionDto {
     fn into_into_dart(self) -> crate::api::DecisionDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::DecisionGroupDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.heading.into_into_dart().into_dart(),
+            self.decision_id.into_into_dart().into_dart(),
+            self.rows.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::DecisionGroupDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::DecisionGroupDto>
+    for crate::api::DecisionGroupDto
+{
+    fn into_into_dart(self) -> crate::api::DecisionGroupDto {
         self
     }
 }
@@ -4247,6 +4328,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ThreadDto> for crate::api::Th
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::TreeRowDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.depth.into_into_dart().into_dart(),
+            self.card.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TreeRowDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::TreeRowDto> for crate::api::TreeRowDto {
+    fn into_into_dart(self) -> crate::api::TreeRowDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::TurnDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4431,6 +4528,7 @@ impl SseEncode for crate::api::BoardDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::ColumnDto>::sse_encode(self.waiting, serializer);
         <Vec<crate::api::ColumnDto>>::sse_encode(self.columns, serializer);
+        <Vec<crate::api::DecisionGroupDto>>::sse_encode(self.decisions, serializer);
     }
 }
 
@@ -4472,6 +4570,9 @@ impl SseEncode for crate::api::CardDto {
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.question_id, serializer);
         <bool>::sse_encode(self.withdrawn, serializer);
+        <Vec<String>>::sse_encode(self.link_lines, serializer);
+        <Option<String>>::sse_encode(self.waits_summary, serializer);
+        <Vec<String>>::sse_encode(self.chain, serializer);
     }
 }
 
@@ -4569,6 +4670,15 @@ impl SseEncode for crate::api::DecisionDto {
         <String>::sse_encode(self.first_age, serializer);
         <crate::api::WordingDto>::sse_encode(self.now, serializer);
         <Vec<crate::api::WordingDto>>::sse_encode(self.earlier, serializer);
+    }
+}
+
+impl SseEncode for crate::api::DecisionGroupDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.heading, serializer);
+        <Option<String>>::sse_encode(self.decision_id, serializer);
+        <Vec<crate::api::TreeRowDto>>::sse_encode(self.rows, serializer);
     }
 }
 
@@ -4911,6 +5021,16 @@ impl SseEncode for Vec<crate::api::DecisionDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::DecisionGroupDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::DecisionGroupDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::DraftDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5077,6 +5197,16 @@ impl SseEncode for Vec<crate::api::ThreadDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::ThreadDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::TreeRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::TreeRowDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -5387,6 +5517,14 @@ impl SseEncode for crate::api::ThreadDto {
         <crate::api::DesigningKind>::sse_encode(self.designing, serializer);
         <Option<String>>::sse_encode(self.designing_by, serializer);
         <Vec<crate::api::ProposalDto>>::sse_encode(self.open_proposals, serializer);
+    }
+}
+
+impl SseEncode for crate::api::TreeRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.depth, serializer);
+        <crate::api::CardDto>::sse_encode(self.card, serializer);
     }
 }
 

@@ -52,11 +52,12 @@ pub use machine::{
     StartPlumageError,
 };
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked,
-    Column, ColumnKind, DESIGNER_AROUND, DecisionNode, DesignView, Designing, FOCUS_REACH, Focus,
-    Footprint, GaveUp, ItemDetail, LineageGraph, Links, Neighbour, Overlap, PLUME_PRESENT, Pausing,
-    ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
-    VerificationNode, Weight, WorkNode, WorkResult, age_label, overlap,
+    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardLinks, CardState,
+    CheckRun, Checked, Column, ColumnKind, DESIGNER_AROUND, DecisionGroup, DecisionNode,
+    DesignView, Designing, FOCUS_REACH, Focus, Footprint, GaveUp, ItemDetail, LineageGraph, Links,
+    Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView,
+    ROOST_SILENT, RepoWanted, ReworkLink, ThreadView, VerificationNode, Weight, WorkNode,
+    WorkResult, age_label, overlap,
 };
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,

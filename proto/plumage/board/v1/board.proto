@@ -108,6 +108,14 @@ message Item {
   bool claimed_before = 13;
   // The plumes that gave the item back and are not offered it yet, ordered by name.
   repeated GaveUp given_up = 14;
+  // Every item this one needs, finished or not.
+  repeated string needs = 15;
+  // For a rework, the item it reworks.
+  string reworks = 16;
+  // The decision it carries out, as a decision id; empty for work from no decision.
+  string decided_in = 17;
+  // The decision's wording the item was written against.
+  string decision = 18;
 }
 
 // A plume gave an item back. It is not offered the item again until `until_ms`, or until the item is

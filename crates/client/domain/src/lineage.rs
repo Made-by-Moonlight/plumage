@@ -372,6 +372,10 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
             claimed_before: false,
         }
     }

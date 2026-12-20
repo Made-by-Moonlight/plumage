@@ -262,6 +262,10 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         waits_on_withdrawn: each(&item.waits_on_withdrawn, |raw| {
             name("waits_on_withdrawn", raw)
         })?,
+        needs: each(&item.needs, |raw| name("needs", raw))?,
+        reworks: given(&item.reworks, |raw| name("reworks", raw))?,
+        decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
+        decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
         given_up: item
             .given_up
@@ -661,6 +665,10 @@ mod tests {
             question: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            needs: Vec::new(),
+            reworks: String::new(),
+            decided_in: String::new(),
+            decision: String::new(),
             claimed_before: false,
             given_up: Vec::new(),
         }
@@ -676,6 +684,10 @@ mod tests {
                     reason: "Its checks cannot run.".to_owned(),
                 }),
                 waits_on_withdrawn: vec!["first".to_owned()],
+                needs: vec!["first".to_owned()],
+                reworks: "first".to_owned(),
+                decided_in: "plan-d1".to_owned(),
+                decision: "Ship it".to_owned(),
                 claimed_before: true,
                 ..item(Some(pb::item::State::Open(pb::Open {})))
             }),
@@ -693,6 +705,13 @@ mod tests {
         let withdrawal = read.card.withdrawn.unwrap();
         assert_eq!((withdrawal.by.as_str(), withdrawal.at.get()), ("kit", 4));
         assert_eq!(read.card.waits_on_withdrawn[0].as_str(), "first");
+        assert_eq!(read.card.needs[0].as_str(), "first");
+        assert_eq!(read.card.reworks.as_ref().unwrap().as_str(), "first");
+        assert_eq!(
+            read.card.decided_in.as_ref().unwrap().to_string(),
+            "plan-d1"
+        );
+        assert_eq!(read.card.decision.as_ref().unwrap().as_str(), "Ship it");
         assert!(read.card.claimed_before);
         assert_eq!(read.edits[0].changes[0].field, ItemField::Checks);
         assert_eq!(read.edits[0].changes[0].was, ["just test"]);

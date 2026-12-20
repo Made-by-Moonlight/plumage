@@ -1,0 +1,22 @@
+---
+source: apps/tui/src/view.rs
+expression: "render(&Screen\n{\n    server: \"http://127.0.0.1:7457\", board: Some(&linked_board()), status:\n    Status::Loaded,\n})"
+---
+"Board  http://127.0.0.1:7457                                                                    "
+"3 items                                                                                         "
+"In progress 0────────────────── Open 3────────────────────────── Done in the last day 0─────────"
+"                                ■ adapter                                                       "
+"                                  Rotate plume tokens daily                                     "
+"                                  unclaimed  added 2 min ago                                    "
+"                                  auth                                                          "
+"                                  ↳ holds up budget                                             "
+"                                                                                                "
+"                                ■ budget                                                        "
+"                                  Rotate plume tokens daily                                     "
+"                                  unclaimed  added 2 min ago                                    "
+"                                  auth                                                          "
+"                                  ↳ waits on adapter                                            "
+"                                                                                                "
+"                                □ verify-adapter                                                "
+"                                  Checks adapter                                                "
+"q quit  r refresh                                                                               "

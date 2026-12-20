@@ -133,6 +133,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DecisionDto dco_decode_decision_dto(dynamic raw);
 
   @protected
+  DecisionGroupDto dco_decode_decision_group_dto(dynamic raw);
+
+  @protected
   DesignDto dco_decode_design_dto(dynamic raw);
 
   @protected
@@ -211,6 +214,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DecisionDto> dco_decode_list_decision_dto(dynamic raw);
 
   @protected
+  List<DecisionGroupDto> dco_decode_list_decision_group_dto(dynamic raw);
+
+  @protected
   List<DraftDto> dco_decode_list_draft_dto(dynamic raw);
 
   @protected
@@ -260,6 +266,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ThreadDto> dco_decode_list_thread_dto(dynamic raw);
+
+  @protected
+  List<TreeRowDto> dco_decode_list_tree_row_dto(dynamic raw);
 
   @protected
   List<TurnDto> dco_decode_list_turn_dto(dynamic raw);
@@ -344,6 +353,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ThreadDto dco_decode_thread_dto(dynamic raw);
+
+  @protected
+  TreeRowDto dco_decode_tree_row_dto(dynamic raw);
 
   @protected
   TurnDto dco_decode_turn_dto(dynamic raw);
@@ -479,6 +491,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   DecisionDto sse_decode_decision_dto(SseDeserializer deserializer);
 
   @protected
+  DecisionGroupDto sse_decode_decision_group_dto(SseDeserializer deserializer);
+
+  @protected
   DesignDto sse_decode_design_dto(SseDeserializer deserializer);
 
   @protected
@@ -561,6 +576,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<DecisionDto> sse_decode_list_decision_dto(SseDeserializer deserializer);
 
   @protected
+  List<DecisionGroupDto> sse_decode_list_decision_group_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<DraftDto> sse_decode_list_draft_dto(SseDeserializer deserializer);
 
   @protected
@@ -622,6 +642,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<ThreadDto> sse_decode_list_thread_dto(SseDeserializer deserializer);
+
+  @protected
+  List<TreeRowDto> sse_decode_list_tree_row_dto(SseDeserializer deserializer);
 
   @protected
   List<TurnDto> sse_decode_list_turn_dto(SseDeserializer deserializer);
@@ -722,6 +745,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ThreadDto sse_decode_thread_dto(SseDeserializer deserializer);
+
+  @protected
+  TreeRowDto sse_decode_tree_row_dto(SseDeserializer deserializer);
 
   @protected
   TurnDto sse_decode_turn_dto(SseDeserializer deserializer);
@@ -886,6 +912,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_decision_dto(DecisionDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_decision_group_dto(
+    DecisionGroupDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_design_dto(DesignDto self, SseSerializer serializer);
 
   @protected
@@ -985,6 +1017,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_decision_group_dto(
+    List<DecisionGroupDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_draft_dto(List<DraftDto> self, SseSerializer serializer);
 
   @protected
@@ -1071,6 +1109,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_thread_dto(
     List<ThreadDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_tree_row_dto(
+    List<TreeRowDto> self,
     SseSerializer serializer,
   );
 
@@ -1187,6 +1231,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_thread_dto(ThreadDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_tree_row_dto(TreeRowDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_turn_dto(TurnDto self, SseSerializer serializer);

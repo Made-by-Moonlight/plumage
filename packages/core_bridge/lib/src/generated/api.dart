@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `count`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `count`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
@@ -222,11 +222,16 @@ enum AtlasProblem {
 class BoardDto {
   final ColumnDto waiting;
   final List<ColumnDto> columns;
+  final List<DecisionGroupDto> decisions;
 
-  const BoardDto({required this.waiting, required this.columns});
+  const BoardDto({
+    required this.waiting,
+    required this.columns,
+    required this.decisions,
+  });
 
   @override
-  int get hashCode => waiting.hashCode ^ columns.hashCode;
+  int get hashCode => waiting.hashCode ^ columns.hashCode ^ decisions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -234,7 +239,8 @@ class BoardDto {
       other is BoardDto &&
           runtimeType == other.runtimeType &&
           waiting == other.waiting &&
-          columns == other.columns;
+          columns == other.columns &&
+          decisions == other.decisions;
 }
 
 enum BoardFailure {
@@ -255,6 +261,9 @@ class CardDto {
   final List<String> tags;
   final String? questionId;
   final bool withdrawn;
+  final List<String> linkLines;
+  final String? waitsSummary;
+  final List<String> chain;
 
   const CardDto({
     required this.name,
@@ -266,6 +275,9 @@ class CardDto {
     required this.tags,
     this.questionId,
     required this.withdrawn,
+    required this.linkLines,
+    this.waitsSummary,
+    required this.chain,
   });
 
   @override
@@ -278,7 +290,10 @@ class CardDto {
       when.hashCode ^
       tags.hashCode ^
       questionId.hashCode ^
-      withdrawn.hashCode;
+      withdrawn.hashCode ^
+      linkLines.hashCode ^
+      waitsSummary.hashCode ^
+      chain.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -293,7 +308,10 @@ class CardDto {
           when == other.when &&
           tags == other.tags &&
           questionId == other.questionId &&
-          withdrawn == other.withdrawn;
+          withdrawn == other.withdrawn &&
+          linkLines == other.linkLines &&
+          waitsSummary == other.waitsSummary &&
+          chain == other.chain;
 }
 
 enum CardKind { work, verification }
@@ -417,6 +435,30 @@ class DecisionDto {
           firstAge == other.firstAge &&
           now == other.now &&
           earlier == other.earlier;
+}
+
+class DecisionGroupDto {
+  final String heading;
+  final String? decisionId;
+  final List<TreeRowDto> rows;
+
+  const DecisionGroupDto({
+    required this.heading,
+    this.decisionId,
+    required this.rows,
+  });
+
+  @override
+  int get hashCode => heading.hashCode ^ decisionId.hashCode ^ rows.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DecisionGroupDto &&
+          runtimeType == other.runtimeType &&
+          heading == other.heading &&
+          decisionId == other.decisionId &&
+          rows == other.rows;
 }
 
 class DesignDto {
@@ -1495,6 +1537,24 @@ class ThreadDto {
           designing == other.designing &&
           designingBy == other.designingBy &&
           openProposals == other.openProposals;
+}
+
+class TreeRowDto {
+  final int depth;
+  final CardDto card;
+
+  const TreeRowDto({required this.depth, required this.card});
+
+  @override
+  int get hashCode => depth.hashCode ^ card.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TreeRowDto &&
+          runtimeType == other.runtimeType &&
+          depth == other.depth &&
+          card == other.card;
 }
 
 class TurnDto {

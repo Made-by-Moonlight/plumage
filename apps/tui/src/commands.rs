@@ -2,8 +2,8 @@ use std::error::Error;
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    BoardActions, BoardApi, BoardView, Brief, Card, CheckReport, ClaimAction, DesignActions,
-    DesignApi, Draft, ItemChanges, Judgement, Links, Submission,
+    BoardActions, BoardApi, BoardView, Brief, Card, CardLinks, CheckReport, ClaimAction,
+    DesignActions, DesignApi, Draft, ItemChanges, Judgement, Links, Submission,
 };
 use plumage_kernel::{
     AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
@@ -74,8 +74,14 @@ pub fn board_text(view: &BoardView) -> String {
         .flat_map(|column| {
             let heading = format!("{} ({})\n", column.kind.heading(), column.cards.len());
             let cards = column.cards.iter().map(|card| {
+                let links = view.links.get(&card.name).map(CardLinks::lines);
+                let links: String = links
+                    .into_iter()
+                    .flatten()
+                    .map(|link| ["      ", link.as_str(), "\n"].concat())
+                    .collect();
                 format!(
-                    "  {:<28} {:<14} {}\n      {}\n",
+                    "  {:<28} {:<14} {}\n      {}\n{links}",
                     card.name.as_str(),
                     card.hands(),
                     card.when(view.now),
