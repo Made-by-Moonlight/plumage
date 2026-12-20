@@ -1,0 +1,7 @@
+check:
+    cargo clippy -p plumage-client-app --all-targets --locked -- -D warnings
+
+test:
+    cargo nextest run -p plumage-client-app --locked --no-tests=pass
+
+verify: test
