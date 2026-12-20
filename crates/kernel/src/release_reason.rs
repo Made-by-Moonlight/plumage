@@ -13,8 +13,9 @@ pub enum ReleaseReason {
     PausedTooLong,
     /// A person removed it from its machine.
     PlumeRemoved,
-    /// Work in progress on other plumes' items changes most of the files the item is about, so it
-    /// waits for them. Like giving up, it keeps the item from the plume for a while.
+    /// The item has to wait: work in progress on other plumes' items changes most of the files it
+    /// is about, or a verification finds no usable harness besides the one that built the work.
+    /// Like giving up, it keeps the item from the plume for a while.
     Overlapping,
 }
 

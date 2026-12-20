@@ -432,8 +432,23 @@ impl FakeBoardApi {
                 repo,
             })
             .collect();
+        let sessions = state
+            .usage
+            .iter()
+            .filter(|(reported, _, _)| reported == name)
+            .map(|(reported, plume, run)| plumage_client_domain::RunCost {
+                item: Some(reported.clone()),
+                thread: None,
+                plume: plume.clone(),
+                harness: run.harness.clone(),
+                model: run.model.clone(),
+                started_at: run.started_at,
+                tokens: run.tokens,
+                cost: plumage_kernel::SessionCost::NotReported,
+            })
+            .collect();
         Ok(ItemDetail {
-            sessions: Vec::new(),
+            sessions,
             cost: plumage_kernel::ItemCost::default(),
             now,
             card: state.as_seen(&item.card),
