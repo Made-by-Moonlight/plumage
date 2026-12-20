@@ -41,4 +41,16 @@ pub enum RepoError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("could not write {path}")]
+    Write {
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
+    #[error("{path} already exists")]
+    AlreadyExists { path: String },
+    #[error("`{name}` is not a name; use lowercase words joined by `-`, like `redis-queue`")]
+    BadName { name: String },
+    #[error("`{side}` is not a side; use `backend` or `client`")]
+    BadSide { side: String },
 }
