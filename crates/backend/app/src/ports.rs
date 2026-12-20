@@ -5,13 +5,37 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, Thread,
-    ThreadId, UnixMillis,
+    DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence, QuestionId, RepoName,
+    Thread, ThreadId, UnixMillis,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
 pub trait Clock: Send + Sync {
     fn now(&self) -> UnixMillis;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackedIssue {
+    pub title: String,
+    pub body: String,
+    pub state: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum TrackerError {
+    #[error("issue was not found")]
+    NotFound,
+    #[error("issue is not accessible")]
+    NoAccess,
+    #[error("tracker is unavailable")]
+    Unavailable,
+}
+
+pub trait Tracker: Send + Sync {
+    fn read(
+        &self,
+        issue: &IssueRef,
+    ) -> impl Future<Output = Result<TrackedIssue, TrackerError>> + Send;
 }
 
 /// A counter the store bumps on every write, so two writers can't both win a race.
