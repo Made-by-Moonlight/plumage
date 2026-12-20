@@ -44,7 +44,7 @@ fn drafting() -> FakeAgent {
 }
 
 fn finishing() -> FakeAgent {
-    agent([WHOAMI, submit()])
+    agent([WHOAMI, FakeStep::Write("feature", "done"), submit()])
 }
 
 #[test]

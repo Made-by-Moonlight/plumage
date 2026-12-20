@@ -383,7 +383,11 @@ mod roost {
                 verdict: Some(verdict),
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
-            world.0.harnesses.next_agent(builder());
+            world.0.harnesses.next_agent(agent([
+                WHOAMI,
+                FakeStep::Write("other", "done"),
+                submit(),
+            ]));
 
             let status = world.doing_after(MINUTE);
 
@@ -425,7 +429,11 @@ mod roost {
     #[test]
     fn a_session_whose_item_is_behind_it_is_stopped_if_it_does_not_end() {
         let world = World::with_item("a");
-        world.0.harnesses.every_agent(endless([WHOAMI, submit()]));
+        world.0.harnesses.every_agent(endless([
+            WHOAMI,
+            FakeStep::Write("feature", "done"),
+            submit(),
+        ]));
         let status = world.doing_after(MINUTE);
         world.has_finished("a", &status.doing);
         assert_eq!(world.0.harnesses.running(), 0);
@@ -435,7 +443,10 @@ mod roost {
     fn a_claim_is_renewed_for_as_long_as_the_agent_is_active() {
         let world = World::with_item("a");
         let steps = (0..100).flat_map(|_| [FakeStep::Wait(MINUTE), say("thinking")]);
-        let steps = [WHOAMI].into_iter().chain(steps).chain([submit()]);
+        let steps = [WHOAMI, FakeStep::Write("feature", "done")]
+            .into_iter()
+            .chain(steps)
+            .chain([submit()]);
         world.0.harnesses.every_agent(agent(steps));
         let status = world.during(HOUR * 3, |roost| {
             assert_eq!(
@@ -700,10 +711,12 @@ mod roost {
     fn an_agent_that_cannot_reach_the_server_is_not_blamed() {
         let world = World::with_item("a");
         for _ in 0..5 {
-            world
-                .0
-                .harnesses
-                .next_agent(agent([WHOAMI, FakeStep::Wait(MINUTE), submit()]));
+            world.0.harnesses.next_agent(agent([
+                WHOAMI,
+                FakeStep::Write("feature", "done"),
+                FakeStep::Wait(MINUTE),
+                submit(),
+            ]));
         }
         let clock = world.0.clock.clone();
         for _ in 0..4 {
@@ -904,6 +917,7 @@ mod roost {
         world.add("a");
         world.0.harnesses.every_agent(agent([
             WHOAMI,
+            FakeStep::Write("feature", "done"),
             FakeStep::Wait(Duration::from_millis(700)),
             submit(),
         ]));
@@ -917,10 +931,12 @@ mod roost {
         let world = World::with_item("a");
         world.add("b");
         let late = FakeStep::Write("late", "precious");
-        world
-            .0
-            .harnesses
-            .every_agent(agent([WHOAMI, submit(), late]));
+        world.0.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Write("feature", "done"),
+            submit(),
+            late,
+        ]));
         world.doing_after(MINUTE);
         world.0.board.finish(&name("a"));
         let status = world.doing_after(MINUTE);
@@ -1013,7 +1029,11 @@ mod roost {
             .next_agent(endless([WHOAMI, FakeStep::Write("draft", "precious")]));
         world.doing_after(MINUTE);
         world.0.clock.set(world.0.clock.now().plus(HOUR * 9));
-        world.0.harnesses.every_agent(agent([WHOAMI, submit()]));
+        world.0.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Write("feature", "done"),
+            submit(),
+        ]));
         world.doing_after(MINUTE);
         assert_eq!(
             (world.count("prepare"), world.0.board.submissions()),

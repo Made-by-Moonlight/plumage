@@ -614,6 +614,7 @@ mod agent_session {
 
         let world = World::with_item("a");
         let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
         let answer = say(&mut session, submitting("Done.", Some(Verdict::Pass)));
         assert!(
             answer.failed && answer.text.contains("without `verdict`"),
@@ -702,6 +703,29 @@ mod agent_session {
     }
 
     #[test]
+    fn work_that_changes_nothing_is_not_submitted() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+
+        let answer = say(&mut session, submitting("Done.", None));
+        assert!(
+            answer.failed && answer.text.contains("changes nothing"),
+            "{}",
+            answer.text
+        );
+        assert!(matches!(
+            block_on(session.submit(prose("Done."), None)),
+            Err(SubmitWorkError::NothingChanged)
+        ));
+        assert_eq!(world.board.submissions(), 0);
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+
+        world.files.write(session.folder(), "feature", "done");
+        block_on(session.submit(prose("Done."), None)).unwrap();
+        assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
     fn work_is_submitted_when_the_default_branch_moved_on_other_files() {
         let world = World::with_item("a");
         let mut session = world.working("tawny");
@@ -721,6 +745,7 @@ mod agent_session {
         ] {
             let world = World::with_item("a");
             let mut session = world.working("tawny");
+            world.files.write(session.folder(), "feature", "done");
             world.files.fail_next_reach(error);
             assert!(matches!(
                 block_on(session.submit(prose("Done."), None)),
@@ -1220,6 +1245,7 @@ mod agent_session {
             matches!(session.standing(), Standing::Unanswered { why } if why.contains("fault injected"))
         );
         assigned(&mut session);
+        world.files.write(session.folder(), "feature", "done");
 
         for call in [
             AgentCall::Whoami,
@@ -1395,6 +1421,7 @@ mod agent_session {
         ] {
             let world = World::with_item("a");
             let mut session = world.working("tawny");
+            world.files.write(session.folder(), "feature", "done");
             world.board.fail_next(lost());
             assert!(matches!(
                 block_on(session.save_handoff(handoff("x"))),
@@ -1405,6 +1432,7 @@ mod agent_session {
 
             let world = World::with_item("a");
             let mut session = world.working("tawny");
+            world.files.write(session.folder(), "feature", "done");
             world.board.fail_next(lost());
             assert!(matches!(
                 block_on(session.submit(prose("x"), None)),
@@ -1415,6 +1443,7 @@ mod agent_session {
             for calls in 0..2 {
                 let world = World::with_item("a");
                 let mut session = world.working("tawny");
+                world.files.write(session.folder(), "feature", "done");
                 world.board.fail_after(calls, lost());
                 assert!(matches!(
                     block_on(session.release(prose("x"))),
@@ -1429,6 +1458,7 @@ mod agent_session {
     fn a_failure_that_may_pass_keeps_the_item() {
         let world = World::with_item("a");
         let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
 
         world.board.fail_next(BoardApiError::Contended);
         assert!(matches!(
@@ -1500,6 +1530,7 @@ mod agent_session {
     fn leftovers_of_an_item_the_plume_no_longer_holds_go_to_the_caller() {
         let world = World::with_item("a");
         let mut old = world.working("tawny");
+        world.files.write(old.folder(), "feature", "done");
         block_on(old.submit(prose("Done."), None)).unwrap();
         world.files.write(old.folder(), "late", "precious");
         world.board.finish(&name("a"));

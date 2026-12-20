@@ -495,6 +495,12 @@ impl FakeWorkspaces {
         self.world().trims.clone()
     }
 
+    pub fn write_in_every_desk(&self, file: &str, text: &str) {
+        for desk in self.world().desks.values_mut() {
+            desk.files.insert(file.to_owned(), text.to_owned());
+        }
+    }
+
     pub fn desks(&self) -> usize {
         self.world().desks.len()
     }
