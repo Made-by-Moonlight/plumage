@@ -5,6 +5,7 @@ mod roost {
     mod identity;
     mod overlap;
     mod pause;
+    mod pull_request;
     mod removal;
     mod repos;
     mod watch;

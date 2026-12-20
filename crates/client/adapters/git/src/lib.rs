@@ -20,10 +20,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
-    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
-    ReadOrder, ReadingOrder, RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError, Prepared,
+    PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, RepoSource,
+    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
+    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
 
@@ -665,6 +665,41 @@ impl GitWorkspaces {
         }
     }
 
+    async fn publish_work(
+        &self,
+        repo: &RepoSource,
+        item: &ItemName,
+        commit: &CommitId,
+    ) -> Result<Published, Trouble> {
+        let mirror = self.mirror(&repo.name).await?;
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
+        let branch = BranchName::for_item(item);
+        mirror.publish_over(&repo.remote, &branch, commit).await?;
+        Ok(Published {
+            branch,
+            commit: commit.clone(),
+        })
+    }
+
+    async fn mergeability(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Mergeability, Trouble> {
+        let mirror = self.mirror(&repo.name).await?;
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
+        let tip = mirror
+            .refresh(&repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        let conflicts = mirror.conflicts_with(&tip, commit).await?;
+        Ok(conflicts.map_or(Mergeability::Clean, Mergeability::Conflicts))
+    }
+
     async fn open_review(&self, order: &ReviewOrder) -> Result<Review, Trouble> {
         let desk = self.ready_desk(&order.plume, &order.repo.name).await?;
         Self::load(&desk)?;
@@ -1043,6 +1078,27 @@ impl Workspaces for GitWorkspaces {
         self.publish(plume, repo, item)
             .await
             .map_err(trouble::publishing)
+    }
+
+    async fn publish_work(
+        &self,
+        repo: &RepoSource,
+        item: &ItemName,
+        commit: &CommitId,
+    ) -> Result<Published, PublishError> {
+        self.publish_work(repo, item, commit)
+            .await
+            .map_err(trouble::publishing)
+    }
+
+    async fn mergeability(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Mergeability, MergeabilityError> {
+        self.mergeability(repo, commit)
+            .await
+            .map_err(trouble::merging)
     }
 
     async fn publish_saved(

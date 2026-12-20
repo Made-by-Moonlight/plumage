@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckoutError, CleanError, DeleteBranchError, DiscardError, PrepareError, PublishError,
-    ReachError, ResumeError, ReviewError, SaveError,
+    CheckoutError, CleanError, DeleteBranchError, DiscardError, MergeabilityError, PrepareError,
+    PublishError, ReachError, ResumeError, ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -218,6 +218,24 @@ pub fn checking_out(trouble: Trouble) -> CheckoutError {
         | Trouble::UnknownBranch(_)
         | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => CheckoutError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn merging(trouble: Trouble) -> MergeabilityError {
+    match trouble {
+        Trouble::Busy => MergeabilityError::Busy,
+        Trouble::UnknownCommit(commit) => MergeabilityError::UnknownCommit(commit),
+        Trouble::Remote(reason) => MergeabilityError::RemoteUnreachable(reason),
+        Trouble::Broken(broken) => MergeabilityError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::Damaged(_)
+        | Trouble::NotSaved(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotPackedUp
+        | Trouble::NotHeld(_)) => MergeabilityError::Unavailable(unexpected(&other)),
     }
 }
 

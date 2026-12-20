@@ -10,13 +10,13 @@ use super::roster::Known;
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
-use crate::agent::{Files, checks_failed, failed_checks};
+use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
-    BoardApiError, CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty,
-    FilesKept, GiveBackError, HarnessMissing, HarnessSession, Harnesses, ItemChanges, ItemDetail,
-    Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, RunReport, Seat,
-    SessionId, SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _,
+    BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
+    Doing, Duty, FilesKept, GiveBackError, HarnessMissing, HarnessSession, Harnesses, ItemChanges,
+    ItemDetail, Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, RunReport,
+    Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _,
     full_reason,
 };
 use crate::{Crossing, crossing, crossings};
@@ -84,6 +84,12 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) unswept: bool,
     /// What sessions spent, not yet told to the board. A pause does not wait for the board.
     unreported: Vec<(Spent, RunReport)>,
+    /// Work whose checks passed, and whose pull request is not ready to be verified yet.
+    pub(super) awaiting: Option<(CommitId, Vec<CheckRun>)>,
+    /// The commit whose failed pull request checks were run again, which is done once.
+    pub(super) rerun: Option<CommitId>,
+    /// What the next session of the plume has to hear about its pull request.
+    pub(super) pull_news: Option<String>,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -112,6 +118,9 @@ impl<P: RoostPorts> Keeper<P> {
             pause_ends: None,
             replying: None,
             unswept: true,
+            awaiting: None,
+            rerun: None,
+            pull_news: None,
         }
     }
 
@@ -301,7 +310,10 @@ impl<P: RoostPorts> Keeper<P> {
             Found::Changed => Ok(Rest::No),
             Found::ToCheck(item) => self.check(&item).await,
             Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
-            Found::OutOfTries(item, tries) => self.out_of_tries(&item, tries).await,
+            Found::OutOfTries(item, tries) => {
+                let left = failing_checks(&item);
+                self.out_of_tries(&item, tries, &left).await
+            }
             Found::Work {
                 item,
                 session,
@@ -381,8 +393,10 @@ impl<P: RoostPorts> Keeper<P> {
                     let session = Box::new(self.open(&repo).await?);
                     let tries = self.ledger.record().tally.failed_checks;
                     let most = self.ports.pace().failed_checks;
-                    let news = (tries > 0 && !failed_checks(&now).is_empty())
-                        .then(|| checks_failed(&now, tries, most));
+                    let news = self.pull_news.take().or_else(|| {
+                        (tries > 0 && !failed_checks(&now).is_empty())
+                            .then(|| checks_failed(&now, tries, most))
+                    });
                     return Ok(Found::Work {
                         item,
                         session,

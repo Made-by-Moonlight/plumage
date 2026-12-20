@@ -11,4 +11,6 @@ pub use session::{
     WorkspaceProblem,
 };
 pub use wording::{AgentAnswer, AgentCall};
-pub(crate) use wording::{Files, checks_failed, failed_checks, failing_checks, given_back};
+pub(crate) use wording::{
+    Files, checks_failed, failed_checks, failing_checks, given_back, pull_request_blocked,
+};

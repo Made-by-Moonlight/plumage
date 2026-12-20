@@ -12,6 +12,7 @@ plumage-client-api.workspace = true
 plumage-client-app.workspace = true
 plumage-client-control.workspace = true
 plumage-client-git.workspace = true
+plumage-client-github.workspace = true
 plumage-client-mcp.workspace = true
 plumage-client-records.workspace = true
 plumage-kernel.workspace = true

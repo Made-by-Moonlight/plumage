@@ -7,6 +7,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
+use crate::FakeWorkspaces;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeMerge {
     pub number: u64,
@@ -25,6 +27,11 @@ struct World {
     open_failures: VecDeque<OpenPullRequestError>,
     ci_failures: VecDeque<ReadCiError>,
     merge_failures: VecDeque<MergeError>,
+    follows: Option<FakeWorkspaces>,
+    new_commits_are: Option<CiState>,
+    reruns: Vec<CommitId>,
+    rerun_ends_as: Option<CiState>,
+    opens_anything: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +40,38 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn following(workspaces: &FakeWorkspaces) -> Self {
+        let forge = Self::default();
+        {
+            let mut world = forge.world();
+            world.follows = Some(workspaces.clone());
+            world.new_commits_are = Some(CiState::Passed);
+        }
+        forge
+    }
+
+    pub fn agreeing() -> Self {
+        let forge = Self::default();
+        {
+            let mut world = forge.world();
+            world.opens_anything = true;
+            world.new_commits_are = Some(CiState::Passed);
+        }
+        forge
+    }
+
+    pub fn start_ci_as(&self, state: CiState) {
+        self.world().new_commits_are = Some(state);
+    }
+
+    pub fn rerun_ends_as(&self, state: CiState) {
+        self.world().rerun_ends_as = Some(state);
+    }
+
+    pub fn reruns(&self) -> Vec<CommitId> {
+        self.world().reruns.clone()
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -89,13 +128,25 @@ impl FakeForge {
         if let Some(error) = world.open_failures.pop_front() {
             return Err(error);
         }
-        if let Some(pull) = world.pulls.iter().find(|pull| pull.branch == *branch) {
+        let pushed = world
+            .follows
+            .as_ref()
+            .and_then(|workspaces| workspaces.remote_head(branch));
+        if let Some(pull) = world.pulls.iter_mut().find(|pull| pull.branch == *branch) {
+            if let Some(head) = pushed.filter(|_| !pull.merged) {
+                pull.head = head;
+            }
             return Ok(pull.clone());
         }
         let head = world
-            .branches
-            .get(branch)
-            .cloned()
+            .follows
+            .as_ref()
+            .and_then(|workspaces| workspaces.remote_head(branch))
+            .or_else(|| world.branches.get(branch).cloned())
+            .or_else(|| match CommitId::parse(&"0".repeat(40)) {
+                Ok(nowhere) if world.opens_anything => Some(nowhere),
+                Ok(_) | Err(_) => None,
+            })
             .ok_or_else(|| OpenPullRequestError::BranchNotPushed(branch.clone()))?;
         let pull = PullRequest {
             number: world.pulls.len() as u64 + 1,
@@ -116,7 +167,20 @@ impl FakeForge {
             .ci
             .get(commit)
             .copied()
+            .or(world.new_commits_are)
             .ok_or_else(|| ReadCiError::UnknownCommit(commit.clone()))
+    }
+
+    fn rerun(&self, commit: &CommitId) -> Result<(), ReadCiError> {
+        let mut world = self.world();
+        if let Some(error) = world.ci_failures.pop_front() {
+            return Err(error);
+        }
+        world.reruns.push(commit.clone());
+        if let Some(state) = world.rerun_ends_as {
+            world.ci.insert(commit.clone(), state);
+        }
+        Ok(())
     }
 
     fn merged(&self, number: u64, head: &CommitId) -> Result<CommitId, MergeError> {
@@ -177,6 +241,14 @@ impl Forge for FakeForge {
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send {
         ready(self.read_ci(commit))
+    }
+
+    fn rerun_failed(
+        &self,
+        _repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<(), ReadCiError>> + Send {
+        ready(self.rerun(commit))
     }
 
     fn merge(

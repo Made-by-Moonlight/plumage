@@ -155,6 +155,7 @@ dev_may_use = [
   "client-app",
   "client-adapter",
   "client-api-adapter",
+  "client-testing",
   "roost",
 ]
 external = []

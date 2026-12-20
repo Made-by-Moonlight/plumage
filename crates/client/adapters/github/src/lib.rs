@@ -47,6 +47,34 @@ impl GithubForge {
         self
     }
 
+    async fn read_check_runs(
+        &self,
+        parsed: &Repository,
+        commit: &CommitId,
+    ) -> Result<CheckRunsResponse, ReadCiError> {
+        let endpoint = format!("{}/commits/{}/check-runs", parsed.api_prefix(), commit);
+        let stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &endpoint,
+                [
+                    "--paginate",
+                    "--slurp",
+                    "-X",
+                    "GET",
+                    endpoint.as_str(),
+                    "-f",
+                    "filter=latest",
+                    "-f",
+                    "per_page=100",
+                ],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        decode_json(&endpoint, &stdout).map_err(ci_unavailable)
+    }
+
     async fn find_existing_pull(
         &self,
         repo: &Repository,
@@ -243,28 +271,7 @@ impl Forge for GithubForge {
 
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
-        let checks_endpoint = format!("{}/commits/{}/check-runs", parsed.api_prefix(), commit);
-        let checks_stdout = self
-            .gh
-            .api(
-                &parsed.host,
-                &checks_endpoint,
-                [
-                    "--paginate",
-                    "--slurp",
-                    "-X",
-                    "GET",
-                    checks_endpoint.as_str(),
-                    "-f",
-                    "filter=latest",
-                    "-f",
-                    "per_page=100",
-                ],
-            )
-            .await
-            .map_err(|failure| map_ci_failure(failure, commit))?;
-        let check_runs: CheckRunsResponse =
-            decode_json(&checks_endpoint, &checks_stdout).map_err(ci_unavailable)?;
+        let check_runs = self.read_check_runs(&parsed, commit).await?;
 
         let status_endpoint = format!("{}/commits/{}/status", parsed.api_prefix(), commit);
         let status_stdout = self
@@ -280,6 +287,26 @@ impl Forge for GithubForge {
             decode_json(&status_endpoint, &status_stdout).map_err(ci_unavailable)?;
 
         Ok(aggregate_ci(&check_runs.into_runs(), &combined))
+    }
+
+    async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let mut suites: Vec<u64> = runs
+            .iter()
+            .filter(|run| run.failed())
+            .filter_map(|run| run.check_suite.as_ref().map(|suite| suite.id))
+            .collect();
+        suites.sort_unstable();
+        suites.dedup();
+        for suite in suites {
+            let endpoint = format!("{}/check-suites/{suite}/rerequest", parsed.api_prefix());
+            self.gh
+                .api(&parsed.host, &endpoint, ["-X", "POST", endpoint.as_str()])
+                .await
+                .map_err(|failure| map_ci_failure(failure, commit))?;
+        }
+        Ok(())
     }
 
     async fn merge(

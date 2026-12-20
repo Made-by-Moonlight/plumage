@@ -13,6 +13,7 @@ const DEFAULT_BRANCH: &str = "refs/plumage/default";
 const INCOMING: &str = "refs/plumage/incoming";
 const PUBLISHED: &str = "refs/plumage/published";
 const SUBMITTED: &str = "refs/plumage/submitted";
+const PUSHED: &str = "refs/plumage/pushed";
 const SHA1_LENGTH: usize = 40;
 
 #[derive(Debug)]
@@ -26,6 +27,7 @@ pub struct Mirror<'a> {
 #[derive(Debug)]
 enum Push {
     Create,
+    Replace(Option<CommitId>),
     Delete(CommitId),
 }
 
@@ -156,6 +158,32 @@ impl<'a> Mirror<'a> {
 
     pub async fn default_tip(&self) -> Result<Option<CommitId>, Trouble> {
         self.resolve(DEFAULT_BRANCH).await
+    }
+
+    pub async fn conflicts_with(
+        &self,
+        tip: &CommitId,
+        commit: &CommitId,
+    ) -> Result<Option<Vec<PathBuf>>, Trouble> {
+        let tried = self
+            .git
+            .ask(self.call(&[
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "--no-messages",
+                "--end-of-options",
+                tip.as_str(),
+                commit.as_str(),
+            ]))
+            .await?;
+        match tried.code {
+            Some(0) => Ok(None),
+            Some(1) => Ok(Some(
+                tried.text().lines().skip(1).map(PathBuf::from).collect(),
+            )),
+            Some(_) | None => Err(tried.failure()),
+        }
     }
 
     pub async fn resolve(&self, name: &str) -> Result<Option<CommitId>, Trouble> {
@@ -348,6 +376,33 @@ impl<'a> Mirror<'a> {
         Ok(())
     }
 
+    pub async fn publish_over(
+        &self,
+        remote: &RemoteAddress,
+        branch: &BranchName,
+        commit: &CommitId,
+    ) -> Result<(), Trouble> {
+        let pushed = format!("{PUSHED}/{branch}");
+        let there = self.resolve(&pushed).await?;
+        self.push(
+            remote,
+            branch,
+            &format!("{commit}:refs/heads/{branch}"),
+            &Push::Replace(there),
+        )
+        .await?;
+        for name in [
+            format!("{PUBLISHED}/{commit}"),
+            format!("{REMOTE_BRANCHES}/{branch}"),
+            pushed,
+        ] {
+            self.git
+                .run(self.call(&["update-ref", &name, commit.as_str()]))
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn delete(
         &self,
         remote: &RemoteAddress,
@@ -376,8 +431,15 @@ impl<'a> Mirror<'a> {
         push: &Push,
     ) -> Result<(), Trouble> {
         let mut call = self.call(&["push", "--porcelain", "--no-verify", "--no-follow-tags"]);
-        if let Push::Delete(at) = push {
-            call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
+        match push {
+            Push::Delete(at) => {
+                call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
+            }
+            Push::Replace(there) => {
+                let at = there.as_ref().map_or("", CommitId::as_str);
+                call = call.arg(format!("--force-with-lease=refs/heads/{branch}:{at}"));
+            }
+            Push::Create => {}
         }
         let call = call
             .arg("--recurse-submodules=no")
