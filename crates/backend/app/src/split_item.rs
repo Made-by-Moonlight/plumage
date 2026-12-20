@@ -55,7 +55,8 @@ pub struct Split {
 /// log and the claim is released, or nothing changed.
 ///
 /// Every part is work with an outcome and checks, its own or its repo's default ones. Each is
-/// linked to the item it was split from, and may need the other parts or anything on the board.
+/// linked to the item it was split from, and may need the other parts or anything on the board. The
+/// item needs every part, so it is offered again only once they are all finished.
 pub struct SplitItem<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -90,7 +91,7 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
                 .item
                 .log(plume, now, note.clone())
                 .map_err(not_held)?;
-            let parent = logged
+            let mut parent = logged
                 .release(plume, now, ReleaseReason::Split)
                 .map_err(not_held)?;
             let mut made = Vec::with_capacity(parts.len());
@@ -102,6 +103,10 @@ impl<S: ItemStore, C: Clock> SplitItem<'_, S, C> {
             }
             let existing = board.iter().map(|stored| &stored.item);
             let made = flag_splits(made, existing.clone());
+            parent
+                .links
+                .needs
+                .extend(made.iter().map(|part| part.name.clone()));
             let touched: Vec<&Item> = made.iter().chain([&parent]).collect();
             check_links(&touched, existing).map_err(SplitItemError::Links)?;
             let mut changes = vec![Change {

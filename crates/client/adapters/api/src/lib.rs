@@ -9,7 +9,7 @@ use std::time::Duration;
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
     ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot,
-    StatusSaid, Submission,
+    SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -119,26 +119,49 @@ impl BoardApi for GrpcBoardApi {
     }
 
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
-        let request = pb::AddItemRequest {
-            name: draft.name.to_string(),
-            title: draft.title.as_str().to_owned(),
-            verifies: draft
-                .verifies
-                .as_ref()
-                .map(ToString::to_string)
-                .unwrap_or_default(),
-            tags: draft.tags.iter().map(ToString::to_string).collect(),
-            brief: Some(wire::brief_request(&draft.brief)),
-            links: Some(wire::links_request(&draft.links)),
-            level: wire::item_level(draft.level).into(),
-        };
         let response = self
             .client
             .clone()
-            .add_item(request)
+            .add_item(wire::add_item_request(draft))
             .await
             .map_err(status::into_api_error)?;
         card(response.into_inner().item)
+    }
+
+    async fn suggest(&self, draft: &Draft) -> Result<Card, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .suggest_item(pb::SuggestItemRequest {
+                item: Some(wire::add_item_request(draft)),
+            })
+            .await
+            .map_err(status::into_api_error)?;
+        card(response.into_inner().item)
+    }
+
+    async fn split(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        splitting: &Splitting,
+    ) -> Result<SplitMade, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .split_item(wire::split_item_request(name, plume, splitting))
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        let parts = response
+            .parts
+            .into_iter()
+            .map(|part| card(Some(part)))
+            .collect::<Result<_, _>>()?;
+        Ok(SplitMade {
+            parent: card(response.parent)?,
+            parts,
+        })
     }
 
     async fn claim(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {

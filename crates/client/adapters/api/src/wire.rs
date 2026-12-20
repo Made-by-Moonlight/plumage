@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Asking, Assignee, CheckReport, ItemChanges, ModelPrice, PriceChange, ProgressNote, Questions,
-    RunReport, StatusSaid,
+    Asking, Assignee, CheckReport, Draft, ItemChanges, ModelPrice, PriceChange, ProgressNote,
+    Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
@@ -802,6 +802,40 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
         ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
         ReleaseReason::Overlapping => pb::ReleaseReason::Overlapping,
+    }
+}
+
+pub fn add_item_request(draft: &Draft) -> pb::AddItemRequest {
+    pb::AddItemRequest {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        verifies: draft
+            .verifies
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        tags: draft.tags.iter().map(ToString::to_string).collect(),
+        brief: Some(brief_request(&draft.brief)),
+        links: Some(links_request(&draft.links)),
+        level: item_level(draft.level).into(),
+    }
+}
+
+pub fn split_item_request(
+    name: &ItemName,
+    plume: &PlumeName,
+    splitting: &Splitting,
+) -> pb::SplitItemRequest {
+    let note = &splitting.note;
+    pb::SplitItemRequest {
+        name: name.to_string(),
+        plume: plume.to_string(),
+        parts: splitting.parts.iter().map(add_item_request).collect(),
+        done: note.done.to_string(),
+        learned: sent(note.learned.as_ref()),
+        left: sent(note.left.as_ref()),
+        branch: sent(note.branch.as_ref()),
+        commit: sent(note.commit.as_ref()),
     }
 }
 
