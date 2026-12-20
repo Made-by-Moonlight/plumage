@@ -217,6 +217,30 @@ impl<'a> Mirror<'a> {
         Ok(name)
     }
 
+    pub async fn forget(&self, plume: &PlumeName) -> Result<(), Trouble> {
+        if !disk::exists(&self.dir.join("plumage-ready"))? {
+            return Ok(());
+        }
+        let offered = format!("{INCOMING}/{plume}");
+        let listed = self
+            .git
+            .run(self.call(&["for-each-ref", "--format=delete %(refname)", &offered]))
+            .await?;
+        if !listed.output.is_empty() {
+            self.git.steps.next().await;
+            let deletions = self.call(&["update-ref", "--stdin"]).fed(listed.output);
+            self.git.run(deletions).await?;
+        }
+        for folder in [&self.dir, &self.dir.join("logs")] {
+            let named = folder.join(&offered);
+            if disk::exists(&named)? {
+                self.git.steps.next().await;
+                disk::remove(&named)?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn is_only_here(&self, commit: &CommitId) -> Result<bool, Trouble> {
         let exclude = format!("--exclude={INCOMING}/*");
         let missing = self

@@ -51,6 +51,27 @@ fn copies(bench: &Bench) -> usize {
         .count()
 }
 
+fn named_after_tawny(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for path in entries.map(|entry| entry.unwrap().path()) {
+        if path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .contains("tawny")
+        {
+            found.push(path.clone());
+        }
+        if path.is_dir() && !path.is_symlink() {
+            found.extend(named_after_tawny(&path));
+        }
+    }
+    found
+}
+
 fn make_read_only(folder: &Path) {
     fs::set_permissions(folder, Permissions::from_mode(0o500)).unwrap();
 }
@@ -126,9 +147,17 @@ async fn a_copy_without_saved_work_goes_with_the_last_workspace() {
         .await
         .unwrap();
     assert_eq!(pack_up(&bench.workspaces, &bench).await, []);
+    let mirrors = roost(&bench).join("mirrors");
+    assert_ne!(named_after_tawny(&mirrors), Vec::<PathBuf>::new());
     discard(&bench.workspaces, &bench).await;
     let copy = discard_copy(&bench.workspaces, &bench).await;
     assert_eq!((copy, copies(&bench)), (SharedCopy::InUse, 1));
+    assert_eq!(named_after_tawny(&mirrors), Vec::<PathBuf>::new());
+    let offered = git(
+        &bench.mirror(),
+        &["for-each-ref", "refs/plumage/incoming/snowy"],
+    );
+    assert_ne!(offered, "");
 
     fs::remove_dir_all(roost(&bench).join("plumes/snowy")).unwrap();
     for _ in 0..2 {
@@ -317,6 +346,10 @@ async fn recovers_from_a_stop_at_any_step(with_other_repos: bool, saves: bool) {
         let copy = discard_copy(&bench.workspaces, &bench).await;
         assert_eq!(copy == SharedCopy::Deleted, !saves, "after {last} steps");
         assert_eq!(copies(&bench), usize::from(saves));
+        let mirrors = roost(&bench).join("mirrors");
+        let mut left_in_copy = named_after_tawny(&mirrors);
+        left_in_copy.retain(|path| !path.to_string_lossy().contains("refs/heads/plumage-saved/"));
+        assert_eq!(left_in_copy, Vec::<PathBuf>::new(), "after {last} steps");
         assert_eq!(
             home_of_tawny(&bench).exists(),
             with_other_repos,

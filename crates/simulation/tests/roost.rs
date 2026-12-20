@@ -700,6 +700,17 @@ mod roost {
         assert!(notes[0].contains(branch.as_str()), "{notes:?}");
         let saved = git(&world.mirror(), &["show", &format!("{branch}:draft")]);
         assert_eq!(saved, "precious");
+        let offered = git(
+            &world.mirror(),
+            &["for-each-ref", "refs/plumage/incoming/tawny"],
+        );
+        assert_eq!(offered, "");
+        for named in [
+            "refs/plumage/incoming/tawny",
+            "logs/refs/plumage/incoming/tawny",
+        ] {
+            assert!(!world.mirror().join(named).exists(), "{named} is left");
+        }
 
         world.spawn("snowy".parse().unwrap(), "scripted").await;
         until("another plume finishes the item", async || {
