@@ -1,10 +1,12 @@
 #[cfg(test)]
 mod board {
     use std::collections::BTreeSet;
+    use std::future::{Future, ready};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
+    use plumage_backend_app::{Brain, BrainStore, BrainStoreError, Edit, Freshness, Written};
     use plumage_backend_app::{
         Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision,
         Stored, StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
@@ -12,7 +14,7 @@ mod board {
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
     };
-    use plumage_backend_testing::{FixedClock, InMemoryItemStore};
+    use plumage_backend_testing::{FixedClock, InMemoryItemStore, InMemoryVectorCache};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
         AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
@@ -21,7 +23,9 @@ mod board {
         ReplacedDraft, Replies, Reply, ShowItemError, StartThreadError, Submission,
         WithdrawItemError,
     };
+    use plumage_client_app::{BrainApi, BrainApiError};
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
+    use plumage_kernel::Fault;
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, DraftLabels,
         ItemField, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId,
@@ -31,13 +35,38 @@ mod board {
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+    use plumage_protocol::brain::v1::brain_service_server::BrainService;
     use plumage_protocol::design::v1::TakeReplyRequest;
     use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
     use plumage_protocol::errors::v1::ErrorReason;
+    use plumage_server::{BrainHandler, Meaning};
     use tokio::sync::Barrier;
     use tonic::transport::server::TcpIncoming;
 
     struct Shared<T>(Arc<T>);
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the pages cannot be read")]
+    struct Unreadable;
+
+    struct UnreadableBrain;
+
+    impl BrainStore for UnreadableBrain {
+        fn brain(&self) -> impl Future<Output = Result<Brain, BrainStoreError>> + Send {
+            ready(Err(BrainStoreError::Unavailable(Fault::new(Unreadable))))
+        }
+
+        fn sync(&self) -> impl Future<Output = Result<Freshness, BrainStoreError>> + Send {
+            ready(Err(BrainStoreError::Unavailable(Fault::new(Unreadable))))
+        }
+
+        fn write(
+            &self,
+            _edit: &Edit,
+        ) -> impl Future<Output = Result<Written, BrainStoreError>> + Send {
+            ready(Err(BrainStoreError::Unavailable(Fault::new(Unreadable))))
+        }
+    }
 
     struct SharedStore {
         store: Arc<InMemoryItemStore>,
@@ -215,6 +244,10 @@ mod board {
 
     impl World {
         fn start() -> Self {
+            Self::start_serving(None::<plumage_server::NoBrain>)
+        }
+
+        fn start_serving<G: BrainService>(brain: Option<G>) -> Self {
             let store = Arc::new(InMemoryItemStore::new());
             let clock = Arc::new(FixedClock::at(UnixMillis::new(1_000_000)));
             let race = Arc::new(Race::of_two());
@@ -224,7 +257,7 @@ mod board {
             for check in ["just check", "just test"] {
                 default_checks.add("plumage".parse().unwrap(), check.parse().unwrap());
             }
-            tokio::spawn(plumage_server::serve(
+            tokio::spawn(plumage_server::serve_with_brain(
                 incoming,
                 SharedStore {
                     store: Arc::clone(&store),
@@ -238,6 +271,7 @@ mod board {
                     pause: PauseLimit::default(),
                 },
                 default_checks,
+                brain,
             ));
             let api = GrpcBoardApi::new(&url).unwrap();
             Self {
@@ -944,6 +978,7 @@ mod board {
     }
 
     enum Tried {
+        Brain(Result<(), BrainApiError>),
         Board(Result<(), BoardApiError>),
         Design(Result<(), DesignApiError>),
     }
@@ -1276,6 +1311,17 @@ mod board {
         }
     }
 
+    async fn unreadable_brain(world: &World) -> Result<(), BrainApiError> {
+        let broken = BrainHandler::new(
+            Arc::new(UnreadableBrain),
+            Meaning::NoModel,
+            InMemoryVectorCache::default(),
+            Arc::clone(&world.clock),
+        );
+        let brain = World::start_serving(Some(broken));
+        brain.api.brain().await.map(|_| ())
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Tried {
         let later = |reason| trigger_while_finishing(world, reason);
         let in_thread = async |reason| Tried::Design(trigger_in_a_thread(world, reason).await);
@@ -1344,6 +1390,7 @@ mod board {
                 world.store.lose_next_updates(3);
                 world.claim("work", "tawny").await
             }
+            ErrorReason::BrainUnavailable => return Tried::Brain(unreadable_brain(world).await),
             ErrorReason::BoardUnavailable => {
                 world.store.set_unavailable(true);
                 world.claim("work", "tawny").await
@@ -1434,6 +1481,10 @@ mod board {
             let world = World::start();
             let tried = match trigger(&world, reason).await {
                 Tried::Board(tried) => tried,
+                Tried::Brain(tried) => {
+                    outcomes.push(format!("{} -> {tried:?}", reason.as_str_name()));
+                    continue;
+                }
                 Tried::Design(tried) => {
                     outcomes.push(format!("{} -> {tried:?}", reason.as_str_name()));
                     continue;
@@ -1496,6 +1547,7 @@ mod board {
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
                 "ERROR_REASON_TOO_LONG -> TooLong(400)",
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
+                "ERROR_REASON_BRAIN_UNAVAILABLE -> Err(Unavailable)",
             ]
         );
     }

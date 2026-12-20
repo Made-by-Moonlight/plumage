@@ -4,6 +4,7 @@
 mod agent;
 mod atlas;
 mod board;
+mod brain;
 mod check;
 mod design;
 mod forge;
@@ -31,6 +32,9 @@ pub use board::{
     RequestContextError, SaveProgressError, ShowItemError, SubmitItemError, WithdrawItemError,
     WithdrawQuestionError,
 };
+pub use brain::{
+    BrainActions, BrainApi, BrainApiError, LoadBrainError, MOST_FOUND, SearchEntriesError,
+};
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use design::{
     AddProposedReposError, CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError,
@@ -50,11 +54,14 @@ pub use machine::{
     StartPlumageError,
 };
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked,
-    Column, ColumnKind, DESIGNER_AROUND, DecisionNode, DesignView, Designing, FOCUS_REACH, Focus,
-    GaveUp, ItemDetail, LineageGraph, Links, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry,
-    QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
-    VerificationNode, WorkNode, WorkResult, age_label,
+    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, BrainEntry, BrainView, Brief, BrokenPage,
+    Card, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
+    DESIGNER_AROUND, DecisionNode, DesignView, Designing, EntryKind, FOCUS_REACH,
+    Filter as BrainFilter, Focus, Found as BrainFound, Freshness as BrainFreshness, GaveUp,
+    Graph as BrainGraph, How as BrainHow, ItemDetail, Layout as BrainLayout, LineageGraph, Links,
+    MOST_HOPS, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView,
+    ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, Scope as BrainScope, ThreadView,
+    VerificationNode, WorkNode, WorkResult, age_label, build_graph,
 };
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,

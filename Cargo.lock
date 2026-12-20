@@ -2849,6 +2849,9 @@ dependencies = [
  "clap",
  "insta",
  "plumage-backend-app",
+ "plumage-backend-brain-embedder",
+ "plumage-backend-brain-folder",
+ "plumage-backend-brain-vectors",
  "plumage-backend-domain",
  "plumage-backend-postgres",
  "plumage-backend-sqlite",
@@ -2881,6 +2884,7 @@ dependencies = [
  "plumage-server",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tonic",
 ]

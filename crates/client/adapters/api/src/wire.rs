@@ -72,6 +72,10 @@ pub enum WireError {
     UnknownPlumeRole(i32),
     #[error("thread kind {0} is not one this client knows")]
     UnknownThreadKind(i32),
+    #[error("entry kind {0} is not one this client knows")]
+    UnknownEntryKind(i32),
+    #[error("brain freshness {0} is not one this client knows")]
+    UnknownFreshness(i32),
     #[error("`{field}` holds {raw:?}, which is not a count")]
     BadCount { field: &'static str, raw: String },
 }

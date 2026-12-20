@@ -1,4 +1,5 @@
 mod board_api;
+mod brain_api;
 pub mod check_contract;
 mod checks;
 mod clock;
@@ -17,6 +18,7 @@ pub mod workspace_contract;
 mod workspaces;
 
 pub use board_api::{FakeBoardApi, PAUSE_LIMIT};
+pub use brain_api::FakeBrainApi;
 pub use checks::{FakeCheck, FakeChecks};
 pub use clock::FakeClock;
 pub use design_api::FakeDesignApi;

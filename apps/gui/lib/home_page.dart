@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
 import 'atlas_screen.dart';
+import 'brain_desk.dart';
+import 'brain_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
@@ -171,6 +173,8 @@ class _HomePageState extends State<HomePage> {
       desk: ClientDesk(client: () => client, reload: load),
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),
+      brainDesk: ClientBrainDesk(client: () => client),
+      brainRefresh: brainRefresh,
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -418,4 +422,67 @@ class ClientAtlasDesk implements AtlasDesk {
       return (lineage: null, failure: failure);
     }
   }
+}
+
+class ClientBrainDesk implements BrainDesk {
+  const ClientBrainDesk({required this.client});
+
+  final BoardClient? Function() client;
+
+  static const away = BrainFailure(problem: BrainProblem.serverUnreachable);
+
+  @override
+  Future<BrainResult> load() async {
+    final current = client();
+    if (current == null) {
+      return (brain: null, failure: away);
+    }
+    try {
+      return (brain: await current.brain(), failure: null);
+    } on BrainFailure catch (failure) {
+      return (brain: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<ListResult> list(BrainFilterChoice filter, String query) async {
+    final current = client();
+    if (current == null) {
+      return (list: null, failure: away);
+    }
+    try {
+      return (
+        list: await current.brainList(filter: filter, query: query),
+        failure: null,
+      );
+    } on BrainFailure catch (failure) {
+      return (list: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<GraphDto> graph(
+    GraphScope scope,
+    GraphClusterBy by,
+    String? focus,
+    int hops,
+  ) async => await client()!.brainGraph(
+    scope: scope,
+    by: by,
+    focus: focus,
+    hops: hops,
+  );
+
+  @override
+  Future<GraphFrameDto> step() async => await client()!.brainGraphStep();
+
+  @override
+  Future<void> pin(int index, double x, double y) async =>
+      await client()?.brainGraphPin(index: index, x: x, y: y);
+
+  @override
+  Future<void> release() async => await client()?.brainGraphRelease();
+
+  @override
+  Future<void> reheat() async => await client()?.brainGraphReheat();
 }

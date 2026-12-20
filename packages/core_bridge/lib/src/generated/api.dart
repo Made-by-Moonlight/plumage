@@ -3,6 +3,7 @@
 
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
+import 'api/brain.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -30,6 +31,32 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<FocusDto> atlasFocus({required String tag});
 
   Future<LineageDto> atlasLineage();
+
+  Future<BrainDto> brain();
+
+  Future<GraphDto> brainGraph({
+    required GraphScope scope,
+    required GraphClusterBy by,
+    String? focus,
+    required int hops,
+  });
+
+  Future<void> brainGraphPin({
+    required int index,
+    required double x,
+    required double y,
+  });
+
+  Future<void> brainGraphReheat();
+
+  Future<void> brainGraphRelease();
+
+  Future<GraphFrameDto> brainGraphStep();
+
+  Future<BrainListDto> brainList({
+    required BrainFilterChoice filter,
+    required String query,
+  });
 
   Future<void> closeThread({required String thread, required bool reopen});
 

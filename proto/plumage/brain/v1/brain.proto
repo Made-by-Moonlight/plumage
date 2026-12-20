@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package plumage.brain.v1;
+
+service BrainService {
+  // Every page of the brain's local copy, ordered by name. Never waits for the brain's remote.
+  rpc ListBrain(ListBrainRequest) returns (ListBrainResponse);
+  // The entries that best answer the query, best first.
+  rpc SearchBrain(SearchBrainRequest) returns (SearchBrainResponse);
+}
+
+enum EntryKind {
+  ENTRY_KIND_UNSPECIFIED = 0;
+  ENTRY_KIND_DECISION = 1;
+  ENTRY_KIND_FEATURE = 2;
+  ENTRY_KIND_LESSON = 3;
+  ENTRY_KIND_REPO = 4;
+}
+
+message Entry {
+  string name = 1;
+  EntryKind kind = 2;
+  string text = 3;
+  repeated string repos = 4;
+  repeated string paths = 5;
+  repeated string tags = 6;
+  // Names of the entries this one links to.
+  repeated string links = 7;
+  string confirmed_at = 8;
+  bool stale = 9;
+  bool over_limit = 10;
+}
+
+// A page a person broke by hand: it is shown with what is wrong, so it can be fixed.
+message BrokenPage {
+  string name = 1;
+  string problem = 2;
+}
+
+enum Freshness {
+  FRESHNESS_UNSPECIFIED = 0;
+  // There is no remote: the copy is the brain.
+  FRESHNESS_LOCAL = 1;
+  // The remote was last reached at Brain.synced_at_ms.
+  FRESHNESS_SYNCED = 2;
+  FRESHNESS_NEVER_SYNCED = 3;
+}
+
+message ListBrainRequest {}
+
+message ListBrainResponse {
+  repeated Entry entries = 1;
+  repeated BrokenPage broken = 2;
+  Freshness freshness = 3;
+  int64 synced_at_ms = 4;
+  // The server's own clock, to say how long ago the brain was synced.
+  int64 now_ms = 5;
+  // The most characters an entry's text may have before it is flagged.
+  uint32 entry_limit = 6;
+}
+
+message SearchBrainRequest {
+  string query = 1;
+  uint32 limit = 2;
+}
+
+message Hit {
+  string name = 1;
+  // The entry names the query's repo, tag or path.
+  bool exact = 2;
+  float score = 3;
+}
+
+message SearchBrainResponse {
+  repeated Hit hits = 1;
+  // False when the embedding model could not be used and only keywords and exact matches ranked.
+  bool by_meaning = 2;
+}

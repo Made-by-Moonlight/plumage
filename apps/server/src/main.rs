@@ -1,12 +1,17 @@
 mod repo_check;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Parser;
+use plumage_backend_brain_embedder::{Model2VecEmbedder, ModelError};
+use plumage_backend_brain_folder::FolderBrain;
+use plumage_backend_brain_vectors::FolderVectors;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
-use plumage_server::{AnyStore, OpenStoreError, SystemClock};
+use plumage_server::{AnyStore, BrainHandler, Meaning, OpenStoreError, SystemClock};
 use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
 
@@ -40,12 +45,35 @@ struct Args {
         help = "A check given to new work in REPO that names no checks of its own; repeat for more"
     )]
     default_checks: Vec<RepoCheck>,
+    #[arg(
+        long,
+        value_name = "FOLDER",
+        help = "Serve the brain: a folder of Markdown pages, one per entry"
+    )]
+    brain: Option<PathBuf>,
+    #[arg(
+        long,
+        value_name = "FOLDER",
+        requires = "brain",
+        help = "A model2vec model (potion-retrieval-32M) for searching the brain by meaning"
+    )]
+    brain_model: Option<PathBuf>,
+    #[arg(
+        long,
+        default_value = "plumage-brain-vectors.txt",
+        value_name = "FILE",
+        requires = "brain",
+        help = "Where this machine keeps the brain's vectors"
+    )]
+    brain_vectors: PathBuf,
 }
 
 #[derive(Debug, thiserror::Error)]
 enum ServeError {
     #[error("could not open the board database")]
     Open(#[source] OpenStoreError),
+    #[error("could not load the brain's embedding model")]
+    Model(#[source] ModelError),
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
     #[error("could not listen on {addr}")]
@@ -103,8 +131,33 @@ fn serve(args: &Args) -> Result<(), ServeError> {
         for RepoCheck { repo, check } in &args.default_checks {
             default_checks.add(repo.clone(), check.clone());
         }
-        plumage_server::serve(incoming, store, SystemClock, limits, default_checks)
-            .await
-            .map_err(ServeError::Transport)
+        let brain = match &args.brain {
+            None => None,
+            Some(folder) => {
+                let meaning = match &args.brain_model {
+                    None => Meaning::NoModel,
+                    Some(dir) => {
+                        Meaning::Model(Model2VecEmbedder::load(dir).map_err(ServeError::Model)?)
+                    }
+                };
+                eprintln!("plumage-server: serving the brain in {}", folder.display());
+                Some(BrainHandler::new(
+                    Arc::new(FolderBrain::new(folder)),
+                    meaning,
+                    FolderVectors::new(&args.brain_vectors),
+                    Arc::new(SystemClock),
+                ))
+            }
+        };
+        plumage_server::serve_with_brain(
+            incoming,
+            store,
+            SystemClock,
+            limits,
+            default_checks,
+            brain,
+        )
+        .await
+        .map_err(ServeError::Transport)
     })
 }

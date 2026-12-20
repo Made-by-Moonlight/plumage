@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'atlas_screen.dart';
 import 'board_screen.dart';
+import 'brain_desk.dart';
+import 'brain_screen.dart';
 import 'design_screen.dart';
 import 'failures.dart';
 import 'focus_view.dart';
@@ -23,8 +25,10 @@ class AppShell extends StatefulWidget {
     required this.desk,
     required this.boardDesk,
     required this.atlasDesk,
+    required this.brainDesk,
     required this.offer,
     this.opensOnQuestions = false,
+    this.brainRefresh,
   });
 
   final String server;
@@ -37,8 +41,10 @@ class AppShell extends StatefulWidget {
   final DesignDesk desk;
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
+  final BrainDesk brainDesk;
   final StartOffer offer;
   final bool opensOnQuestions;
+  final Duration? brainRefresh;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -170,6 +176,10 @@ class _AppShellState extends State<AppShell> {
                       onDiscussStarted: () => setState(() => discussTag = null),
                       onSelect: (id) => setState(() => thread = id),
                       desk: widget.desk,
+                    ),
+                    Section.brain => BrainScreen(
+                      desk: widget.brainDesk,
+                      refresh: widget.brainRefresh,
                     ),
                     Section.board => BoardScreen(
                       board: widget.board,

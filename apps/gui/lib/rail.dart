@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 enum Section {
   atlas('Atlas', RailGlyph.atlas),
   design('Design', RailGlyph.design),
-  board('Board', RailGlyph.board);
+  board('Board', RailGlyph.board),
+  brain('Brain', RailGlyph.brain);
 
   const Section(this.label, this.glyph);
 
@@ -52,6 +53,7 @@ class Rail extends StatelessWidget {
                 Section.atlas => 0,
                 Section.design => designQuestions,
                 Section.board => 0,
+                Section.brain => 0,
               },
               onTap: () => onSelect(section),
             ),

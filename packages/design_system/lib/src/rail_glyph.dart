@@ -1,6 +1,6 @@
 import 'package:flutter/widgets.dart';
 
-enum RailGlyph { atlas, board, questions, design }
+enum RailGlyph { atlas, board, questions, design, brain }
 
 class RailIcon extends StatelessWidget {
   const RailIcon({super.key, required this.glyph, required this.color});
@@ -37,6 +37,7 @@ class _RailPainter extends CustomPainter {
       RailGlyph.board => _board(),
       RailGlyph.questions => _bubble(),
       RailGlyph.design => _design(),
+      RailGlyph.brain => _brain(),
     }, stroke);
   }
 
@@ -59,6 +60,30 @@ class _RailPainter extends CustomPainter {
     ..moveTo(5, 18)
     ..lineTo(14, 18)
     ..addOval(Rect.fromCircle(center: const Offset(18, 18), radius: 1.5));
+
+  Path _brain() => Path()
+    ..moveTo(5, 5.5)
+    ..lineTo(11, 5.5)
+    ..arcToPoint(const Offset(13, 7.5), radius: const Radius.circular(2))
+    ..lineTo(13, 19)
+    ..arcToPoint(
+      const Offset(11.4, 17.4),
+      radius: const Radius.circular(1.6),
+      clockwise: false,
+    )
+    ..lineTo(5, 17.4)
+    ..close()
+    ..moveTo(19, 5.5)
+    ..lineTo(13, 5.5)
+    ..arcToPoint(
+      const Offset(11, 7.5),
+      radius: const Radius.circular(2),
+      clockwise: false,
+    )
+    ..lineTo(11, 19)
+    ..arcToPoint(const Offset(12.6, 17.4), radius: const Radius.circular(1.6))
+    ..lineTo(19, 17.4)
+    ..close();
 
   Path _design() => Path()
     ..moveTo(12, 3.5)

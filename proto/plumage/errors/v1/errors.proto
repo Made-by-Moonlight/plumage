@@ -112,4 +112,6 @@ enum ErrorReason {
   // A draft names no repo, and every draft names the one repo it changes.
   // ErrorInfo.metadata["item"] names the draft.
   ERROR_REASON_NO_REPO = 50;
+  // The server cannot read the brain it keeps.
+  ERROR_REASON_BRAIN_UNAVAILABLE = 51;
 }

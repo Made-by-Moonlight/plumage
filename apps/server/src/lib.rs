@@ -1,4 +1,5 @@
 mod board;
+mod brain;
 mod clock;
 mod design;
 mod status;
@@ -12,10 +13,12 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
+use plumage_protocol::brain::v1::brain_service_server::{BrainService, BrainServiceServer};
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
 use tonic::transport::server::TcpIncoming;
 
 pub use board::BoardHandler;
+pub use brain::{BrainHandler, Meaning, NoBrain};
 pub use clock::SystemClock;
 pub use design::DesignHandler;
 pub use store::{AnyStore, OpenStoreError};
@@ -30,6 +33,30 @@ pub async fn serve<S, C>(
 where
     S: ItemStore + ThreadStore + PresenceStore + 'static,
     C: Clock + 'static,
+{
+    serve_with_brain(
+        incoming,
+        store,
+        clock,
+        limits,
+        default_checks,
+        None::<NoBrain>,
+    )
+    .await
+}
+
+pub async fn serve_with_brain<S, C, G>(
+    incoming: TcpIncoming,
+    store: S,
+    clock: C,
+    limits: ClaimLimits,
+    default_checks: DefaultChecks,
+    brain: Option<G>,
+) -> Result<(), tonic::transport::Error>
+where
+    S: ItemStore + ThreadStore + PresenceStore + 'static,
+    C: Clock + 'static,
+    G: BrainService,
 {
     let (store, clock) = (Arc::new(store), Arc::new(clock));
     let gathering = OpenQuestionThreads {
@@ -63,6 +90,7 @@ where
             default_checks,
         )))
         .add_service(DesignServiceServer::new(design))
+        .add_optional_service(brain.map(BrainServiceServer::new))
         .serve_with_incoming(incoming)
         .await
 }

@@ -15,3 +15,9 @@ pub mod design {
         tonic::include_proto!("plumage.design.v1");
     }
 }
+
+pub mod brain {
+    pub mod v1 {
+        tonic::include_proto!("plumage.brain.v1");
+    }
+}

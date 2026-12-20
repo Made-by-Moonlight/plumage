@@ -1,3 +1,4 @@
+mod brain;
 mod design;
 mod status;
 mod wire;
@@ -16,6 +17,7 @@ use plumage_kernel::{
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
+use plumage_protocol::brain::v1::brain_service_client::BrainServiceClient;
 use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
 use tonic::codegen::http::Uri;
 use tonic::transport::{Channel, Endpoint};
@@ -49,6 +51,7 @@ pub fn is_on_this_machine(server: &str) -> bool {
 pub struct GrpcBoardApi {
     client: BoardServiceClient<Channel>,
     design: DesignServiceClient<Channel>,
+    brain: BrainServiceClient<Channel>,
 }
 
 impl GrpcBoardApi {
@@ -63,7 +66,8 @@ impl GrpcBoardApi {
         let channel = endpoint.connect_lazy();
         Ok(Self {
             client: BoardServiceClient::new(channel.clone()),
-            design: DesignServiceClient::new(channel),
+            design: DesignServiceClient::new(channel.clone()),
+            brain: BrainServiceClient::new(channel),
         })
     }
 }
