@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckoutError, DeleteBranchError, DiscardError, PrepareError, PublishError, ResumeError,
-    ReviewError, SaveError,
+    CheckoutError, CleanError, DeleteBranchError, DiscardError, PrepareError, PublishError,
+    ResumeError, ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -218,5 +218,23 @@ pub fn discarding(trouble: Trouble) -> DiscardError {
         | Trouble::UnknownBranch(_)
         | Trouble::NotSaved(_)
         | Trouble::NotHeld(_)) => DiscardError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn cleaning(trouble: Trouble) -> CleanError {
+    match trouble {
+        Trouble::Busy => CleanError::Busy,
+        Trouble::InUse(pids) => CleanError::InUse(pids),
+        Trouble::Broken(broken) => CleanError::Unavailable(fault(broken)),
+        other @ (Trouble::Damaged(_)
+        | Trouble::Remote(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
+        | Trouble::NotHeld(_)) => CleanError::Unavailable(unexpected(&other)),
     }
 }

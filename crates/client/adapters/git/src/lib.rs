@@ -1,4 +1,5 @@
 mod checkout;
+mod cleaning;
 mod command;
 mod disk;
 mod mirror;
@@ -18,10 +19,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
-    Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
-    ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
-    StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
+    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
+    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder,
+    ReadingOrder, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
+    Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -78,6 +79,8 @@ struct Desk {
     kept: PathBuf,
 }
 
+const TREE: &str = "tree";
+const RECORD: &str = "record.json";
 const SCRATCH: &str = "scratch-";
 const CHECKS: &str = "checks";
 const KEPT: &str = "kept";
@@ -137,8 +140,8 @@ impl GitWorkspaces {
         let scratch = folder.join(format!("{SCRATCH}{}-{count}-{now}", std::process::id()));
         at(&scratch, std::fs::create_dir(&scratch))?;
         Ok(Desk {
-            tree: folder.join("tree"),
-            record: folder.join("record.json"),
+            tree: folder.join(TREE),
+            record: folder.join(RECORD),
             kept: folder.join(KEPT),
             scratch,
             lock,
@@ -924,6 +927,17 @@ fn dropped(strangers: &[PathBuf], hidden: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 impl Workspaces for GitWorkspaces {
+    async fn clear_build_output(&self, place: &Place) -> Result<(), CleanError> {
+        self.clear_build_output(place)
+            .await
+            .map_err(trouble::cleaning)
+    }
+
+    async fn trim(&self, limit: u64, busy: &[Place]) -> Result<Trimmed, CleanError> {
+        let cleared = self.trim(limit, busy).await.map_err(trouble::cleaning)?;
+        Ok(cleared)
+    }
+
     async fn machine_identity(&self) -> Option<GitIdentity> {
         let found = self.git.machine_identity().await?;
         GitIdentity::parse(&found.name, &found.email)

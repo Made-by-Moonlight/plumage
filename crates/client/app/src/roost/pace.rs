@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_kernel::UnixMillis;
@@ -44,6 +45,26 @@ pub struct Pace {
     pub given_back: u32,
     /// Sessions in a row that may find their files cannot be made ready.
     pub no_files: u32,
+    pub disk: DiskPlan,
+}
+
+/// How a roost keeps the disk it works on from filling up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskPlan {
+    /// What all workspaces may take together, in bytes. Past it, the build output of the
+    /// workspace used longest ago goes first.
+    pub workspace_limit: u64,
+    /// Where builds share one compiler cache. `None` leaves each build to its own.
+    pub compiler_cache: Option<PathBuf>,
+}
+
+impl Default for DiskPlan {
+    fn default() -> Self {
+        Self {
+            workspace_limit: 20 * 1024 * 1024 * 1024,
+            compiler_cache: None,
+        }
+    }
 }
 
 impl Default for Pace {
@@ -67,6 +88,7 @@ impl Default for Pace {
             broken_off: 10,
             given_back: 2,
             no_files: 3,
+            disk: DiskPlan::default(),
         }
     }
 }

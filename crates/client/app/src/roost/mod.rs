@@ -12,13 +12,14 @@ mod removal;
 mod roster;
 mod session;
 mod signal;
+mod sweeping;
 mod toolchain;
 mod trouble;
 
 pub use control::{Doing, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus};
 pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;
-pub use pace::Pace;
+pub use pace::{DiskPlan, Pace};
 pub use ports::{AdmitError, Admittance, AgentDoor, Clock, RoostPorts};
 pub use record::{
     Conversation, Duty, LoadRecordError, Offered, PlumeRecord, PlumeRecords, PlumeSetup, Removal,
