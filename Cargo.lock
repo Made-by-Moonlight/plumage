@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-github"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "plumage-client-app",
  "plumage-kernel",
