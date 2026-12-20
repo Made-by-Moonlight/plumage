@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, Handled, ItemName, Message, PlumeName,
     Proposal, ProposalId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem,
-    Thread, ThreadId, UnixMillis,
+    Thread, ThreadFiling, ThreadId, UnixMillis,
 };
 
 use crate::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
@@ -443,12 +443,9 @@ pub fn close(thread: &Thread, by: &PlumeName, at: UnixMillis) -> Thread {
     }
 }
 
-pub fn read(thread: &Thread, reads: BTreeSet<RepoName>) -> Result<Thread, Closed> {
+pub fn file(thread: &Thread, filing: &ThreadFiling) -> Result<Thread, Closed> {
     open(thread)?;
-    Ok(Thread {
-        reads,
-        ..thread.clone()
-    })
+    Ok(filing.applied_to(thread))
 }
 
 pub fn reopen(thread: &Thread) -> Thread {
@@ -681,7 +678,7 @@ mod tests {
 
     use plumage_kernel::{
         CheckCommand, DraftItem, ItemName, Line, Outcome, PlumeName, Proposal, Prose, RepoName,
-        Ruling, Tag, Thread, ThreadId, Title, UnixMillis,
+        Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     use super::{
@@ -729,6 +726,14 @@ mod tests {
             design_agent: false,
             awaited: None,
             proposals: Vec::new(),
+            untitled: false,
+        }
+    }
+
+    fn reads(repos: BTreeSet<RepoName>) -> ThreadFiling {
+        ThreadFiling {
+            reads: Some(repos),
+            ..ThreadFiling::default()
         }
     }
 
@@ -820,11 +825,11 @@ mod tests {
     fn drafts_read_the_threads_repos_unless_they_name_their_own() {
         let design = RepoName::parse("design").unwrap();
         let notes = RepoName::parse("notes").unwrap();
-        let reading = super::read(&thread(), [design.clone()].into()).unwrap();
+        let reading = super::file(&thread(), &reads([design.clone()].into())).unwrap();
         assert_eq!(reading.reads, [design.clone()].into());
         let closed = close(&reading, &ethan(), at(2));
         assert_eq!(
-            super::read(&closed, BTreeSet::new()),
+            super::file(&closed, &reads(BTreeSet::new())),
             Err(Closed { by: ethan() })
         );
         let (decided, _) = decide(&reading, &ethan(), at(2), ruling("Daily"), None).unwrap();

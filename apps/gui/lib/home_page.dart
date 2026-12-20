@@ -268,25 +268,17 @@ class ClientDesk implements DesignDesk {
   }
 
   @override
-  Future<Started> startThread(
-    String title,
-    String tags,
-    String repo,
-    String first, {
-    required bool designAgent,
-  }) async {
+  Future<Started> startThread(String first, String tags) async {
     String? started;
     final failure = await call((client) async {
-      started = await client.startThread(
-        title: title,
-        tags: tags,
-        repo: repo,
-        first: first,
-        designAgent: designAgent,
-      );
+      started = await client.startThread(first: first, tags: tags);
     });
     return (thread: started, failure: failure);
   }
+
+  @override
+  Future<DesignFailure?> file(String thread, FilingInput filing) =>
+      call((client) => client.fileThread(thread: thread, filing: filing));
 
   @override
   Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>

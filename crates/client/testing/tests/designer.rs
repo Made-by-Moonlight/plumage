@@ -19,8 +19,8 @@ mod designer {
         InjectedFault,
     };
     use plumage_kernel::{
-        Awaited, DecisionId, DraftItem, Fault, ItemName, Message, PlumeName, RepoName, Ruling,
-        Thread, ThreadId, Title, UnixMillis,
+        Awaited, Closing, DecisionId, DraftItem, Fault, ItemName, Message, PlumeName, RepoName,
+        Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -81,6 +81,7 @@ mod designer {
                 hold: None,
             }),
             proposals: Vec::new(),
+            untitled: false,
         }
     }
 
@@ -361,6 +362,65 @@ mod designer {
     }
 
     #[test]
+    fn a_designer_files_its_thread_before_it_replies() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        board.thread_waits(Thread {
+            untitled: true,
+            ..waiting(UnixMillis::new(0))
+        });
+        let mut session = replying(&board);
+        let Ok(Whoami::Design(job)) = block_on(session.designer_whoami(&thread_id())) else {
+            panic!("no thread");
+        };
+        assert_eq!(job.repos, [repo()]);
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
+        assert!(!failed);
+        assert!(text.contains("file_thread") && text.contains("untitled"));
+        let filing = ThreadFiling {
+            title: Some(Title::parse("Token lives").unwrap()),
+            tags: Some([Tag::parse("auth").unwrap()].into()),
+            repo: Some(Some(repo())),
+            reads: None,
+        };
+        let AgentAnswer { text, failed } =
+            block_on(session.answer(AgentCall::FileThread(filing.clone())));
+        assert!(!failed, "{text}");
+        assert!(text.contains("\"Token lives\"") && text.contains("call `reply`"));
+        let filed = block_on(session.file_thread(&filing)).unwrap();
+        assert!(!filed.untitled);
+        assert_eq!(filed.repo, Some(repo()));
+        board.fail_next_reply(DesignApiError::InvalidFields(vec!["repo".to_owned()]));
+        assert!(matches!(
+            block_on(session.file_thread(&filing)),
+            Err(WriteReplyError::Refused(_))
+        ));
+        board.fail_next_reply(DesignApiError::Unreachable(Fault::new(InjectedFault)));
+        let AgentAnswer { failed: true, .. } =
+            block_on(session.answer(AgentCall::FileThread(filing.clone())))
+        else {
+            panic!("an unreachable server files nothing");
+        };
+        block_on(session.reply(reply())).unwrap();
+        assert!(matches!(
+            block_on(session.file_thread(&filing)),
+            Err(WriteReplyError::SessionOver)
+        ));
+
+        board.thread_waits(Thread {
+            closed: Some(Closing {
+                by: owl(),
+                at: UnixMillis::new(1),
+            }),
+            ..waiting(UnixMillis::new(0))
+        });
+        let mut closed = replying(&board);
+        assert!(matches!(
+            block_on(closed.file_thread(&filing)),
+            Err(WriteReplyError::Lost)
+        ));
+    }
+
+    #[test]
     fn only_a_designer_replies() {
         let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
         let ports = FakeRoostPorts::default();
@@ -378,5 +438,9 @@ mod designer {
         else {
             panic!("a builder cannot reply");
         };
+        assert!(matches!(
+            block_on(session.file_thread(&ThreadFiling::default())),
+            Err(WriteReplyError::NotADesigner)
+        ));
     }
 }

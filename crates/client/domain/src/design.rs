@@ -106,6 +106,7 @@ mod tests {
                 design_agent: on,
                 awaited,
                 proposals: Vec::new(),
+                untitled: false,
             },
             questions: Vec::new(),
         }

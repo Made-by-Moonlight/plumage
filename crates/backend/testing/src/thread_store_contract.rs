@@ -76,6 +76,7 @@ fn started(id: &str) -> Result<Thread, Breach> {
         design_agent: false,
         awaited: None,
         proposals: Vec::new(),
+        untitled: false,
     })
 }
 
@@ -141,6 +142,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
             at: UnixMillis::new(20),
         }),
         design_agent: true,
+        untitled: true,
         awaited: Some(Awaited {
             asked_at: UnixMillis::new(17),
             hold: Some(ReplyHold {

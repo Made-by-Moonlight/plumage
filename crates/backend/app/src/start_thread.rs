@@ -6,10 +6,11 @@ use plumage_kernel::{
 
 use crate::{Clock, ItemStoreError, ThreadChange, ThreadStore, UpdateError};
 
-/// A thread a person starts.
+/// A thread a person starts. A designer answers in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewThread {
-    pub title: Title,
+    /// Left out, it is named after the first words of `first` until somebody names it.
+    pub title: Option<Title>,
     pub tags: BTreeSet<Tag>,
     pub repo: Option<RepoName>,
     /// Other repos that work drafted in it reads.
@@ -17,8 +18,6 @@ pub struct NewThread {
     pub by: PlumeName,
     /// What they say first, if anything.
     pub first: Option<Prose>,
-    /// Whether a designer plume answers in it.
-    pub design_agent: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -31,8 +30,8 @@ pub enum StartThreadError {
 
 const MOST_NAMES: u32 = 100;
 
-/// Starts a design thread, named after its title. A second thread with the same title is
-/// numbered. Starting the very same thread again, as after a lost reply, gives the one started.
+/// Starts a design thread, named after its title, or after the first words said in it. A second
+/// thread with the same title is numbered. Starting the very same thread again, as after a lost reply, gives the one started.
 pub struct StartThread<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -41,6 +40,12 @@ pub struct StartThread<'a, S, C> {
 impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
     pub async fn run(&self, new: NewThread) -> Result<Thread, StartThreadError> {
         let now = self.clock.now();
+        let title = match (&new.title, &new.first) {
+            (Some(title), _) => title.clone(),
+            (None, Some(first)) => Title::from_words(first.as_str()),
+            (None, None) => Title::from_words(""),
+        };
+        let untitled = new.title.is_none();
         let messages: Vec<Message> = new
             .first
             .iter()
@@ -59,15 +64,15 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 .eq(messages.iter().map(|message| (&message.by, &message.text)))
         };
         for number in 1..=MOST_NAMES {
-            let id = ThreadId::from_title(new.title.as_str(), number);
+            let id = ThreadId::from_title(title.as_str(), number);
             if let Some(stored) = self.store.thread(&id).await.map_err(unavailable)? {
                 let thread = stored.thread;
-                let repeated = thread.title == new.title
+                let repeated = thread.title == title
+                    && thread.untitled == untitled
                     && thread.started_by == new.by
                     && thread.tags == new.tags
                     && thread.repo == new.repo
                     && thread.reads == new.reads
-                    && thread.design_agent == new.design_agent
                     && thread.decisions.is_empty()
                     && said(&thread);
                 if repeated {
@@ -77,7 +82,7 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
             }
             let thread = Thread {
                 id,
-                title: new.title.clone(),
+                title: title.clone(),
                 tags: new.tags.clone(),
                 repo: new.repo.clone(),
                 reads: new.reads.clone(),
@@ -88,15 +93,13 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 drafts: Vec::new(),
                 sent: Vec::new(),
                 closed: None,
-                design_agent: new.design_agent,
-                awaited: messages
-                    .first()
-                    .filter(|_| new.design_agent)
-                    .map(|first| Awaited {
-                        asked_at: first.at,
-                        hold: None,
-                    }),
+                design_agent: true,
+                awaited: messages.first().map(|first| Awaited {
+                    asked_at: first.at,
+                    hold: None,
+                }),
                 proposals: Vec::new(),
+                untitled,
             };
             let change = ThreadChange {
                 thread,

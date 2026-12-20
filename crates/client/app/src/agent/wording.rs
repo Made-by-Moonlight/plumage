@@ -4,7 +4,8 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
-    CheckCommand, Decision, PlumeName, Prose, Question, Remark, Statement, Step, Turn, Verdict,
+    CheckCommand, Decision, PlumeName, Prose, Question, Remark, RepoName, Statement, Step, Tag,
+    Thread, ThreadFiling, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
@@ -53,6 +54,8 @@ pub enum AgentCall {
     },
     /// A designer's answer in its thread, with what it proposes.
     Reply(Reply),
+    /// A designer names and files its thread.
+    FileThread(ThreadFiling),
 }
 
 /// Text for the agent, which is a model: it says what to do next.
@@ -79,8 +82,8 @@ impl AgentAnswer {
     }
 }
 
-const ONLY_REPLY: &str = "You are this thread's designer, so your one tool besides `whoami` is \
-     `reply`. You hold no item. Call `reply` with your answer, then end your turn.";
+const ONLY_REPLY: &str = "You are this thread's designer, so your tools besides `whoami` are \
+     `file_thread` and `reply`. You hold no item. Call `reply` with your answer, then end your turn.";
 const NOT_A_DESIGNER: &str = "Only a designer replies in a design thread, and you are not one. \
      Call `whoami` again and follow what it returns.";
 
@@ -92,6 +95,10 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 AgentCall::Whoami => match self.designer_whoami(&thread).await {
                     Ok(whoami) => AgentAnswer::done(introduce(&whoami)),
                     Err(error) => AgentAnswer::failed(no_answer(&error)),
+                },
+                AgentCall::FileThread(filing) => match self.file_thread(&filing).await {
+                    Ok(thread) => AgentAnswer::done(filed(&thread)),
+                    Err(error) => AgentAnswer::failed(filing_refused(&error)),
                 },
                 AgentCall::Reply(reply) => match self.reply(reply).await {
                     Ok(()) => AgentAnswer::done(format!(
@@ -107,7 +114,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             };
         }
         match call {
-            AgentCall::Reply(_) => AgentAnswer::failed(NOT_A_DESIGNER),
+            AgentCall::Reply(_) | AgentCall::FileThread(_) => AgentAnswer::failed(NOT_A_DESIGNER),
             AgentCall::Whoami => match self.whoami().await {
                 Ok(whoami) => AgentAnswer::done(introduce(&whoami)),
                 Err(error) => AgentAnswer::failed(no_answer(&error)),
@@ -292,6 +299,41 @@ fn introduce(whoami: &Whoami) -> String {
     }
 }
 
+fn filed(thread: &Thread) -> String {
+    let tags: Vec<&str> = thread.tags.iter().map(Tag::as_str).collect();
+    let reads: Vec<&str> = thread.reads.iter().map(RepoName::as_str).collect();
+    format!(
+        "The thread is filed as \"{}\", tags: {}, repo: {}, reads: {}. A person can change it. \
+         Now call `reply` with your answer.",
+        thread.title.as_str(),
+        none_if_empty(&tags),
+        thread.repo.as_ref().map_or("none", RepoName::as_str),
+        none_if_empty(&reads),
+    )
+}
+
+fn none_if_empty(names: &[&str]) -> String {
+    if names.is_empty() {
+        "none".to_owned()
+    } else {
+        names.join(", ")
+    }
+}
+
+fn filing_refused(error: &WriteReplyError) -> String {
+    match error {
+        WriteReplyError::Refused(why) => format!(
+            "The thread was not filed: {why}. A title is one line; tags and repos are lowercase \
+             words joined by hyphens, and a repo is one of this roost's. Fix that and call \
+             `file_thread` again, or leave it and call `reply`."
+        ),
+        WriteReplyError::NotADesigner
+        | WriteReplyError::SessionOver
+        | WriteReplyError::Lost
+        | WriteReplyError::NotWritten(_) => reply_refused(error),
+    }
+}
+
 fn reply_refused(error: &WriteReplyError) -> String {
     match error {
         WriteReplyError::NotADesigner => NOT_A_DESIGNER.to_owned(),
@@ -311,6 +353,12 @@ fn reply_refused(error: &WriteReplyError) -> String {
     }
 }
 
+const FILING: &str = "File the thread from the conversation, as a person would: call \
+     `file_thread` before `reply` with a short `title` that says what is being worked out, its \
+     `tags`, the `repo` the work is for, and `reads`, other repos to read. Set only what the \
+     conversation tells you, and change it when the conversation moves on. A person can change it \
+     back. If the thread is untitled, give it a title.";
+
 const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and which you would \
      take and why. Ground it in the code: name the files you looked at. If the thread is ready for \
      it, propose one decision with the work items that carry it out, each with an outcome that \
@@ -324,7 +372,7 @@ fn design_brief(job: &DesignJob) -> String {
         "You are {}, the designer of design thread {} (\"{}\"). A person is working out what to \
          build and waits for your answer to what they wrote last.\n\nYour folder, {}, holds a \
          fresh checkout of the latest default branch to read. Do not commit or push: nothing you \
-         change there is kept.\n\n{DESIGNING}\n\nCall `reply` once, with your answer in `text`. \
+         change there is kept.\n\n{DESIGNING}\n\n{FILING}\n\nCall `reply` once, with your answer in `text`. \
          Add `decision` to propose one, and `drafts` for the work. Without a `decision`, drafts \
          carry out the decision named in `carries_out`. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
         job.plume,
@@ -333,8 +381,19 @@ fn design_brief(job: &DesignJob) -> String {
         job.folder.display(),
     );
     let mut content = Content::default();
+    let untitled = thread
+        .untitled
+        .then_some("untitled; its title is its first words");
     content.field("Thread", Some(thread.title.as_str()));
+    content.field("Named", untitled);
     content.field("Repo", thread.repo.as_ref());
+    let reads: Vec<&str> = thread.reads.iter().map(RepoName::as_str).collect();
+    content.field("Reads", (!reads.is_empty()).then(|| reads.join(", ")));
+    let repos: Vec<&str> = job.repos.iter().map(RepoName::as_str).collect();
+    content.field(
+        "Repos it may be filed under",
+        (!repos.is_empty()).then(|| repos.join(", ")),
+    );
     let tags: Vec<&str> = thread
         .tags
         .iter()

@@ -213,17 +213,15 @@ class FakeDesk implements DesignDesk {
   }
 
   @override
-  Future<Started> startThread(
-    String title,
-    String tags,
-    String repo,
-    String first, {
-    required bool designAgent,
-  }) async {
-    final agent = designAgent ? '|agent' : '';
-    final refused = await did('start $title|$tags|$repo|$first$agent');
+  Future<Started> startThread(String first, String tags) async {
+    final refused = await did('start $first|$tags');
     return (thread: refused == null ? 'new-thread' : null, failure: refused);
   }
+
+  @override
+  Future<DesignFailure?> file(String thread, FilingInput filing) => did(
+    'file $thread ${filing.title}|${filing.tags}|${filing.repo}|${filing.reads}',
+  );
 
   @override
   Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
@@ -332,11 +330,14 @@ ThreadDto thread({
   String? closedBy,
   DesigningKind designing = DesigningKind.off,
   List<ProposalDto> proposed = const [],
+  bool untitled = false,
 }) => ThreadDto(
   id: id,
   title: title,
+  untitled: untitled,
   tags: const ['auth', 'sessions'],
   repo: 'plumage',
+  reads: const [],
   startedBy: 'ana',
   active: '2 min ago',
   closedBy: closedBy,
@@ -618,8 +619,10 @@ const brainsDecision = DecisionDto(
 ThreadDto brainsThread() => const ThreadDto(
   id: 'brains',
   title: 'Where brains live',
+  untitled: false,
   tags: ['brains'],
   repo: 'plumage',
+  reads: [],
   startedBy: 'bob',
   active: '1 min ago',
   summary: '1 decision',

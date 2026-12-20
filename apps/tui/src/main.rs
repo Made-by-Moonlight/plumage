@@ -332,8 +332,6 @@ struct DraftArgs {
 }
 
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
-const DESIGN_AGENT: &str =
-    "Have a designer plume answer in it. It reads the repo and only proposes";
 
 #[derive(Debug, Subcommand)]
 enum DesignCommand {
@@ -348,7 +346,13 @@ enum DesignCommand {
         about = "Start a design thread, to work out what to build before it goes on the board."
     )]
     NewThread {
-        title: String,
+        #[arg(
+            required = true,
+            help = "What you want to work out, in your own words; a designer answers and files it"
+        )]
+        words: Vec<String>,
+        #[arg(long, help = "Name it yourself; left out, the designer names it")]
+        title: Option<String>,
         #[arg(
             long = "tag",
             help = "Work drafted in it gets these tags unless it names its own"
@@ -362,12 +366,8 @@ enum DesignCommand {
                     for more"
         )]
         reads: Vec<RepoName>,
-        #[arg(long = "say", help = "What you say first")]
-        text: Option<Prose>,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
-        #[arg(long, help = DESIGN_AGENT)]
-        design_agent: bool,
     },
     #[command(about = "Turn a thread's design agent on, or off with --off.")]
     DesignAgent {
@@ -440,14 +440,23 @@ enum DesignCommand {
         person: Option<PlumeName>,
     },
     #[command(
-        about = "Set the repos that work drafted in a design thread reads, unless a draft names \
-                 its own; drafts sent before keep theirs."
+        about = "Rename or refile a design thread: its title, tags, repo and the repos work drafted \
+                 in it reads. What you leave out stays; drafts sent before keep theirs."
     )]
     EditThread {
         thread: ThreadId,
+        #[arg(long, help = "A new title")]
+        title: Option<String>,
+        #[arg(long = "tag", help = "A tag; replaces them all; repeat for more")]
+        tags: Vec<Tag>,
+        #[arg(long, conflicts_with = "tags", help = "Have no tags")]
+        no_tags: bool,
+        #[arg(long, help = "The repo the work drafted in it is for")]
+        repo: Option<RepoName>,
+        #[arg(long, conflicts_with = "repo", help = "Have it in no repo")]
+        no_repo: bool,
         #[arg(
             long = "read",
-            required_unless_present = "no_reads",
             help = "Another repo to read; replaces them all; repeat for more"
         )]
         reads: Vec<RepoName>,

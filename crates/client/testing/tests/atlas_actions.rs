@@ -235,12 +235,11 @@ mod atlas_actions {
         let designing = DesignActions { api: &atlas.design };
         let thread = block_on(designing.start(&NewThread {
             reads: Vec::new(),
-            title: Title::parse("Token lives").unwrap(),
+            title: Some(Title::parse("Token lives").unwrap()),
             tags: Vec::new(),
             repo: None,
             by: tawny(),
             first: None,
-            design_agent: false,
         }))
         .unwrap();
         block_on(designing.decide(

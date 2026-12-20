@@ -5,7 +5,8 @@ use plumage_client_app::{
 use plumage_kernel::{
     AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
     Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose,
-    QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
+    QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadFiling, ThreadId, Title,
+    UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
 
@@ -189,7 +190,40 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
             .iter()
             .map(proposal)
             .collect::<Result<_, _>>()?,
+        untitled: sent.untitled,
     })
+}
+
+fn names<T: ToString>(names: impl IntoIterator<Item = T>) -> pb::Names {
+    pb::Names {
+        names: names.into_iter().map(|name| name.to_string()).collect(),
+    }
+}
+
+fn filing_request(id: &ThreadId, filing: &ThreadFiling) -> pb::FileThreadRequest {
+    pb::FileThreadRequest {
+        id: id.to_string(),
+        title: filing
+            .title
+            .as_ref()
+            .map(|title| title.as_str().to_owned())
+            .unwrap_or_default(),
+        tags: filing.tags.as_ref().map(names),
+        repo: filing.repo.as_ref().map(|repo| sent(repo.as_ref())),
+        reads: filing.reads.as_ref().map(names),
+    }
+}
+
+impl GrpcBoardApi {
+    async fn filed(&self, id: &ThreadId, filing: &ThreadFiling) -> Result<Thread, DesignApiError> {
+        let response = self
+            .design
+            .clone()
+            .file_thread(filing_request(id, filing))
+            .await
+            .map_err(into_design_error)?;
+        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
 }
 
 fn required_decision(
@@ -264,6 +298,14 @@ impl Replies for GrpcBoardApi {
             .await
             .map_err(into_design_error)?;
         thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn file_thread(
+        &self,
+        id: &ThreadId,
+        filing: &ThreadFiling,
+    ) -> Result<Thread, DesignApiError> {
+        self.filed(id, filing).await
     }
 
     async fn reply(
@@ -347,12 +389,16 @@ impl DesignApi for GrpcBoardApi {
             .design
             .clone()
             .start_thread(pb::StartThreadRequest {
-                title: new.title.as_str().to_owned(),
+                title: new
+                    .title
+                    .as_ref()
+                    .map(|title| title.as_str().to_owned())
+                    .unwrap_or_default(),
                 tags: new.tags.iter().map(ToString::to_string).collect(),
                 repo: sent(new.repo.as_ref()),
                 by: new.by.to_string(),
                 text: sent(new.first.as_ref()),
-                design_agent: new.design_agent,
+                design_agent: true,
                 reads: new.reads.iter().map(ToString::to_string).collect(),
             })
             .await
@@ -398,17 +444,8 @@ impl DesignApi for GrpcBoardApi {
         thread(response.into_inner().thread.as_ref()).map_err(unreadable)
     }
 
-    async fn set_reads(&self, id: &ThreadId, reads: &[RepoName]) -> Result<Thread, DesignApiError> {
-        let response = self
-            .design
-            .clone()
-            .set_thread_reads(pb::SetThreadReadsRequest {
-                id: id.to_string(),
-                reads: reads.iter().map(ToString::to_string).collect(),
-            })
-            .await
-            .map_err(into_design_error)?;
-        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    async fn file(&self, id: &ThreadId, filing: &ThreadFiling) -> Result<Thread, DesignApiError> {
+        self.filed(id, filing).await
     }
 
     async fn record_decision(

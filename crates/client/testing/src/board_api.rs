@@ -15,7 +15,7 @@ use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
     ItemKind, ItemName, Message, Opening, PlumeName, PlumePresence, PlumeRole, Proposal, Prose,
     Question, QuestionId, ReleaseReason, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread,
-    ThreadId, UnixMillis, Verdict, Withdrawal,
+    ThreadFiling, ThreadId, UnixMillis, Verdict, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -1093,6 +1093,27 @@ impl FakeBoardApi {
         thread.awaited = None;
         Ok(thread.clone())
     }
+
+    fn file_thread_now(
+        &self,
+        id: &ThreadId,
+        filing: &ThreadFiling,
+    ) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        state.replied("file_thread")?;
+        let thread = state
+            .threads
+            .iter_mut()
+            .find(|known| &known.id == id)
+            .ok_or(DesignApiError::ThreadNotFound)?;
+        if let Some(closing) = &thread.closed {
+            return Err(DesignApiError::ThreadClosed {
+                by: closing.by.clone(),
+            });
+        }
+        *thread = filing.applied_to(thread);
+        Ok(thread.clone())
+    }
 }
 
 impl Replies for FakeBoardApi {
@@ -1113,6 +1134,15 @@ impl Replies for FakeBoardApi {
     ) -> Result<Thread, DesignApiError> {
         self.answering().await;
         self.keep_reply_now(id, plume, let_go)
+    }
+
+    async fn file_thread(
+        &self,
+        id: &ThreadId,
+        filing: &ThreadFiling,
+    ) -> Result<Thread, DesignApiError> {
+        self.answering().await;
+        self.file_thread_now(id, filing)
     }
 
     async fn reply(

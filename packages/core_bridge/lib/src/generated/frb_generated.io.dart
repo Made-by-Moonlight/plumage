@@ -83,6 +83,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  FilingInput dco_decode_box_autoadd_filing_input(dynamic raw);
+
+  @protected
   MessageDto dco_decode_box_autoadd_message_dto(dynamic raw);
 
   @protected
@@ -153,6 +156,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EntryKind dco_decode_entry_kind(dynamic raw);
+
+  @protected
+  FilingInput dco_decode_filing_input(dynamic raw);
 
   @protected
   FocusDto dco_decode_focus_dto(dynamic raw);
@@ -398,6 +404,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
+  FilingInput sse_decode_box_autoadd_filing_input(SseDeserializer deserializer);
+
+  @protected
   MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer);
 
   @protected
@@ -472,6 +481,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   EntryKind sse_decode_entry_kind(SseDeserializer deserializer);
+
+  @protected
+  FilingInput sse_decode_filing_input(SseDeserializer deserializer);
 
   @protected
   FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
@@ -755,6 +767,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_filing_input(
+    FilingInput self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_message_dto(
     MessageDto self,
     SseSerializer serializer,
@@ -843,6 +861,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_entry_kind(EntryKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_filing_input(FilingInput self, SseSerializer serializer);
 
   @protected
   void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);

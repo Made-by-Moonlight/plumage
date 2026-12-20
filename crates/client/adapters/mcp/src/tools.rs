@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
 use plumage_kernel::{
     CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line, NameError,
-    Outcome, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag, TextError, ThreadId,
-    Title, TitleError, Verdict,
+    Outcome, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag, TextError,
+    ThreadFiling, ThreadId, Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -18,6 +19,9 @@ const ASK: &str = "ask";
 const WITHDRAW_QUESTION: &str = "withdraw_question";
 const RELEASE: &str = "release";
 const REPLY: &str = "reply";
+const FILE_THREAD: &str = "file_thread";
+const TAGS: &str = "tags";
+const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
 const VERDICT: &str = "verdict";
@@ -26,7 +30,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `file_thread` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -113,6 +117,15 @@ struct ReplyArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct FilingArguments {
+    title: Option<String>,
+    tags: Option<Vec<String>>,
+    repo: Option<String>,
+    reads: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DecisionArgument {
     decided: String,
     why: String,
@@ -190,6 +203,35 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
             .into_iter()
             .collect(),
         needs: names("needs", draft.needs, ItemName::parse)?,
+    })
+}
+
+fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
+    let repos = |raw: Vec<String>| -> Result<BTreeSet<RepoName>, CallProblem> {
+        raw.iter()
+            .map(|repo| text("reads", RepoName::parse(repo)))
+            .collect()
+    };
+    Ok(ThreadFiling {
+        title: arguments
+            .title
+            .filter(|title| !title.trim().is_empty())
+            .map(|title| Title::parse(&title).map_err(CallProblem::Title))
+            .transpose()?,
+        tags: arguments
+            .tags
+            .map(|tags| names("tags", Some(tags), Tag::parse))
+            .transpose()?,
+        repo: arguments
+            .repo
+            .map(|repo| {
+                let repo = repo.trim();
+                (!repo.is_empty())
+                    .then(|| text("repo", RepoName::parse(repo)))
+                    .transpose()
+            })
+            .transpose()?,
+        reads: arguments.reads.map(repos).transpose()?,
     })
 }
 
@@ -283,6 +325,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
             })
         }
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
+        FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
         unknown => Err(CallProblem::UnknownTool(unknown.to_owned())),
     }
 }
@@ -390,8 +433,40 @@ pub(crate) fn definitions() -> Vec<Tool> {
             )],
             &[],
         ),
+        file_thread_tool(),
         reply_tool(),
     ]
+}
+
+fn file_thread_tool() -> Tool {
+    tool(
+        FILE_THREAD,
+        "Designer only: name and file your design thread from what the conversation is about, as \
+         a person would. Give only what you set or change; the rest stays. A person sees it and \
+         can change it. Call it before `reply`; it does not end your work.",
+        &[],
+        &[
+            (
+                "title",
+                "A short title saying what is being worked out, in one line.",
+            ),
+            (
+                TAGS,
+                "Lowercase words joined by hyphens that say what it touches. Replaces them all; \
+                 an empty list leaves none.",
+            ),
+            (
+                "repo",
+                "The repo the work is for, one of the roost's. An empty string files it under \
+                 none.",
+            ),
+            (
+                READS,
+                "Other repos work drafted in it reads. Replaces them all; an empty list leaves \
+                 none.",
+            ),
+        ],
+    )
 }
 
 fn reply_tool() -> Tool {
@@ -436,6 +511,9 @@ fn tool(
         .chain(optional)
         .map(|(field, meaning)| {
             let schema = match *field {
+                TAGS | READS => {
+                    json!({"type": "array", "items": {"type": "string"}, "description": meaning})
+                }
                 VERDICT => {
                     json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
                 }
@@ -530,6 +608,20 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn a_designer_files_only_what_it_names() {
+        let arguments = json!({"title": "Token lives", "tags": [], "repo": ""});
+        let AgentCall::FileThread(filing) = parse("file_thread", object(arguments)).unwrap() else {
+            panic!("not a filing");
+        };
+        assert_eq!(filing.title.unwrap().as_str(), "Token lives");
+        assert_eq!(filing.tags, Some(std::collections::BTreeSet::new()));
+        assert_eq!(filing.repo, Some(None));
+        assert_eq!(filing.reads, None);
+        let bad = json!({"reads": ["Not A Repo!"]});
+        assert!(parse("file_thread", object(bad)).is_err());
     }
 
     #[test]

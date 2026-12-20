@@ -11,7 +11,8 @@ service DesignService {
   // Every thread, open ones first and each with the one active last first, with the questions plumes
   // asked about the items that came from it.
   rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse);
-  // Starts a thread, named after its title. Starting the very same thread again returns the first.
+  // Starts a thread, named after its title, or after the first words said in it when it has none yet.
+  // A designer answers in it. Starting the very same thread again returns the first.
   rpc StartThread(StartThreadRequest) returns (StartThreadResponse);
   // Adds a message to an open thread.
   rpc SayInThread(SayInThreadRequest) returns (SayInThreadResponse);
@@ -50,6 +51,9 @@ service DesignService {
   rpc DiscardProposal(DiscardProposalRequest) returns (DiscardProposalResponse);
   // Sets the repos that work drafted in an open thread reads, in place of those it had. Safe to repeat.
   rpc SetThreadReads(SetThreadReadsRequest) returns (SetThreadReadsResponse);
+  // Names and files an open thread: its title, tags, repo and the repos it reads. A person or the
+  // thread's designer may. Only what is set changes; its id stays. Safe to repeat.
+  rpc FileThread(FileThreadRequest) returns (FileThreadResponse);
 }
 
 message Message {
@@ -152,6 +156,8 @@ message Thread {
   repeated Proposal proposals = 14;
   // Other repos that work drafted in it reads, unless a draft names its own.
   repeated string reads = 15;
+  // Nobody named it yet: its title is the first words said in it.
+  bool untitled = 16;
 }
 
 message ThreadView {
@@ -170,13 +176,15 @@ message ListThreadsResponse {
 }
 
 message StartThreadRequest {
+  // May be left out when it has text: the thread is then named after its first words, until a person
+  // or its designer names it.
   string title = 1;
   repeated string tags = 2;
   string repo = 3;
   string by = 4;
-  // What they say first. May be left out.
+  // What they say first. May be left out when it has a title.
   string text = 5;
-  // Whether a designer plume answers in it.
+  // Ignored: a designer answers in every new thread. SwitchDesignAgent turns it off.
   bool design_agent = 6;
   // Other repos that work drafted in it reads.
   repeated string reads = 7;
@@ -350,5 +358,26 @@ message SetThreadReadsRequest {
 }
 
 message SetThreadReadsResponse {
+  Thread thread = 1;
+}
+
+// A list that is set, even when it is empty.
+message Names {
+  repeated string names = 1;
+}
+
+message FileThreadRequest {
+  string id = 1;
+  // Left empty, the title stays.
+  string title = 2;
+  // Not set, the tags stay; set and empty, it has none.
+  Names tags = 3;
+  // Not set, the repo stays; set and empty, it is in none.
+  optional string repo = 4;
+  // Not set, the repos it reads stay; set and empty, it reads none.
+  Names reads = 5;
+}
+
+message FileThreadResponse {
   Thread thread = 1;
 }

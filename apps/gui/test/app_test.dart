@@ -630,17 +630,33 @@ void main() {
       );
       await tester.tap(find.text('New thread'));
       await tester.pumpAndSettle();
-      await tester.enterText(field('Title'), 'Plume identity at scale');
+      expect(find.text('Title'), findsNothing);
+      expect(find.text('Design agent answers'), findsNothing);
       await tester.enterText(
-        field('Tags, separated by spaces'),
-        'auth sessions',
+        field('What do you want to work out?'),
+        'How should plumes prove who they are?',
       );
-      await tester.tap(find.text('Design agent answers'));
-      await tester.pump();
       await tester.tap(find.text('Start the thread'));
       await tester.pumpAndSettle();
+      expect(desk.calls, ['start How should plumes prove who they are?|']);
+      desk.calls.clear();
+
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(title: 'How should plumes prove…', untitled: true),
+          ]),
+          desk: desk,
+        ),
+      );
+      expect(find.text('untitled: the designer names it'), findsOneWidget);
+      await tester.tap(find.text('Name and file'));
+      await tester.pumpAndSettle();
+      await tester.enterText(field('Title'), 'Plume identity at scale');
+      await tester.tap(find.text('Keep it'));
+      await tester.pumpAndSettle();
       expect(desk.calls, [
-        'start Plume identity at scale|auth sessions|||agent',
+        'file plume-identity Plume identity at scale|auth sessions|plumage|',
       ]);
 
       await tester.pumpWidget(
@@ -858,6 +874,9 @@ void main() {
     });
 
     testWidgets('says plainly when no designer will reply', (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(
         app(
           design: designWith([thread(designing: DesigningKind.nobodyAround)]),
@@ -910,7 +929,9 @@ void main() {
       final said = ThreadDto(
         id: 'plume-identity',
         title: 'Plume identity at scale',
+        untitled: false,
         tags: const [],
+        reads: const [],
         startedBy: 'ana',
         active: 'now',
         summary: '',

@@ -8,12 +8,11 @@ mod threads {
         AcceptProposal, AcceptProposalError, AddItem, AnswerQuestion, AskQuestion, AssignItem,
         CloseThread, CloseThreadError, DecideQuestion, DecideQuestionError, Decided, DiscardDraft,
         DiscardDraftError, DiscardProposal, DiscardProposalError, DraftWork, DraftWorkError,
-        EditDecision, EditDecisionError, GetItem, KeepReply, KeepReplyError, ListThreads,
-        ListThreadsError, NewItem, NewThread, RecordDecision, RecordDecisionError, ReplyInThread,
-        ReplyInThreadError, RequestContext, SayInThread, SayInThreadError, SendDrafts,
-        SendDraftsError, SentDrafts, SetThreadReads, SetThreadReadsError, StartThread,
-        StartThreadError, SwitchDesignAgent, SwitchDesignAgentError, TakeReply, TakeReplyError,
-        WithdrawQuestion,
+        EditDecision, EditDecisionError, FileThread, FileThreadError, GetItem, KeepReply,
+        KeepReplyError, ListThreads, ListThreadsError, NewItem, NewThread, RecordDecision,
+        RecordDecisionError, ReplyInThread, ReplyInThreadError, RequestContext, SayInThread,
+        SayInThreadError, SendDrafts, SendDraftsError, SentDrafts, StartThread, StartThreadError,
+        SwitchDesignAgent, SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Proposed, Statement, Task,
@@ -22,7 +21,7 @@ mod threads {
     use plumage_kernel::{
         AnswerText, CheckCommand, Choices, Decision, DecisionId, DraftItem, ItemName, Line,
         Outcome, PlumeName, ProposalId, Prose, Question, QuestionId, RepoName, Ruling, Tag, Thread,
-        ThreadId, Title, UnixMillis,
+        ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     const LEASE: Lease = Lease {
@@ -70,15 +69,19 @@ mod threads {
                 store: &self.store,
                 clock: &self.clock,
             };
-            block_on(start.run(NewThread {
-                title: Title::parse(title).unwrap(),
+            let started = block_on(start.run(NewThread {
+                title: Some(Title::parse(title).unwrap()),
                 tags: [Tag::parse("auth").unwrap()].into(),
                 repo: Some(RepoName::parse("plumage").unwrap()),
                 reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: Some(Prose::parse("Plumes keep one token for life.").unwrap()),
-                design_agent: title.starts_with("Designed"),
-            }))
+            }))?;
+            if title.starts_with("Designed") {
+                return Ok(started);
+            }
+            let off = SwitchDesignAgent { store: &self.store };
+            Ok(block_on(off.run(&started.id, false)).unwrap())
         }
 
         fn say(&self, id: &ThreadId, text: &str) -> Result<Thread, SayInThreadError> {
@@ -612,15 +615,77 @@ mod threads {
     }
 
     #[test]
+    fn a_thread_started_with_only_words_is_named_after_them_and_answered() {
+        let world = World::new();
+        let start = StartThread {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let new = NewThread {
+            title: None,
+            tags: BTreeSet::new(),
+            repo: None,
+            reads: BTreeSet::new(),
+            by: plume("ethan"),
+            first: Some(Prose::parse("How should plumes pick a model for each item?").unwrap()),
+        };
+        let thread = block_on(start.run(new.clone())).unwrap();
+        assert!(thread.untitled);
+        assert_eq!(
+            thread.title.as_str(),
+            "How should plumes pick a model for each…"
+        );
+        assert_eq!(
+            thread.id.as_str(),
+            "how-should-plumes-pick-a-model-for-each"
+        );
+        assert!(thread.design_agent);
+        assert!(thread.awaited.is_some());
+        assert_eq!(block_on(start.run(new)).unwrap(), thread);
+
+        let file = FileThread {
+            store: &world.store,
+        };
+        let filing = ThreadFiling {
+            title: Some(Title::parse("Model per item").unwrap()),
+            tags: Some([Tag::parse("models").unwrap()].into()),
+            repo: Some(Some(RepoName::parse("plumage").unwrap())),
+            reads: None,
+        };
+        let filed = block_on(file.run(&thread.id, &filing)).unwrap();
+        assert!(!filed.untitled);
+        assert_eq!(filed.id, thread.id);
+        assert_eq!(filed.title.as_str(), "Model per item");
+        assert_eq!(filed.repo, Some(RepoName::parse("plumage").unwrap()));
+        assert_eq!(filed.messages, thread.messages);
+        assert_eq!(block_on(file.run(&thread.id, &filing)).unwrap(), filed);
+        let unfiled = ThreadFiling {
+            repo: Some(None),
+            tags: Some(BTreeSet::new()),
+            ..ThreadFiling::default()
+        };
+        let moved = block_on(file.run(&thread.id, &unfiled)).unwrap();
+        assert_eq!(moved.repo, None);
+        assert!(moved.tags.is_empty());
+        assert_eq!(moved.title, filed.title);
+    }
+
+    #[test]
     fn drafts_read_the_repos_their_thread_reads_unless_they_name_their_own() {
         let world = World::new();
         let thread = world.start("Tokens").unwrap();
         let reads: BTreeSet<RepoName> = [RepoName::parse("design").unwrap()].into();
-        let set = SetThreadReads {
+        let file = FileThread {
             store: &world.store,
         };
-        assert_eq!(block_on(set.run(&thread.id, &reads)).unwrap().reads, reads);
-        assert_eq!(block_on(set.run(&thread.id, &reads)).unwrap().reads, reads);
+        let reading = |reads: &BTreeSet<RepoName>| ThreadFiling {
+            reads: Some(reads.clone()),
+            ..ThreadFiling::default()
+        };
+        let set =
+            |id: &ThreadId, reads: &BTreeSet<RepoName>| block_on(file.run(id, &reading(reads)));
+        assert_eq!(set(&thread.id, &reads).unwrap().reads, reads);
+        assert_eq!(set(&thread.id, &reads).unwrap().reads, reads);
         let decision = world.decide(&thread.id, "Daily").unwrap().id;
         world
             .draft(&thread.id, &drafted("rotate", &decision, &[]))
@@ -647,23 +712,23 @@ mod threads {
         assert_eq!(read("frame"), own.reads);
 
         assert!(matches!(
-            block_on(set.run(&ThreadId::parse("ghost").unwrap(), &reads)),
-            Err(SetThreadReadsError::NotFound)
+            set(&ThreadId::parse("ghost").unwrap(), &reads),
+            Err(FileThreadError::NotFound)
         ));
         world.store.lose_next_updates(3);
         assert!(matches!(
-            block_on(set.run(&thread.id, &BTreeSet::new())),
-            Err(SetThreadReadsError::Contended)
+            set(&thread.id, &BTreeSet::new()),
+            Err(FileThreadError::Contended)
         ));
         world.close(&thread.id, true).unwrap();
         assert!(matches!(
-            block_on(set.run(&thread.id, &BTreeSet::new())),
-            Err(SetThreadReadsError::Closed { by }) if by == plume("ethan")
+            set(&thread.id, &BTreeSet::new()),
+            Err(FileThreadError::Closed { by }) if by == plume("ethan")
         ));
         world.store.set_unavailable(true);
         assert!(matches!(
-            block_on(set.run(&thread.id, &BTreeSet::new())),
-            Err(SetThreadReadsError::Unavailable(_))
+            set(&thread.id, &BTreeSet::new()),
+            Err(FileThreadError::Unavailable(_))
         ));
     }
 

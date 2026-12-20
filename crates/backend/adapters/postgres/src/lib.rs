@@ -653,13 +653,13 @@ async fn write_thread_row(
     let written = match change.expected {
         None => sqlx::query(
             "INSERT INTO threads (id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-             design_agent, asked_at, held_by, held_since, held_until, reads) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+             design_agent, asked_at, held_by, held_since, held_until, reads, untitled) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
         ),
         Some(_) => sqlx::query(
             "UPDATE threads SET title = $2, tags = $3, repo = $4, started_by = $5, started_at = $6, \
              closed_by = $7, closed_at = $8, design_agent = $10, asked_at = $11, held_by = $12, \
-             held_since = $13, held_until = $14, reads = $15, revision = revision + 1 WHERE id = $1 AND revision = $9",
+             held_since = $13, held_until = $14, reads = $15, untitled = $16, revision = revision + 1 WHERE id = $1 AND revision = $9",
         ),
     }
     .bind(c.id)
@@ -677,6 +677,7 @@ async fn write_thread_row(
     .bind(c.held_since)
     .bind(c.held_until)
     .bind(c.reads)
+    .bind(c.untitled)
     .execute(connection)
     .await;
     match written {
@@ -836,7 +837,7 @@ async fn read_thread(
 ) -> Result<Option<StoredThread>, ItemStoreError> {
     let thread: Option<ThreadRow> = sqlx::query_as(
         "SELECT id, title, tags, repo, started_by, started_at, closed_by, closed_at, revision, \
-         design_agent, asked_at, held_by, held_since, held_until, reads FROM threads WHERE id = $1",
+         design_agent, asked_at, held_by, held_since, held_until, reads, untitled FROM threads WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(&mut *connection)

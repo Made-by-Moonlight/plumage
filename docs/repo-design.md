@@ -788,3 +788,18 @@ So prose is fixed and small, and enforced by `just check`:
 - Every `AssignItem` notes when a roost last asked for work in each of its repos (`work_asked`).
   `GetItem` returns them with the repos an item needs, and an open item that waits on a repo no
   roost asked about in ten minutes says so in `plumage show` and the app's item sheet.
+
+### Built in the free-form design slice
+
+- Starting a thread asks only what the person wants to work out. `StartThreadRequest.title` may be
+  empty when it has text: the thread is then named after its first words (`kernel`
+  `Title::from_words`) and marked `untitled`, and its id comes from that name and never changes.
+  A designer answers every new thread; `design_agent` in the request is ignored, and
+  `plumage design-agent --off` still turns it off for one thread.
+- `FileThread` sets any of a thread's title, tags, repo and the repos it reads, and leaves the
+  rest; `SetThreadReads` is now a filing of reads alone. A person files with `plumage edit-thread`
+  or the app's Name and file; a designer with its `file_thread` tool, before `reply`. Filing does
+  not reach the board, so the designer may do it, and the person sees and can change it.
+- `untitled` is a new field and column (migration 0013), so older clients see the first words as
+  the title. An older server refuses a thread without a title and knows no `FileThread`; the
+  client then says the server is older than it.

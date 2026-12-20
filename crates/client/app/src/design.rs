@@ -1,7 +1,7 @@
 use plumage_client_domain::DesignView;
 use plumage_kernel::{
     AnswerText, Decision, DecisionId, DraftItem, Fault, ItemName, PlumeName, ProposalId, Prose,
-    QuestionId, RepoName, Ruling, Thread, ThreadId,
+    QuestionId, RepoName, Ruling, Thread, ThreadFiling, ThreadId,
 };
 
 use crate::{DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts};
@@ -635,14 +635,15 @@ impl<A: DesignApi> DesignActions<'_, A> {
             .map_err(start_thread_failed)
     }
 
-    /// Sets the repos that work drafted in the thread reads, in place of those it had.
-    pub async fn set_reads(
+    /// Names and files the thread: its title, tags, repo and the repos work drafted in it reads.
+    /// Only what the filing sets changes.
+    pub async fn file(
         &self,
         id: &ThreadId,
-        reads: &[RepoName],
+        filing: &ThreadFiling,
     ) -> Result<Thread, SayInThreadError> {
         self.api
-            .set_reads(id, reads)
+            .file(id, filing)
             .await
             .map_err(say_in_thread_failed)
     }

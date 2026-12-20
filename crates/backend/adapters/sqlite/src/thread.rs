@@ -26,6 +26,7 @@ pub struct ThreadRow {
     held_since: Option<i64>,
     held_until: Option<i64>,
     reads: String,
+    untitled: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -118,6 +119,7 @@ pub struct ThreadColumns<'a> {
     pub held_since: Option<i64>,
     pub held_until: Option<i64>,
     pub reads: String,
+    pub untitled: bool,
 }
 
 impl<'a> ThreadColumns<'a> {
@@ -140,6 +142,7 @@ impl<'a> ThreadColumns<'a> {
             held_since: hold(thread).map(|hold| hold.since.get()),
             held_until: hold(thread).map(|hold| hold.until.get()),
             reads: joined(thread.reads.iter().map(RepoName::as_str), "\n"),
+            untitled: thread.untitled,
         }
     }
 }
@@ -486,6 +489,7 @@ impl ThreadRows {
                 design_agent: thread.design_agent,
                 awaited,
                 proposals: made,
+                untitled: thread.untitled,
                 id,
             },
             revision: Revision(revision),

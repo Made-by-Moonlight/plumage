@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1924831823;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1775289091;
 
 // Section: executor
 
@@ -823,6 +823,61 @@ fn wire__crate__api__BoardClient_edit_item_impl(
         },
     )
 }
+fn wire__crate__api__BoardClient_file_thread_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_file_thread",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_thread = <String>::sse_decode(&mut deserializer);
+            let api_filing = <crate::api::FilingInput>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::DesignFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::file_thread(
+                        &*api_that_guard,
+                        &api_thread,
+                        api_filing,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__BoardClient_item_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -1308,11 +1363,8 @@ fn wire__crate__api__BoardClient_start_thread_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
             >>::sse_decode(&mut deserializer);
-            let api_title = <String>::sse_decode(&mut deserializer);
-            let api_tags = <String>::sse_decode(&mut deserializer);
-            let api_repo = <String>::sse_decode(&mut deserializer);
             let api_first = <String>::sse_decode(&mut deserializer);
-            let api_design_agent = <bool>::sse_decode(&mut deserializer);
+            let api_tags = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::DesignFailure>((move || {
@@ -1332,11 +1384,8 @@ fn wire__crate__api__BoardClient_start_thread_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::BoardClient::start_thread(
                         &*api_that_guard,
-                        &api_title,
-                        &api_tags,
-                        &api_repo,
                         &api_first,
-                        api_design_agent,
+                        &api_tags,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })())
@@ -1972,6 +2021,22 @@ impl SseDecode for crate::api::EntryKind {
             2 => crate::api::EntryKind::Question,
             3 => crate::api::EntryKind::Proposal,
             _ => unreachable!("Invalid variant for EntryKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::FilingInput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_tags = <String>::sse_decode(deserializer);
+        let mut var_repo = <String>::sse_decode(deserializer);
+        let mut var_reads = <String>::sse_decode(deserializer);
+        return crate::api::FilingInput {
+            title: var_title,
+            tags: var_tags,
+            repo: var_repo,
+            reads: var_reads,
         };
     }
 }
@@ -2687,8 +2752,10 @@ impl SseDecode for crate::api::ThreadDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_untitled = <bool>::sse_decode(deserializer);
         let mut var_tags = <Vec<String>>::sse_decode(deserializer);
         let mut var_repo = <Option<String>>::sse_decode(deserializer);
+        let mut var_reads = <Vec<String>>::sse_decode(deserializer);
         let mut var_startedBy = <String>::sse_decode(deserializer);
         let mut var_active = <String>::sse_decode(deserializer);
         let mut var_closedBy = <Option<String>>::sse_decode(deserializer);
@@ -2705,8 +2772,10 @@ impl SseDecode for crate::api::ThreadDto {
         return crate::api::ThreadDto {
             id: var_id,
             title: var_title,
+            untitled: var_untitled,
             tags: var_tags,
             repo: var_repo,
+            reads: var_reads,
             started_by: var_startedBy,
             active: var_active,
             closed_by: var_closedBy,
@@ -2841,24 +2910,25 @@ fn pde_ffi_dispatcher_primary_impl(
         13 => wire__crate__api__BoardClient_draft_work_impl(port, ptr, rust_vec_len, data_len),
         14 => wire__crate__api__BoardClient_edit_decision_impl(port, ptr, rust_vec_len, data_len),
         15 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__BoardClient_switch_design_agent_impl(
+        16 => wire__crate__api__BoardClient_file_thread_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__BoardClient_switch_design_agent_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        27 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3396,6 +3466,24 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::EntryKind> for crate::api::En
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::FilingInput {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.title.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
+            self.repo.into_into_dart().into_dart(),
+            self.reads.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FilingInput {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::FilingInput> for crate::api::FilingInput {
+    fn into_into_dart(self) -> crate::api::FilingInput {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::FocusDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -3772,8 +3860,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::ThreadDto {
         [
             self.id.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
+            self.untitled.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
             self.repo.into_into_dart().into_dart(),
+            self.reads.into_into_dart().into_dart(),
             self.started_by.into_into_dart().into_dart(),
             self.active.into_into_dart().into_dart(),
             self.closed_by.into_into_dart().into_dart(),
@@ -4271,6 +4361,16 @@ impl SseEncode for crate::api::EntryKind {
             },
             serializer,
         );
+    }
+}
+
+impl SseEncode for crate::api::FilingInput {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.tags, serializer);
+        <String>::sse_encode(self.repo, serializer);
+        <String>::sse_encode(self.reads, serializer);
     }
 }
 
@@ -4826,8 +4926,10 @@ impl SseEncode for crate::api::ThreadDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.title, serializer);
+        <bool>::sse_encode(self.untitled, serializer);
         <Vec<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.repo, serializer);
+        <Vec<String>>::sse_encode(self.reads, serializer);
         <String>::sse_encode(self.started_by, serializer);
         <String>::sse_encode(self.active, serializer);
         <Option<String>>::sse_encode(self.closed_by, serializer);
