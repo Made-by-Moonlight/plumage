@@ -109,3 +109,77 @@ fn an_agent_that_varies_its_calls_keeps_renewing() {
     });
     assert!(world.count("renew") > 10);
 }
+
+fn issue_after(steps: impl IntoIterator<Item = FakeStep>, wait: std::time::Duration) -> String {
+    let world = World::with_item("a");
+    world
+        .0
+        .harnesses
+        .every_agent(agent([WHOAMI].into_iter().chain(steps)));
+    world.doing_after(wait);
+    let said = world.0.board.status_of(&name("a")).unwrap();
+    said.issue
+        .map(|line| line.as_str().to_owned())
+        .unwrap_or_default()
+}
+
+#[test]
+fn an_agent_that_goes_quiet_is_flagged_before_it_is_stopped() {
+    let issue = issue_after([FakeStep::Wait(MINUTE * 4)], MINUTE * 3);
+    assert_eq!(issue, "gone quiet");
+}
+
+#[test]
+fn an_agent_that_runs_long_is_flagged_while_it_still_runs() {
+    let varied = (0..2000).flat_map(|number| {
+        let title = format!("step {number}");
+        [
+            call(&number.to_string(), &title, ToolStatus::Running, ""),
+            FakeStep::Wait(SECOND * 10),
+            call(&number.to_string(), &title, ToolStatus::Succeeded, ""),
+        ]
+    });
+    let issue = issue_after(varied, MINUTE * 60 * 5);
+    assert_eq!(issue, "running for a long time");
+}
+
+#[test]
+fn an_agent_whose_command_keeps_failing_is_flagged() {
+    let failures = (0..10).flat_map(|number| {
+        [
+            call(&number.to_string(), "just check", ToolStatus::Running, ""),
+            FakeStep::Wait(SECOND * 10),
+            call(
+                &number.to_string(),
+                "just check",
+                ToolStatus::Failed,
+                "boom",
+            ),
+        ]
+    });
+    let world = World::with_item("a");
+    world
+        .0
+        .harnesses
+        .every_agent(agent([WHOAMI].into_iter().chain(failures)));
+    world.doing_after(SECOND * 60);
+    let said = world.0.board.status_of(&name("a")).unwrap();
+    assert_eq!(said.phase, Phase::Stuck);
+    assert_eq!(
+        said.issue.map(|line| line.as_str().to_owned()).as_deref(),
+        Some("the same command keeps failing")
+    );
+    assert!(!world.0.board.is_lapsed(&name("a")));
+}
+
+#[test]
+fn a_command_that_passes_again_is_no_longer_flagged() {
+    let steps = [
+        call("1", "just check", ToolStatus::Failed, ""),
+        call("2", "just check", ToolStatus::Failed, ""),
+        call("3", "just check", ToolStatus::Succeeded, ""),
+        call("4", "just check", ToolStatus::Failed, ""),
+        FakeStep::Wait(SECOND * 20),
+    ];
+    assert_eq!(issue_after(steps, SECOND * 15), "");
+}

@@ -6,7 +6,7 @@ use std::time::Duration;
 use plumage_kernel::{ItemName, Line, Phase, TextError, UnixMillis};
 
 use super::keeper::{Hold, Keeper};
-use super::pace::Watch;
+use super::pace::{Pace, Watch};
 use super::signal::{First, race};
 use crate::{
     Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, LoginNeeded,
@@ -65,6 +65,8 @@ struct Seen {
     current: Option<(String, ToolKind)>,
     last_call: Option<(String, ToolKind)>,
     repeats: u32,
+    failing: Option<(String, ToolKind)>,
+    failures: u32,
     last_words: String,
 }
 
@@ -73,24 +75,59 @@ impl Seen {
         self.repeats >= after
     }
 
-    fn observed(&self, quiet: Duration, after: u32) -> Result<StatusSaid, TextError> {
+    fn is_failing(&self, after: u32) -> bool {
+        self.failures >= after
+    }
+
+    fn count_outcome(&mut self, call: &ToolCall) {
+        let this = (call.title.clone(), call.kind);
+        match call.status {
+            ToolStatus::Failed => {
+                if self.failing.as_ref() == Some(&this) {
+                    self.failures += 1;
+                } else {
+                    self.failures = 1;
+                    self.failing = Some(this);
+                }
+            }
+            ToolStatus::Succeeded => {
+                if self.failing.as_ref() == Some(&this) {
+                    self.failing = None;
+                    self.failures = 0;
+                }
+            }
+            ToolStatus::Pending | ToolStatus::Running => {}
+        }
+    }
+
+    fn observed(&self, looks: &Looks) -> Result<StatusSaid, TextError> {
+        let (quiet, after) = (looks.quiet, looks.pace.looping_after);
         let current = self.current.as_ref().map(|(_, kind)| *kind);
         let doing = match current {
             Some(kind) => doing_with(kind),
             None => "between tool calls",
         };
         let looping = self.is_looping(after);
-        let phase = match (looping, current) {
+        let failing = self.is_failing(looks.pace.failing_after);
+        let phase = match (looping || failing, current) {
             (true, _) => Phase::Stuck,
             (false, Some(ToolKind::Edit | ToolKind::Delete | ToolKind::Move)) => Phase::Building,
             (false, Some(ToolKind::Execute)) => Phase::Checking,
             (false, _) => Phase::Reading,
         };
         let issue = if looping {
-            Some(Line::parse("repeating the same tool call")?)
+            Some("repeating the same tool call")
+        } else if failing {
+            Some("the same command keeps failing")
+        } else if looks.ran >= looks.pace.session / 4 * 3 {
+            Some("running for a long time")
+        } else if looks.quiet >= looks.patience / 2 {
+            Some("gone quiet")
         } else {
             None
-        };
+        }
+        .map(Line::parse)
+        .transpose()?;
         Ok(StatusSaid {
             phase,
             line: Line::parse(&format!("{doing}; quiet for {}s", quiet.as_secs()))?,
@@ -111,6 +148,9 @@ impl Seen {
     fn take_in(&mut self, event: HarnessEvent) {
         if let HarnessEvent::ToolStarted(call) = &event {
             self.count_repeat(call);
+        }
+        if let HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) = &event {
+            self.count_outcome(call);
         }
         match event {
             HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) => {
@@ -144,6 +184,13 @@ impl Seen {
 
 fn said_usage_limit(words: &str) -> bool {
     words.to_lowercase().contains("individual quota reached")
+}
+
+struct Looks<'a> {
+    quiet: Duration,
+    ran: Duration,
+    patience: Duration,
+    pace: &'a Pace,
 }
 
 fn doing_with(kind: ToolKind) -> &'static str {
@@ -288,7 +335,7 @@ impl<P: RoostPorts> Keeper<P> {
                 self.ledger.show(Doing::Working { item: item.clone() });
             }
             if reported.is_none_or(|at| now.since(at) >= pace.observe)
-                && self.report_observed(&seen, watch.quiet).await
+                && self.report_observed(&seen, &watch, patience).await
             {
                 reported = Some(now);
             }
@@ -326,11 +373,17 @@ impl<P: RoostPorts> Keeper<P> {
 
     /// The server may have given the agent another item than the one the roost took for it, if
     /// that claim lapsed before the agent asked.
-    async fn report_observed(&self, seen: &Seen, quiet: Duration) -> bool {
+    async fn report_observed(&self, seen: &Seen, watch: &Watch, patience: Duration) -> bool {
         let Duty::Working { item, .. } = self.ledger.record().duty else {
             return false;
         };
-        if let Ok(said) = seen.observed(quiet, self.ports.pace().looping_after) {
+        let looks = Looks {
+            quiet: watch.quiet,
+            ran: watch.ran,
+            patience,
+            pace: self.ports.pace(),
+        };
+        if let Ok(said) = seen.observed(&looks) {
             match self
                 .board()
                 .report_status(&item, &self.ledger.record().setup.plume, &said)
