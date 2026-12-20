@@ -78,6 +78,13 @@ service BoardService {
   // for the same commit and reason names the rework opened before and creates nothing, even once
   // that rework is done.
   rpc OpenRework(OpenReworkRequest) returns (OpenReworkResponse);
+
+  // A roost says how many tokens one run of a session spent on an item. Saying it again for the
+  // same run replaces the figure.
+  rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
+  // A roost says how many tokens one run of a designer's session spent in a design thread. Saying
+  // it again for the same run replaces the figure.
+  rpc ReportDesignUsage(ReportDesignUsageRequest) returns (ReportDesignUsageResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -340,6 +347,67 @@ message GetItemResponse {
   // Every repo a roost needs to take the item: its own, or that of the work it verifies, and those
   // it reads. Empty from servers older than roosts with many repos.
   repeated RepoWanted repos = 10;
+  // Every run of a session that worked on the item, on the verifications and reworks that followed
+  // it, and in design threads that are its alone, oldest first.
+  repeated SessionCost sessions = 11;
+  // What the sessions cost together, priced from the server's price table as it stands now.
+  // Leaves out shared_design.
+  ItemCost cost = 12;
+  // The design threads that sent this item together with others. Each is counted once, on the
+  // thread, and in none of the items.
+  repeated SharedDesign shared_design = 13;
+}
+
+// A design thread that sent several items, and what its designers cost altogether.
+message SharedDesign {
+  string thread = 1;
+  // How many items the thread sent, this one among them.
+  uint32 items = 2;
+  ItemCost cost = 3;
+}
+
+// One run of a harness session on an item, and what it cost. A resumed session is a new run.
+message SessionCost {
+  string plume = 1;
+  string harness = 2;
+  // Not set if the roost did not know which model ran.
+  optional string model = 3;
+  int64 started_at_ms = 4;
+  // Not set if the harness reported no tokens. That is not zero tokens.
+  optional TokenUsage tokens = 5;
+  oneof price {
+    // Millionths of a dollar.
+    uint64 priced_micros = 6;
+    // Tokens were reported, but the price table has nothing for the model.
+    Unpriced unpriced = 7;
+    // The harness reported no tokens, so there is nothing to price.
+    NotReported not_reported = 8;
+  }
+  // The item the run was on. Differs from the item read when it is a verification or rework of it.
+  // Not set for a designer's run.
+  optional string item = 9;
+  // The design thread of a designer's run.
+  optional string thread = 10;
+}
+
+message Unpriced {}
+
+message NotReported {}
+
+message TokenUsage {
+  uint64 input = 1;
+  uint64 output = 2;
+  uint64 cache_read = 3;
+  uint64 cache_write = 4;
+}
+
+// What the priced sessions cost, and how many could not be priced. The ones that could not are
+// counted, never guessed at.
+message ItemCost {
+  // Millionths of a dollar.
+  uint64 priced_micros = 1;
+  uint32 unpriced = 2;
+  uint32 not_reported = 3;
 }
 
 // A repo an item needs, and when some roost last asked for work in it.
@@ -696,3 +764,33 @@ message OpenReworkResponse {
   // The rework item, opened now or before.
   string rework = 1;
 }
+
+message ReportUsageRequest {
+  string item = 1;
+  string plume = 2;
+  // The harness's own name for the session.
+  string session = 3;
+  // When this run started, which tells it from an earlier run of the same session.
+  int64 started_at_ms = 4;
+  string harness = 5;
+  optional string model = 6;
+  // Not set if the harness reported no tokens.
+  optional TokenUsage tokens = 7;
+}
+
+message ReportUsageResponse {}
+
+message ReportDesignUsageRequest {
+  string thread = 1;
+  string plume = 2;
+  // The harness's own name for the session.
+  string session = 3;
+  // When this run started, which tells it from an earlier run of the same session.
+  int64 started_at_ms = 4;
+  string harness = 5;
+  optional string model = 6;
+  // Not set if the harness reported no tokens.
+  optional TokenUsage tokens = 7;
+}
+
+message ReportDesignUsageResponse {}

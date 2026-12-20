@@ -4,6 +4,7 @@ use plumage_client_app::{
     HarnessEvent, InstructionChannel, SessionId, SessionLaunch, ToolCall, ToolKind, ToolStatus,
     TurnEnd,
 };
+use plumage_kernel::TokenUsage;
 use serde_json::{Map, Value, json};
 
 pub const PROTOCOL_VERSION: u64 = 1;
@@ -269,6 +270,17 @@ pub fn turn_end(result: &Value) -> Result<TurnEnd, WireError> {
             result.get("stopReason").cloned().unwrap_or_default(),
         )),
     }
+}
+
+pub fn turn_usage(result: &Value) -> Option<TokenUsage> {
+    let usage = result.get("usage")?;
+    let count = |key: &str| usage.get(key).and_then(Value::as_u64);
+    Some(TokenUsage {
+        input: count("inputTokens")?,
+        output: count("outputTokens")?,
+        cache_read: count("cachedReadTokens").unwrap_or(0),
+        cache_write: count("cachedWriteTokens").unwrap_or(0),
+    })
 }
 
 pub fn tool_kind(call: &Value) -> ToolKind {

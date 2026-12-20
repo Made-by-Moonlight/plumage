@@ -86,6 +86,13 @@ pub enum CorruptRow {
         #[source]
         source: CommitIdError,
     },
+    #[error("stored item {row:?} has a negative count in `{column}`")]
+    Count {
+        row: String,
+        column: &'static str,
+        #[source]
+        source: TryFromIntError,
+    },
     #[error("stored item {row:?} has no `{column}`")]
     Missing { row: String, column: &'static str },
     #[error("stored item {row:?} is in unknown state {state:?}")]

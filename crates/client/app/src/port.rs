@@ -5,7 +5,7 @@ use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
     DraftLabels, Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo,
     ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
-    Statement, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
+    Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -14,6 +14,19 @@ use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 pub struct Snapshot {
     pub now: UnixMillis,
     pub cards: Vec<Card>,
+}
+
+/// One run of a harness session on an item, as its roost tells the board.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunReport {
+    /// The harness's own name for the session.
+    pub session: String,
+    /// When the run started, which tells it from an earlier run of the same session.
+    pub started_at: UnixMillis,
+    pub harness: String,
+    pub model: Option<String>,
+    /// `None` if the harness reported no tokens.
+    pub tokens: Option<TokenUsage>,
 }
 
 /// A new item to put on the board.
@@ -360,6 +373,24 @@ pub trait BoardApi: Send + Sync {
         &self,
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Vec<ItemName>, BoardApiError>> + Send;
+
+    /// Tells the board what a run of a session spent on an item. Telling it again for the same
+    /// run replaces the figure, so the last report is the total.
+    fn report_usage(
+        &self,
+        item: &ItemName,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+
+    /// Tells the board what a run of a designer's session spent in a design thread, as it does for
+    /// a run on an item. Telling it again for the same run replaces the figure.
+    fn report_design_usage(
+        &self,
+        thread: &ThreadId,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 }
 
 /// A design thread to start.

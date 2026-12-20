@@ -1,9 +1,13 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"ListBoardError::Unavailable\",\nsuper::list(&ListBoardError::Unavailable(fault())),),\n(\"ListPlumesError::Unavailable\",\nsuper::list_plumes(&ListPlumesError::Unavailable(fault())),),\n(\"OfferAgainError::Contended\",\nsuper::offer_again(&OfferAgainError::Contended),),\n(\"OfferAgainError::Unavailable\",\nsuper::offer_again(&OfferAgainError::Unavailable(fault())),),\n(\"invalid fields\",\nsuper::invalid(&[FieldViolation\n{ field: \"name\", problem: \"a name cannot be empty\".to_owned(), }]),),])"
+expression: "table(&[(\"ListBoardError::Unavailable\",\nsuper::list(&ListBoardError::Unavailable(fault())),),\n(\"ListPlumesError::Unavailable\",\nsuper::list_plumes(&ListPlumesError::Unavailable(fault())),),\n(\"ReportUsageError::NotFound\",\nsuper::report_usage(&ReportUsageError::NotFound),),\n(\"ReportUsageError::Unavailable\",\nsuper::report_usage(&ReportUsageError::Unavailable(fault())),),\n(\"ReportDesignUsageError::NotFound\",\nsuper::report_design_usage(&ReportDesignUsageError::NotFound),),\n(\"ReportDesignUsageError::Unavailable\",\nsuper::report_design_usage(&ReportDesignUsageError::Unavailable(fault())),),\n(\"OfferAgainError::Contended\",\nsuper::offer_again(&OfferAgainError::Contended),),\n(\"OfferAgainError::Unavailable\",\nsuper::offer_again(&OfferAgainError::Unavailable(fault())),),\n(\"invalid fields\",\nsuper::invalid(&[FieldViolation\n{ field: \"name\", problem: \"a name cannot be empty\".to_owned(), }]),),])"
 ---
 ListBoardError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
 ListPlumesError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+ReportUsageError::NotFound             NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ReportUsageError::Unavailable          Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+ReportDesignUsageError::NotFound       NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+ReportDesignUsageError::Unavailable    Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
 OfferAgainError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
 OfferAgainError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
 invalid fields                         InvalidArgument      ERROR_REASON_INVALID_FIELD             []

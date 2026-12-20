@@ -13,6 +13,7 @@ use plumage_client_app::{
     ProposalAcceptance, ProposalActionError, QuestionsView, RecordDecisionError,
     RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
     SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label, full_reason, replaced_words,
+    total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1883,6 +1884,22 @@ fn field_label(field: ItemField) -> &'static str {
     }
 }
 
+fn cost_section(detail: &ItemDetail) -> Option<SectionDto> {
+    if !detail.has_cost() {
+        return None;
+    }
+    let runs = detail
+        .sessions
+        .iter()
+        .map(|run| Some(row(&detail.run_label(run), run.summary())));
+    let total = std::iter::once(Some(row("Total", total_text(&detail.cost))));
+    let shared = detail
+        .shared_design
+        .iter()
+        .map(|design| Some(row(&design.label(), design.summary())));
+    section("Cost", runs.chain(total).chain(shared).collect())
+}
+
 fn edits_section(detail: &ItemDetail) -> Option<SectionDto> {
     let rows = detail.edits.iter().flat_map(|edit| {
         let changes = edit.changes.iter().map(|change| {
@@ -1922,6 +1939,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         questions_section(detail),
         progress_section(detail),
         result_section(detail),
+        cost_section(detail),
         edits_section(detail),
     ];
     ItemDto {

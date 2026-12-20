@@ -1,15 +1,18 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
 
-use plumage_backend_app::{AskedQuestion, ItemView, Questions};
+use plumage_backend_app::{
+    AskedQuestion, ItemView, PricedDesign, PricedSession, Questions, SharedDesign,
+};
 use plumage_backend_domain::{
-    Brief, CheckRun, CheckRuns, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links, Opening,
-    ProgressEntry, Question, Statement, Step, Task, Term, WorkResult,
+    Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
+    Opening, ProgressEntry, Question, SessionUsage, Statement, Step, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, ItemName, Line, ModelName, Outcome, PlumeName, PlumePresence, PlumeRole, Prose,
-    QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, Tag, UnixMillis, Verdict,
+    HarnessName, ItemCost, ItemName, Line, ModelName, Outcome, PlumeName, PlumePresence, PlumeRole,
+    Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, SessionCost, Tag, ThreadId,
+    TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -311,7 +314,122 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
                 asked_at_ms: wanted.asked_at.map(UnixMillis::get),
             })
             .collect(),
+        sessions: view
+            .sessions
+            .iter()
+            .map(session_cost)
+            .chain(view.design.iter().map(design_cost))
+            .collect(),
+        cost: Some(item_cost(&view.cost)),
+        shared_design: view.shared_design.iter().map(shared_design).collect(),
     }
+}
+
+fn tokens(usage: &TokenUsage) -> pb::TokenUsage {
+    pb::TokenUsage {
+        input: usage.input,
+        output: usage.output,
+        cache_read: usage.cache_read,
+        cache_write: usage.cache_write,
+    }
+}
+
+fn price(cost: SessionCost) -> pb::session_cost::Price {
+    match cost {
+        SessionCost::Priced(cost) => pb::session_cost::Price::PricedMicros(cost.0),
+        SessionCost::Unpriced => pb::session_cost::Price::Unpriced(pb::Unpriced {}),
+        SessionCost::NotReported => pb::session_cost::Price::NotReported(pb::NotReported {}),
+    }
+}
+
+fn design_cost(session: &PricedDesign) -> pb::SessionCost {
+    let usage = &session.usage;
+    pb::SessionCost {
+        plume: usage.plume.to_string(),
+        harness: usage.harness.clone(),
+        model: usage.model.clone(),
+        started_at_ms: usage.started_at.get(),
+        tokens: usage.usage.as_ref().map(tokens),
+        price: Some(price(session.cost)),
+        item: None,
+        thread: Some(usage.thread.to_string()),
+    }
+}
+
+fn shared_design(shared: &SharedDesign) -> pb::SharedDesign {
+    pb::SharedDesign {
+        thread: shared.thread.to_string(),
+        items: shared.items,
+        cost: Some(item_cost(&shared.cost)),
+    }
+}
+
+fn session_cost(session: &PricedSession) -> pb::SessionCost {
+    let usage = &session.usage;
+    pb::SessionCost {
+        plume: usage.plume.to_string(),
+        harness: usage.harness.clone(),
+        model: usage.model.clone(),
+        started_at_ms: usage.started_at.get(),
+        tokens: usage.usage.as_ref().map(tokens),
+        price: Some(price(session.cost)),
+        item: Some(usage.item.to_string()),
+        thread: None,
+    }
+}
+
+fn item_cost(cost: &ItemCost) -> pb::ItemCost {
+    pb::ItemCost {
+        priced_micros: cost.priced.0,
+        unpriced: cost.unpriced,
+        not_reported: cost.not_reported,
+    }
+}
+
+pub fn session_usage(request: &pb::ReportUsageRequest) -> Result<SessionUsage, tonic::Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("item", ItemName::parse(&request.item));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let (Some(item), Some(plume)) = (item, plume) else {
+        return Err(crate::status::invalid(&reader.violations));
+    };
+    Ok(SessionUsage {
+        item,
+        plume,
+        session: request.session.clone(),
+        started_at: UnixMillis::new(request.started_at_ms),
+        harness: request.harness.clone(),
+        model: request.model.clone(),
+        usage: request.tokens.as_ref().map(|used| TokenUsage {
+            input: used.input,
+            output: used.output,
+            cache_read: used.cache_read,
+            cache_write: used.cache_write,
+        }),
+    })
+}
+
+pub fn design_usage(request: &pb::ReportDesignUsageRequest) -> Result<DesignUsage, tonic::Status> {
+    let mut reader = Reader::default();
+    let thread = reader.one("thread", ThreadId::parse(&request.thread));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let (Some(thread), Some(plume)) = (thread, plume) else {
+        return Err(crate::status::invalid(&reader.violations));
+    };
+    Ok(DesignUsage {
+        thread,
+        plume,
+        session: request.session.clone(),
+        started_at: UnixMillis::new(request.started_at_ms),
+        harness: request.harness.clone(),
+        model: request.model.clone(),
+        usage: request.tokens.as_ref().map(|used| TokenUsage {
+            input: used.input,
+            output: used.output,
+            cache_read: used.cache_read,
+            cache_write: used.cache_write,
+        }),
+    })
 }
 
 #[derive(Debug)]

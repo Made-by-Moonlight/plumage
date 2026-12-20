@@ -7,7 +7,7 @@ mod postgres {
     use plumage_backend_app::ItemStore;
     use plumage_backend_postgres::PgItemStore;
     use plumage_backend_testing::{
-        item_store_contract, presence_store_contract, thread_store_contract,
+        item_store_contract, presence_store_contract, thread_store_contract, usage_store_contract,
     };
     use sqlx::PgPool;
     use tempfile::TempDir;
@@ -104,6 +104,14 @@ mod postgres {
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
         assert_eq!(presence_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_usage_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(usage_store_contract::run(&store).await, Ok(()));
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Fault, UnixMillis};
+use plumage_kernel::{Fault, TokenUsage, UnixMillis};
 
 use crate::{GitIdentity, SaveRecordError, Toolchain};
 
@@ -365,6 +365,10 @@ pub trait HarnessSession: Send + Sync {
     /// Runs one turn. There is no time limit: use [`cancel`](Self::cancel) or
     /// [`stop_now`](Self::stop_now) to cut it short. Dropping the future does not end the turn.
     fn prompt(&self, text: &str) -> impl Future<Output = Result<TurnEnd, PromptError>> + Send;
+
+    /// The tokens the harness reported for this session so far, all turns together. `None` if it
+    /// never reported any, which is not the same as having used none.
+    fn usage(&self) -> Option<TokenUsage>;
 
     /// The next event, in order, or `None` once the harness is gone. If nobody reads them, the
     /// oldest events are dropped.

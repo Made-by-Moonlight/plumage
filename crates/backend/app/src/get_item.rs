@@ -1,7 +1,12 @@
-use plumage_backend_domain::{Backlog, Item, Task};
-use plumage_kernel::{Decision, Fault, ItemName, RepoName, UnixMillis};
+use plumage_backend_domain::thread::{DesignShare, design_share};
+use plumage_backend_domain::{
+    Backlog, DesignUsage, Item, SessionUsage, Task, design_cost, item_cost,
+};
+use plumage_kernel::{
+    Decision, Fault, ItemCost, ItemName, RepoName, SessionCost, ThreadId, UnixMillis,
+};
 
-use crate::{Clock, Detail, ItemStore, ItemStoreError, ThreadStore};
+use crate::{Clock, Detail, ItemStore, ItemStoreError, Stored, ThreadStore, UsageStore};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
 /// only the plumes it is still not offered to as having given it up.
@@ -16,6 +21,39 @@ pub struct ItemView {
     /// Every repo a roost needs to take the item: its own, or that of the work it verifies, and
     /// those it reads.
     pub repos: Vec<RepoWanted>,
+    /// Every run of a session that worked on the item, oldest first, each priced from the price
+    /// table as it stands now.
+    pub sessions: Vec<PricedSession>,
+    /// Every run of a designer's session in a thread that is this item's alone, oldest first.
+    pub design: Vec<PricedDesign>,
+    /// The design threads that sent this item together with others. Their cost is not in `cost`.
+    pub shared_design: Vec<SharedDesign>,
+    /// What every session in `sessions` and `design` cost, which includes the verifications and
+    /// reworks of the item.
+    pub cost: ItemCost,
+}
+
+/// A run of a designer's session and what it cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PricedDesign {
+    pub usage: DesignUsage,
+    pub cost: SessionCost,
+}
+
+/// A design thread that sent several items, and what it cost altogether.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedDesign {
+    pub thread: ThreadId,
+    /// How many items the thread sent, this one among them.
+    pub items: u32,
+    pub cost: ItemCost,
+}
+
+/// A run of a session and what it cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PricedSession {
+    pub usage: SessionUsage,
+    pub cost: SessionCost,
 }
 
 /// A repo an item needs, and when some roost last asked for work in it.
@@ -40,7 +78,7 @@ pub struct GetItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
+impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<ItemView, GetItemError> {
         let now = self.clock.now();
         let detail = self
@@ -93,8 +131,13 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
         let listed = self.store.list().await.map_err(unavailable)?;
         let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
         let skipping = backlog.as_skipping(&detail.item);
+        let costs = self.costs(name, &backlog, &listed).await?;
         Ok(ItemView {
             now,
+            sessions: costs.sessions,
+            design: costs.design,
+            shared_design: costs.shared_design,
+            cost: costs.cost,
             decision,
             waits_on_withdrawn,
             repos,
@@ -105,6 +148,74 @@ impl<S: ItemStore + ThreadStore, C: Clock> GetItem<'_, S, C> {
                 },
                 ..detail
             },
+        })
+    }
+}
+
+struct Costs {
+    sessions: Vec<PricedSession>,
+    design: Vec<PricedDesign>,
+    shared_design: Vec<SharedDesign>,
+    cost: ItemCost,
+}
+
+impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
+    /// What the item cost: its own runs and those of what verified or reworked it, and the design
+    /// threads that are its alone. Threads that sent it with other items are only listed.
+    async fn costs(
+        &self,
+        name: &ItemName,
+        backlog: &Backlog<'_>,
+        listed: &[Stored],
+    ) -> Result<Costs, GetItemError> {
+        let family = backlog.with_what_followed(name);
+        let mut runs = Vec::new();
+        for worked in &family {
+            runs.extend(self.store.usages(worked).await.map_err(unavailable)?);
+        }
+        runs.sort_by_key(|run| run.started_at);
+        let all: Vec<&Item> = listed.iter().map(|stored| &stored.item).collect();
+        let mut designs = Vec::new();
+        let mut shared_design = Vec::new();
+        let prices = self.store.prices().await.map_err(unavailable)?;
+        for stored in self.store.threads().await.map_err(unavailable)? {
+            let thread = &stored.thread;
+            match design_share(thread, &all) {
+                DesignShare::Sole(sole) if family.contains(sole) => {
+                    let kept = self.store.design_usages(&thread.id).await;
+                    designs.extend(kept.map_err(unavailable)?);
+                }
+                DesignShare::Shared(sent) if sent.iter().any(|sent| family.contains(sent)) => {
+                    let kept = self.store.design_usages(&thread.id).await;
+                    let kept = kept.map_err(unavailable)?;
+                    shared_design.push(SharedDesign {
+                        thread: thread.id.clone(),
+                        items: u32::try_from(sent.len()).unwrap_or(u32::MAX),
+                        cost: design_cost(&kept, &prices),
+                    });
+                }
+                DesignShare::Sole(_) | DesignShare::Shared(_) | DesignShare::Nobody => {}
+            }
+        }
+        designs.sort_by_key(|run| run.started_at);
+        let cost = item_cost(&runs, &designs, &prices);
+        Ok(Costs {
+            sessions: runs
+                .into_iter()
+                .map(|usage| PricedSession {
+                    cost: usage.cost(&prices),
+                    usage,
+                })
+                .collect(),
+            design: designs
+                .into_iter()
+                .map(|usage| PricedDesign {
+                    cost: usage.cost(&prices),
+                    usage,
+                })
+                .collect(),
+            shared_design,
+            cost,
         })
     }
 }

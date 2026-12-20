@@ -290,6 +290,24 @@ impl<'a> Backlog<'a> {
         }
     }
 
+    pub fn with_what_followed(&self, name: &ItemName) -> BTreeSet<&'a ItemName> {
+        let mut found = BTreeSet::new();
+        let mut pending: Vec<&'a Item> = self
+            .items
+            .get_key_value(name)
+            .map(|(_, item)| *item)
+            .into_iter()
+            .collect();
+        while let Some(item) = pending.pop() {
+            if !found.insert(&item.name) {
+                continue;
+            }
+            pending.extend(self.verifications_of(&item.name));
+            pending.extend(self.reworks_of(&item.name));
+        }
+        found
+    }
+
     pub fn latest_verification_of(&self, work: &ItemName) -> Option<&'a ItemName> {
         let (work, _) = self.items.get_key_value(work)?;
         self.verifications_of(work)

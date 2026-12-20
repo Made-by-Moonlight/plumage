@@ -857,6 +857,36 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesignShare<'i> {
+    Sole(&'i ItemName),
+    Shared(Vec<&'i ItemName>),
+    Nobody,
+}
+
+pub fn design_share<'i>(thread: &Thread, items: &[&'i Item]) -> DesignShare<'i> {
+    if let Some(asked) = &thread.opened_for {
+        return items
+            .iter()
+            .find(|item| &item.name == asked)
+            .map_or(DesignShare::Nobody, |item| DesignShare::Sole(&item.name));
+    }
+    let mut sent: Vec<&'i ItemName> = items
+        .iter()
+        .filter(|item| {
+            let decision = item.links.decided_in.as_ref();
+            decision.is_some_and(|decision| decision.thread() == &thread.id)
+        })
+        .map(|item| &item.name)
+        .collect();
+    sent.sort();
+    match sent.as_slice() {
+        [] => DesignShare::Nobody,
+        [only] => DesignShare::Sole(only),
+        _ => DesignShare::Shared(sent),
+    }
+}
+
 pub fn items_from<'i>(thread: &Thread, items: &[&'i Item]) -> BTreeSet<&'i ItemName> {
     let mut from: BTreeSet<&ItemName> = items
         .iter()
@@ -902,11 +932,11 @@ mod tests {
     };
 
     use super::{
-        Acceptance, BigPicture, Closed, DecideError, DiscardError, DraftError, EditError,
-        OnlyProposes, ProposalError, Proposed, Replaced, ReplyError, SendError, UnknownDecision,
-        accept, asked_in, big_picture, big_picture_id, close, decide, discard, discard_proposal,
-        draft, edit, items_from, keep_reply, opened_for, refuse, reopen, reply, say, send, switch,
-        take_reply,
+        Acceptance, BigPicture, Closed, DecideError, DesignShare, DiscardError, DraftError,
+        EditError, OnlyProposes, ProposalError, Proposed, Replaced, ReplyError, SendError,
+        UnknownDecision, accept, asked_in, big_picture, big_picture_id, close, decide,
+        design_share, discard, discard_proposal, draft, edit, items_from, keep_reply, opened_for,
+        refuse, reopen, reply, say, send, switch, take_reply,
     };
     use crate::{DefaultChecks, Item, Lease, Links, SHORT_REPLY, Task, TooLong};
 
@@ -1195,6 +1225,39 @@ mod tests {
             .map(ItemName::as_str)
             .collect();
         assert_eq!(from, ["frame", "frame-rework-1", "rotate", "verify-frame"]);
+    }
+
+    #[test]
+    fn a_thread_that_sent_several_items_shares_its_design_and_one_that_sent_one_gives_it_whole() {
+        let board = BTreeSet::new();
+        let defaults = DefaultChecks::default();
+        let (decided, _) = decide(&thread(), &ethan(), at(2), ruling("Daily"), None).unwrap();
+        let first = DraftItem {
+            checks: vec![CheckCommand::parse("just check").unwrap()],
+            ..drafted("rotate", &decided, &[])
+        };
+        let second = DraftItem {
+            checks: vec![CheckCommand::parse("just check").unwrap()],
+            ..drafted("frame", &decided, &[])
+        };
+        let both = draft(&decided, first.clone(), &board).unwrap();
+        let both = draft(&both, second, &board).unwrap();
+        let (two, items) = send(&both, &ethan(), at(3), &board, &defaults).unwrap();
+        let (rotate, frame) = (&items[0], &items[1]);
+        let other = Item {
+            name: name("other"),
+            links: Links::default(),
+            ..rotate.clone()
+        };
+        let all = [rotate, frame, &other];
+        let mut sent = vec![&rotate.name, &frame.name];
+        sent.sort();
+        assert_eq!(design_share(&two, &all), DesignShare::Shared(sent));
+        assert_eq!(
+            design_share(&two, &[rotate, &other]),
+            DesignShare::Sole(&rotate.name)
+        );
+        assert_eq!(design_share(&two, &[&other]), DesignShare::Nobody);
     }
 
     #[test]

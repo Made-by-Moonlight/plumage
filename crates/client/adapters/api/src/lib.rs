@@ -7,12 +7,12 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ProgressNote, Questions, Snapshot, Submission,
+    ItemChanges, Judgement, ProgressNote, Questions, RunReport, Snapshot, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
     AnswerText, CommitId, Fault, ItemName, PlumeName, PlumePresence, Question, QuestionId, Remark,
-    UnixMillis,
+    ThreadId, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -453,6 +453,34 @@ impl BoardApi for GrpcBoardApi {
             .map(|raw| wire::name("items", raw))
             .collect::<Result<Vec<_>, _>>()
             .map_err(unreadable)
+    }
+
+    async fn report_usage(
+        &self,
+        item: &ItemName,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .report_usage(wire::usage_request(item, plume, run))
+            .await
+            .map_err(status::into_api_error)?;
+        Ok(())
+    }
+
+    async fn report_design_usage(
+        &self,
+        thread: &ThreadId,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .report_design_usage(wire::design_usage_request(thread, plume, run))
+            .await
+            .map_err(status::into_api_error)?;
+        Ok(())
     }
 }
 

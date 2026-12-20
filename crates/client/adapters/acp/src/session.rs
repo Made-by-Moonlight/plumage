@@ -8,7 +8,7 @@ use plumage_client_app::{
     PromptError, SessionId, SessionLaunch, SessionTrace, SessionWitness, StartSessionError,
     StopSessionError, Toolchain, TurnEnd,
 };
-use plumage_kernel::{Fault, UnixMillis};
+use plumage_kernel::{Fault, TokenUsage, UnixMillis};
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
 use tokio::task::JoinSet;
@@ -200,6 +200,7 @@ pub struct AcpSession {
     login: LoginNeeded,
     can_close: bool,
     before_first_prompt: Mutex<Option<String>>,
+    usage: Mutex<Option<TokenUsage>>,
     limits: Limits,
 }
 
@@ -308,6 +309,7 @@ impl Harnesses for AcpHarnesses {
             login,
             can_close: capabilities.close,
             before_first_prompt: Mutex::new(opening.before_first_prompt),
+            usage: Mutex::new(None),
             limits: self.limits,
         })
     }
@@ -365,7 +367,15 @@ impl HarnessSession for AcpSession {
             Err(_) => return Err(PromptError::HarnessGone),
         };
         *self.unsent_instructions() = None;
+        if let Some(spent) = wire::turn_usage(&result) {
+            let mut total = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
+            *total = Some(total.unwrap_or_default() + spent);
+        }
         wire::turn_end(&result).map_err(|error| PromptError::Misbehaved(Fault::new(error)))
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        *self.usage.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     async fn next_event(&self) -> Option<HarnessEvent> {

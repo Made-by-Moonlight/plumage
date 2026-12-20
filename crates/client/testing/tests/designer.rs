@@ -22,7 +22,7 @@ mod designer {
     use plumage_kernel::{
         AnswerText, Awaited, Choice, Choices, Closing, DecisionId, DraftItem, Fault, ItemName,
         Message, PlumeName, ProposedRepo, QuestionId, RepoName, Ruling, Settled, Stage, Statement,
-        Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+        Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -271,6 +271,45 @@ mod designer {
         assert_eq!(world.calls("assign_item"), 0);
         let work = block_on(world.0.board.detail(&ItemName::parse("work").unwrap())).unwrap();
         assert_eq!(work.card.state, CardState::Open);
+    }
+
+    #[test]
+    fn a_designer_tells_the_board_what_its_reply_spent_in_the_thread_and_on_no_item() {
+        let world = World::new();
+        world.0.harnesses.reports_usage(TokenUsage {
+            input: 10,
+            output: 20,
+            cache_read: 0,
+            cache_write: 0,
+        });
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
+
+        world.run_for(HOUR, Pause::None);
+
+        let reports = world.0.board.design_usage_reports();
+        assert_eq!(reports.len(), 1);
+        let (thread, who, run) = &reports[0];
+        assert_eq!((thread, who), (&thread_id(), &owl()));
+        assert_eq!(run.tokens.map(|used| used.output), Some(20));
+        assert_eq!(world.0.board.usage_reports().len(), 0);
+    }
+
+    #[test]
+    fn a_designer_whose_harness_reports_nothing_is_reported_as_having_reported_none() {
+        let world = World::new();
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
+
+        world.run_for(HOUR, Pause::None);
+
+        let reports = world.0.board.design_usage_reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].2.tokens, None);
     }
 
     #[test]

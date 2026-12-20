@@ -236,6 +236,17 @@ impl Fake {
             ("log-out", _) => self.refuse(id, -32000, "Authentication required"),
             ("fail", reason) => self.refuse(id, -32603, reason),
             ("end", reason) => self.end_turn(id, reason),
+            ("spend", counts) => {
+                let mut counts = counts
+                    .split(' ')
+                    .map(|count| count.parse::<u64>().unwrap_or(0));
+                let usage = json!({
+                    "inputTokens": counts.next(),
+                    "outputTokens": counts.next(),
+                    "cachedReadTokens": counts.next(),
+                });
+                self.answer(id, &json!({ "stopReason": "end_turn", "usage": usage }))
+            }
             ("spawn", kinds) => {
                 for kind in kinds.split(' ') {
                     spawn_stubborn(kind)?;

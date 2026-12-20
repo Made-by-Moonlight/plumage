@@ -3,6 +3,7 @@ mod history;
 mod question;
 mod row;
 mod thread;
+mod usage;
 
 use plumage_backend_app::WorkAsked;
 use plumage_backend_app::{
@@ -628,6 +629,7 @@ async fn delete_in(
         for statement in [
             "DELETE FROM item_edits WHERE item = $1",
             "DELETE FROM item_progress WHERE item = $1",
+            "DELETE FROM item_usage WHERE item = $1",
             "DELETE FROM item_check_runs WHERE item = $1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = $1)",
             "DELETE FROM questions WHERE item = $1",
