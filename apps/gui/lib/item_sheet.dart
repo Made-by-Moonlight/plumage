@@ -180,6 +180,7 @@ class _ItemSheetState extends State<ItemSheet> {
       tags: changed('tags', now.tags),
       reads: null,
       repo: null,
+      level: null,
       giveBack: false,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
@@ -203,6 +204,23 @@ class _ItemSheetState extends State<ItemSheet> {
       tags: readsChanged ? null : labels.tags.join(' '),
       reads: readsChanged ? labels.reads.join(' ') : null,
       repo: null,
+      level: null,
+      giveBack: false,
+    );
+    await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
+  }
+
+  Future<void> setLevel(ItemDto shown, CardLevel level) async {
+    final changes = EditInput(
+      outcome: null,
+      checks: null,
+      needs: null,
+      paths: null,
+      outOfScope: null,
+      tags: null,
+      reads: null,
+      repo: null,
+      level: level,
       giveBack: false,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
@@ -250,6 +268,7 @@ class _ItemSheetState extends State<ItemSheet> {
       tags: null,
       reads: null,
       repo: repo,
+      level: null,
       giveBack: holder != null,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Moved to $repo.');
@@ -337,6 +356,12 @@ class _ItemSheetState extends State<ItemSheet> {
                       ? (labels) => unawaited(relabel(shown, labels))
                       : null,
                 ),
+                LevelRow(
+                  level: shown.level,
+                  onChanged: shown.canChange && !isBusy
+                      ? (level) => unawaited(setLevel(shown, level))
+                      : null,
+                ),
               ],
               if (shown?.withdrawn case final withdrawn?) ...[
                 const SizedBox(height: 12),
@@ -418,6 +443,57 @@ class _ItemSheetState extends State<ItemSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class LevelRow extends StatelessWidget {
+  const LevelRow({super.key, required this.level, required this.onChanged});
+
+  final CardLevel level;
+  final ValueChanged<CardLevel>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final change = onChanged;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: 64,
+            child: Text(
+              'level',
+              style: TextStyle(color: colors.textMuted, fontSize: 12),
+            ),
+          ),
+          SegmentedButton<CardLevel>(
+            segments: const [
+              ButtonSegment(value: CardLevel.light, label: Text('light')),
+              ButtonSegment(value: CardLevel.standard, label: Text('standard')),
+              ButtonSegment(value: CardLevel.deep, label: Text('deep')),
+            ],
+            selected: {level},
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              textStyle: const TextStyle(fontSize: 12),
+            ),
+            onSelectionChanged: change == null
+                ? null
+                : (chosen) {
+                    final picked = chosen.first;
+                    if (picked != level) {
+                      change(picked);
+                    }
+                  },
+          ),
+        ],
       ),
     );
   }

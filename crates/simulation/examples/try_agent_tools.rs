@@ -70,6 +70,7 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         name: "say-hello".parse().map_err(fault)?,
         title: Title::parse("Add hello.txt").map_err(fault)?,
         verifies: None,
+        level: plumage_kernel::ItemLevel::Standard,
         tags: Vec::new(),
         brief: Brief {
             outcome: Some(outcome.parse().map_err(fault)?),

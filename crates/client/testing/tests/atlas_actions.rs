@@ -37,6 +37,7 @@ mod atlas_actions {
             name: name(raw),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: None,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: tags.iter().map(|raw| tag(raw)).collect(),
             brief: Brief {
                 outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),

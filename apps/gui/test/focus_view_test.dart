@@ -42,6 +42,7 @@ CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
       name: name,
       subtitle: subtitle,
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.waiting,
       when: 'tawny asked 3 min ago',
       tags: tags,

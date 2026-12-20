@@ -2002,6 +2002,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_subtitle = <String>::sse_decode(deserializer);
         let mut var_kind = <crate::api::CardKind>::sse_decode(deserializer);
+        let mut var_level = <crate::api::CardLevel>::sse_decode(deserializer);
         let mut var_status = <crate::api::CardStatus>::sse_decode(deserializer);
         let mut var_holder = <Option<String>>::sse_decode(deserializer);
         let mut var_holderCraft = <Option<String>>::sse_decode(deserializer);
@@ -2016,6 +2017,7 @@ impl SseDecode for crate::api::CardDto {
             name: var_name,
             subtitle: var_subtitle,
             kind: var_kind,
+            level: var_level,
             status: var_status,
             holder: var_holder,
             holder_craft: var_holderCraft,
@@ -2038,6 +2040,19 @@ impl SseDecode for crate::api::CardKind {
             0 => crate::api::CardKind::Work,
             1 => crate::api::CardKind::Verification,
             _ => unreachable!("Invalid variant for CardKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::CardLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::CardLevel::Light,
+            1 => crate::api::CardLevel::Standard,
+            2 => crate::api::CardLevel::Deep,
+            _ => unreachable!("Invalid variant for CardLevel: {}", inner),
         };
     }
 }
@@ -2311,6 +2326,7 @@ impl SseDecode for crate::api::EditInput {
         let mut var_tags = <Option<String>>::sse_decode(deserializer);
         let mut var_reads = <Option<String>>::sse_decode(deserializer);
         let mut var_repo = <Option<String>>::sse_decode(deserializer);
+        let mut var_level = <Option<crate::api::CardLevel>>::sse_decode(deserializer);
         let mut var_giveBack = <bool>::sse_decode(deserializer);
         return crate::api::EditInput {
             outcome: var_outcome,
@@ -2321,6 +2337,7 @@ impl SseDecode for crate::api::EditInput {
             tags: var_tags,
             reads: var_reads,
             repo: var_repo,
+            level: var_level,
             give_back: var_giveBack,
         };
     }
@@ -2397,6 +2414,7 @@ impl SseDecode for crate::api::ItemDto {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_kind = <crate::api::CardKind>::sse_decode(deserializer);
+        let mut var_level = <crate::api::CardLevel>::sse_decode(deserializer);
         let mut var_state = <String>::sse_decode(deserializer);
         let mut var_withdrawn = <Option<crate::api::WithdrawnDto>>::sse_decode(deserializer);
         let mut var_canChange = <bool>::sse_decode(deserializer);
@@ -2413,6 +2431,7 @@ impl SseDecode for crate::api::ItemDto {
             name: var_name,
             title: var_title,
             kind: var_kind,
+            level: var_level,
             state: var_state,
             withdrawn: var_withdrawn,
             can_change: var_canChange,
@@ -2934,6 +2953,17 @@ impl SseDecode for Option<String> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<String>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::CardLevel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::CardLevel>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3749,6 +3779,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.name.into_into_dart().into_dart(),
             self.subtitle.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.level.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
             self.holder.into_into_dart().into_dart(),
             self.holder_craft.into_into_dart().into_dart(),
@@ -3782,6 +3813,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardKind {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CardKind {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::CardKind> for crate::api::CardKind {
     fn into_into_dart(self) -> crate::api::CardKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::CardLevel {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Light => 0.into_dart(),
+            Self::Standard => 1.into_dart(),
+            Self::Deep => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::CardLevel {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::CardLevel> for crate::api::CardLevel {
+    fn into_into_dart(self) -> crate::api::CardLevel {
         self
     }
 }
@@ -4085,6 +4133,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::EditInput {
             self.tags.into_into_dart().into_dart(),
             self.reads.into_into_dart().into_dart(),
             self.repo.into_into_dart().into_dart(),
+            self.level.into_into_dart().into_dart(),
             self.give_back.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -4173,6 +4222,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ItemDto {
             self.name.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
+            self.level.into_into_dart().into_dart(),
             self.state.into_into_dart().into_dart(),
             self.withdrawn.into_into_dart().into_dart(),
             self.can_change.into_into_dart().into_dart(),
@@ -4993,6 +5043,7 @@ impl SseEncode for crate::api::CardDto {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.subtitle, serializer);
         <crate::api::CardKind>::sse_encode(self.kind, serializer);
+        <crate::api::CardLevel>::sse_encode(self.level, serializer);
         <crate::api::CardStatus>::sse_encode(self.status, serializer);
         <Option<String>>::sse_encode(self.holder, serializer);
         <Option<String>>::sse_encode(self.holder_craft, serializer);
@@ -5013,6 +5064,23 @@ impl SseEncode for crate::api::CardKind {
             match self {
                 crate::api::CardKind::Work => 0,
                 crate::api::CardKind::Verification => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::CardLevel {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::CardLevel::Light => 0,
+                crate::api::CardLevel::Standard => 1,
+                crate::api::CardLevel::Deep => 2,
                 _ => {
                     unimplemented!("");
                 }
@@ -5239,6 +5307,7 @@ impl SseEncode for crate::api::EditInput {
         <Option<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.reads, serializer);
         <Option<String>>::sse_encode(self.repo, serializer);
+        <Option<crate::api::CardLevel>>::sse_encode(self.level, serializer);
         <bool>::sse_encode(self.give_back, serializer);
     }
 }
@@ -5302,6 +5371,7 @@ impl SseEncode for crate::api::ItemDto {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.title, serializer);
         <crate::api::CardKind>::sse_encode(self.kind, serializer);
+        <crate::api::CardLevel>::sse_encode(self.level, serializer);
         <String>::sse_encode(self.state, serializer);
         <Option<crate::api::WithdrawnDto>>::sse_encode(self.withdrawn, serializer);
         <bool>::sse_encode(self.can_change, serializer);
@@ -5714,6 +5784,16 @@ impl SseEncode for Option<String> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <String>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::CardLevel> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::CardLevel>::sse_encode(value, serializer);
         }
     }
 }

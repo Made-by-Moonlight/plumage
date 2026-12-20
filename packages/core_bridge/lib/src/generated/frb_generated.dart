@@ -1688,6 +1688,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CardLevel dco_decode_box_autoadd_card_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_card_level(raw);
+  }
+
+  @protected
   DecisionDto dco_decode_box_autoadd_decision_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_decision_dto(raw);
@@ -1757,22 +1763,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 13)
-      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
+    if (arr.length != 14)
+      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       subtitle: dco_decode_String(arr[1]),
       kind: dco_decode_card_kind(arr[2]),
-      status: dco_decode_card_status(arr[3]),
-      holder: dco_decode_opt_String(arr[4]),
-      holderCraft: dco_decode_opt_String(arr[5]),
-      when: dco_decode_String(arr[6]),
-      tags: dco_decode_list_String(arr[7]),
-      questionId: dco_decode_opt_String(arr[8]),
-      withdrawn: dco_decode_bool(arr[9]),
-      linkLines: dco_decode_list_String(arr[10]),
-      waitsSummary: dco_decode_opt_String(arr[11]),
-      chain: dco_decode_list_String(arr[12]),
+      level: dco_decode_card_level(arr[3]),
+      status: dco_decode_card_status(arr[4]),
+      holder: dco_decode_opt_String(arr[5]),
+      holderCraft: dco_decode_opt_String(arr[6]),
+      when: dco_decode_String(arr[7]),
+      tags: dco_decode_list_String(arr[8]),
+      questionId: dco_decode_opt_String(arr[9]),
+      withdrawn: dco_decode_bool(arr[10]),
+      linkLines: dco_decode_list_String(arr[11]),
+      waitsSummary: dco_decode_opt_String(arr[12]),
+      chain: dco_decode_list_String(arr[13]),
     );
   }
 
@@ -1780,6 +1787,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardKind dco_decode_card_kind(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return CardKind.values[raw as int];
+  }
+
+  @protected
+  CardLevel dco_decode_card_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return CardLevel.values[raw as int];
   }
 
   @protected
@@ -1958,8 +1971,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EditInput dco_decode_edit_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return EditInput(
       outcome: dco_decode_opt_String(arr[0]),
       checks: dco_decode_opt_String(arr[1]),
@@ -1969,7 +1982,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tags: dco_decode_opt_String(arr[5]),
       reads: dco_decode_opt_String(arr[6]),
       repo: dco_decode_opt_String(arr[7]),
-      giveBack: dco_decode_bool(arr[8]),
+      level: dco_decode_opt_box_autoadd_card_level(arr[8]),
+      giveBack: dco_decode_bool(arr[9]),
     );
   }
 
@@ -2029,24 +2043,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ItemDto dco_decode_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return ItemDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       kind: dco_decode_card_kind(arr[2]),
-      state: dco_decode_String(arr[3]),
-      withdrawn: dco_decode_opt_box_autoadd_withdrawn_dto(arr[4]),
-      canChange: dco_decode_bool(arr[5]),
-      canDelete: dco_decode_bool(arr[6]),
-      heldBy: dco_decode_opt_String(arr[7]),
-      current: dco_decode_edit_input(arr[8]),
-      sections: dco_decode_list_section_dto(arr[9]),
-      repo: dco_decode_opt_String(arr[10]),
-      reads: dco_decode_list_String(arr[11]),
-      tags: dco_decode_list_String(arr[12]),
-      foundBy: dco_decode_opt_String(arr[13]),
-      proposal: dco_decode_opt_String(arr[14]),
+      level: dco_decode_card_level(arr[3]),
+      state: dco_decode_String(arr[4]),
+      withdrawn: dco_decode_opt_box_autoadd_withdrawn_dto(arr[5]),
+      canChange: dco_decode_bool(arr[6]),
+      canDelete: dco_decode_bool(arr[7]),
+      heldBy: dco_decode_opt_String(arr[8]),
+      current: dco_decode_edit_input(arr[9]),
+      sections: dco_decode_list_section_dto(arr[10]),
+      repo: dco_decode_opt_String(arr[11]),
+      reads: dco_decode_list_String(arr[12]),
+      tags: dco_decode_list_String(arr[13]),
+      foundBy: dco_decode_opt_String(arr[14]),
+      proposal: dco_decode_opt_String(arr[15]),
     );
   }
 
@@ -2351,6 +2366,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_card_level(raw);
   }
 
   @protected
@@ -2917,6 +2938,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  CardLevel sse_decode_box_autoadd_card_level(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_card_level(deserializer));
+  }
+
+  @protected
   DecisionDto sse_decode_box_autoadd_decision_dto(
     SseDeserializer deserializer,
   ) {
@@ -3002,6 +3029,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_subtitle = sse_decode_String(deserializer);
     var var_kind = sse_decode_card_kind(deserializer);
+    var var_level = sse_decode_card_level(deserializer);
     var var_status = sse_decode_card_status(deserializer);
     var var_holder = sse_decode_opt_String(deserializer);
     var var_holderCraft = sse_decode_opt_String(deserializer);
@@ -3016,6 +3044,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       subtitle: var_subtitle,
       kind: var_kind,
+      level: var_level,
       status: var_status,
       holder: var_holder,
       holderCraft: var_holderCraft,
@@ -3034,6 +3063,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return CardKind.values[inner];
+  }
+
+  @protected
+  CardLevel sse_decode_card_level(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return CardLevel.values[inner];
   }
 
   @protected
@@ -3228,6 +3264,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_tags = sse_decode_opt_String(deserializer);
     var var_reads = sse_decode_opt_String(deserializer);
     var var_repo = sse_decode_opt_String(deserializer);
+    var var_level = sse_decode_opt_box_autoadd_card_level(deserializer);
     var var_giveBack = sse_decode_bool(deserializer);
     return EditInput(
       outcome: var_outcome,
@@ -3238,6 +3275,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       tags: var_tags,
       reads: var_reads,
       repo: var_repo,
+      level: var_level,
       giveBack: var_giveBack,
     );
   }
@@ -3299,6 +3337,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_title = sse_decode_String(deserializer);
     var var_kind = sse_decode_card_kind(deserializer);
+    var var_level = sse_decode_card_level(deserializer);
     var var_state = sse_decode_String(deserializer);
     var var_withdrawn = sse_decode_opt_box_autoadd_withdrawn_dto(deserializer);
     var var_canChange = sse_decode_bool(deserializer);
@@ -3315,6 +3354,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       name: var_name,
       title: var_title,
       kind: var_kind,
+      level: var_level,
       state: var_state,
       withdrawn: var_withdrawn,
       canChange: var_canChange,
@@ -3844,6 +3884,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  CardLevel? sse_decode_opt_box_autoadd_card_level(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_card_level(deserializer));
     } else {
       return null;
     }
@@ -4465,6 +4518,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_card_level(
+    CardLevel self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_card_level(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_decision_dto(
     DecisionDto self,
     SseSerializer serializer,
@@ -4569,6 +4631,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.subtitle, serializer);
     sse_encode_card_kind(self.kind, serializer);
+    sse_encode_card_level(self.level, serializer);
     sse_encode_card_status(self.status, serializer);
     sse_encode_opt_String(self.holder, serializer);
     sse_encode_opt_String(self.holderCraft, serializer);
@@ -4583,6 +4646,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_card_kind(CardKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_card_level(CardLevel self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -4723,6 +4792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.tags, serializer);
     sse_encode_opt_String(self.reads, serializer);
     sse_encode_opt_String(self.repo, serializer);
+    sse_encode_opt_box_autoadd_card_level(self.level, serializer);
     sse_encode_bool(self.giveBack, serializer);
   }
 
@@ -4769,6 +4839,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_String(self.title, serializer);
     sse_encode_card_kind(self.kind, serializer);
+    sse_encode_card_level(self.level, serializer);
     sse_encode_String(self.state, serializer);
     sse_encode_opt_box_autoadd_withdrawn_dto(self.withdrawn, serializer);
     sse_encode_bool(self.canChange, serializer);
@@ -5224,6 +5295,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_card_level(
+    CardLevel? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_card_level(self, serializer);
     }
   }
 

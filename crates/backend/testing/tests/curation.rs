@@ -58,6 +58,7 @@ mod curation {
                 name: name(raw),
                 title: Title::parse("Greet the reader").unwrap(),
                 task: Task::Work,
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: BTreeSet::new(),
                 brief: Brief {
                     outcome: Some(Outcome::parse("Readers are greeted.").unwrap()),

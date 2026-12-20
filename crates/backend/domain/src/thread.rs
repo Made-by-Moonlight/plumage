@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemName, Message,
-    PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId, Recorded,
-    Refusal, ReplyHold, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
-    UnixMillis,
+    Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemLevel, ItemName,
+    Message, PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId,
+    Recorded, Refusal, ReplyHold, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind,
+    Title, UnixMillis,
 };
 
 use crate::brevity::{TooLong, reply_fits};
@@ -841,6 +841,7 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         name: draft.name.clone(),
         title: draft.title.clone(),
         task: Task::Work,
+        level: ItemLevel::default(),
         tags,
         brief,
         links: Links {

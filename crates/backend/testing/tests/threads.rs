@@ -148,6 +148,7 @@ mod threads {
                 name: name(raw),
                 title: Title::parse("Log in").unwrap(),
                 task: Task::Work,
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: BTreeSet::new(),
                 brief: Brief {
                     outcome: Some(Outcome::parse("It works.").unwrap()),

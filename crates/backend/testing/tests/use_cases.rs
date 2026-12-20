@@ -50,6 +50,7 @@ mod board {
             name: name(raw),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             task,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: BTreeSet::new(),
             brief: brief(),
             links: Links::default(),
@@ -1894,6 +1895,7 @@ mod board {
                 ..Brief::default()
             },
             links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
         };
         block_on(add.run(new)).unwrap();
     }

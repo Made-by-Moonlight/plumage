@@ -184,6 +184,7 @@ mod tests {
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
+            level: plumage_kernel::ItemLevel::Standard,
             verifies: None,
             tags: tags.iter().map(|tag| Tag::parse(tag).unwrap()).collect(),
             added_at: UnixMillis::new(0),

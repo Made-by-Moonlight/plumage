@@ -11,6 +11,7 @@ Goal
                  Short lives limit it.
 
 Scope
+  level          standard
   repo           made-by-moonlight/plumage
   reads          design
                  docs

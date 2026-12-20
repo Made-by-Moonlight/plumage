@@ -661,6 +661,12 @@ class CardBody extends StatelessWidget {
           runSpacing: 2,
           children: [
             Text(holder, style: TextStyle(color: holderColor, fontSize: 13)),
+            if (card.level != CardLevel.standard)
+              Text(switch (card.level) {
+                CardLevel.light => 'light',
+                CardLevel.standard => 'standard',
+                CardLevel.deep => 'deep',
+              }, style: TextStyle(color: colors.textMuted, fontSize: 13)),
             Text(
               card.when,
               style: TextStyle(color: colors.textMuted, fontSize: 13),

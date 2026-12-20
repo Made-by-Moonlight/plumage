@@ -34,6 +34,7 @@ mod top_bar {
             name: name.clone(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: Some(item()),
+            level: plumage_kernel::ItemLevel::Standard,
             tags: Vec::new(),
             brief: Brief::default(),
             links: Links::default(),

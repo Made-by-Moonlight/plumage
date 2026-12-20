@@ -219,6 +219,7 @@ mod board {
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: verifies.map(|work| ItemName::parse(work).unwrap()),
+            level: plumage_kernel::ItemLevel::Standard,
             tags: Vec::new(),
             brief: Brief {
                 outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
@@ -2719,6 +2720,7 @@ mod board {
                 ..Brief::default()
             },
             links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
         };
         world.api.add(&draft).await.unwrap();
     }
@@ -2812,5 +2814,95 @@ mod board {
         let rework_card = done_card(&actions, &rework).await;
         assert_eq!(rework_card.merged_and_verifying(), None);
         assert_eq!(rework_card.subtitle(), "Rework: Package the release");
+    }
+
+    #[tokio::test]
+    async fn items_have_a_level_defaulting_to_standard_that_a_person_can_edit() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        let default_card = actions
+            .add(&Draft {
+                brief: Brief {
+                    repo: Some("plumage".parse().unwrap()),
+                    ..draft("default-item", None).brief
+                },
+                ..draft("default-item", None)
+            })
+            .await
+            .unwrap();
+        assert_eq!(default_card.level, plumage_kernel::ItemLevel::Standard);
+
+        for (name, level) in [
+            ("light-item", plumage_kernel::ItemLevel::Light),
+            ("deep-item", plumage_kernel::ItemLevel::Deep),
+        ] {
+            let added = actions
+                .add(&Draft {
+                    level,
+                    brief: Brief {
+                        repo: Some("plumage".parse().unwrap()),
+                        ..draft(name, None).brief
+                    },
+                    ..draft(name, None)
+                })
+                .await
+                .unwrap();
+            assert_eq!(added.level, level);
+            let shown = actions.show(&item(name)).await.unwrap();
+            assert_eq!(shown.card.level, level);
+        }
+
+        let kit = PlumeName::parse("kit").unwrap();
+        let edited = actions
+            .edit(
+                &item("default-item"),
+                &kit,
+                &ItemChanges {
+                    level: Some(plumage_kernel::ItemLevel::Deep),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited.card.level, plumage_kernel::ItemLevel::Deep);
+        let edit = edited.edit.unwrap();
+        assert_eq!(edit.changes.len(), 1);
+        assert_eq!(edit.changes[0].field, ItemField::Level);
+        assert_eq!(edit.changes[0].was, ["standard"]);
+
+        let same = actions
+            .edit(
+                &item("default-item"),
+                &kit,
+                &ItemChanges {
+                    level: Some(plumage_kernel::ItemLevel::Deep),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(same.edit, None);
+
+        let downgraded = actions
+            .edit(
+                &item("default-item"),
+                &kit,
+                &ItemChanges {
+                    level: Some(plumage_kernel::ItemLevel::Light),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(downgraded.card.level, plumage_kernel::ItemLevel::Light);
+        assert_eq!(downgraded.edit.unwrap().changes[0].was, ["deep"]);
+
+        let board = actions.load().await.unwrap();
+        let found = board.columns[1]
+            .cards
+            .iter()
+            .find(|card| card.name == item("default-item"))
+            .unwrap();
+        assert_eq!(found.level, plumage_kernel::ItemLevel::Light);
     }
 }

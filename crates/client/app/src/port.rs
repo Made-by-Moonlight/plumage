@@ -6,9 +6,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemCost, ItemName, Micros, PlumeName, PlumePresence, ProposalId,
-    ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
-    Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis, Verdict,
+    DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, PlumeName, PlumePresence,
+    ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
+    RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage,
+    UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -110,6 +111,7 @@ pub struct Draft {
     pub title: Title,
     /// The work item this checks; `None` makes it a work item.
     pub verifies: Option<ItemName>,
+    pub level: ItemLevel,
     pub tags: Vec<Tag>,
     /// The server refuses work whose brief has no outcome.
     pub brief: Brief,
@@ -129,6 +131,8 @@ pub struct ItemChanges {
     pub reads: Option<Vec<RepoName>>,
     /// The one repo the item changes.
     pub repo: Option<RepoName>,
+    /// How hard the item is: light, standard or deep.
+    pub level: Option<ItemLevel>,
     /// The person was told a plume holds the item and goes on: it is given back, unfinished,
     /// and starts again as changed.
     pub give_back: bool,

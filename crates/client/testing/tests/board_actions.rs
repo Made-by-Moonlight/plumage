@@ -34,6 +34,7 @@ mod board_actions {
             name: name(raw),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: None,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: Vec::new(),
             brief: Brief {
                 outcome: Some(Outcome::parse("No token lives longer than a day.").unwrap()),
