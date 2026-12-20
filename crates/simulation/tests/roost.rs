@@ -8,8 +8,8 @@ mod roost {
     use plumage_backend_testing::InMemoryItemStore;
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup,
-        RemoteAddress, Removed, RepoSource, Role, RoostControl, UnsavedWork,
+        BoardApi, Doing, Draft, GitIdentity, IdentitySource, NO_IDENTITY, PlumeSetup, PlumeStatus,
+        RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostStatus, UnsavedWork,
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
@@ -377,6 +377,11 @@ mod roost {
         "draft".parse().unwrap()
     }
 
+    fn builder<'a>(status: &'a RoostStatus, name: &PlumeName) -> &'a PlumeStatus {
+        let found = status.plumes.iter().find(|plume| plume.plume == *name);
+        found.unwrap()
+    }
+
     fn tawny() -> PlumeName {
         "tawny".parse().unwrap()
     }
@@ -450,7 +455,7 @@ mod roost {
         let status = world.socket.status().await.unwrap();
         assert!(status.paused.is_some());
         assert!(
-            matches!(&status.plumes[0].doing, Doing::Paused { item: Some(on), .. } if *on == item())
+            matches!(&builder(&status, &tawny()).doing, Doing::Paused { item: Some(on), .. } if *on == item())
         );
         assert_eq!(world.begun(), ["session/new none"]);
         assert_eq!(world.draft(), "precious\n");
@@ -494,7 +499,10 @@ mod roost {
         world.pause().await;
         until("the plume has given the item back", async || {
             let status = world.socket.status().await.unwrap();
-            matches!(status.plumes[0].doing, Doing::Paused { item: None, .. })
+            matches!(
+                builder(&status, &tawny()).doing,
+                Doing::Paused { item: None, .. }
+            )
         })
         .await;
 
@@ -681,7 +689,8 @@ mod roost {
         let data = world.home.path().join("data");
         assert!(!data.join("workspaces/plumes/tawny").exists());
         assert!(!data.join("records/tawny.json").exists());
-        assert_eq!(world.socket.status().await.unwrap().plumes, []);
+        let remaining = world.socket.status().await.unwrap().plumes;
+        assert!(remaining.iter().all(|plume| plume.plume != tawny()));
         let given_back = world.item().await;
         assert_eq!(given_back.card.state, CardState::Open);
         assert_eq!(given_back.progress.len(), 1);
@@ -729,7 +738,10 @@ mod roost {
         world.pause().await;
         until("the plume has given the item back", async || {
             let status = world.socket.status().await.unwrap();
-            matches!(status.plumes[0].doing, Doing::Paused { item: None, .. })
+            matches!(
+                builder(&status, &tawny()).doing,
+                Doing::Paused { item: None, .. }
+            )
         })
         .await;
         let progress = world.item().await.progress;
@@ -797,7 +809,7 @@ mod roost {
         );
         let status = world.socket.status().await.unwrap();
         assert_eq!(status.identity.as_ref(), Some(&roost_id));
-        let chosen = status.plumes[0].identity.as_ref().unwrap();
+        let chosen = builder(&status, &snowy).identity.as_ref().unwrap();
         assert_eq!(
             (&chosen.identity, chosen.source),
             (&own_id, IdentitySource::Plume)
@@ -822,7 +834,7 @@ mod roost {
         })
         .await;
         let status = world.socket.status().await.unwrap();
-        assert_eq!(status.plumes[0].identity, None);
+        assert_eq!(builder(&status, &tawny()).identity, None);
         assert_eq!(world.item().await.card.state, CardState::Open);
         assert!(!world.home.path().join("pids/begun").exists());
         assert_eq!(std::fs::read_to_string(world.global_config()).unwrap(), "");
@@ -847,7 +859,7 @@ mod roost {
         );
         let status = world.socket.status().await.unwrap();
         assert_eq!(
-            status.plumes[0]
+            builder(&status, &tawny())
                 .identity
                 .as_ref()
                 .map(|chosen| (chosen.identity.words(), chosen.source)),

@@ -54,6 +54,15 @@ impl Running {
         Ok(())
     }
 
+    pub fn ensure_designer(&self) -> Result<(), RoostControlError> {
+        let mut keepers = self.keepers();
+        let running = keepers.as_mut().ok_or(RoostControlError::Stopping)?;
+        if let Some(keeper) = self.roost.ensure_designer()? {
+            running.spawn(keeper.run());
+        }
+        Ok(())
+    }
+
     pub async fn stop(&self) {
         let keepers = self.keepers().take();
         self.roost.stop();
@@ -144,6 +153,10 @@ impl RoostControl for Running {
 
     async fn pause(&self) -> Result<(), RoostControlError> {
         self.roost.pause().await
+    }
+
+    async fn pause_design(&self) -> Result<(), RoostControlError> {
+        self.roost.pause_design().await
     }
 
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {

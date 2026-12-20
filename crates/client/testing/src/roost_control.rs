@@ -200,6 +200,10 @@ impl RoostControl for FakeRoostControl {
         })
     }
 
+    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("pause_design", |_| Ok(()))
+    }
+
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         self.order("resume", |state| {
             state.paused = None;

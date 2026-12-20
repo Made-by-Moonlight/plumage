@@ -672,3 +672,73 @@ fn a_session_that_had_not_asked_or_lost_its_item_is_never_continued() {
         assert_eq!(world.0.harnesses.launches()[2].resume, None);
     });
 }
+
+fn designer_setup() -> PlumeSetup {
+    PlumeSetup {
+        role: Role::Designer,
+        ..setup("owl")
+    }
+}
+
+fn doing_of(roost: &Roost<FakeRoostPorts>, who: &str) -> Doing {
+    let status = roost.status();
+    let found = status
+        .plumes
+        .into_iter()
+        .find(|one| one.plume == plume(who));
+    found.unwrap().doing
+}
+
+#[test]
+fn a_pause_stops_builders_but_not_designers_until_design_is_paused_too() {
+    let world = World::new();
+    let outcome = world.0.clock.run(async {
+        let (roost, mut keepers) = Roost::open(world.0.clone()).await.unwrap();
+        keepers.push(roost.add(&designer_setup(), None).unwrap());
+        let person = async {
+            world.wait(MINUTE).await;
+            assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
+
+            roost.pause().await.unwrap();
+            world.wait(HOUR).await;
+            assert!(matches!(doing_of(&roost, "tawny"), Doing::Paused { .. }));
+            assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
+
+            roost.pause_design().await.unwrap();
+            world.wait(MINUTE).await;
+            assert!(matches!(doing_of(&roost, "owl"), Doing::Paused { .. }));
+
+            roost.resume().unwrap();
+            world.wait(HOUR).await;
+            assert_eq!(doing_of(&roost, "owl"), Doing::Idle);
+            assert_eq!(doing_of(&roost, "tawny"), Doing::Idle);
+            roost.stop();
+        };
+        both(keep(keepers), person).await
+    });
+    outcome.unwrap();
+}
+
+#[test]
+fn a_roost_without_a_designer_gets_one_once() {
+    let world = World::new();
+    let outcome = world.0.clock.run(async {
+        let (roost, keepers) = Roost::open(world.0.clone()).await.unwrap();
+        let person = async {
+            let added = roost.ensure_designer().unwrap();
+            assert!(added.is_some());
+            assert!(roost.ensure_designer().unwrap().is_none());
+            let status = roost.status();
+            let roles: Vec<Role> = status
+                .plumes
+                .iter()
+                .map(|one| world.0.records.get(&one.plume).unwrap().setup.role)
+                .collect();
+            assert_eq!(roles, [Role::Designer, Role::Builder]);
+            drop(added);
+            roost.stop();
+        };
+        both(keep(keepers), person).await
+    });
+    outcome.unwrap();
+}

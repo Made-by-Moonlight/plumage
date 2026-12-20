@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
-use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost};
+use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost, full_reason};
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
@@ -100,6 +100,12 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;
     eprintln!("plumage-roost: running {} plumes", keepers.len());
     let running = Arc::new(Running::start(roost, keepers, surroundings));
+    if let Err(error) = running.ensure_designer() {
+        eprintln!(
+            "plumage-roost: no designer could be added: {}",
+            full_reason(&error)
+        );
+    }
     tokio::select! {
         () = stop => {}
         () = serve(listener, Arc::clone(&running)) => {}

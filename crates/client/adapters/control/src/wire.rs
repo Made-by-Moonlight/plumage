@@ -34,6 +34,7 @@ pub enum Request {
     SpawnDesigner(Spawning),
     Plumes,
     Pause,
+    PauseDesign,
     Resume,
     Retry {
         plume: String,

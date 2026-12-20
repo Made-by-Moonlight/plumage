@@ -141,6 +141,10 @@ impl RoostControl for RoostSocket {
         self.order(&Request::Pause).await
     }
 
+    async fn pause_design(&self) -> Result<(), RoostControlError> {
+        self.order(&Request::PauseDesign).await
+    }
+
     async fn resume(&self) -> Result<(), RoostControlError> {
         self.order(&Request::Resume).await
     }

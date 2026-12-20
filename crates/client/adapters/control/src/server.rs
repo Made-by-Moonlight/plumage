@@ -77,6 +77,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             });
         }
         Request::Pause => roost.pause().await?,
+        Request::PauseDesign => roost.pause_design().await?,
         Request::Resume => roost.resume().await?,
         Request::Retry { plume } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;
