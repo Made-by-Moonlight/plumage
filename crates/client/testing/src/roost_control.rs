@@ -135,6 +135,16 @@ fn add_repo(state: &mut State, repo: &RepoSource) -> Result<(), RoostControlErro
     }
 }
 
+fn move_repo(state: &mut State, repo: &RepoSource) -> Result<(), RoostControlError> {
+    match state.repos.iter_mut().find(|known| known.name == repo.name) {
+        Some(known) => {
+            known.remote = repo.remote.clone();
+            Ok(())
+        }
+        None => add_repo(state, repo),
+    }
+}
+
 impl RoostControl for FakeRoostControl {
     fn spawn(
         &self,
@@ -161,7 +171,7 @@ impl RoostControl for FakeRoostControl {
     }
 
     fn add_repo(&self, repo: &RepoSource) -> impl Future<Output = Result<(), RoostControlError>> {
-        self.order("add_repo", |state| add_repo(state, repo))
+        self.order("add_repo", |state| move_repo(state, repo))
     }
 
     fn remove_repo(&self, name: &RepoName) -> impl Future<Output = Result<(), RoostControlError>> {

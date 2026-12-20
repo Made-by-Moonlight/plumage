@@ -475,8 +475,33 @@ impl<'a> Mirror<'a> {
         if answer.success {
             return Ok(());
         }
-        Err(refusal(&answer.text(), &answer.errors))
+        Err(refusal(remote, &answer.text(), &answer.errors))
     }
+}
+
+const MISSING_LOGIN: [&str; 4] = [
+    "could not read Username",
+    "could not read Password",
+    "Authentication failed",
+    "terminal prompts disabled",
+];
+
+fn ssh_address(remote: &RemoteAddress) -> Option<String> {
+    let rest = remote.as_str().strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    let path = path.trim_end_matches('/').trim_end_matches(".git");
+    (!host.is_empty() && !path.is_empty()).then(|| format!("git@{host}:{path}.git"))
+}
+
+fn without_login(remote: &RemoteAddress, errors: &str) -> Option<Trouble> {
+    if !MISSING_LOGIN.iter().any(|sign| errors.contains(sign)) {
+        return None;
+    }
+    let address = ssh_address(remote)?;
+    Some(Trouble::Remote(format!(
+        "this remote can't push without a login; its SSH address {address} may work, set it with \
+         `plumage repo add`\n{errors}"
+    )))
 }
 
 pub fn commit_in(answer: Answer) -> Result<CommitId, Trouble> {
@@ -501,9 +526,9 @@ fn default_branch(heads: &Answer) -> Result<(Option<String>, Option<CommitId>), 
     Ok((branch, tip))
 }
 
-fn refusal(report: &str, errors: &str) -> Trouble {
+fn refusal(remote: &RemoteAddress, report: &str, errors: &str) -> Trouble {
     let Some(line) = report.lines().find(|line| line.starts_with('!')) else {
-        return Trouble::Remote(errors.to_owned());
+        return without_login(remote, errors).unwrap_or_else(|| Trouble::Remote(errors.to_owned()));
     };
     let summary = line.rsplit('\t').next().unwrap_or(line);
     if summary.starts_with("[rejected]") {
@@ -517,20 +542,43 @@ fn refusal(report: &str, errors: &str) -> Trouble {
 mod tests {
     use super::refusal;
     use crate::trouble::Trouble;
+    use plumage_client_app::RemoteAddress;
+
+    fn elsewhere() -> RemoteAddress {
+        RemoteAddress::new("elsewhere")
+    }
+
+    #[test]
+    fn suggests_the_ssh_address_when_an_https_remote_wants_a_login() {
+        let remote = RemoteAddress::new("https://github.com/acme/tool.git");
+        let errors = "fatal: could not read Username for 'the remote': terminal prompts disabled";
+        assert!(matches!(
+            refusal(&remote, "", errors),
+            Trouble::Remote(why) if why.starts_with("this remote can't push without a login")
+                && why.contains("git@github.com:acme/tool.git")
+        ));
+        assert!(matches!(
+            refusal(&elsewhere(), "", errors),
+            Trouble::Remote(why) if why == errors
+        ));
+    }
 
     #[test]
     fn tells_a_moved_branch_from_a_refusal_and_a_lost_connection() {
         for moved in ["fetch first", "non-fast-forward", "stale info"] {
             let report = format!("To x\n!\tabc:refs/heads/x\t[rejected] ({moved})\nDone");
-            assert!(matches!(refusal(&report, ""), Trouble::RemoteMoved(None)));
+            assert!(matches!(
+                refusal(&elsewhere(), &report, ""),
+                Trouble::RemoteMoved(None)
+            ));
         }
         let report = "To x\n!\tabc:refs/heads/x\t[remote rejected] (protected)";
         assert!(matches!(
-            refusal(report, "hook said no"),
+            refusal(&elsewhere(), report, "hook said no"),
             Trouble::Refused(why) if why == "[remote rejected] (protected)\nhook said no"
         ));
         assert!(matches!(
-            refusal("", "no route"),
+            refusal(&elsewhere(), "", "no route"),
             Trouble::Remote(why) if why == "no route"
         ));
     }
