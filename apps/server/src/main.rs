@@ -10,6 +10,7 @@ use plumage_backend_brain_embedder::Model2VecEmbedder;
 use plumage_backend_brain_folder::FolderBrain;
 use plumage_backend_brain_vectors::FolderVectors;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
+use plumage_backend_github::{GITHUB_API, GitHubTracker};
 use plumage_server::{
     AnyStore, BrainServices, OpenStoreError, OptionalEmbedder, SystemClock, UnconfiguredTracker,
 };
@@ -59,6 +60,14 @@ struct Args {
         help = "Folder holding the local embedding model; keyword search only when left out"
     )]
     model_dir: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "PLUMAGE_GITHUB_TOKEN",
+        hide_env_values = true,
+        value_name = "TOKEN",
+        help = "The token the server reads linked GitHub issues with"
+    )]
+    github_token: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -144,17 +153,35 @@ fn serve(args: &Args) -> Result<(), ServeError> {
             embedder,
             vectors: FolderVectors::new(vectors_file),
         };
-        plumage_server::serve_with_brain(
-            incoming,
-            store,
-            SystemClock,
-            UnconfiguredTracker,
-            limits,
-            default_checks,
-            brain,
-        )
-        .await
-        .map_err(ServeError::Transport)
+        let served = match &args.github_token {
+            Some(token) => {
+                eprintln!("plumage-server: reading linked GitHub issues with the configured token");
+                let tracker = GitHubTracker::new(GITHUB_API, token);
+                plumage_server::serve_with_brain(
+                    incoming,
+                    store,
+                    SystemClock,
+                    tracker,
+                    limits,
+                    default_checks,
+                    brain,
+                )
+                .await
+            }
+            None => {
+                plumage_server::serve_with_brain(
+                    incoming,
+                    store,
+                    SystemClock,
+                    UnconfiguredTracker,
+                    limits,
+                    default_checks,
+                    brain,
+                )
+                .await
+            }
+        };
+        served.map_err(ServeError::Transport)
     })
 }
 
