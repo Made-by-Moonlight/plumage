@@ -198,7 +198,7 @@ cat "$logs"/plumage-{server,roost}.log
 
 step "Remove the plume, and use its name again"
 "$plumage" remove tawny
-says "no plumes here yet"
+if says -w tawny; then echo "tawny is still listed after removing it" >&2; exit 1; fi
 left=$(find "$data" -name '*tawny*')
 [[ -z $left ]] || { printf 'Removing tawny left these:\n%s\n' "$left" >&2; exit 1; }
 "$plumage" spawn tawny --harness claude --repo another --remote /nowhere
