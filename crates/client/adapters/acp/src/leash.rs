@@ -1,9 +1,14 @@
 use std::collections::{BTreeSet, VecDeque};
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    GitIdentity, KnownProcess, SaveRecordError, SessionWitness, StopSessionError, Toolchain,
+    GitIdentity, KnownProcess, SaveRecordError, SessionMarker, SessionWitness, StopSessionError,
+    Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -14,6 +19,8 @@ use tokio::time::{interval, timeout};
 use crate::process::{Marker, ProcessTree, Survivors};
 
 const PATH: &str = "PATH";
+const TEMP: &str = "TMPDIR";
+const SCRATCH_ROOT: &str = "/tmp";
 
 pub fn with_toolchain(command: &mut Command, toolchain: &Toolchain) {
     if !toolchain.folders().is_empty() {
@@ -37,11 +44,59 @@ pub const TIME_TO_DRAIN: Duration = Duration::from_millis(500);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Debug)]
-pub struct Leash(Arc<ProcessTree>);
+struct Scratch(PathBuf);
+
+fn scratch_path(marker: &SessionMarker) -> PathBuf {
+    let own = marker.as_str().trim_start_matches("PLUMAGE_SESSION_");
+    Path::new(SCRATCH_ROOT).join(format!("plumage-{own}"))
+}
+
+impl Scratch {
+    fn create(marker: &SessionMarker) -> io::Result<Self> {
+        let folder = scratch_path(marker);
+        DirBuilder::new().mode(0o700).create(&folder)?;
+        Ok(Self(folder))
+    }
+}
+
+pub fn remove_scratch_of(marker: &SessionMarker) {
+    remove_all(&scratch_path(marker));
+}
+
+fn make_writable(path: &Path) {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if meta.is_dir() {
+        drop(fs::set_permissions(path, fs::Permissions::from_mode(0o700)));
+        if let Ok(entries) = fs::read_dir(path) {
+            for entry in entries.flatten() {
+                make_writable(&entry.path());
+            }
+        }
+    }
+}
+
+fn remove_all(folder: &Path) {
+    make_writable(folder);
+    drop(fs::remove_dir_all(folder));
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        remove_all(&self.0);
+    }
+}
+
+#[derive(Debug)]
+pub struct Leash {
+    tree: Arc<ProcessTree>,
+    _scratch: Scratch,
+}
 
 impl Drop for Leash {
     fn drop(&mut self) {
-        drop(self.0.kill());
+        drop(self.tree.kill());
     }
 }
 
@@ -66,6 +121,9 @@ impl Leash {
         witness: Arc<dyn SessionWitness>,
     ) -> Result<(Self, Child, Lookout), LaunchError> {
         let marker = Marker::unique();
+        let scratch = Scratch::create(marker.recorded())
+            .map_err(|error| LaunchError::Cannot(Fault::new(error)))?;
+        command.env(TEMP, &scratch.0);
         witness
             .starting(marker.recorded())
             .map_err(LaunchError::NotRecorded)?;
@@ -78,17 +136,20 @@ impl Leash {
         let root = child
             .id()
             .ok_or_else(|| LaunchError::Cannot(Fault::new(IncompleteChild)))?;
-        let leash = Self(Arc::new(ProcessTree::new(root, marker)));
+        let leash = Self {
+            tree: Arc::new(ProcessTree::new(root, marker)),
+            _scratch: scratch,
+        };
         leash
-            .0
+            .tree
             .look()
             .map_err(|error| LaunchError::Cannot(Fault::new(error)))?;
-        let written = leash.0.known();
+        let written = leash.tree.known();
         witness
             .running(&Vec::from_iter(written.iter().copied()))
             .map_err(LaunchError::NotRecorded)?;
         let lookout = Lookout {
-            tree: Arc::clone(&leash.0),
+            tree: Arc::clone(&leash.tree),
             witness,
             written,
         };
@@ -96,10 +157,10 @@ impl Leash {
     }
 
     pub async fn end(&self, grace: Duration) -> Result<(), StopSessionError> {
-        let tree = Arc::clone(&self.0);
+        let tree = Arc::clone(&self.tree);
         let ended = match tokio::task::spawn_blocking(move || tree.end(grace)).await {
             Ok(ended) => ended,
-            Err(_) => self.0.kill(),
+            Err(_) => self.tree.kill(),
         };
         ended.map_err(|Survivors(pids)| StopSessionError::StillRunning(pids))
     }
@@ -168,6 +229,29 @@ impl Tail {
         drop(timeout(TIME_TO_DRAIN, self.ended.notified()).await);
         let mut bytes = self.bytes.lock().unwrap_or_else(PoisonError::into_inner);
         bytes.make_contiguous().to_vec()
+    }
+}
+
+#[cfg(test)]
+mod scratch_tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::Scratch;
+    use crate::process::Marker;
+
+    #[test]
+    fn a_scratch_folder_is_short_and_removed_with_its_read_only_files() {
+        let marker = Marker::unique();
+        let scratch = Scratch::create(marker.recorded()).unwrap();
+        let folder = scratch.0.clone();
+        assert!(folder.as_os_str().len() < 60);
+        let inner = folder.join("locked");
+        fs::create_dir(&inner).unwrap();
+        fs::write(inner.join("file"), "x").unwrap();
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).unwrap();
+        drop(scratch);
+        assert!(!folder.exists());
     }
 }
 
