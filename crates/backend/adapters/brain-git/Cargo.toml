@@ -1,0 +1,21 @@
+[package]
+name = "plumage-backend-brain-git"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+plumage-kernel.workspace = true
+plumage-backend-domain.workspace = true
+plumage-backend-app.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "process", "sync"] }
+
+[dev-dependencies]
+plumage-backend-testing.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

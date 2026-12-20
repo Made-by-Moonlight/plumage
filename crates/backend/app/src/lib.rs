@@ -6,6 +6,7 @@ mod allow_item;
 mod answer_question;
 mod ask_question;
 mod assign_item;
+mod brain_store;
 mod claim_item;
 mod close_thread;
 mod curate_item;
@@ -32,6 +33,7 @@ mod request_context;
 mod rewrite;
 mod save_progress;
 mod say_in_thread;
+mod search_brain;
 mod send_drafts;
 mod start_thread;
 mod submit_item;
@@ -43,6 +45,9 @@ pub use allow_item::{AllowItem, AllowItemError};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
 pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
+pub use brain_store::{
+    Author, Brain, BrainStore, BrainStoreError, Edit, Freshness, Kept, Overlap, Written,
+};
 pub use claim_item::{ClaimItem, ClaimItemError};
 pub use close_thread::{CloseThread, CloseThreadError};
 pub use curate_item::{
@@ -78,6 +83,10 @@ pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use say_in_thread::{SayInThread, SayInThreadError};
+pub use search_brain::{
+    Cached, Embedder, EmbedderError, Found, Ranking, SearchBrain, SearchBrainError, VectorCache,
+    VectorCacheError,
+};
 pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};

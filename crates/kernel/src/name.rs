@@ -82,6 +82,11 @@ name_type!(
     Tag
 );
 name_type!(
+    /// The name of a brain entry and of its file, such as `tokens-are-rotated-weekly`. Entries link
+    /// to each other by it.
+    EntryName
+);
+name_type!(
     /// The name of a design thread, made from its title, such as `plume-identity-at-scale`.
     ThreadId
 );
@@ -110,6 +115,16 @@ impl ThreadId {
             0 | 1 => Self(slug.to_owned()),
             more => Self(format!("{slug}-{more}")),
         }
+    }
+}
+
+impl EntryName {
+    /// The name of the entry whose file has this stem, or `None` for any other file, such as a
+    /// wiki's `Home`.
+    pub fn from_file_stem(stem: &str) -> Option<Self> {
+        validate(stem, MAX_NAME_LEN)
+            .is_ok()
+            .then(|| Self(stem.to_owned()))
     }
 }
 
@@ -298,7 +313,8 @@ impl PlumeName {
 #[cfg(test)]
 mod tests {
     use super::{
-        DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId,
+        DecisionId, EntryName, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag,
+        ThreadId,
     };
 
     #[test]
@@ -329,6 +345,23 @@ mod tests {
         assert_eq!(proposal.to_string(), "build-d3-p4");
         assert_eq!(ProposalId::parse("build-d3-p4"), Ok(proposal));
         assert_eq!(ProposalId::parse("build-d3"), Err(NameError::NotAProposal));
+    }
+
+    #[test]
+    fn an_entry_is_named_like_the_file_it_lives_in() {
+        let name = EntryName::parse("tokens-rotate-weekly").unwrap();
+        assert_eq!(format!("{name}.md"), "tokens-rotate-weekly.md");
+        assert_eq!(
+            EntryName::parse("Home"),
+            Err(NameError::MustStartWithLetter)
+        );
+        assert_eq!(EntryName::parse("a.b"), Err(NameError::InvalidChar('.')));
+        assert_eq!(EntryName::from_file_stem("Home"), None);
+        assert_eq!(EntryName::from_file_stem("a.b"), None);
+        assert_eq!(
+            EntryName::from_file_stem("tokens-rotate-weekly"),
+            Some(name)
+        );
     }
 
     #[test]

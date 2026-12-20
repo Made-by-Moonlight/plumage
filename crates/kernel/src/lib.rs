@@ -16,7 +16,9 @@ pub use commit_id::{CommitId, CommitIdError};
 pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
 pub use fault::Fault;
 pub use item_kind::ItemKind;
-pub use name::{DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId};
+pub use name::{
+    DecisionId, EntryName, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId,
+};
 pub use presence::{PlumePresence, PlumeRole};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;

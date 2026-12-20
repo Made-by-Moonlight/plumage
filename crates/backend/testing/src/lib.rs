@@ -1,11 +1,17 @@
+mod brain_store;
+pub mod brain_store_contract;
 mod clock;
 mod item_store;
 pub mod item_store_contract;
 pub mod presence_store_contract;
+mod search;
+pub mod search_corpus;
 pub mod thread_store_contract;
 
+pub use brain_store::InMemoryBrainStore;
 pub use clock::FixedClock;
 pub use item_store::InMemoryItemStore;
+pub use search::{ConceptEmbedder, InMemoryVectorCache};
 
 #[derive(Debug, thiserror::Error)]
 #[error("fault injected by a test")]
