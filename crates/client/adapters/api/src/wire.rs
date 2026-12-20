@@ -293,6 +293,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::OutOfScope) => Ok(ItemField::OutOfScope),
         Ok(pb::ItemField::Tags) => Ok(ItemField::Tags),
         Ok(pb::ItemField::Reads) => Ok(ItemField::Reads),
+        Ok(pb::ItemField::Repo) => Ok(ItemField::Repo),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -367,6 +368,8 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         out_of_scope: changes.out_of_scope.as_deref().map(all_sent).map(entries),
         tags: changes.tags.as_deref().map(all_sent).map(entries),
         reads: changes.reads.as_deref().map(all_sent).map(entries),
+        repo: changes.repo.as_ref().map(ToString::to_string),
+        give_back: changes.give_back,
     }
 }
 

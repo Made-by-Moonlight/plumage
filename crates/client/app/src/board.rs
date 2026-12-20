@@ -297,7 +297,7 @@ pub enum WithdrawItemError {
 pub enum EditItemError {
     #[error("there is no item with this name")]
     NotFound,
-    #[error("{by} holds this item; it can be edited once they give it back")]
+    #[error("{by} holds this item; it can be edited once they give it back, or by giving it back")]
     HeldBy { by: PlumeName },
     #[error("this item waits for a person to answer {question}; answer it first")]
     AwaitsAnswer { question: QuestionId },

@@ -166,6 +166,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
             let repo = named(info, "repo", wire::repo)?;
             Ok(DesignApiError::NoChecks { item, repo })
         })),
+        ErrorReason::NoRepo => read(named(info, "item", wire::name).map(DesignApiError::NoRepo)),
         ErrorReason::BigPicture => DesignApiError::BigPicture,
         ErrorReason::ReplacesOtherDecision => read(replaced(info)),
         ErrorReason::TooLong => read(longest(info).map(|max| DesignApiError::TooLong { max })),
@@ -307,6 +308,7 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
         | ErrorReason::NoChecks
+        | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::ReplacesOtherDecision => bad(WireError::OtherReason(info.reason.clone())),
     }
@@ -568,6 +570,11 @@ mod tests {
         assert!(matches!(
             into_design_error(with_reason(awaited, &[("by", "owl")])),
             DesignApiError::ReplyNotAwaited { by: Some(by) } if by.as_str() == "owl"
+        ));
+        let no_repo = ErrorReason::NoRepo.as_str_name();
+        assert!(matches!(
+            into_design_error(with_reason(no_repo, &[("item", "rotate")])),
+            DesignApiError::NoRepo(item) if item.as_str() == "rotate"
         ));
         let twice = ErrorReason::DraftedTwice.as_str_name();
         assert!(matches!(

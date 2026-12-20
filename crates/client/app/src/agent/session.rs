@@ -354,7 +354,7 @@ enum NoItem {
 #[derive(Debug)]
 pub struct AgentSession<B, W> {
     pub(super) board: B,
-    workspaces: W,
+    pub(super) workspaces: W,
     pub(super) seat: Seat,
     folder: PathBuf,
     pub(super) stage: Stage,

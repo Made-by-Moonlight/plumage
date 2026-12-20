@@ -2041,6 +2041,8 @@ impl SseDecode for crate::api::DesignProblem {
             25 => crate::api::DesignProblem::BigPicture,
             26 => crate::api::DesignProblem::NoChecks,
             27 => crate::api::DesignProblem::ReplacesOtherDecision,
+            28 => crate::api::DesignProblem::NoRepo,
+            29 => crate::api::DesignProblem::RepoNotAdded,
             _ => unreachable!("Invalid variant for DesignProblem: {}", inner),
         };
     }
@@ -2133,6 +2135,8 @@ impl SseDecode for crate::api::EditInput {
         let mut var_outOfScope = <Option<String>>::sse_decode(deserializer);
         let mut var_tags = <Option<String>>::sse_decode(deserializer);
         let mut var_reads = <Option<String>>::sse_decode(deserializer);
+        let mut var_repo = <Option<String>>::sse_decode(deserializer);
+        let mut var_giveBack = <bool>::sse_decode(deserializer);
         return crate::api::EditInput {
             outcome: var_outcome,
             checks: var_checks,
@@ -2141,6 +2145,8 @@ impl SseDecode for crate::api::EditInput {
             out_of_scope: var_outOfScope,
             tags: var_tags,
             reads: var_reads,
+            repo: var_repo,
+            give_back: var_giveBack,
         };
     }
 }
@@ -2182,13 +2188,9 @@ impl SseDecode for crate::api::FilingInput {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_tags = <String>::sse_decode(deserializer);
-        let mut var_repo = <String>::sse_decode(deserializer);
-        let mut var_reads = <String>::sse_decode(deserializer);
         return crate::api::FilingInput {
             title: var_title,
             tags: var_tags,
-            repo: var_repo,
-            reads: var_reads,
         };
     }
 }
@@ -2224,6 +2226,7 @@ impl SseDecode for crate::api::ItemDto {
         let mut var_withdrawn = <Option<crate::api::WithdrawnDto>>::sse_decode(deserializer);
         let mut var_canChange = <bool>::sse_decode(deserializer);
         let mut var_canDelete = <bool>::sse_decode(deserializer);
+        let mut var_heldBy = <Option<String>>::sse_decode(deserializer);
         let mut var_current = <crate::api::EditInput>::sse_decode(deserializer);
         let mut var_sections = <Vec<crate::api::SectionDto>>::sse_decode(deserializer);
         let mut var_repo = <Option<String>>::sse_decode(deserializer);
@@ -2239,6 +2242,7 @@ impl SseDecode for crate::api::ItemDto {
             withdrawn: var_withdrawn,
             can_change: var_canChange,
             can_delete: var_canDelete,
+            held_by: var_heldBy,
             current: var_current,
             sections: var_sections,
             repo: var_repo,
@@ -2542,6 +2546,18 @@ impl SseDecode for Vec<crate::api::ProposalDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::ProposedRepoDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ProposedRepoDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::ProposedThreadDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2788,6 +2804,7 @@ impl SseDecode for crate::api::ProposalDto {
         let mut var_considered = <Vec<String>>::sse_decode(deserializer);
         let mut var_drafts = <Vec<crate::api::DraftDto>>::sse_decode(deserializer);
         let mut var_threads = <Vec<crate::api::ProposedThreadDto>>::sse_decode(deserializer);
+        let mut var_repos = <Vec<crate::api::ProposedRepoDto>>::sse_decode(deserializer);
         let mut var_handledBy = <Option<String>>::sse_decode(deserializer);
         let mut var_accepted = <bool>::sse_decode(deserializer);
         let mut var_refusedBy = <Option<String>>::sse_decode(deserializer);
@@ -2801,10 +2818,23 @@ impl SseDecode for crate::api::ProposalDto {
             considered: var_considered,
             drafts: var_drafts,
             threads: var_threads,
+            repos: var_repos,
             handled_by: var_handledBy,
             accepted: var_accepted,
             refused_by: var_refusedBy,
             refusal: var_refusal,
+        };
+    }
+}
+
+impl SseDecode for crate::api::ProposedRepoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_remote = <String>::sse_decode(deserializer);
+        return crate::api::ProposedRepoDto {
+            name: var_name,
+            remote: var_remote,
         };
     }
 }
@@ -3574,6 +3604,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::DesignProblem {
             Self::BigPicture => 25.into_dart(),
             Self::NoChecks => 26.into_dart(),
             Self::ReplacesOtherDecision => 27.into_dart(),
+            Self::NoRepo => 28.into_dart(),
+            Self::RepoNotAdded => 29.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -3665,6 +3697,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::EditInput {
             self.out_of_scope.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
             self.reads.into_into_dart().into_dart(),
+            self.repo.into_into_dart().into_dart(),
+            self.give_back.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3718,8 +3752,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::FilingInput {
         [
             self.title.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
-            self.repo.into_into_dart().into_dart(),
-            self.reads.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3758,6 +3790,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ItemDto {
             self.withdrawn.into_into_dart().into_dart(),
             self.can_change.into_into_dart().into_dart(),
             self.can_delete.into_into_dart().into_dart(),
+            self.held_by.into_into_dart().into_dart(),
             self.current.into_into_dart().into_dart(),
             self.sections.into_into_dart().into_dart(),
             self.repo.into_into_dart().into_dart(),
@@ -3939,6 +3972,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ProposalDto {
             self.considered.into_into_dart().into_dart(),
             self.drafts.into_into_dart().into_dart(),
             self.threads.into_into_dart().into_dart(),
+            self.repos.into_into_dart().into_dart(),
             self.handled_by.into_into_dart().into_dart(),
             self.accepted.into_into_dart().into_dart(),
             self.refused_by.into_into_dart().into_dart(),
@@ -3950,6 +3984,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::ProposalDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ProposalDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::ProposalDto> for crate::api::ProposalDto {
     fn into_into_dart(self) -> crate::api::ProposalDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ProposedRepoDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.remote.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ProposedRepoDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ProposedRepoDto>
+    for crate::api::ProposedRepoDto
+{
+    fn into_into_dart(self) -> crate::api::ProposedRepoDto {
         self
     }
 }
@@ -4572,6 +4624,8 @@ impl SseEncode for crate::api::DesignProblem {
                 crate::api::DesignProblem::BigPicture => 25,
                 crate::api::DesignProblem::NoChecks => 26,
                 crate::api::DesignProblem::ReplacesOtherDecision => 27,
+                crate::api::DesignProblem::NoRepo => 28,
+                crate::api::DesignProblem::RepoNotAdded => 29,
                 _ => {
                     unimplemented!("");
                 }
@@ -4645,6 +4699,8 @@ impl SseEncode for crate::api::EditInput {
         <Option<String>>::sse_encode(self.out_of_scope, serializer);
         <Option<String>>::sse_encode(self.tags, serializer);
         <Option<String>>::sse_encode(self.reads, serializer);
+        <Option<String>>::sse_encode(self.repo, serializer);
+        <bool>::sse_encode(self.give_back, serializer);
     }
 }
 
@@ -4682,8 +4738,6 @@ impl SseEncode for crate::api::FilingInput {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.tags, serializer);
-        <String>::sse_encode(self.repo, serializer);
-        <String>::sse_encode(self.reads, serializer);
     }
 }
 
@@ -4713,6 +4767,7 @@ impl SseEncode for crate::api::ItemDto {
         <Option<crate::api::WithdrawnDto>>::sse_encode(self.withdrawn, serializer);
         <bool>::sse_encode(self.can_change, serializer);
         <bool>::sse_encode(self.can_delete, serializer);
+        <Option<String>>::sse_encode(self.held_by, serializer);
         <crate::api::EditInput>::sse_encode(self.current, serializer);
         <Vec<crate::api::SectionDto>>::sse_encode(self.sections, serializer);
         <Option<String>>::sse_encode(self.repo, serializer);
@@ -4946,6 +5001,16 @@ impl SseEncode for Vec<crate::api::ProposalDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::ProposedRepoDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ProposedRepoDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::ProposedThreadDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5155,10 +5220,19 @@ impl SseEncode for crate::api::ProposalDto {
         <Vec<String>>::sse_encode(self.considered, serializer);
         <Vec<crate::api::DraftDto>>::sse_encode(self.drafts, serializer);
         <Vec<crate::api::ProposedThreadDto>>::sse_encode(self.threads, serializer);
+        <Vec<crate::api::ProposedRepoDto>>::sse_encode(self.repos, serializer);
         <Option<String>>::sse_encode(self.handled_by, serializer);
         <bool>::sse_encode(self.accepted, serializer);
         <Option<String>>::sse_encode(self.refused_by, serializer);
         <Option<String>>::sse_encode(self.refusal, serializer);
+    }
+}
+
+impl SseEncode for crate::api::ProposedRepoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.remote, serializer);
     }
 }
 

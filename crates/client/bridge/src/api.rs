@@ -4,14 +4,15 @@ use std::sync::OnceLock;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
-    AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion, AtlasActions, BoardActions,
-    BoardView, Card, CardState, CloseThreadError, Clusters, Column, ColumnKind,
-    DecideQuestionError, DeleteItemsError, DesignActions, DesignView, Designing, DiscardDraftError,
-    DraftWorkError, EditDecisionError, ItemChanges, ItemDetail, LineageGraph, ListQuestionsError,
-    LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError,
-    LocalServices, Machine, NewThread, ProposalAcceptance, ProposalActionError, QuestionsView,
-    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
-    StartThreadError, SwitchDesignAgentError, ThreadView, age_label, full_reason, replaced_words,
+    AddProposedReposError, AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion,
+    AtlasActions, BoardActions, BoardView, Card, CardState, CloseThreadError, Clusters, Column,
+    ColumnKind, DecideQuestionError, DeleteItemsError, DesignActions, DesignView, Designing,
+    DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges, ItemDetail, LineageGraph,
+    ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
+    LoadThreadsError, LocalServices, Machine, NewThread, ProposalAcceptance, ProposalActionError,
+    QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError,
+    ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView, add_proposed_repos,
+    age_label, full_reason, replaced_words,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -500,6 +501,8 @@ pub enum DesignProblem {
     BigPicture,
     NoChecks,
     ReplacesOtherDecision,
+    NoRepo,
+    RepoNotAdded,
 }
 
 pub struct DesignFailure {
@@ -525,10 +528,16 @@ pub struct ProposalDto {
     pub considered: Vec<String>,
     pub drafts: Vec<DraftDto>,
     pub threads: Vec<ProposedThreadDto>,
+    pub repos: Vec<ProposedRepoDto>,
     pub handled_by: Option<String>,
     pub accepted: bool,
     pub refused_by: Option<String>,
     pub refusal: Option<String>,
+}
+
+pub struct ProposedRepoDto {
+    pub name: String,
+    pub remote: String,
 }
 
 pub struct ProposedThreadDto {
@@ -645,8 +654,6 @@ pub struct DraftInput {
 pub struct FilingInput {
     pub title: String,
     pub tags: String,
-    pub repo: String,
-    pub reads: String,
 }
 
 pub struct LabelsInput {
@@ -717,12 +724,8 @@ impl BoardClient {
                     .into_iter()
                     .collect(),
             ),
-            repo: Some(given(&filing.repo, "repo", RepoName::parse)?),
-            reads: Some(
-                words(&filing.reads, "reads", RepoName::parse)?
-                    .into_iter()
-                    .collect(),
-            ),
+            repo: None,
+            reads: None,
         };
         let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
         filed
@@ -773,11 +776,28 @@ impl BoardClient {
             replace,
             labels: labels.iter().map(labels_in).collect::<Result<_, _>>()?,
         };
-        let accepted = design_runtime()?
-            .block_on(DesignActions { api: &self.api }.accept_proposal(&id, &acceptance));
-        accepted
-            .map(|accepted| all(&accepted.items))
-            .map_err(|error| proposal_refused(&error))
+        let runtime = design_runtime()?;
+        let accepted = runtime
+            .block_on(DesignActions { api: &self.api }.accept_proposal(&id, &acceptance))
+            .map_err(|error| proposal_refused(&error))?;
+        let proposed = accepted.thread.proposal(&id);
+        match (proposed, &self.local) {
+            (Some(proposal), Some(local)) => {
+                let added = runtime.block_on(add_proposed_repos(&local.roost, proposal));
+                added.map_err(|error| match error {
+                    AddProposedReposError::NotAdded { repo, .. } => {
+                        naming(DesignProblem::RepoNotAdded, &repo)
+                    }
+                })?;
+            }
+            (Some(proposal), None) => {
+                if let Some(repo) = proposal.repos.first() {
+                    return Err(naming(DesignProblem::RepoNotAdded, &repo.name));
+                }
+            }
+            (None, Some(_) | None) => {}
+        }
+        Ok(all(&accepted.items))
     }
 
     pub fn rename_thread(&self, thread: &str, title: &str) -> Result<(), DesignFailure> {
@@ -1077,6 +1097,7 @@ fn proposal_refused(error: &ProposalActionError) -> DesignFailure {
             field: Some(repo.to_string()),
             ..naming(DesignProblem::NoChecks, item)
         },
+        ProposalActionError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
         ProposalActionError::Replaces(replaced) => naming(
             DesignProblem::ReplacesOtherDecision,
             &replaced_words(replaced),
@@ -1159,6 +1180,7 @@ fn send_drafts_refused(error: &SendDraftsError) -> DesignFailure {
             field: Some("checks".to_owned()),
             ..naming(DesignProblem::Unreadable, item)
         },
+        SendDraftsError::NoRepo(item) => naming(DesignProblem::NoRepo, item),
         SendDraftsError::Contended => refused(DesignProblem::Contended),
         SendDraftsError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         SendDraftsError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -1262,6 +1284,14 @@ fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
                 title: split.title.as_str().to_owned(),
                 about: split.about.to_string(),
                 follows: all(&split.follows),
+            })
+            .collect(),
+        repos: proposal
+            .repos
+            .iter()
+            .map(|repo| ProposedRepoDto {
+                name: repo.name.to_string(),
+                remote: repo.remote.to_string(),
             })
             .collect(),
         handled_by: proposal
@@ -1440,6 +1470,8 @@ pub struct EditInput {
     pub out_of_scope: Option<String>,
     pub tags: Option<String>,
     pub reads: Option<String>,
+    pub repo: Option<String>,
+    pub give_back: bool,
 }
 
 pub struct ItemDto {
@@ -1450,6 +1482,7 @@ pub struct ItemDto {
     pub withdrawn: Option<WithdrawnDto>,
     pub can_change: bool,
     pub can_delete: bool,
+    pub held_by: Option<String>,
     pub current: EditInput,
     pub sections: Vec<SectionDto>,
     pub repo: Option<String>,
@@ -1589,6 +1622,12 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
         out_of_scope: listed(input.out_of_scope.as_ref(), "out of scope", Line::parse)?,
         tags: named_words(input.tags.as_ref(), "tags", Tag::parse)?,
         reads: named_words(input.reads.as_ref(), "reads", RepoName::parse)?,
+        repo: input
+            .repo
+            .as_ref()
+            .map(|raw| RepoName::parse(raw.trim()).map_err(|error| unreadable("the repo", &error)))
+            .transpose()?,
+        give_back: input.give_back,
     })
 }
 
@@ -1797,6 +1836,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::OutOfScope => "out of scope was",
         ItemField::Tags => "tags were",
         ItemField::Reads => "repos to read were",
+        ItemField::Repo => "repo was",
     }
 }
 
@@ -1856,6 +1896,16 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         }),
         can_change: card.can_change(),
         can_delete: card.can_delete(),
+        held_by: match (&card.state, &card.withdrawn) {
+            (CardState::Claimed { plume, .. }, None) => Some(plume.to_string()),
+            (
+                CardState::Claimed { .. }
+                | CardState::Open
+                | CardState::Waiting(_)
+                | CardState::Done { .. },
+                _,
+            ) => None,
+        },
         current: EditInput {
             outcome: detail.brief.outcome.as_ref().map(ToString::to_string),
             checks: Some(joined_lines(&detail.brief.checks)),
@@ -1864,6 +1914,8 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             out_of_scope: Some(joined_lines(&detail.brief.out_of_scope)),
             tags: Some(all(&card.tags).join(" ")),
             reads: Some(all(&detail.brief.reads).join(" ")),
+            repo: detail.brief.repo.as_ref().map(ToString::to_string),
+            give_back: false,
         },
         sections: sections.into_iter().flatten().collect(),
         repo: detail.brief.repo.as_ref().map(ToString::to_string),

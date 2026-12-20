@@ -76,7 +76,7 @@ mod threads {
             let started = block_on(start.run(NewThread {
                 title: Some(Title::parse(title).unwrap()),
                 tags: [Tag::parse("auth").unwrap()].into(),
-                repo: Some(RepoName::parse("plumage").unwrap()),
+                repo: None,
                 reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: Some(Prose::parse("Plumes keep one token for life.").unwrap()),
@@ -327,7 +327,7 @@ mod threads {
             tags: BTreeSet::new(),
             outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
             why: None,
-            repo: None,
+            repo: Some(RepoName::parse("plumage").unwrap()),
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
@@ -713,7 +713,7 @@ mod threads {
     }
 
     #[test]
-    fn drafts_read_the_repos_their_thread_reads_unless_they_name_their_own() {
+    fn drafts_read_only_the_repos_they_name_whatever_their_thread_hints() {
         let world = World::new();
         let thread = world.start("Tokens").unwrap();
         let reads: BTreeSet<RepoName> = [RepoName::parse("design").unwrap()].into();
@@ -750,7 +750,7 @@ mod threads {
                 .brief
                 .reads
         };
-        assert_eq!(read("rotate"), reads);
+        assert_eq!(read("rotate"), BTreeSet::new());
         assert_eq!(read("frame"), own.reads);
 
         assert!(matches!(
@@ -795,6 +795,87 @@ mod threads {
         };
         world.draft(&thread.id, &checked).unwrap();
         world.send(&thread.id).unwrap();
+
+        let unfiled = World::new();
+        let thread = unfiled.start("Tokens").unwrap();
+        assert_eq!(thread.repo, None);
+        let decision = unfiled.decide(&thread.id, "Daily").unwrap().id;
+        let nowhere = DraftItem {
+            repo: None,
+            ..drafted("rotate", &decision, &[])
+        };
+        unfiled.draft(&thread.id, &nowhere).unwrap();
+        assert!(matches!(
+            unfiled.send(&thread.id),
+            Err(SendDraftsError::NoRepo(item)) if item == name("rotate")
+        ));
+    }
+
+    #[test]
+    fn a_draft_proposed_without_a_repo_is_refused_and_one_left_without_is_not_accepted() {
+        let world = World::new();
+        let thread = world.start("Designed tokens").unwrap();
+        assert_eq!(thread.repo, None);
+        let decision = DecisionId::of(&thread.id, 1);
+        world.take("barn").unwrap().unwrap();
+        let nowhere = DraftItem {
+            repo: None,
+            ..drafted("rotate", &decision, &[])
+        };
+        let proposed = proposing(vec![nowhere], Some("Daily"));
+        let refused = world.reply(&thread.id, "barn", Some(&proposed));
+        assert!(matches!(
+            refused,
+            Err(ReplyInThreadError::NoRepo(item)) if item == name("rotate")
+        ));
+        let in_two = proposing(
+            vec![
+                drafted("rotate", &decision, &[]),
+                DraftItem {
+                    repo: Some(RepoName::parse("ninox").unwrap()),
+                    checks: vec![CheckCommand::parse("cargo test").unwrap()],
+                    ..drafted("frame", &decision, &[])
+                },
+            ],
+            Some("Daily"),
+        );
+        let replied = world.reply(&thread.id, "barn", Some(&in_two)).unwrap();
+        let id = replied.proposals[0].id.clone();
+        let accept = AcceptProposal {
+            store: &world.store,
+            clock: &world.clock,
+            default_checks: &world.defaults,
+        };
+        let unfiled = [plumage_kernel::DraftLabels {
+            name: name("rotate"),
+            tags: BTreeSet::new(),
+            repo: None,
+            reads: BTreeSet::new(),
+        }];
+        let ethan = plume("ethan");
+        let accepting = Accepting {
+            by: &ethan,
+            edited: None,
+            replaces: false,
+            labels: &unfiled,
+        };
+        assert!(matches!(
+            block_on(accept.run(&id, &accepting)),
+            Err(AcceptProposalError::NoRepo(item)) if item == name("rotate")
+        ));
+        let accepted = world.accepting(&id, "ethan", None, false).unwrap();
+        assert_eq!(accepted.items, [name("rotate"), name("frame")]);
+        let repo_of = |raw: &str| {
+            block_on(world.store.get(&name(raw)))
+                .unwrap()
+                .unwrap()
+                .item
+                .brief
+                .repo
+                .unwrap()
+        };
+        assert_eq!(repo_of("rotate").as_str(), "plumage");
+        assert_eq!(repo_of("frame").as_str(), "ninox");
     }
 
     fn sent_and_asked() -> (World, Thread, Question) {
@@ -1070,6 +1151,7 @@ mod threads {
             ruling: decided.map(ruling),
             drafts,
             threads: Vec::new(),
+            repos: Vec::new(),
         }
     }
 

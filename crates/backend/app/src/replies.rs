@@ -60,7 +60,7 @@ pub enum TakeReplyError {
 }
 
 /// Gives a designer plume the one reply it writes now, held for it on a lease: the one it holds,
-/// or else the one waiting longest in one of its repos. Asking is also how people see that a designer is
+/// or else the one waiting longest, whatever repo it hints at. Asking is also how people see that a designer is
 /// around, so it is noted every time.
 pub struct TakeReply<'a, S, C> {
     pub store: &'a S,
@@ -101,7 +101,7 @@ impl<S: ThreadStore + PresenceStore, C: Clock> TakeReply<'_, S, C> {
         for _ in 0..MAX_ATTEMPTS {
             let stored = self.store.threads().await.map_err(take_unavailable)?;
             let threads: Vec<Thread> = stored.iter().map(|it| it.thread.clone()).collect();
-            let Some(taken) = thread::take_reply(&threads, plume, repos, now, self.lease) else {
+            let Some(taken) = thread::take_reply(&threads, plume, now, self.lease) else {
                 return Ok(None);
             };
             let Some(revision) = stored
@@ -180,6 +180,7 @@ impl<S: ThreadStore, C: Clock> KeepReply<'_, S, C> {
                 | ReplyError::NameTaken(_)
                 | ReplyError::DraftedTwice(_)
                 | ReplyError::UnknownNeed(_)
+                | ReplyError::NoRepo(_)
                 | ReplyError::BigPicture(_)
                 | ReplyError::TooLong(_) => KeepReplyError::NotAwaited,
                 ReplyError::NotHeld => KeepReplyError::NotHeld,
@@ -223,6 +224,13 @@ pub enum ReplyInThreadError {
     DraftedTwice(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
+    /// Every proposed draft names the one repo it changes, one the roost holds or one the
+    /// proposal asks to add.
+    #[error(
+        "{0} names no repo; name the one repo it changes, from those the roost holds, or propose \
+         adding the repo it lives in"
+    )]
+    NoRepo(ItemName),
     #[error("the big-picture thread drafts no work; propose decisions and feature threads instead")]
     BigPicture,
     /// A person reads a short reply; the detail is for when they ask for it.
@@ -286,6 +294,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> ReplyInThread<'_, S, C> {
                 ReplyError::NameTaken(name) => ReplyInThreadError::NameTaken(name),
                 ReplyError::DraftedTwice(name) => ReplyInThreadError::DraftedTwice(name),
                 ReplyError::UnknownNeed(name) => ReplyInThreadError::UnknownNeed(name),
+                ReplyError::NoRepo(name) => ReplyInThreadError::NoRepo(name),
                 ReplyError::BigPicture(_) => ReplyInThreadError::BigPicture,
                 ReplyError::TooLong(TooLong { max }) => ReplyInThreadError::TooLong { max },
             },

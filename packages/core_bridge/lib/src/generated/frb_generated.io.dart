@@ -236,6 +236,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProposalDto> dco_decode_list_proposal_dto(dynamic raw);
 
   @protected
+  List<ProposedRepoDto> dco_decode_list_proposed_repo_dto(dynamic raw);
+
+  @protected
   List<ProposedThreadDto> dco_decode_list_proposed_thread_dto(dynamic raw);
 
   @protected
@@ -297,6 +300,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProposalDto dco_decode_proposal_dto(dynamic raw);
+
+  @protected
+  ProposedRepoDto dco_decode_proposed_repo_dto(dynamic raw);
 
   @protected
   ProposedThreadDto dco_decode_proposed_thread_dto(dynamic raw);
@@ -588,6 +594,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<ProposalDto> sse_decode_list_proposal_dto(SseDeserializer deserializer);
 
   @protected
+  List<ProposedRepoDto> sse_decode_list_proposed_repo_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ProposedThreadDto> sse_decode_list_proposed_thread_dto(
     SseDeserializer deserializer,
   );
@@ -665,6 +676,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
+
+  @protected
+  ProposedRepoDto sse_decode_proposed_repo_dto(SseDeserializer deserializer);
 
   @protected
   ProposedThreadDto sse_decode_proposed_thread_dto(
@@ -1017,6 +1031,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_proposed_repo_dto(
+    List<ProposedRepoDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_proposed_thread_dto(
     List<ProposedThreadDto> self,
     SseSerializer serializer,
@@ -1117,6 +1137,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_proposed_repo_dto(
+    ProposedRepoDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_proposed_thread_dto(

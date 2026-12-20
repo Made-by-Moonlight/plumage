@@ -63,6 +63,7 @@ service BoardService {
   rpc WithdrawItem(WithdrawItemRequest) returns (WithdrawItemResponse);
   // A person changes what an item no plume holds asks for. Only the fields sent change, and the
   // item keeps a record of who changed what and when. Sending what is already there changes nothing.
+  // An item a plume holds is changed only when the request gives it back, so it starts again.
   rpc EditItem(EditItemRequest) returns (EditItemResponse);
   // A person deletes items no plume ever claimed, all or none. Items that others need are deleted
   // only with those others in the same request.
@@ -338,6 +339,7 @@ enum ItemField {
   ITEM_FIELD_OUT_OF_SCOPE = 5;
   ITEM_FIELD_TAGS = 6;
   ITEM_FIELD_READS = 7;
+  ITEM_FIELD_REPO = 8;
 }
 
 message FieldChange {
@@ -586,6 +588,11 @@ message EditItemRequest {
   Entries out_of_scope = 7;
   Entries tags = 8;
   Entries reads = 9;
+  // The one repo the item changes. Left unset, it stays.
+  optional string repo = 10;
+  // The person was told a plume holds the item and goes on: it is given back, unfinished, and
+  // starts again as changed.
+  bool give_back = 11;
 }
 
 message EditItemResponse {

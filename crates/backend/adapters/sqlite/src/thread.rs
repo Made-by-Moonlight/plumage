@@ -3,9 +3,9 @@ use std::collections::BTreeSet;
 use plumage_backend_app::{Revision, StoredThread};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
-    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
-    QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId,
-    ThreadKind, Title, UnixMillis,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedRepo,
+    ProposedThread, Prose, QuestionId, Recorded, Refusal, ReplyHold, RepoName, Ruling, SentItem,
+    Tag, Thread, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_name, bad_text, joined, lines, optional};
@@ -55,6 +55,7 @@ pub struct ProposalRow {
     refused_by: Option<String>,
     refused_at: Option<i64>,
     refusal: Option<String>,
+    repos: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -246,6 +247,7 @@ pub struct ProposalColumns<'a> {
     pub refused_by: Option<&'a str>,
     pub refused_at: Option<i64>,
     pub refusal: Option<&'a str>,
+    pub repos: String,
 }
 
 impl<'a> ProposalColumns<'a> {
@@ -266,6 +268,7 @@ impl<'a> ProposalColumns<'a> {
             refused_by: refused.map(|refused| refused.by.as_str()),
             refused_at: refused.map(|refused| refused.at.get()),
             refusal: refused.map(|refused| refused.reason.as_str()),
+            repos: proposed_repos(&proposal.repos),
         }
     }
 }
@@ -476,10 +479,32 @@ impl ProposalRow {
             ruling,
             drafts,
             threads,
+            repos: lines(&self.repos, |line| proposed_repo(row, line))?,
             handled,
             refused,
         })
     }
+}
+
+fn proposed_repos(repos: &[ProposedRepo]) -> String {
+    let each: Vec<String> = repos
+        .iter()
+        .map(|repo| format!("{} {}", repo.name, repo.remote.as_str()))
+        .collect();
+    each.join("\n")
+}
+
+fn proposed_repo(row: &str, line: &str) -> Result<ProposedRepo, CorruptRow> {
+    let Some((name, remote)) = line.split_once(' ') else {
+        return Err(CorruptRow::Missing {
+            row: row.to_owned(),
+            column: "repos",
+        });
+    };
+    Ok(ProposedRepo {
+        name: RepoName::parse(name).map_err(bad_text(row, "repos"))?,
+        remote: Line::parse(remote).map_err(bad_text(row, "repos"))?,
+    })
 }
 
 fn awaited(row: &ThreadRow) -> Result<Option<Awaited>, CorruptRow> {

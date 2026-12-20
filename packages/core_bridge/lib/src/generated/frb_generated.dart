@@ -1822,8 +1822,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   EditInput dco_decode_edit_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return EditInput(
       outcome: dco_decode_opt_String(arr[0]),
       checks: dco_decode_opt_String(arr[1]),
@@ -1832,6 +1832,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       outOfScope: dco_decode_opt_String(arr[4]),
       tags: dco_decode_opt_String(arr[5]),
       reads: dco_decode_opt_String(arr[6]),
+      repo: dco_decode_opt_String(arr[7]),
+      giveBack: dco_decode_bool(arr[8]),
     );
   }
 
@@ -1860,13 +1862,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FilingInput dco_decode_filing_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return FilingInput(
       title: dco_decode_String(arr[0]),
       tags: dco_decode_String(arr[1]),
-      repo: dco_decode_String(arr[2]),
-      reads: dco_decode_String(arr[3]),
     );
   }
 
@@ -1893,8 +1893,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ItemDto dco_decode_item_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 14)
-      throw Exception('unexpected arr length: expect 14 but see ${arr.length}');
+    if (arr.length != 15)
+      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
     return ItemDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -1903,13 +1903,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       withdrawn: dco_decode_opt_box_autoadd_withdrawn_dto(arr[4]),
       canChange: dco_decode_bool(arr[5]),
       canDelete: dco_decode_bool(arr[6]),
-      current: dco_decode_edit_input(arr[7]),
-      sections: dco_decode_list_section_dto(arr[8]),
-      repo: dco_decode_opt_String(arr[9]),
-      reads: dco_decode_list_String(arr[10]),
-      tags: dco_decode_list_String(arr[11]),
-      foundBy: dco_decode_opt_String(arr[12]),
-      proposal: dco_decode_opt_String(arr[13]),
+      heldBy: dco_decode_opt_String(arr[7]),
+      current: dco_decode_edit_input(arr[8]),
+      sections: dco_decode_list_section_dto(arr[9]),
+      repo: dco_decode_opt_String(arr[10]),
+      reads: dco_decode_list_String(arr[11]),
+      tags: dco_decode_list_String(arr[12]),
+      foundBy: dco_decode_opt_String(arr[13]),
+      proposal: dco_decode_opt_String(arr[14]),
     );
   }
 
@@ -2095,6 +2096,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProposedRepoDto> dco_decode_list_proposed_repo_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_proposed_repo_dto).toList();
+  }
+
+  @protected
   List<ProposedThreadDto> dco_decode_list_proposed_thread_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_proposed_thread_dto).toList();
@@ -2232,8 +2239,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProposalDto dco_decode_proposal_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 12)
-      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    if (arr.length != 13)
+      throw Exception('unexpected arr length: expect 13 but see ${arr.length}');
     return ProposalDto(
       id: dco_decode_String(arr[0]),
       by: dco_decode_String(arr[1]),
@@ -2243,10 +2250,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       considered: dco_decode_list_String(arr[5]),
       drafts: dco_decode_list_draft_dto(arr[6]),
       threads: dco_decode_list_proposed_thread_dto(arr[7]),
-      handledBy: dco_decode_opt_String(arr[8]),
-      accepted: dco_decode_bool(arr[9]),
-      refusedBy: dco_decode_opt_String(arr[10]),
-      refusal: dco_decode_opt_String(arr[11]),
+      repos: dco_decode_list_proposed_repo_dto(arr[8]),
+      handledBy: dco_decode_opt_String(arr[9]),
+      accepted: dco_decode_bool(arr[10]),
+      refusedBy: dco_decode_opt_String(arr[11]),
+      refusal: dco_decode_opt_String(arr[12]),
+    );
+  }
+
+  @protected
+  ProposedRepoDto dco_decode_proposed_repo_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return ProposedRepoDto(
+      name: dco_decode_String(arr[0]),
+      remote: dco_decode_String(arr[1]),
     );
   }
 
@@ -2904,6 +2924,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_outOfScope = sse_decode_opt_String(deserializer);
     var var_tags = sse_decode_opt_String(deserializer);
     var var_reads = sse_decode_opt_String(deserializer);
+    var var_repo = sse_decode_opt_String(deserializer);
+    var var_giveBack = sse_decode_bool(deserializer);
     return EditInput(
       outcome: var_outcome,
       checks: var_checks,
@@ -2912,6 +2934,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       outOfScope: var_outOfScope,
       tags: var_tags,
       reads: var_reads,
+      repo: var_repo,
+      giveBack: var_giveBack,
     );
   }
 
@@ -2944,14 +2968,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_String(deserializer);
     var var_tags = sse_decode_String(deserializer);
-    var var_repo = sse_decode_String(deserializer);
-    var var_reads = sse_decode_String(deserializer);
-    return FilingInput(
-      title: var_title,
-      tags: var_tags,
-      repo: var_repo,
-      reads: var_reads,
-    );
+    return FilingInput(title: var_title, tags: var_tags);
   }
 
   @protected
@@ -2983,6 +3000,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_withdrawn = sse_decode_opt_box_autoadd_withdrawn_dto(deserializer);
     var var_canChange = sse_decode_bool(deserializer);
     var var_canDelete = sse_decode_bool(deserializer);
+    var var_heldBy = sse_decode_opt_String(deserializer);
     var var_current = sse_decode_edit_input(deserializer);
     var var_sections = sse_decode_list_section_dto(deserializer);
     var var_repo = sse_decode_opt_String(deserializer);
@@ -2998,6 +3016,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       withdrawn: var_withdrawn,
       canChange: var_canChange,
       canDelete: var_canDelete,
+      heldBy: var_heldBy,
       current: var_current,
       sections: var_sections,
       repo: var_repo,
@@ -3304,6 +3323,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<ProposedRepoDto> sse_decode_list_proposed_repo_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <ProposedRepoDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_proposed_repo_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<ProposedThreadDto> sse_decode_list_proposed_thread_dto(
     SseDeserializer deserializer,
   ) {
@@ -3560,6 +3593,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_considered = sse_decode_list_String(deserializer);
     var var_drafts = sse_decode_list_draft_dto(deserializer);
     var var_threads = sse_decode_list_proposed_thread_dto(deserializer);
+    var var_repos = sse_decode_list_proposed_repo_dto(deserializer);
     var var_handledBy = sse_decode_opt_String(deserializer);
     var var_accepted = sse_decode_bool(deserializer);
     var var_refusedBy = sse_decode_opt_String(deserializer);
@@ -3573,11 +3607,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       considered: var_considered,
       drafts: var_drafts,
       threads: var_threads,
+      repos: var_repos,
       handledBy: var_handledBy,
       accepted: var_accepted,
       refusedBy: var_refusedBy,
       refusal: var_refusal,
     );
+  }
+
+  @protected
+  ProposedRepoDto sse_decode_proposed_repo_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_remote = sse_decode_String(deserializer);
+    return ProposedRepoDto(name: var_name, remote: var_remote);
   }
 
   @protected
@@ -4180,6 +4223,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.outOfScope, serializer);
     sse_encode_opt_String(self.tags, serializer);
     sse_encode_opt_String(self.reads, serializer);
+    sse_encode_opt_String(self.repo, serializer);
+    sse_encode_bool(self.giveBack, serializer);
   }
 
   @protected
@@ -4203,8 +4248,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.title, serializer);
     sse_encode_String(self.tags, serializer);
-    sse_encode_String(self.repo, serializer);
-    sse_encode_String(self.reads, serializer);
   }
 
   @protected
@@ -4231,6 +4274,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_withdrawn_dto(self.withdrawn, serializer);
     sse_encode_bool(self.canChange, serializer);
     sse_encode_bool(self.canDelete, serializer);
+    sse_encode_opt_String(self.heldBy, serializer);
     sse_encode_edit_input(self.current, serializer);
     sse_encode_list_section_dto(self.sections, serializer);
     sse_encode_opt_String(self.repo, serializer);
@@ -4488,6 +4532,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_proposed_repo_dto(
+    List<ProposedRepoDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_proposed_repo_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_proposed_thread_dto(
     List<ProposedThreadDto> self,
     SseSerializer serializer,
@@ -4727,10 +4783,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.considered, serializer);
     sse_encode_list_draft_dto(self.drafts, serializer);
     sse_encode_list_proposed_thread_dto(self.threads, serializer);
+    sse_encode_list_proposed_repo_dto(self.repos, serializer);
     sse_encode_opt_String(self.handledBy, serializer);
     sse_encode_bool(self.accepted, serializer);
     sse_encode_opt_String(self.refusedBy, serializer);
     sse_encode_opt_String(self.refusal, serializer);
+  }
+
+  @protected
+  void sse_encode_proposed_repo_dto(
+    ProposedRepoDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.remote, serializer);
   }
 
   @protected

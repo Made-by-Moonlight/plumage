@@ -90,6 +90,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::OutOfScope => pb::ItemField::OutOfScope,
         ItemField::Tags => pb::ItemField::Tags,
         ItemField::Reads => pb::ItemField::Reads,
+        ItemField::Repo => pb::ItemField::Repo,
     }
 }
 
@@ -439,6 +440,11 @@ impl Reader {
                 .reads
                 .as_ref()
                 .map(|set| self.many("reads", &set.entries, RepoName::parse)),
+            repo: request
+                .repo
+                .as_deref()
+                .and_then(|raw| self.one("repo", RepoName::parse(raw))),
+            gives_back: request.give_back,
         }
     }
 

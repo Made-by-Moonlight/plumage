@@ -2,17 +2,18 @@
 mod design_actions {
     use futures_executor::block_on;
     use plumage_client_app::{
-        CloseThreadError, DecideQuestionError, DesignActions, DesignApiError, DiscardDraftError,
-        DraftWorkError, EditDecisionError, LoadThreadsError, NewThread, ProposalAcceptance,
-        ProposalActionError, RecordDecisionError, ReplacedDraft, SayInThreadError, SendDraftsError,
-        StartThreadError, SwitchDesignAgentError,
+        AddProposedReposError, CloseThreadError, DecideQuestionError, DesignActions,
+        DesignApiError, DiscardDraftError, DraftWorkError, EditDecisionError, LoadThreadsError,
+        NewThread, ProposalAcceptance, ProposalActionError, RecordDecisionError, ReplacedDraft,
+        RoostControl, SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
+        add_proposed_repos,
     };
     use plumage_client_domain::AskedQuestion;
-    use plumage_client_testing::{FakeClock, FakeDesignApi, InjectedFault};
+    use plumage_client_testing::{FakeClock, FakeDesignApi, FakeRoostControl, InjectedFault};
     use plumage_kernel::{
-        AnswerText, Choices, DecisionId, DraftItem, DraftLabels, Fault, ItemName, Opening, Outcome,
-        PlumeName, ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadFiling,
-        ThreadId, Title, UnixMillis,
+        AnswerText, Choices, DecisionId, DraftItem, DraftLabels, Fault, Handled, ItemName, Line,
+        Opening, Outcome, PlumeName, Proposal, ProposalId, ProposedRepo, Prose, Question,
+        QuestionId, RepoName, Ruling, Statement, ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     fn ana() -> PlumeName {
@@ -261,6 +262,50 @@ mod design_actions {
     }
 
     #[test]
+    fn repos_a_designer_proposed_are_added_only_once_the_proposal_is_accepted() {
+        let api = FakeDesignApi::default();
+        let actions = DesignActions { api: &api };
+        let thread = block_on(actions.start(&new_thread())).unwrap();
+        let proposal = api
+            .proposed(&thread.id, &owl(), Some(ruling()), vec![drafted()])
+            .unwrap();
+        let billing = ProposedRepo {
+            name: RepoName::parse("billing").unwrap(),
+            remote: Line::parse("git@example.com:acme/billing.git").unwrap(),
+        };
+        let mut waiting = Proposal {
+            repos: vec![billing.clone()],
+            ..block_on(actions.load())
+                .unwrap()
+                .thread(thread.id.as_str())
+                .unwrap()
+                .thread
+                .proposal(&proposal)
+                .unwrap()
+                .clone()
+        };
+        let roost = FakeRoostControl::default();
+        assert_eq!(block_on(add_proposed_repos(&roost, &waiting)).unwrap(), []);
+        assert_eq!(roost.orders(), [] as [&str; 0]);
+        waiting.handled = Some(Handled {
+            by: ana(),
+            at: UnixMillis::new(1),
+            accepted: true,
+        });
+        assert_eq!(
+            block_on(add_proposed_repos(&roost, &waiting)).unwrap(),
+            std::slice::from_ref(&billing.name)
+        );
+        let held = block_on(roost.status()).unwrap().repos;
+        assert_eq!(held[0].remote.shown(), billing.remote.as_str());
+        waiting.repos[0].remote = Line::parse("git@example.com:other/billing.git").unwrap();
+        assert!(matches!(
+            block_on(add_proposed_repos(&roost, &waiting)),
+            Err(AddProposedReposError::NotAdded { repo, .. }) if repo == billing.name
+        ));
+    }
+
+    #[test]
     fn accepting_over_drafts_of_another_decision_names_them_first() {
         let api = FakeDesignApi::new(&FakeClock::at(UnixMillis::new(5)));
         let actions = DesignActions { api: &api };
@@ -398,6 +443,8 @@ mod design_actions {
             accept(),
             Err(ProposalActionError::NoChecks { .. })
         ));
+        api.fail_next(DesignApiError::NoRepo(item()));
+        assert!(matches!(accept(), Err(ProposalActionError::NoRepo(_))));
         api.fail_next(DesignApiError::ReplacesOtherDecision(Vec::new()));
         assert!(matches!(accept(), Err(ProposalActionError::Replaces(_))));
         api.fail_next(DesignApiError::Contended);
@@ -948,6 +995,11 @@ mod design_actions {
         assert!(matches!(
             block_on(actions.send(&thread_id(), &ana())),
             Err(SendDraftsError::NoChecks { item: named, repo }) if named == item() && repo.as_str() == "ninox"
+        ));
+        api.fail_next(DesignApiError::NoRepo(item()));
+        assert!(matches!(
+            block_on(actions.send(&thread_id(), &ana())),
+            Err(SendDraftsError::NoRepo(named)) if named == item()
         ));
         api.fail_next(DesignApiError::Contended);
         assert!(matches!(

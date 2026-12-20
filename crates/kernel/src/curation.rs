@@ -18,6 +18,7 @@ pub enum ItemField {
     OutOfScope,
     Tags,
     Reads,
+    Repo,
 }
 
 /// One field a person changed, with what it held before.

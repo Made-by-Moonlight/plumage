@@ -15,7 +15,9 @@ use crate::{
 
 impl<P: RoostPorts> Keeper<P> {
     /// A designer writes one reply at a time, in a thread whose design agent waits for one. Its
-    /// agent reads a fresh checkout of the latest default branch, which is thrown away afterwards.
+    /// agent reads a fresh checkout of the latest default branch of the repo the thread hints at,
+    /// or else the roost's first, and any other repo of the roost it asks for. All of them are
+    /// thrown away afterwards.
     pub(super) async fn design(&mut self) -> Result<Rest, Trouble> {
         let setup = self.ledger.record().setup;
         let ledger = Arc::clone(&self.ledger);
@@ -58,8 +60,10 @@ impl<P: RoostPorts> Keeper<P> {
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
+        let unread = self.ports.workspaces().close_reads(&place).await;
         self.let_go_of_reply(&thread.id).await;
         closed?;
+        unread?;
         replied
     }
 
@@ -221,6 +225,7 @@ impl<P: RoostPorts> Keeper<P> {
             ruling: None,
             drafts: Vec::new(),
             threads: Vec::new(),
+            repos: Vec::new(),
         };
         let written = self.ports.board().reply(&thread.id, &plume, &reply).await;
         written.map_err(|error| Trouble::server(&error))?;

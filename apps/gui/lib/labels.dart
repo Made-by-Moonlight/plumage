@@ -84,7 +84,8 @@ class _ChipRowState extends State<ChipRow> {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final change = widget.onChanged;
-    final canAdd = change != null && (!widget.single || widget.values.isEmpty);
+    final shown = widget.single && isAdding ? const <String>[] : widget.values;
+    final canAdd = change != null && (!widget.single || shown.isEmpty);
     return Padding(
       padding: const EdgeInsets.only(top: 4),
       child: Wrap(
@@ -99,20 +100,27 @@ class _ChipRowState extends State<ChipRow> {
               style: TextStyle(color: colors.textMuted, fontSize: 12),
             ),
           ),
-          for (final value in widget.values)
+          for (final value in shown)
             InputChip(
               label: Text(value, style: const TextStyle(fontSize: 12)),
               visualDensity: VisualDensity.compact,
               tooltip: widget.fixedReason,
-              deleteButtonTooltipMessage: 'Remove $value',
+              deleteButtonTooltipMessage: widget.single
+                  ? 'Replace $value'
+                  : 'Remove $value',
+              deleteIcon: widget.single
+                  ? const Icon(Icons.edit, size: 14)
+                  : null,
               onDeleted: change == null
                   ? null
+                  : widget.single
+                  ? () => setState(() => isAdding = true)
                   : () => change([
                       for (final kept in widget.values)
                         if (kept != value) kept,
                     ]),
             ),
-          if (widget.values.isEmpty && !isAdding)
+          if (shown.isEmpty && !isAdding)
             Text(
               widget.single ? 'none' : 'none yet',
               style: TextStyle(color: colors.textMuted, fontSize: 12),
@@ -162,6 +170,7 @@ class LabelsView extends StatelessWidget {
     required this.onChanged,
     this.from,
     this.repoFixed,
+    this.onlyRepo = false,
   });
 
   final String? foundBy;
@@ -169,11 +178,13 @@ class LabelsView extends StatelessWidget {
   final ValueChanged<Labels>? onChanged;
   final String? from;
   final String? repoFixed;
+  final bool onlyRepo;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final change = onChanged;
+    final changeRest = onlyRepo ? null : change;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -194,16 +205,16 @@ class LabelsView extends StatelessWidget {
         ChipRow(
           label: 'reads',
           values: labels.reads,
-          onChanged: change == null
+          onChanged: changeRest == null
               ? null
-              : (reads) => change(labels.withReads(reads)),
+              : (reads) => changeRest(labels.withReads(reads)),
         ),
         ChipRow(
           label: 'tags',
           values: labels.tags,
-          onChanged: change == null
+          onChanged: changeRest == null
               ? null
-              : (tags) => change(labels.withTags(tags)),
+              : (tags) => changeRest(labels.withTags(tags)),
         ),
       ],
     );

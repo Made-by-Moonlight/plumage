@@ -16,6 +16,8 @@ pub struct ItemChanges {
     pub out_of_scope: Option<Vec<Line>>,
     pub tags: Option<BTreeSet<Tag>>,
     pub reads: Option<BTreeSet<RepoName>>,
+    pub repo: Option<RepoName>,
+    pub gives_back: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -94,31 +96,7 @@ impl Item {
         now: UnixMillis,
         changes: &ItemChanges,
     ) -> Result<(Item, Option<ItemEdit>), CurateError> {
-        if let Some(withdrawal) = &self.withdrawn {
-            return Err(CurateError::Withdrawn {
-                by: withdrawal.by.clone(),
-            });
-        }
-        let keeps_claim = self.editable_keeping_claim(by, now, changes)?;
-        if changes
-            .needs
-            .as_ref()
-            .is_some_and(|needs| needs.contains(&self.name))
-        {
-            return Err(CurateError::NeedsItself);
-        }
-        let verifies = matches!(self.task, Task::Verify(_));
-        if verifies
-            && changes
-                .checks
-                .as_ref()
-                .is_some_and(|checks| !checks.is_empty())
-        {
-            return Err(CurateError::ChecksOnVerification);
-        }
-        if verifies && changes.outcome.is_some() {
-            return Err(CurateError::OutcomeOnVerification);
-        }
+        let keeps_claim = self.editable(by, now, changes)?;
         let mut item = self.clone();
         let mut made = Vec::new();
         let mut note = |field, was: Vec<String>| made.push(FieldChange { field, was });
@@ -180,6 +158,14 @@ impl Item {
             let was = std::mem::replace(&mut item.brief.reads, reads.clone());
             note(ItemField::Reads, texts(was.iter().map(RepoName::as_str)));
         }
+        if let Some(repo) = changes
+            .repo
+            .as_ref()
+            .filter(|new| item.brief.repo.as_ref() != Some(*new))
+        {
+            let was = item.brief.repo.replace(repo.clone());
+            note(ItemField::Repo, texts(was.iter().map(RepoName::as_str)));
+        }
         if made.is_empty() {
             return Ok((self.clone(), None));
         }
@@ -196,6 +182,40 @@ impl Item {
         Ok((edited, Some(edit)))
     }
 
+    fn editable(
+        &self,
+        by: &PlumeName,
+        now: UnixMillis,
+        changes: &ItemChanges,
+    ) -> Result<bool, CurateError> {
+        if let Some(withdrawal) = &self.withdrawn {
+            return Err(CurateError::Withdrawn {
+                by: withdrawal.by.clone(),
+            });
+        }
+        let keeps_claim = self.editable_keeping_claim(by, now, changes)?;
+        if changes
+            .needs
+            .as_ref()
+            .is_some_and(|needs| needs.contains(&self.name))
+        {
+            return Err(CurateError::NeedsItself);
+        }
+        let verifies = matches!(self.task, Task::Verify(_));
+        if verifies
+            && changes
+                .checks
+                .as_ref()
+                .is_some_and(|checks| !checks.is_empty())
+        {
+            return Err(CurateError::ChecksOnVerification);
+        }
+        if verifies && changes.outcome.is_some() {
+            return Err(CurateError::OutcomeOnVerification);
+        }
+        Ok(keeps_claim)
+    }
+
     fn editable_keeping_claim(
         &self,
         by: &PlumeName,
@@ -203,10 +223,14 @@ impl Item {
         changes: &ItemChanges,
     ) -> Result<bool, CurateError> {
         let keeps_claim = self.holder_gives_checks(by, now, changes);
-        if !keeps_claim {
-            self.unheld(now).map_err(CurateError::Taken)?;
+        if keeps_claim {
+            return Ok(true);
         }
-        Ok(keeps_claim)
+        match self.unheld(now) {
+            Ok(()) => Ok(false),
+            Err(TakenError::HeldBy { .. }) if changes.gives_back => Ok(false),
+            Err(taken) => Err(CurateError::Taken(taken)),
+        }
     }
 
     fn holder_gives_checks(&self, by: &PlumeName, now: UnixMillis, changes: &ItemChanges) -> bool {
@@ -468,6 +492,8 @@ mod tests {
             out_of_scope: Some(vec![Line::parse("the footer").unwrap()]),
             tags: Some(["docs".parse().unwrap()].into()),
             reads: Some(["design".parse().unwrap()].into()),
+            repo: Some("notes".parse().unwrap()),
+            gives_back: false,
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
         let edit = edit.unwrap();
@@ -486,6 +512,7 @@ mod tests {
                 was(ItemField::OutOfScope, &[]),
                 was(ItemField::Tags, &[]),
                 was(ItemField::Reads, &[]),
+                was(ItemField::Repo, &["plumage"]),
             ]
         );
         assert_eq!(edited.brief.reads, changes.reads.clone().unwrap());
@@ -496,6 +523,38 @@ mod tests {
             (same, none),
             (edited, None),
             "sending it again changes nothing"
+        );
+    }
+
+    #[test]
+    fn a_held_item_moves_to_another_repo_only_by_being_given_back() {
+        let held = claimed(&work("greet", &[]));
+        let moving = ItemChanges {
+            repo: Some("notes".parse().unwrap()),
+            ..ItemChanges::default()
+        };
+        assert_eq!(
+            held.edit(&plume("kit"), at(2), &moving)
+                .map(|(item, _)| item),
+            Err(CurateError::Taken(TakenError::HeldBy {
+                by: plume("tawny")
+            }))
+        );
+        let confirmed = ItemChanges {
+            gives_back: true,
+            ..moving
+        };
+        let (moved, edit) = held.edit(&plume("kit"), at(2), &confirmed).unwrap();
+        assert_eq!(moved.state, ItemState::Open);
+        assert_eq!(moved.brief.repo, confirmed.repo);
+        assert_eq!(edit.unwrap().changes[0].field, ItemField::Repo);
+        assert_eq!(
+            waiting(&work("greet", &[]))
+                .edit(&plume("kit"), at(2), &confirmed)
+                .map(|(item, _)| item),
+            Err(CurateError::Taken(TakenError::AwaitsAnswer {
+                question: QuestionId::of(&name("greet"), 1)
+            }))
         );
     }
 

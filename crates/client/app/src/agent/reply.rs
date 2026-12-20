@@ -7,7 +7,10 @@ use plumage_kernel::{
 };
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
-use crate::{BoardApi, BoardApiError, DesignApiError, Replies, Reply, Workspaces, full_reason};
+use crate::{
+    BoardApi, BoardApiError, CheckoutError, DesignApiError, ReadOrder, Replies, Reply, RepoSource,
+    Workspaces, full_reason,
+};
 
 /// Everything a designer's agent is told about the one reply it writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,8 +19,9 @@ pub struct DesignJob {
     /// A fresh checkout of the latest default branch to read. Nothing written there is kept.
     pub folder: PathBuf,
     pub thread: Thread,
-    /// The repos of the plume's roost, which the thread may be filed under.
-    pub repos: Vec<RepoName>,
+    /// Every repo the plume's roost holds. The agent reads any of them, each checked out when it
+    /// first asks, and each draft names the one it changes.
+    pub repos: Vec<RepoSource>,
     /// What plumes asked about the thread's items and nobody settled, oldest first. A person
     /// answers them in the thread, in their own words.
     pub questions: Vec<AskedQuestion>,
@@ -41,6 +45,25 @@ pub enum WriteReplyError {
     /// Sending the same again may work.
     #[error("the reply was not written")]
     NotWritten(#[source] DesignApiError),
+}
+
+/// A repo the designer asked to read was not checked out.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadRepoError {
+    #[error("only a designer reads repos this way")]
+    NotADesigner,
+    #[error("this session's reply is written")]
+    SessionOver,
+    /// The roost does not hold it. The designer may propose adding it.
+    #[error("this roost holds no repo {0}")]
+    NotHeld(RepoName),
+    /// Asking again may work.
+    #[error("{repo} could not be checked out")]
+    NotReadable {
+        repo: RepoName,
+        #[source]
+        source: CheckoutError,
+    },
 }
 
 /// An answer the designer gave was not recorded on its question.
@@ -88,7 +111,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     plume: self.seat.plume.clone(),
                     folder: self.folder().to_owned(),
                     thread: held,
-                    repos,
+                    repos: self.seat.repos.clone(),
                     questions,
                 })))
             }
@@ -110,6 +133,33 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 Err(WhoamiError::Replying(error))
             }
         }
+    }
+
+    /// Checks out one of the roost's repos, read-only, for the designer to read, and returns its
+    /// folder. The repo its own folder holds is not checked out again. Nothing written there is
+    /// kept.
+    pub async fn read_repo(&mut self, repo: &RepoName) -> Result<PathBuf, ReadRepoError> {
+        if self.replying.is_none() {
+            return Err(ReadRepoError::NotADesigner);
+        }
+        if let Stage::Over(_) = self.stage {
+            return Err(ReadRepoError::SessionOver);
+        }
+        if *repo == self.seat.repo.name {
+            return Ok(self.folder().to_owned());
+        }
+        let source = self.seat.repos.iter().find(|held| held.name == *repo);
+        let source = source.ok_or_else(|| ReadRepoError::NotHeld(repo.clone()))?;
+        let order = ReadOrder {
+            plume: self.seat.plume.clone(),
+            beside: self.seat.repo.name.clone(),
+            repo: source.clone(),
+        };
+        let opened = self.workspaces.open_read(&order).await;
+        opened.map_err(|source| ReadRepoError::NotReadable {
+            repo: repo.clone(),
+            source,
+        })
     }
 
     /// Names and files the designer's thread, as a person could. The session goes on: the reply
@@ -134,6 +184,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::UnknownNeed(_)
             | DesignApiError::DraftedTwice(_)
             | DesignApiError::NoChecks { .. }
+            | DesignApiError::NoRepo(_)
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
             | DesignApiError::TooLong { .. }
@@ -211,6 +262,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::UnknownNeed(_)
             | DesignApiError::DraftedTwice(_)
             | DesignApiError::NoChecks { .. }
+            | DesignApiError::NoRepo(_)
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
             | DesignApiError::InvalidFields(_) => Err(WriteReplyError::Refused(error)),

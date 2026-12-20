@@ -3,9 +3,9 @@ use std::future::Future;
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, DraftLabels,
-    Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedThread, Prose, Question,
-    QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling,
-    ThreadId, Title, UnixMillis, Verdict,
+    Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo, ProposedThread, Prose,
+    Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Statement, Tag, Thread,
+    ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -40,6 +40,11 @@ pub struct ItemChanges {
     pub out_of_scope: Option<Vec<Line>>,
     pub tags: Option<Vec<Tag>>,
     pub reads: Option<Vec<RepoName>>,
+    /// The one repo the item changes.
+    pub repo: Option<RepoName>,
+    /// The person was told a plume holds the item and goes on: it is given back, unfinished,
+    /// and starts again as changed.
+    pub give_back: bool,
 }
 
 /// The item as edited, and what changed; `None` if nothing did.
@@ -467,6 +472,8 @@ pub enum DesignApiError {
     DraftedTwice(ItemName),
     #[error("{item} names no checks and the server has no default checks for {repo}")]
     NoChecks { item: ItemName, repo: RepoName },
+    #[error("{0} names no repo; name the one repo it changes")]
+    NoRepo(ItemName),
     #[error("the big-picture thread drafts no work; start a feature thread from it")]
     BigPicture,
     #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
@@ -608,6 +615,8 @@ pub struct Reply {
     pub drafts: Vec<DraftItem>,
     /// Feature threads to split the conversation into, each following decisions of the thread.
     pub threads: Vec<ProposedThread>,
+    /// Repos its roost does not hold that the work lives in, added once a person accepts.
+    pub repos: Vec<ProposedRepo>,
 }
 
 /// The design threads as a designer plume sees them: the one reply it writes, held on a lease.

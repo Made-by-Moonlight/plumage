@@ -327,7 +327,7 @@ mod board {
             let new = NewThread {
                 title: Some(Title::parse(title).unwrap()),
                 tags: vec!["auth".parse().unwrap()],
-                repo: Some(RepoName::parse("plumage").unwrap()),
+                repo: None,
                 reads: Vec::new(),
                 by: person(),
                 first: Some(prose("How long should a token live?")),
@@ -346,7 +346,7 @@ mod board {
                 tags: std::collections::BTreeSet::new(),
                 outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
                 why: None,
-                repo: None,
+                repo: Some(RepoName::parse("plumage").unwrap()),
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
@@ -963,6 +963,7 @@ mod board {
         ReplyNotAwaited,
         DraftedTwice,
         NoChecks,
+        NoRepo,
         BigPicture,
         ReplacesOtherDecision,
     }
@@ -988,7 +989,7 @@ mod board {
             tags: std::collections::BTreeSet::new(),
             outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
             why: None,
-            repo: None,
+            repo: Some(RepoName::parse("plumage").unwrap()),
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
@@ -1000,6 +1001,7 @@ mod board {
             ruling: Some(ruling()),
             drafts: drafts.iter().map(|name| drafted(name)).collect(),
             threads: Vec::new(),
+            repos: Vec::new(),
         }
     }
 
@@ -1105,6 +1107,7 @@ mod board {
             | InThread::ReplyNotAwaited
             | InThread::DraftedTwice
             | InThread::NoChecks
+            | InThread::NoRepo
             | InThread::BigPicture => Ok(()),
         }
     }
@@ -1173,6 +1176,11 @@ mod board {
                 };
                 world.api.draft(id, &elsewhere).await.unwrap();
                 world.api.send(id, &ana).await.map(|_| ())
+            }
+            InThread::NoRepo => {
+                let mut reply = proposing("Rotate daily.", &["rotate"]);
+                reply.drafts[0].repo = None;
+                designer_replies(world, id, &reply).await
             }
             InThread::BigPicture => draft_in_the_big_picture(world).await,
             InThread::ReplacesOtherDecision => trigger_on_a_proposal(world, id, reason).await,
@@ -1286,6 +1294,7 @@ mod board {
             ErrorReason::ReplyNotAwaited => return in_thread(InThread::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_thread(InThread::DraftedTwice).await,
             ErrorReason::NoChecks => return in_thread(InThread::NoChecks).await,
+            ErrorReason::NoRepo => return in_thread(InThread::NoRepo).await,
             ErrorReason::BigPicture => return in_thread(InThread::BigPicture).await,
             ErrorReason::ReplacesOtherDecision => {
                 return in_thread(InThread::ReplacesOtherDecision).await;
@@ -1486,6 +1495,7 @@ mod board {
                 "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
                 "ERROR_REASON_TOO_LONG -> TooLong(400)",
+                "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
             ]
         );
     }
@@ -1619,6 +1629,7 @@ mod board {
             ruling: None,
             drafts: Vec::new(),
             threads: Vec::new(),
+            repos: Vec::new(),
         };
         world.api.reply(&started.id, &owl(), &reply).await.unwrap();
 
@@ -1638,14 +1649,16 @@ mod board {
     async fn accepting_a_proposal_puts_its_work_on_the_board_in_one_step() {
         let world = World::start();
         let id = world.start_thread("Token lives").await;
-        let reply = proposing("Rotate daily.", &["clock-port", "token-rotation"]);
+        let mut reply = proposing("Rotate daily.", &["clock-port", "token-rotation"]);
+        reply.drafts[0].repo = Some(RepoName::parse("ninox").unwrap());
+        reply.drafts[0].checks = vec![CheckCommand::parse("cargo test").unwrap()];
         designer_replies(&world, &id, &reply).await.unwrap();
         let design = DesignActions { api: &world.api };
         let proposal = ProposalId::parse("token-lives-p1").unwrap();
         let labels = DraftLabels {
             name: item("token-rotation"),
             tags: ["security".parse().unwrap()].into(),
-            repo: None,
+            repo: Some(RepoName::parse("plumage").unwrap()),
             reads: ["design".parse().unwrap()].into(),
         };
         let acceptance = ProposalAcceptance {
@@ -1665,12 +1678,40 @@ mod board {
         assert_eq!(read.links.decided_in, Some(decision));
         assert_eq!(read.card.tags, ["security".parse().unwrap()]);
         assert_eq!(read.brief.reads, [RepoName::parse("design").unwrap()]);
+        assert_eq!(read.brief.repo, Some(RepoName::parse("plumage").unwrap()));
+        let clock = board.show(&item("clock-port")).await.unwrap();
+        assert_eq!(clock.brief.repo, Some(RepoName::parse("ninox").unwrap()));
         let again = design
             .accept_proposal(&proposal, &acceptance)
             .await
             .unwrap();
         assert_eq!(again.items, [] as [plumage_kernel::ItemName; 0]);
         assert_eq!(world.api.snapshot().await.unwrap().cards.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_designer_in_a_thread_with_no_repo_proposes_adding_one_the_roost_lacks() {
+        let world = World::start();
+        let id = world.start_thread("Token lives").await;
+        let design = DesignActions { api: &world.api };
+        let view = design.load().await.unwrap();
+        assert_eq!(view.thread(id.as_str()).unwrap().thread.repo, None);
+        let mut reply = proposing("Billing holds this; add it?", &["rotate"]);
+        let billing = plumage_kernel::ProposedRepo {
+            name: RepoName::parse("billing").unwrap(),
+            remote: "git@example.com:acme/billing repo.git".parse().unwrap(),
+        };
+        reply.repos = vec![billing.clone()];
+        designer_replies(&world, &id, &reply).await.unwrap();
+        let proposal = ProposalId::parse("token-lives-p1").unwrap();
+        let view = design.load().await.unwrap();
+        let thread = &view.thread(id.as_str()).unwrap().thread;
+        assert_eq!(thread.proposal(&proposal).unwrap().repos, [billing]);
+        let accepted = design
+            .accept_proposal(&proposal, &accepting(person()))
+            .await
+            .unwrap();
+        assert_eq!(accepted.items, [item("rotate")]);
     }
 
     #[tokio::test]
@@ -1816,6 +1857,7 @@ mod board {
             ruling: None,
             drafts: Vec::new(),
             threads: Vec::new(),
+            repos: Vec::new(),
         };
         world.api.reply(&thread.id, &owl(), &reply).await.unwrap();
         let still_open = world.api.open_questions(&thread.id).await.unwrap();
@@ -1993,6 +2035,41 @@ mod board {
             api.snapshot().await,
             Err(BoardApiError::Unreachable(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn an_item_moves_to_another_repo_and_a_held_one_only_once_given_back() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        world.add_here("open").await;
+        world.add_here("held").await;
+        let ana = person();
+        let ninox = RepoName::parse("ninox").unwrap();
+        let moving = ItemChanges {
+            repo: Some(ninox.clone()),
+            ..ItemChanges::default()
+        };
+        let moved = actions.edit(&item("open"), &ana, &moving).await.unwrap();
+        assert_eq!(moved.edit.unwrap().changes[0].field, ItemField::Repo);
+        let read = actions.show(&item("open")).await.unwrap();
+        assert_eq!(read.brief.repo, Some(ninox.clone()));
+
+        world.claim("held", "tawny").await.unwrap();
+        assert!(matches!(
+            actions.edit(&item("held"), &ana, &moving).await,
+            Err(EditItemError::HeldBy { by }) if by.as_str() == "tawny"
+        ));
+        let given_back = ItemChanges {
+            give_back: true,
+            ..moving
+        };
+        let moved = actions
+            .edit(&item("held"), &ana, &given_back)
+            .await
+            .unwrap();
+        assert_eq!(moved.card.state, CardState::Open);
+        let read = actions.show(&item("held")).await.unwrap();
+        assert_eq!(read.brief.repo, Some(ninox));
     }
 
     #[tokio::test]

@@ -9,8 +9,9 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Asking, BoardApi, BoardApiError, Clock,
-        DesignApiError, Doing, Draft, Keeper, PlumeSetup, RecordAnswerError, RemoteAddress, Reply,
-        RepoSource, Role, Roost, Seat, Standing, Whoami, WhoamiError, WriteReplyError,
+        DesignApiError, Doing, Draft, Keeper, PlumeSetup, ReadRepoError, RecordAnswerError,
+        RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami, WhoamiError,
+        WriteReplyError,
     };
     use plumage_client_domain::{Brief, CardState, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -20,8 +21,8 @@ mod designer {
     };
     use plumage_kernel::{
         AnswerText, Awaited, Choice, Choices, Closing, DecisionId, DraftItem, Fault, ItemName,
-        Message, PlumeName, QuestionId, RepoName, Ruling, Settled, Stage, Statement, Tag, Thread,
-        ThreadFiling, ThreadId, Title, UnixMillis,
+        Message, PlumeName, ProposedRepo, QuestionId, RepoName, Ruling, Settled, Stage, Statement,
+        Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -104,7 +105,7 @@ mod designer {
                 tags: BTreeSet::new(),
                 outcome: "No token lives longer than a day.".parse().unwrap(),
                 why: None,
-                repo: None,
+                repo: Some(repo()),
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
@@ -112,6 +113,15 @@ mod designer {
                 needs: BTreeSet::new(),
             }],
             threads: Vec::new(),
+            repos: Vec::new(),
+        }
+    }
+
+    fn notes() -> RepoSource {
+        RepoSource {
+            name: RepoName::parse("notes").unwrap(),
+            remote: RemoteAddress::new("fake-notes"),
+            checks: Vec::new(),
         }
     }
 
@@ -417,7 +427,7 @@ mod designer {
         let Ok(Whoami::Design(job)) = block_on(session.designer_whoami(&thread_id())) else {
             panic!("no thread");
         };
-        assert_eq!(job.repos, [repo()]);
+        assert_eq!(job.repos, [source()]);
         let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
         assert!(!failed);
         assert!(text.contains("file_thread") && text.contains("untitled"));
@@ -502,6 +512,123 @@ mod designer {
             block_on(session.record_answer(&question, &"Yes.".parse().unwrap())),
             Err(RecordAnswerError::NotADesigner)
         ));
+        assert!(matches!(
+            block_on(session.read_repo(&repo())),
+            Err(ReadRepoError::NotADesigner)
+        ));
+        let AgentAnswer { failed: true, .. } =
+            block_on(session.answer(AgentCall::ReadRepo(repo())))
+        else {
+            panic!("a builder reads no repos this way");
+        };
+    }
+
+    #[test]
+    fn a_designer_reads_any_repo_of_its_roost_and_proposes_adding_one_it_lacks() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        board.thread_waits(Thread {
+            repo: None,
+            ..waiting(UnixMillis::new(0))
+        });
+        let workspaces = FakeWorkspaces::new();
+        workspaces
+            .push_from_elsewhere(&notes().name, DEFAULT_BRANCH, "plan", "notes")
+            .unwrap();
+        let seat = Seat {
+            repos: vec![source(), notes()],
+            ..seat()
+        };
+        let folder = std::path::PathBuf::from("/checks/owl/plumage");
+        let mut session = AgentSession::replying(
+            board.clone(),
+            workspaces.clone(),
+            seat,
+            folder.clone(),
+            thread_id(),
+        );
+        let Ok(Whoami::Design(job)) = block_on(session.designer_whoami(&thread_id())) else {
+            panic!("no thread");
+        };
+        assert_eq!(job.repos, [source(), notes()]);
+        let AgentAnswer { text, .. } = block_on(session.answer(AgentCall::Whoami));
+        assert!(
+            text.contains("read_repo") && text.contains("notes (fake-notes)"),
+            "{text}"
+        );
+        assert_eq!(block_on(session.read_repo(&repo())).unwrap(), folder);
+        let read = block_on(session.read_repo(&notes().name)).unwrap();
+        assert!(read.ends_with("notes"), "{read:?}");
+        assert_eq!(
+            workspaces
+                .calls()
+                .iter()
+                .filter(|call| **call == "open_read")
+                .count(),
+            1
+        );
+        let billing = RepoName::parse("billing").unwrap();
+        assert!(matches!(
+            block_on(session.read_repo(&billing)),
+            Err(ReadRepoError::NotHeld(missing)) if missing == billing
+        ));
+        let AgentAnswer { text, failed } =
+            block_on(session.answer(AgentCall::ReadRepo(billing.clone())));
+        assert!(
+            failed && text.contains("propose adding it in `repos`"),
+            "{text}"
+        );
+        workspaces.fail_next_checkout(plumage_client_app::CheckoutError::Busy);
+        assert!(matches!(
+            block_on(session.read_repo(&notes().name)),
+            Err(ReadRepoError::NotReadable { .. })
+        ));
+
+        let mut unfiled = reply();
+        unfiled.drafts[0].repo = None;
+        assert!(matches!(
+            block_on(session.reply(unfiled)),
+            Err(WriteReplyError::Refused(DesignApiError::NoRepo(_)))
+        ));
+        let mut elsewhere = reply();
+        elsewhere.drafts[0].repo = Some(notes().name);
+        elsewhere.repos = vec![ProposedRepo {
+            name: billing.clone(),
+            remote: "git@example.com:acme/billing.git".parse().unwrap(),
+        }];
+        block_on(session.reply(elsewhere)).unwrap();
+        let proposal = &board.design_thread(&thread_id()).unwrap().proposals[0];
+        assert_eq!(proposal.repos[0].name, billing);
+        assert_eq!(proposal.drafts[0].repo, Some(notes().name));
+        assert!(matches!(
+            block_on(session.read_repo(&notes().name)),
+            Err(ReadRepoError::SessionOver)
+        ));
+    }
+
+    #[test]
+    fn a_roost_designer_reads_two_of_its_repos_in_one_thread_and_throws_them_away() {
+        let world = World::new();
+        world
+            .0
+            .workspaces
+            .push_from_elsewhere(&notes().name, DEFAULT_BRANCH, "plan", "notes")
+            .unwrap();
+        let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+        roost.add_repo(&notes()).unwrap();
+        world.0.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::ReadRepo(repo())),
+            FakeStep::Call(AgentCall::ReadRepo(notes().name)),
+            FakeStep::Call(AgentCall::Reply(reply())),
+        ]));
+
+        world.run_for(HOUR, false);
+
+        assert!(world.thread().awaited.is_none());
+        assert_eq!(world.thread().proposals.len(), 1);
+        assert_eq!(world.calls("open_reading"), 1);
+        assert_eq!(world.calls("open_read"), 1);
+        assert_eq!(world.calls("close_reads"), 1);
     }
 
     fn asked_in_thread(board: &FakeBoardApi) -> QuestionId {

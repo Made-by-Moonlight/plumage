@@ -2,7 +2,8 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     AcceptedProposal, DesignActions, DesignApi, DesignView, Designing, NewThread,
-    ProposalAcceptance, ProposalActionError, ThreadView, age_label,
+    ProposalAcceptance, ProposalActionError, RoostControl, ThreadView, add_proposed_repos,
+    age_label,
 };
 use plumage_kernel::{
     Decision, DraftItem, ItemName, Message, PlumeName, Proposal, ProposalId, Prose, Ruling, Tag,
@@ -158,7 +159,7 @@ fn designing_text(designing: &Designing) -> Option<String> {
         Designing::Writing { by } => Some(format!("design agent: {by} is writing a reply\n")),
         Designing::Waiting => Some("design agent: a designer will reply soon\n".to_owned()),
         Designing::NobodyAround => Some(
-            "design agent: on, but no designer plume for this repo is running, so nobody will \
+            "design agent: on, but no designer plume is running, so nobody will \
              reply; add one with `plumage spawn --designer`, or resume a paused one\n"
                 .to_owned(),
         ),
@@ -191,10 +192,18 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
             refused.by, refused.reason
         )
     });
-    let drafts = proposal
-        .drafts
+    let drafts = proposal.drafts.iter().map(|draft| match &draft.repo {
+        Some(repo) => format!(
+            "    draft {} in {repo}: {}\n",
+            draft.name,
+            draft.title.as_str()
+        ),
+        None => format!("    draft {}: {}\n", draft.name, draft.title.as_str()),
+    });
+    let repos = proposal
+        .repos
         .iter()
-        .map(|draft| format!("    draft {}: {}\n", draft.name, draft.title.as_str()));
+        .map(|repo| format!("    add repo {} from {}\n", repo.name, repo.remote));
     let threads = proposal.threads.iter().map(|split| {
         let follows: Vec<String> = split.follows.iter().map(ToString::to_string).collect();
         if follows.is_empty() {
@@ -212,18 +221,10 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
             .chain(decided)
             .chain(considered)
             .chain(drafts)
-            .chain(threads),
+            .chain(threads)
+            .chain(repos),
     );
     text
-}
-
-fn reads_text(thread: &Thread) -> String {
-    let reads: Vec<String> = thread.reads.iter().map(ToString::to_string).collect();
-    if reads.is_empty() {
-        format!("work drafted in {} reads no other repos", thread.id)
-    } else {
-        format!("work drafted in {} reads {}", thread.id, reads.join(", "))
-    }
 }
 
 fn message_text(message: &Message, now: UnixMillis) -> String {
@@ -290,8 +291,8 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         }),
         rows("follows", &follows.iter().collect::<Vec<_>>()),
         row("opened for", opened_for.as_ref()),
-        row("repo", repo.as_ref()),
-        rows("reads", &reads.iter().collect::<Vec<_>>()),
+        row("hints at", repo.as_ref()),
+        rows("hints at", &reads.iter().collect::<Vec<_>>()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
         designing_text(&design.designing(view)),
     ];
@@ -440,31 +441,51 @@ fn filed_text(thread: &Thread) -> String {
     } else {
         format!("tags {}", tags.join(", "))
     };
-    let repo = thread
-        .repo
-        .as_ref()
-        .map_or_else(|| "no repo".to_owned(), |repo| format!("repo {repo}"));
-    format!(
-        "{} is \"{}\", {tags}, {repo}; {}",
-        thread.id,
-        thread.title.as_str(),
-        reads_text(thread)
-    )
+    format!("{} is \"{}\", {tags}", thread.id, thread.title.as_str())
 }
 
 async fn accept<A: DesignApi>(
     actions: &DesignActions<'_, A>,
+    roost: Option<&impl RoostControl>,
     proposal: &ProposalId,
     acceptance: &ProposalAcceptance,
 ) -> ExitCode {
-    let accepted = actions.accept_proposal(proposal, acceptance).await;
-    if let Err(ProposalActionError::Replaces(_)) = &accepted {
-        eprintln!(
-            "plumage: accept it again with --replace to replace them; their items will not go on \
-             the board"
-        );
-    }
-    say(accepted.map(|accepted| accepted_text(proposal, &accepted)))
+    let accepted = match actions.accept_proposal(proposal, acceptance).await {
+        Ok(accepted) => accepted,
+        Err(error) => {
+            if let ProposalActionError::Replaces(_) = &error {
+                eprintln!(
+                    "plumage: accept it again with --replace to replace them; their items will \
+                     not go on the board"
+                );
+            }
+            return say(Err::<String, _>(error));
+        }
+    };
+    println!("{}", accepted_text(proposal, &accepted));
+    let Some(taken) = accepted.thread.proposal(proposal) else {
+        return ExitCode::SUCCESS;
+    };
+    let Some(roost) = roost else {
+        for repo in &taken.repos {
+            eprintln!(
+                "plumage: there is no roost here; add {} with `plumage repo add {} {}`",
+                repo.name, repo.name, repo.remote
+            );
+        }
+        return ExitCode::SUCCESS;
+    };
+    say(add_proposed_repos(roost, taken).await.map(|added| {
+        let names: Vec<String> = added.iter().map(ToString::to_string).collect();
+        if names.is_empty() {
+            "it proposed no repos to add".to_owned()
+        } else {
+            format!(
+                "plumes here take work from {} and can read it",
+                names.join(", ")
+            )
+        }
+    }))
 }
 
 fn accepted_text(proposal: &ProposalId, accepted: &AcceptedProposal) -> String {
@@ -481,6 +502,7 @@ fn accepted_text(proposal: &ProposalId, accepted: &AcceptedProposal) -> String {
 
 async fn with_designer<A: DesignApi>(
     actions: &DesignActions<'_, A>,
+    roost: Option<&impl RoostControl>,
     command: DesignCommand,
 ) -> ExitCode {
     match command {
@@ -517,7 +539,7 @@ async fn with_designer<A: DesignApi>(
                 replace,
                 labels: Vec::new(),
             };
-            accept(actions, &proposal, &acceptance).await
+            accept(actions, roost, &proposal, &acceptance).await
         }
         DesignCommand::PutAside { proposal, person } => {
             let discarded = actions.discard_proposal(&proposal, &named(person)).await;
@@ -544,8 +566,6 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
             words,
             title: named_as,
             tags,
-            repo,
-            reads,
             follows,
             person,
         } => match title(named_as) {
@@ -553,8 +573,8 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
                 start(actions, &words, |first| NewThread {
                     title,
                     tags,
-                    repo,
-                    reads,
+                    repo: None,
+                    reads: Vec::new(),
                     by: named(person),
                     first: Some(first),
                     follows,
@@ -568,10 +588,6 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
             title: named_as,
             tags,
             no_tags,
-            repo,
-            no_repo,
-            reads,
-            no_reads,
         } => {
             let title = match title(named_as) {
                 Ok(title) => title,
@@ -580,14 +596,11 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
             let filing = ThreadFiling {
                 title,
                 tags: (no_tags || !tags.is_empty()).then(|| tags.into_iter().collect()),
-                repo: (no_repo || repo.is_some()).then_some(repo),
-                reads: (no_reads || !reads.is_empty()).then(|| reads.into_iter().collect()),
+                repo: None,
+                reads: None,
             };
             if filing == ThreadFiling::default() {
-                eprintln!(
-                    "plumage: say what to change: --title, --tag, --no-tags, --repo, --no-repo, \
-                     --read or --no-reads"
-                );
+                eprintln!("plumage: say what to change: --title, --tag or --no-tags");
                 return ExitCode::FAILURE;
             }
             let changed = actions.file(&thread, &filing).await;
@@ -609,7 +622,11 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
     }
 }
 
-pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
+pub async fn run<A: DesignApi>(
+    api: &A,
+    roost: Option<&impl RoostControl>,
+    command: DesignCommand,
+) -> ExitCode {
     let actions = DesignActions { api };
     match command {
         DesignCommand::Threads => print(actions.load().await.map(|view| threads_text(&view))),
@@ -622,7 +639,7 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
         }
         command @ (DesignCommand::DesignAgent { .. }
         | DesignCommand::Accept { .. }
-        | DesignCommand::PutAside { .. }) => with_designer(&actions, command).await,
+        | DesignCommand::PutAside { .. }) => with_designer(&actions, roost, command).await,
         command @ (DesignCommand::NewThread { .. } | DesignCommand::EditThread { .. }) => {
             filing(&actions, command).await
         }

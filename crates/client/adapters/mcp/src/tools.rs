@@ -1,11 +1,11 @@
-use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
 use plumage_kernel::{
     AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
-    NameError, Outcome, ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling,
-    Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    NameError, Outcome, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText, Remark,
+    RepoName, Ruling, Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError,
+    Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -21,6 +21,8 @@ const RELEASE: &str = "release";
 const REPLY: &str = "reply";
 const FILE_THREAD: &str = "file_thread";
 const ANSWER_QUESTION: &str = "answer_question";
+const READ_REPO: &str = "read_repo";
+const REPOS: &str = "repos";
 const TAGS: &str = "tags";
 const READS: &str = "reads";
 const DECISION: &str = "decision";
@@ -32,7 +34,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `file_thread`, `answer_question` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `read_repo`, `file_thread`, `answer_question` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -123,6 +125,20 @@ struct ReplyArguments {
     decision: Option<DecisionArgument>,
     drafts: Option<Vec<DraftArgument>>,
     threads: Option<Vec<ThreadArgument>>,
+    repos: Option<Vec<RepoArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepoArgument {
+    name: String,
+    remote: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadRepoArguments {
+    repo: String,
 }
 
 #[derive(Deserialize)]
@@ -138,8 +154,6 @@ struct ThreadArgument {
 struct FilingArguments {
     title: Option<String>,
     tags: Option<Vec<String>>,
-    repo: Option<String>,
-    reads: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -225,11 +239,6 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
 }
 
 fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
-    let repos = |raw: Vec<String>| -> Result<BTreeSet<RepoName>, CallProblem> {
-        raw.iter()
-            .map(|repo| text("reads", RepoName::parse(repo)))
-            .collect()
-    };
     Ok(ThreadFiling {
         title: arguments
             .title
@@ -240,16 +249,8 @@ fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
             .tags
             .map(|tags| names("tags", Some(tags), Tag::parse))
             .transpose()?,
-        repo: arguments
-            .repo
-            .map(|repo| {
-                let repo = repo.trim();
-                (!repo.is_empty())
-                    .then(|| text("repo", RepoName::parse(repo)))
-                    .transpose()
-            })
-            .transpose()?,
-        reads: arguments.reads.map(repos).transpose()?,
+        repo: None,
+        reads: None,
     })
 }
 
@@ -283,6 +284,17 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
                     title: Title::parse(&split.title).map_err(CallProblem::Title)?,
                     about: prose("about", &split.about)?,
                     follows: names("follows", split.follows, DecisionId::parse)?,
+                })
+            })
+            .collect::<Result<_, CallProblem>>()?,
+        repos: arguments
+            .repos
+            .unwrap_or_default()
+            .iter()
+            .map(|repo| {
+                Ok(ProposedRepo {
+                    name: text("repos", RepoName::parse(repo.name.trim()))?,
+                    remote: text("repos", Line::parse(&repo.remote))?,
                 })
             })
             .collect::<Result<_, CallProblem>>()?,
@@ -356,6 +368,13 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         }
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
         FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
+        READ_REPO => {
+            let ReadRepoArguments { repo } = read(arguments)?;
+            Ok(AgentCall::ReadRepo(text(
+                "repo",
+                RepoName::parse(repo.trim()),
+            )?))
+        }
         ANSWER_QUESTION => {
             let AnswerArguments { question, answer } = read(arguments)?;
             Ok(AgentCall::AnswerQuestion {
@@ -476,6 +495,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             )],
             &[],
         ),
+        read_repo_tool(),
         file_thread_tool(),
         answer_question_tool(),
         reply_tool(),
@@ -502,6 +522,17 @@ fn answer_question_tool() -> Tool {
     )
 }
 
+fn read_repo_tool() -> Tool {
+    tool(
+        READ_REPO,
+        "Designer only: check out one of the repos your roost holds, at its latest default \
+         branch, to read. `whoami` lists them. Returns its folder. Nothing you change there is \
+         kept. It does not end your work.",
+        &[("repo", "The repo's name, as `whoami` lists it.")],
+        &[],
+    )
+}
+
 fn file_thread_tool() -> Tool {
     tool(
         FILE_THREAD,
@@ -518,16 +549,6 @@ fn file_thread_tool() -> Tool {
                 TAGS,
                 "Lowercase words joined by hyphens that say what it touches. Replaces them all; \
                  an empty list leaves none.",
-            ),
-            (
-                "repo",
-                "The repo the work is for, one of the roost's. An empty string files it under \
-                 none.",
-            ),
-            (
-                READS,
-                "Other repos work drafted in it reads. Replaces them all; an empty list leaves \
-                 none.",
             ),
         ],
     )
@@ -557,9 +578,9 @@ fn reply_tool() -> Tool {
                 DRAFTS,
                 "Work items to propose. Each has a `name` (lowercase-with-dashes), a `title`, \
                  an `outcome` that can be checked, and may have `why`, `checks` (commands), \
-                 `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each is in \
-                 the thread's repo unless its `repo` names another, and `reads` names other \
-                 repos to read beside it. Work that crosses repos is one item per repo, linked \
+                 `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each names \
+                 in `repo` the one repo it changes, and in `reads` other repos to read beside \
+                 it. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
                  `carries_out`. The big-picture thread takes no drafts.",
             ),
@@ -569,6 +590,11 @@ fn reply_tool() -> Tool {
                  (what it works out, said as its first message) and `follows`, ids of this \
                  thread's decisions it starts from. Accepted, each is started following them \
                  and the proposed `decision`.",
+            ),
+            (
+                REPOS,
+                "Repos the work lives in that your roost does not hold, each with its `name` and \
+                 the `remote` it is cloned from. Accepted, they are added to the roost.",
             ),
         ],
     )
@@ -636,6 +662,18 @@ fn tool(
                             "needs": lines,
                         },
                         "required": ["name", "title", "outcome"],
+                        "additionalProperties": false,
+                    });
+                    json!({"type": "array", "items": items, "description": meaning})
+                }
+                REPOS => {
+                    let items = json!({
+                        "type": "object",
+                        "properties": {
+                            "name": {"type": "string"},
+                            "remote": {"type": "string"},
+                        },
+                        "required": ["name", "remote"],
                         "additionalProperties": false,
                     });
                     json!({"type": "array", "items": items, "description": meaning})
@@ -716,16 +754,41 @@ mod tests {
 
     #[test]
     fn a_designer_files_only_what_it_names() {
-        let arguments = json!({"title": "Token lives", "tags": [], "repo": ""});
+        let arguments = json!({"title": "Token lives", "tags": []});
         let AgentCall::FileThread(filing) = parse("file_thread", object(arguments)).unwrap() else {
             panic!("not a filing");
         };
         assert_eq!(filing.title.unwrap().as_str(), "Token lives");
         assert_eq!(filing.tags, Some(std::collections::BTreeSet::new()));
-        assert_eq!(filing.repo, Some(None));
+        assert_eq!(filing.repo, None);
         assert_eq!(filing.reads, None);
-        let bad = json!({"reads": ["Not A Repo!"]});
-        assert!(parse("file_thread", object(bad)).is_err());
+        let threaded = json!({"repo": "plumage"});
+        assert!(parse("file_thread", object(threaded)).is_err());
+    }
+
+    #[test]
+    fn a_designer_reads_a_roost_repo_and_proposes_one_it_lacks() {
+        let AgentCall::ReadRepo(repo) =
+            parse("read_repo", object(json!({"repo": "notes"}))).unwrap()
+        else {
+            panic!("not a read");
+        };
+        assert_eq!(repo.as_str(), "notes");
+        assert!(parse("read_repo", object(json!({"repo": "Not A Repo!"}))).is_err());
+        let arguments = json!({
+            "text": "The billing repo holds this; add it?",
+            "repos": [{"name": "billing", "remote": "git@example.com:acme/billing.git"}],
+        });
+        let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(reply.repos[0].name.as_str(), "billing");
+        assert_eq!(
+            reply.repos[0].remote.as_str(),
+            "git@example.com:acme/billing.git"
+        );
+        let nameless = json!({"text": "x", "repos": [{"remote": "git@example.com:a/b.git"}]});
+        assert!(parse("reply", object(nameless)).is_err());
     }
 
     #[test]
