@@ -92,6 +92,10 @@ impl Seen {
     }
 }
 
+fn said_usage_limit(words: &str) -> bool {
+    words.to_lowercase().contains("individual quota reached")
+}
+
 fn is_over(standing: &Standing) -> bool {
     match standing {
         Standing::NothingAsked
@@ -165,6 +169,14 @@ impl<P: RoostPorts> Keeper<P> {
                         self.ledger.hear(&event);
                         seen.take_in(event);
                     }
+                    let said = seen
+                        .last_words
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if said_usage_limit(&said) {
+                        return Ending::UsageLimited(said);
+                    }
                     if !asked
                         && can_go_on(end)
                         && let Some(reminder) = reminder(&admitted.standing())
@@ -174,8 +186,7 @@ impl<P: RoostPorts> Keeper<P> {
                         turn = Box::pin(running.prompt(reminder));
                         continue;
                     }
-                    let last_words = seen.last_words.split_whitespace().collect::<Vec<_>>();
-                    return Ending::Turn(last_words.join(" "));
+                    return Ending::Turn(said);
                 }
                 First::Left(Err(PromptError::LoginRequired(needed))) => {
                     return Ending::LoggedOut(needed);
