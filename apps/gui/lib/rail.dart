@@ -4,8 +4,7 @@ import 'package:material_ui/material_ui.dart';
 enum Section {
   atlas('Atlas', RailGlyph.atlas),
   design('Design', RailGlyph.design),
-  board('Board', RailGlyph.board),
-  questions('Questions', RailGlyph.questions);
+  board('Board', RailGlyph.board);
 
   const Section(this.label, this.glyph);
 
@@ -23,13 +22,11 @@ class Rail extends StatelessWidget {
   const Rail({
     super.key,
     required this.selected,
-    required this.waitingQuestions,
     required this.designQuestions,
     required this.onSelect,
   });
 
   final Section selected;
-  final int waitingQuestions;
   final int designQuestions;
   final ValueChanged<Section> onSelect;
 
@@ -55,7 +52,6 @@ class Rail extends StatelessWidget {
                 Section.atlas => 0,
                 Section.design => designQuestions,
                 Section.board => 0,
-                Section.questions => waitingQuestions,
               },
               onTap: () => onSelect(section),
             ),
@@ -122,16 +118,26 @@ class RailLink extends StatelessWidget {
               ),
               if (waiting > 0)
                 Positioned(
-                  top: 6,
-                  right: 12,
+                  top: 4,
+                  right: 8,
                   child: Container(
                     key: Key('${section.name}-wait'),
-                    width: 12,
-                    height: 12,
+                    constraints: const BoxConstraints(minWidth: 18),
+                    height: 18,
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    alignment: Alignment.center,
                     decoration: BoxDecoration(
                       color: colors.attention,
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(9),
                       border: Border.all(color: colors.panel, width: 2),
+                    ),
+                    child: Text(
+                      waiting > 99 ? '99+' : '$waiting',
+                      style: TextStyle(
+                        color: colors.panel,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),

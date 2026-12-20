@@ -24,6 +24,7 @@ mod on_question;
 mod open_big_picture;
 mod ports;
 mod proposals;
+mod question_threads;
 mod record_decision;
 mod replies;
 mod report_checks;
@@ -64,6 +65,7 @@ pub use ports::{
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
 };
 pub use proposals::{AcceptProposal, AcceptProposalError, DiscardProposal, DiscardProposalError};
+pub use question_threads::{OpenQuestionThreads, OpenQuestionThreadsError};
 pub use record_decision::{RecordDecision, RecordDecisionError};
 pub use replies::{
     KeepReply, KeepReplyError, ReplyInThread, ReplyInThreadError, SwitchDesignAgent,

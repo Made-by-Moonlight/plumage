@@ -77,12 +77,13 @@ where
 const MOST_ORIGINS: usize = 50;
 
 /// The thread an item came from: the one of the decision it carries out, or of the work it
-/// verifies or puts right.
-pub async fn thread_of<S: ItemStore>(
+/// verifies or puts right, or else the one opened for questions about one of them.
+pub async fn thread_of<S: ItemStore + ThreadStore>(
     store: &S,
     item: &Item,
 ) -> Result<Option<ThreadId>, ItemStoreError> {
     let mut next = item.clone();
+    let mut chain = vec![item.name.clone()];
     for _ in 0..MOST_ORIGINS {
         if let Some(decision) = &next.links.decided_in {
             return Ok(Some(decision.thread().clone()));
@@ -92,12 +93,23 @@ pub async fn thread_of<S: ItemStore>(
             plumage_backend_domain::Task::Work => next.links.reworks.as_ref(),
         };
         let Some(origin) = origin else {
-            return Ok(None);
+            break;
         };
         let Some(stored) = store.get(origin).await? else {
-            return Ok(None);
+            break;
         };
         next = stored.item;
+        chain.push(next.name.clone());
     }
-    Ok(None)
+    let threads = store.threads().await?;
+    Ok(threads
+        .into_iter()
+        .find(|stored| {
+            stored
+                .thread
+                .opened_for
+                .as_ref()
+                .is_some_and(|opened_for| chain.contains(opened_for))
+        })
+        .map(|stored| stored.thread.id))
 }

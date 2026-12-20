@@ -32,6 +32,7 @@ fn id_of(choice: Choice) -> i32 {
         Choice::Quit => 4,
         Choice::Leave => 5,
         Choice::Retry => 6,
+        Choice::OpenQuestions => 7,
     }
 }
 
@@ -43,6 +44,7 @@ fn choice_of(id: i32) -> Option<Choice> {
         Choice::Quit,
         Choice::Leave,
         Choice::Retry,
+        Choice::OpenQuestions,
     ];
     all.into_iter().find(|choice| id_of(*choice) == id)
 }
@@ -117,13 +119,15 @@ impl Menu {
     }
 
     fn knows(&self, (id, event, _, _): &Event) -> bool {
-        if event == "clicked"
+        let is_shown = self.properties_of(*id).is_some();
+        if is_shown
+            && event == "clicked"
             && let Some(choice) = choice_of(*id)
             && self.choices.send(choice).is_err()
         {
             eprintln!("plumage-tray: a click came too late");
         }
-        self.properties_of(*id).is_some()
+        is_shown
     }
 }
 

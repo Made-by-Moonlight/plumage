@@ -412,11 +412,17 @@ class DecisionDto {
 class DesignDto {
   final List<ThreadDto> threads;
   final int waitingQuestions;
+  final String? longestWaiting;
 
-  const DesignDto({required this.threads, required this.waitingQuestions});
+  const DesignDto({
+    required this.threads,
+    required this.waitingQuestions,
+    this.longestWaiting,
+  });
 
   @override
-  int get hashCode => threads.hashCode ^ waitingQuestions.hashCode;
+  int get hashCode =>
+      threads.hashCode ^ waitingQuestions.hashCode ^ longestWaiting.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -424,7 +430,8 @@ class DesignDto {
       other is DesignDto &&
           runtimeType == other.runtimeType &&
           threads == other.threads &&
-          waitingQuestions == other.waitingQuestions;
+          waitingQuestions == other.waitingQuestions &&
+          longestWaiting == other.longestWaiting;
 }
 
 class DesignFailure implements FrbException {

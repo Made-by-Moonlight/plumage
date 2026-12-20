@@ -9,6 +9,7 @@ const defaultServer = String.fromEnvironment(
   defaultValue: 'http://127.0.0.1:7457',
 );
 const serverOption = '--server=';
+const questionsOption = '--design-questions';
 
 String serverIn(List<String> arguments) {
   final named = arguments.where((one) => one.startsWith(serverOption));
@@ -17,9 +18,19 @@ String serverIn(List<String> arguments) {
       : named.last.substring(serverOption.length);
 }
 
+bool opensOnQuestions(List<String> arguments) =>
+    arguments.contains(questionsOption);
+
 Future<void> main(List<String> arguments) async {
   await loadCore();
-  runApp(PlumageApp(home: HomePage(server: serverIn(arguments))));
+  runApp(
+    PlumageApp(
+      home: HomePage(
+        server: serverIn(arguments),
+        opensOnQuestions: opensOnQuestions(arguments),
+      ),
+    ),
+  );
 }
 
 class PlumageApp extends StatelessWidget {

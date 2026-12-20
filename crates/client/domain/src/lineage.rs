@@ -466,6 +466,7 @@ mod tests {
         let first = decision("tokens", 1, "Rotate tokens daily", None);
         let graph = LineageGraph::of(&[], &[], &[big.clone(), first.clone()]);
         let tokens = Thread {
+            opened_for: None,
             id: ThreadId::parse("tokens").unwrap(),
             title: Title::parse("Tokens").unwrap(),
             tags: BTreeSet::new(),

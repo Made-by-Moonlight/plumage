@@ -15,6 +15,9 @@ mod threads {
         SendDraftsError, SentDrafts, StartThread, StartThreadError, SwitchDesignAgent,
         SwitchDesignAgentError, TakeReply, TakeReplyError, WithdrawQuestion,
     };
+    use plumage_backend_app::{
+        Change, Clock as _, ItemStore as _, OpenQuestionThreads, OpenQuestionThreadsError,
+    };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, DefaultChecks, ItemState, Lease, Links, Proposed, Statement, Task,
     };
@@ -833,17 +836,135 @@ mod threads {
         );
     }
 
+    fn asked_before_threads(world: &World, raw: &str, who: &str) -> Question {
+        let stored = block_on(world.store.get(&name(raw))).unwrap().unwrap();
+        let asking = Asking {
+            statement: Statement {
+                question: "Keep the old login?".parse().unwrap(),
+                why_it_matters: Prose::parse("People log in daily.").unwrap(),
+                facts: Prose::parse("src/login.rs has both.").unwrap(),
+                choices: Choices::default(),
+            },
+            so_far: None,
+            branch: None,
+            commit: None,
+        };
+        let noted = stored
+            .item
+            .ask(&plume(who), world.clock.now(), &asking, 0)
+            .unwrap();
+        let change = Change {
+            progress: Some(noted.entry),
+            question: Some(noted.question.clone()),
+            ..Change::to(noted.item, Some(stored.revision))
+        };
+        block_on(world.store.apply(&[change])).unwrap();
+        noted.question
+    }
+
+    fn gather(world: &World) -> Result<Vec<ThreadId>, OpenQuestionThreadsError> {
+        let gathering = OpenQuestionThreads {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        block_on(gathering.run())
+    }
+
     #[test]
-    fn deciding_a_question_needs_its_item_to_come_from_an_open_thread() {
+    fn a_question_about_an_item_from_no_thread_opens_a_thread_named_after_it() {
+        let world = World::new();
+        world.start("Log in").unwrap();
+        world.add("login");
+        world.assign("tawny");
+        let question = world.ask("login", "tawny");
+        let listed = world.threads().unwrap();
+        let view = listed
+            .threads
+            .iter()
+            .find(|view| view.thread.opened_for == Some(name("login")))
+            .unwrap();
+        assert_eq!(view.thread.id.as_str(), "log-in-2");
+        assert_eq!(view.thread.title.as_str(), "Log in");
+        assert_eq!(view.thread.started_by, plume("tawny"));
+        assert_eq!(view.thread.repo, Some(RepoName::parse("plumage").unwrap()));
+        assert!(view.thread.awaited.is_some());
+        assert_eq!(view.questions.len(), 1);
+        assert_eq!(view.questions[0].question.id, question.id);
+        let decided = world
+            .decide_question(&question.id, "ethan", "Keep it.")
+            .unwrap();
+        assert_eq!(decided.thread, view.thread.id);
+
+        world.assign("tawny");
+        let again = world.ask("login", "tawny");
+        let listed = world.threads().unwrap();
+        assert_eq!(listed.threads.len(), 2);
+        let view = listed
+            .threads
+            .iter()
+            .find(|view| view.thread.id.as_str() == "log-in-2")
+            .unwrap();
+        assert_eq!(view.questions.len(), 2);
+        assert_eq!(view.questions[1].question.id, again.id);
+        assert_eq!(gather(&world).unwrap(), Vec::<ThreadId>::new());
+    }
+
+    #[test]
+    fn a_question_opens_its_closed_thread_again_and_wakes_its_designer() {
+        let world = World::new();
+        let thread = world.start("Designed tokens").unwrap();
+        let decision = world.decide(&thread.id, "Daily").unwrap().id;
+        world
+            .draft(&thread.id, &drafted("rotate", &decision, &[]))
+            .unwrap();
+        world.send(&thread.id).unwrap();
+        world.take("owl").unwrap();
+        let answered = world.reply(&thread.id, "owl", None).unwrap();
+        assert_eq!(answered.awaited, None);
+        world.close(&thread.id, true).unwrap();
+        assert_eq!(world.assign("tawny"), Some(name("rotate")));
+        world.later();
+        world.ask("rotate", "tawny");
+        let listed = world.threads().unwrap();
+        let asked = &listed.threads[0].thread;
+        assert_eq!(asked.id, thread.id);
+        assert_eq!(asked.closed, None);
+        assert_eq!(
+            asked.awaited.as_ref().map(|awaited| awaited.asked_at),
+            Some(world.clock.now())
+        );
+    }
+
+    #[test]
+    fn older_questions_from_no_thread_get_one_when_the_server_starts() {
         let world = World::new();
         world.add("login");
         world.assign("tawny");
-        let elsewhere = world.ask("login", "tawny");
+        let older = asked_before_threads(&world, "login", "tawny");
         assert!(matches!(
-            world.decide_question(&elsewhere.id, "ethan", "Yes."),
+            world.decide_question(&older.id, "ethan", "Yes."),
             Err(DecideQuestionError::NotFromAThread)
         ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            gather(&world),
+            Err(OpenQuestionThreadsError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            gather(&world),
+            Err(OpenQuestionThreadsError::Contended)
+        ));
+        let opened = gather(&world).unwrap();
+        assert_eq!(opened, [ThreadId::parse("log-in").unwrap()]);
+        assert_eq!(gather(&world).unwrap(), Vec::<ThreadId>::new());
+        let decided = world.decide_question(&older.id, "ethan", "Yes.").unwrap();
+        assert_eq!(decided.thread, opened[0]);
+    }
 
+    #[test]
+    fn deciding_a_question_needs_its_item_to_come_from_an_open_thread() {
         let (world, thread, question) = sent_and_asked();
         world.close(&thread.id, true).unwrap();
         assert!(matches!(

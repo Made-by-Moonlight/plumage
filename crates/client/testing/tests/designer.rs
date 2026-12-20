@@ -8,9 +8,9 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, BoardApi, Clock, DesignApiError, Doing, Draft,
-        Keeper, PlumeSetup, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami,
-        WhoamiError, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Asking, BoardApi, BoardApiError, Clock,
+        DesignApiError, Doing, Draft, Keeper, PlumeSetup, RecordAnswerError, RemoteAddress, Reply,
+        RepoSource, Role, Roost, Seat, Standing, Whoami, WhoamiError, WriteReplyError,
     };
     use plumage_client_domain::{Brief, CardState, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -19,8 +19,9 @@ mod designer {
         InjectedFault,
     };
     use plumage_kernel::{
-        Awaited, Closing, DecisionId, DraftItem, Fault, ItemName, Message, PlumeName, RepoName,
-        Ruling, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+        AnswerText, Awaited, Choice, Choices, Closing, DecisionId, DraftItem, Fault, ItemName,
+        Message, PlumeName, QuestionId, RepoName, Ruling, Settled, Stage, Statement, Tag, Thread,
+        ThreadFiling, ThreadId, Title, UnixMillis,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -58,6 +59,7 @@ mod designer {
 
     fn waiting(at: UnixMillis) -> Thread {
         Thread {
+            opened_for: None,
             id: thread_id(),
             title: Title::parse("Tokens").unwrap(),
             tags: BTreeSet::new(),
@@ -444,6 +446,135 @@ mod designer {
         assert!(matches!(
             block_on(session.file_thread(&ThreadFiling::default())),
             Err(WriteReplyError::NotADesigner)
+        ));
+        let question = QuestionId::parse("work-q1").unwrap();
+        assert!(matches!(
+            block_on(session.record_answer(&question, &"Yes.".parse().unwrap())),
+            Err(RecordAnswerError::NotADesigner)
+        ));
+    }
+
+    fn asked_in_thread(board: &FakeBoardApi) -> QuestionId {
+        let work = ItemName::parse("work").unwrap();
+        board.thread_waits(Thread {
+            opened_for: Some(work.clone()),
+            ..waiting(UnixMillis::new(0))
+        });
+        let draft = Draft {
+            name: work.clone(),
+            title: Title::parse("Fix the login").unwrap(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some("People log in.".parse().unwrap()),
+                repo: Some(repo()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        };
+        block_on(board.add(&draft)).unwrap();
+        let finch = PlumeName::parse("finch").unwrap();
+        block_on(board.claim(&work, &finch)).unwrap();
+        let choice = |text: &str| Choice {
+            text: text.parse().unwrap(),
+            leads_to: "one way to log in".parse().unwrap(),
+        };
+        let asking = Asking {
+            statement: Statement {
+                question: "Keep the old login page?".parse().unwrap(),
+                why_it_matters: "People use it daily.".parse().unwrap(),
+                facts: "src/login.rs serves both pages.".parse().unwrap(),
+                choices: Choices::new(vec![choice("Keep it"), choice("Drop it")]).unwrap(),
+            },
+            explains: None,
+            so_far: None,
+            branch: None,
+            commit: None,
+        };
+        block_on(board.ask(&work, &finch, &asking)).unwrap().id
+    }
+
+    #[test]
+    fn a_designer_sees_the_open_questions_and_records_a_settled_answer() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        let question = asked_in_thread(&board);
+        let mut session = replying(&board);
+        let Ok(Whoami::Design(job)) = block_on(session.designer_whoami(&thread_id())) else {
+            panic!("no thread");
+        };
+        assert_eq!(job.questions.len(), 1);
+        assert_eq!(job.questions[0].question.id, question);
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
+        assert!(!failed);
+        for said in [
+            "Open question work-q1, asked by finch about work \"Fix the login\"",
+            "Keep the old login page?",
+            "src/login.rs serves both pages.",
+            "Choice: Drop it",
+            "answer_question",
+            "Recorded as the answer to",
+            "ask them in your reply instead of guessing",
+        ] {
+            assert!(text.contains(said), "{said} is not in {text}");
+        }
+
+        let answer: AnswerText = "Keep it: ana said people still use it.".parse().unwrap();
+        let unknown = QuestionId::parse("work-q9").unwrap();
+        assert!(matches!(
+            block_on(session.record_answer(&unknown, &answer)),
+            Err(RecordAnswerError::NotAsked(id)) if id == unknown
+        ));
+        board.fail_next_reply(DesignApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.record_answer(&question, &answer)),
+            Err(RecordAnswerError::Unread(_))
+        ));
+        board.fail_next(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.record_answer(&question, &answer)),
+            Err(RecordAnswerError::NotRecorded(_))
+        ));
+        board.fail_next(BoardApiError::QuestionWithdrawn {
+            by: PlumeName::parse("finch").unwrap(),
+        });
+        assert!(matches!(
+            block_on(session.record_answer(&question, &answer)),
+            Err(RecordAnswerError::Refused(
+                BoardApiError::QuestionWithdrawn { .. }
+            ))
+        ));
+        board.fail_next(BoardApiError::QuestionWithdrawn {
+            by: PlumeName::parse("finch").unwrap(),
+        });
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::AnswerQuestion {
+            question: question.clone(),
+            answer: answer.clone(),
+        }));
+        assert!(failed && text.contains("Nothing was recorded"), "{text}");
+
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::AnswerQuestion {
+            question: question.clone(),
+            answer: answer.clone(),
+        }));
+        assert!(!failed, "{text}");
+        assert!(text.contains("Recorded as the answer to work-q1, finch's question about work"));
+        let work = block_on(board.detail(&ItemName::parse("work").unwrap())).unwrap();
+        assert_eq!(work.card.state, CardState::Open);
+        let answered = work.questions.last().unwrap();
+        assert!(matches!(
+            answered.stage(),
+            Stage::Settled(Settled::Answered { by }) if by == owl()
+        ));
+        let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::AnswerQuestion {
+            question: question.clone(),
+            answer: answer.clone(),
+        }));
+        assert!(failed && text.contains("not an open question"), "{text}");
+
+        block_on(session.reply(reply())).unwrap();
+        assert!(matches!(
+            block_on(session.record_answer(&question, &answer)),
+            Err(RecordAnswerError::SessionOver)
         ));
     }
 }

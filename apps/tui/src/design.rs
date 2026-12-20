@@ -241,6 +241,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         untitled,
         kind,
         follows,
+        opened_for,
     } = &view.thread;
     let state = match closed {
         Some(closing) => format!(
@@ -268,6 +269,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
                 .to_owned()
         }),
         rows("follows", &follows.iter().collect::<Vec<_>>()),
+        row("opened for", opened_for.as_ref()),
         row("repo", repo.as_ref()),
         rows("reads", &reads.iter().collect::<Vec<_>>()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
@@ -691,6 +693,7 @@ mod tests {
         };
         ThreadView {
             thread: Thread {
+                opened_for: None,
                 reads: std::collections::BTreeSet::default(),
                 id: ThreadId::parse("token-lives").unwrap(),
                 title: Title::parse("Token lives").unwrap(),

@@ -272,6 +272,7 @@ pub fn big_picture_id(number: u32) -> ThreadId {
 
 pub fn big_picture(id: ThreadId, by: &PlumeName, at: UnixMillis) -> Thread {
     Thread {
+        opened_for: None,
         id,
         title: Title::from_words("The big picture"),
         tags: BTreeSet::new(),
@@ -506,6 +507,44 @@ pub fn file(thread: &Thread, filing: &ThreadFiling) -> Result<Thread, Closed> {
     Ok(filing.applied_to(thread))
 }
 
+pub fn opened_for(id: ThreadId, item: &Item, by: &PlumeName, at: UnixMillis) -> Thread {
+    Thread {
+        id,
+        title: item.title.clone(),
+        tags: item.tags.clone(),
+        repo: item.brief.repo.clone(),
+        reads: item.brief.reads.clone(),
+        started_by: by.clone(),
+        started_at: at,
+        messages: Vec::new(),
+        decisions: Vec::new(),
+        drafts: Vec::new(),
+        sent: Vec::new(),
+        closed: None,
+        design_agent: true,
+        awaited: Some(Awaited {
+            asked_at: at,
+            hold: None,
+        }),
+        proposals: Vec::new(),
+        untitled: false,
+        kind: ThreadKind::Feature,
+        follows: BTreeSet::new(),
+        opened_for: Some(item.name.clone()),
+    }
+}
+
+pub fn asked_in(thread: &Thread, at: UnixMillis) -> Thread {
+    let mut asked = reopen(thread);
+    if asked.design_agent && asked.awaited.is_none() {
+        asked.awaited = Some(Awaited {
+            asked_at: at,
+            hold: None,
+        });
+    }
+    asked
+}
+
 pub fn reopen(thread: &Thread) -> Thread {
     Thread {
         closed: None,
@@ -701,14 +740,16 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
     }
 }
 
-pub fn items_from<'i>(thread: &ThreadId, items: &[&'i Item]) -> BTreeSet<&'i ItemName> {
+pub fn items_from<'i>(thread: &Thread, items: &[&'i Item]) -> BTreeSet<&'i ItemName> {
     let mut from: BTreeSet<&ItemName> = items
         .iter()
         .filter(|item| {
-            item.links
+            let decided_here = item
+                .links
                 .decided_in
                 .as_ref()
-                .is_some_and(|decision| decision.thread() == thread)
+                .is_some_and(|decision| decision.thread() == &thread.id);
+            decided_here || thread.opened_for.as_ref() == Some(&item.name)
         })
         .map(|item| &item.name)
         .collect();
@@ -744,9 +785,9 @@ mod tests {
 
     use super::{
         BigPicture, Closed, DecideError, DiscardError, DraftError, EditError, OnlyProposes,
-        ProposalError, Proposed, ReplyError, SendError, UnknownDecision, accept, big_picture,
-        big_picture_id, close, decide, discard, discard_proposal, draft, edit, items_from,
-        keep_reply, reopen, reply, say, send, switch, take_reply,
+        ProposalError, Proposed, ReplyError, SendError, UnknownDecision, accept, asked_in,
+        big_picture, big_picture_id, close, decide, discard, discard_proposal, draft, edit,
+        items_from, keep_reply, opened_for, reopen, reply, say, send, switch, take_reply,
     };
     use crate::{DefaultChecks, Item, Lease, Links, Task};
 
@@ -772,6 +813,7 @@ mod tests {
 
     fn thread() -> Thread {
         Thread {
+            opened_for: None,
             id: ThreadId::parse("tokens").unwrap(),
             title: Title::parse("Tokens").unwrap(),
             tags: [Tag::parse("auth").unwrap()].into(),
@@ -1026,11 +1068,62 @@ mod tests {
             ..items[0].clone()
         };
         let all = [&items[0], &items[1], &verify, &rework, &other];
-        let from: Vec<&str> = items_from(&two.id, &all)
+        let from: Vec<&str> = items_from(&two, &all)
             .into_iter()
             .map(ItemName::as_str)
             .collect();
         assert_eq!(from, ["frame", "frame-rework-1", "rotate", "verify-frame"]);
+    }
+
+    #[test]
+    fn a_question_about_an_item_from_no_thread_opens_one_named_after_it() {
+        let board = BTreeSet::new();
+        let defaults = DefaultChecks::default();
+        let (decided, _) = decide(&thread(), &ethan(), at(2), ruling("Daily"), None).unwrap();
+        let checked = DraftItem {
+            checks: vec![CheckCommand::parse("just check").unwrap()],
+            ..drafted("lonely", &decided, &[])
+        };
+        let drafted_once = draft(&decided, checked, &board).unwrap();
+        let (_, items) = send(&drafted_once, &ethan(), at(3), &board, &defaults).unwrap();
+        let lonely = Item {
+            links: Links::default(),
+            ..items[0].clone()
+        };
+        let id = ThreadId::from_title(lonely.title.as_str(), 1);
+        let opened = opened_for(id.clone(), &lonely, &barn(), at(9));
+        assert_eq!(opened.title, lonely.title);
+        assert_eq!(opened.repo, lonely.brief.repo);
+        assert_eq!(opened.started_by, barn());
+        assert!(opened.design_agent && opened.awaited.is_some());
+        let rework = Item {
+            name: name("lonely-rework-1"),
+            links: Links {
+                reworks: Some(name("lonely")),
+                ..Links::default()
+            },
+            ..lonely.clone()
+        };
+        let all = [&lonely, &rework];
+        let from: Vec<&str> = items_from(&opened, &all)
+            .into_iter()
+            .map(ItemName::as_str)
+            .collect();
+        assert_eq!(from, ["lonely", "lonely-rework-1"]);
+
+        let quiet = Thread {
+            design_agent: true,
+            awaited: None,
+            ..close(&thread(), &ethan(), at(4))
+        };
+        let asked = asked_in(&quiet, at(10));
+        assert_eq!(asked.closed, None);
+        assert_eq!(asked.awaited.map(|awaited| awaited.asked_at), Some(at(10)));
+        let off = Thread {
+            design_agent: false,
+            ..thread()
+        };
+        assert_eq!(asked_in(&off, at(10)).awaited, None);
     }
 
     fn barn() -> PlumeName {

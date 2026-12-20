@@ -17,8 +17,8 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
     FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
-    ReadCheckout, SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError,
-    WithdrawError, WorkspaceProblem, WriteReplyError,
+    ReadCheckout, RecordAnswerError, SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami,
+    WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,

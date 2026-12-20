@@ -8,7 +8,6 @@ import 'design_screen.dart';
 import 'failures.dart';
 import 'focus_view.dart';
 import 'item_sheet.dart';
-import 'questions_screen.dart';
 import 'rail.dart';
 
 class AppShell extends StatefulWidget {
@@ -17,8 +16,6 @@ class AppShell extends StatefulWidget {
     required this.server,
     required this.board,
     required this.boardFailure,
-    required this.questions,
-    required this.questionsFailure,
     required this.design,
     required this.designFailure,
     required this.clusters,
@@ -27,14 +24,12 @@ class AppShell extends StatefulWidget {
     required this.boardDesk,
     required this.atlasDesk,
     required this.offer,
-    required this.onReact,
+    this.opensOnQuestions = false,
   });
 
   final String server;
   final BoardDto? board;
   final BoardFailure? boardFailure;
-  final QuestionsDto? questions;
-  final BoardFailure? questionsFailure;
   final DesignDto? design;
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
@@ -43,25 +38,59 @@ class AppShell extends StatefulWidget {
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
   final StartOffer offer;
-  final Reactor onReact;
+  final bool opensOnQuestions;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
+String? threadAsking(DesignDto? design, String question) {
+  for (final thread in design?.threads ?? const <ThreadDto>[]) {
+    if (thread.entries.any((entry) => entry.question?.id == question)) {
+      return thread.id;
+    }
+  }
+  return null;
+}
+
 class _AppShellState extends State<AppShell> {
-  final Drafts drafts = Drafts();
   final DesignTexts texts = DesignTexts();
   Section section = Section.board;
-  String? selected;
   String? thread;
+  bool looksForQuestions = false;
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
   String? discussTag;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.opensOnQuestions) {
+      section = Section.design;
+      looksForQuestions = true;
+      openLongestWaiting();
+    }
+  }
+
+  @override
+  void didUpdateWidget(AppShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    openLongestWaiting();
+  }
+
+  void openLongestWaiting() {
+    final waiting = widget.design?.longestWaiting;
+    if (!looksForQuestions || widget.design == null) {
+      return;
+    }
+    looksForQuestions = false;
+    if (waiting != null) {
+      thread = waiting;
+    }
+  }
+
+  @override
   void dispose() {
-    drafts.dispose();
     texts.dispose();
     super.dispose();
   }
@@ -84,8 +113,9 @@ class _AppShellState extends State<AppShell> {
   }
 
   void openQuestion(String id) => setState(() {
-    section = Section.questions;
-    selected = id;
+    section = Section.design;
+    discussTag = null;
+    thread = threadAsking(widget.design, id) ?? thread;
   });
 
   void openDesign(String id) => setState(() {
@@ -94,23 +124,9 @@ class _AppShellState extends State<AppShell> {
     thread = id;
   });
 
-  Future<void> react(Reaction reaction, QuestionDto question) async {
-    final sending = drafts.start(question.id);
-    setState(() {});
-    final failure = await widget.onReact(reaction, question.id, sending);
-    if (mounted) {
-      setState(() => drafts.finish(question, reaction, failure));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    if (section == Section.questions) {
-      selected ??= allQuestions(widget.questions).firstOrNull?.id;
-    }
-    final open = widget.questions?.open ?? const <QuestionDto>[];
-    final waiting = open.where((one) => drafts.sentFor(one) == null).length;
     return Scaffold(
       backgroundColor: colors.bg,
       body: Row(
@@ -118,7 +134,6 @@ class _AppShellState extends State<AppShell> {
         children: [
           Rail(
             selected: section,
-            waitingQuestions: waiting,
             designQuestions: widget.design?.waitingQuestions ?? 0,
             onSelect: (chosen) => setState(() => section = chosen),
           ),
@@ -162,15 +177,6 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
-                    ),
-                    Section.questions => QuestionsScreen(
-                      questions: widget.questions,
-                      failure: widget.questionsFailure,
-                      offer: widget.offer,
-                      drafts: drafts,
-                      selected: selected,
-                      onSelect: (id) => setState(() => selected = id),
-                      onReact: react,
                     ),
                   },
                 ),

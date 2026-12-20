@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
 use plumage_kernel::{
-    CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line, NameError,
-    Outcome, ProposedThread, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag,
-    TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
+    NameError, Outcome, ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling,
+    Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -20,6 +20,7 @@ const WITHDRAW_QUESTION: &str = "withdraw_question";
 const RELEASE: &str = "release";
 const REPLY: &str = "reply";
 const FILE_THREAD: &str = "file_thread";
+const ANSWER_QUESTION: &str = "answer_question";
 const TAGS: &str = "tags";
 const READS: &str = "reads";
 const DECISION: &str = "decision";
@@ -31,7 +32,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `file_thread` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `file_thread`, `answer_question` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -106,6 +107,13 @@ struct WithdrawArguments {
 #[serde(deny_unknown_fields)]
 struct ReleaseArguments {
     why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnswerArguments {
+    question: String,
+    answer: String,
 }
 
 #[derive(Deserialize)]
@@ -348,6 +356,18 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         }
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
         FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
+        ANSWER_QUESTION => {
+            let AnswerArguments { question, answer } = read(arguments)?;
+            Ok(AgentCall::AnswerQuestion {
+                question: QuestionId::parse(question.trim()).map_err(|problem| {
+                    CallProblem::Name {
+                        field: "question",
+                        problem,
+                    }
+                })?,
+                answer: text("answer", AnswerText::parse(&answer))?,
+            })
+        }
         unknown => Err(CallProblem::UnknownTool(unknown.to_owned())),
     }
 }
@@ -456,8 +476,29 @@ pub(crate) fn definitions() -> Vec<Tool> {
             &[],
         ),
         file_thread_tool(),
+        answer_question_tool(),
         reply_tool(),
     ]
+}
+
+fn answer_question_tool() -> Tool {
+    tool(
+        ANSWER_QUESTION,
+        "Designer only: record the answer to one of the open questions `whoami` lists for your \
+         thread, so the plume that asked carries on with it. Call it only once the answer is \
+         settled: the person gave it in the thread, or the thread's decisions, the design \
+         documents or the repo already settle it. Then say so in your `reply`. It does not end \
+         your work.",
+        &[
+            ("question", "The question's id, such as `fix-login-q1`."),
+            (
+                "answer",
+                "The answer, worded so the plume can act on it without reading the thread. When \
+                 it is the person's, keep their meaning.",
+            ),
+        ],
+        &[],
+    )
 }
 
 fn file_thread_tool() -> Tool {
@@ -652,6 +693,22 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn a_designer_records_an_answer_to_a_question() {
+        let arguments = json!({"question": "fix-login-q1", "answer": "Keep the old login."});
+        let AgentCall::AnswerQuestion { question, answer } =
+            parse("answer_question", object(arguments)).unwrap()
+        else {
+            panic!("not an answer");
+        };
+        assert_eq!(question.as_str(), "fix-login-q1");
+        assert_eq!(answer.as_str(), "Keep the old login.");
+        let blank = json!({"question": "fix-login-q1", "answer": " "});
+        assert!(parse("answer_question", object(blank)).is_err());
+        let bad = json!({"question": "Not An Id", "answer": "Yes."});
+        assert!(parse("answer_question", object(bad)).is_err());
     }
 
     #[test]

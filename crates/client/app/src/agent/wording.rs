@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
-    CheckCommand, Decision, PlumeName, Proposal, Prose, Question, Remark, RepoName, Statement,
-    Step, Tag, Thread, ThreadFiling, ThreadKind, Turn, Verdict,
+    AnswerText, CheckCommand, Decision, PlumeName, Proposal, Prose, Question, QuestionId, Remark,
+    RepoName, Stage, Statement, Step, Tag, Thread, ThreadFiling, ThreadKind, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
-use super::reply::{DesignJob, WriteReplyError};
+use super::reply::{DesignJob, RecordAnswerError, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, SaveHandoffError,
     SubmitWorkError, Whoami, WhoamiError, WithdrawError,
@@ -56,6 +56,11 @@ pub enum AgentCall {
     Reply(Reply),
     /// A designer names and files its thread.
     FileThread(ThreadFiling),
+    /// A designer records the settled answer to an open question of its thread.
+    AnswerQuestion {
+        question: QuestionId,
+        answer: AnswerText,
+    },
 }
 
 /// Text for the agent, which is a model: it says what to do next.
@@ -83,7 +88,8 @@ impl AgentAnswer {
 }
 
 const ONLY_REPLY: &str = "You are this thread's designer, so your tools besides `whoami` are \
-     `file_thread` and `reply`. You hold no item. Call `reply` with your answer, then end your turn.";
+     `file_thread`, `answer_question` and `reply`. You hold no item. Call `reply` with your answer, \
+     then end your turn.";
 const NOT_A_DESIGNER: &str = "Only a designer replies in a design thread, and you are not one. \
      Call `whoami` again and follow what it returns.";
 
@@ -100,6 +106,12 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     Ok(thread) => AgentAnswer::done(filed(&thread)),
                     Err(error) => AgentAnswer::failed(filing_refused(&error)),
                 },
+                AgentCall::AnswerQuestion { question, answer } => {
+                    match self.record_answer(&question, &answer).await {
+                        Ok(recorded) => AgentAnswer::done(answer_recorded(&recorded)),
+                        Err(error) => AgentAnswer::failed(answer_refused(&error)),
+                    }
+                }
                 AgentCall::Reply(reply) => match self.reply(reply).await {
                     Ok(()) => AgentAnswer::done(format!(
                         "Your reply is in the thread. A person decides what to take from it. {END}"
@@ -114,7 +126,9 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             };
         }
         match call {
-            AgentCall::Reply(_) | AgentCall::FileThread(_) => AgentAnswer::failed(NOT_A_DESIGNER),
+            AgentCall::Reply(_) | AgentCall::FileThread(_) | AgentCall::AnswerQuestion { .. } => {
+                AgentAnswer::failed(NOT_A_DESIGNER)
+            }
             AgentCall::Whoami => match self.whoami().await {
                 Ok(whoami) => AgentAnswer::done(introduce(&whoami)),
                 Err(error) => AgentAnswer::failed(no_answer(&error)),
@@ -334,6 +348,39 @@ fn filing_refused(error: &WriteReplyError) -> String {
     }
 }
 
+fn answer_recorded(question: &Question) -> String {
+    format!(
+        "Recorded as the answer to {}, {}'s question about {}. The plume carries on with it. Say \
+         so in your reply, in words like \"Recorded as the answer to {}'s question about …\", and \
+         if you answered it yourself, say what settles it and where that is written, so the \
+         person can correct it. Then call `reply`.",
+        question.id,
+        question.asked_by(),
+        question.item,
+        question.asked_by(),
+    )
+}
+
+fn answer_refused(error: &RecordAnswerError) -> String {
+    match error {
+        RecordAnswerError::NotADesigner => NOT_A_DESIGNER.to_owned(),
+        RecordAnswerError::SessionOver => {
+            format!("Your reply is in the thread already, and it was your one job. {END}")
+        }
+        RecordAnswerError::NotAsked(question) => format!(
+            "Nothing was recorded: {question} is not an open question of this thread. Use an id \
+             `whoami` lists under the open questions; it may have been answered meanwhile. Call \
+             `whoami` to see them as they are now."
+        ),
+        RecordAnswerError::Refused(why) => format!(
+            "Nothing was recorded: {why}. Do not record it again. Say in your reply what you \
+             would have answered, so the person sees it."
+        ),
+        RecordAnswerError::Unread(why) => because("Nothing was recorded", why),
+        RecordAnswerError::NotRecorded(why) => because("The answer was not recorded", why),
+    }
+}
+
 fn reply_refused(error: &WriteReplyError) -> String {
     match error {
         WriteReplyError::NotADesigner => NOT_A_DESIGNER.to_owned(),
@@ -376,6 +423,41 @@ const BIG_PICTURE: &str = "This is the big-picture thread: people talk here abou
 const SPLITTING: &str = "If the conversation holds more than one feature, you may propose \
      splitting it: `threads` lists feature threads, each following decisions of this thread.";
 
+const QUESTIONS: &str = "Plumes asked the open questions below about this thread's items, and \
+     each waits for an answer here. The person answers in the thread in their own words, without \
+     saying which question they mean. Work out whether what they wrote answers one of them. Once an \
+     answer is settled, call `answer_question` with the question's id and the answer, then say in \
+     your reply \"Recorded as the answer to <plume>'s question about …\". While the person is \
+     still talking a question over, record nothing. If you cannot tell which question they \
+     answered, or whether they settled it, ask them in your reply instead of guessing. You may \
+     answer a question yourself when this thread's decisions, the design documents or the repo \
+     already settle it: record the answer, and say in your reply what you answered and where that \
+     is written, so the person can correct it. When a question needs a choice nobody has made, \
+     leave it for the person, and add what you found that helps them decide.";
+
+fn open_questions(content: &mut Content, job: &DesignJob) {
+    for asked in &job.questions {
+        let question = &asked.question;
+        content.line("");
+        let waits = match question.stage() {
+            Stage::AwaitsPerson => "waits for a person".to_owned(),
+            Stage::AwaitsPlume { wanted_by } => {
+                format!("{wanted_by} wanted more context, and a plume explains it")
+            }
+            Stage::Settled(_) => "is settled".to_owned(),
+        };
+        content.line(format_args!(
+            "Open question {}, asked by {} about {} \"{}\"; it {waits}:",
+            question.id,
+            question.asked_by(),
+            question.item,
+            asked.title.as_str(),
+        ));
+        content.field("Item's outcome", asked.outcome.as_ref());
+        content.statement(question.statement());
+    }
+}
+
 fn design_brief(job: &DesignJob) -> String {
     let thread = &job.thread;
     let (designing, filing, calling) = match thread.kind {
@@ -392,12 +474,18 @@ fn design_brief(job: &DesignJob) -> String {
              from it.",
         ),
     };
+    let questions = if job.questions.is_empty() {
+        String::new()
+    } else {
+        format!("{QUESTIONS}\n\n")
+    };
     let mut text = format!(
         "You are {}, the designer of design thread {} (\"{}\"). A person is working out what to \
          build and waits for your answer to what they wrote last.\n\nYour folder, {}, holds a \
          fresh checkout of the latest default branch to read. Do not commit or push: nothing you \
-         change there is kept.\n\n{designing}\n\n{filing}\n\n{SPLITTING}\n\nCall `reply` once, \
-         with your answer in `text`. {calling} Then end your turn.\n\n{THREAD_CONTENT}\n\n",
+         change there is kept.\n\n{designing}\n\n{filing}\n\n{SPLITTING}\n\n{questions}Call \
+         `reply` once, with your answer in `text`. {calling} Then end your turn.\n\n\
+         {THREAD_CONTENT}\n\n",
         job.plume,
         thread.id,
         thread.title.as_str(),
@@ -466,6 +554,7 @@ fn design_brief(job: &DesignJob) -> String {
         .collect();
     content.list("On the board from this thread", &sent);
     proposals(&mut content, &thread.proposals);
+    open_questions(&mut content, job);
     text.push_str(&content.0);
     text
 }

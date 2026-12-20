@@ -620,6 +620,7 @@ pub struct ThreadDto {
 pub struct DesignDto {
     pub threads: Vec<ThreadDto>,
     pub waiting_questions: u32,
+    pub longest_waiting: Option<String>,
 }
 
 pub struct DraftInput {
@@ -1353,6 +1354,9 @@ fn design_dto(view: &DesignView) -> DesignDto {
             .map(|thread| thread_dto(thread, view))
             .collect(),
         waiting_questions: u32::try_from(view.waiting_questions()).unwrap_or(u32::MAX),
+        longest_waiting: view
+            .longest_waiting()
+            .map(|waiting| waiting.thread.id.to_string()),
     }
 }
 

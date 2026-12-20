@@ -7,7 +7,9 @@ mod wire;
 
 use std::sync::Arc;
 
-use plumage_backend_app::{Clock, ItemStore, PresenceStore, ThreadStore};
+use plumage_backend_app::{
+    Clock, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError, PresenceStore, ThreadStore,
+};
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
@@ -30,6 +32,23 @@ where
     C: Clock + 'static,
 {
     let (store, clock) = (Arc::new(store), Arc::new(clock));
+    let gathering = OpenQuestionThreads {
+        store: &*store,
+        clock: &*clock,
+    };
+    match gathering.run().await {
+        Ok(opened) => {
+            for thread in opened {
+                eprintln!("plumage-server: opened design thread {thread} for an open question");
+            }
+        }
+        Err(error @ OpenQuestionThreadsError::Contended) => {
+            eprintln!("plumage-server: no thread opened for older questions: {error}");
+        }
+        Err(OpenQuestionThreadsError::Unavailable(fault)) => {
+            eprintln!("plumage-server: no thread opened for older questions: {fault}");
+        }
+    }
     let design = DesignHandler::new(
         Arc::clone(&store),
         Arc::clone(&clock),

@@ -1,9 +1,13 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{DecisionId, PlumeName, RepoName, Thread, ThreadFiling, ThreadId};
+use plumage_client_domain::AskedQuestion;
+use plumage_kernel::{
+    AnswerText, DecisionId, PlumeName, Question, QuestionId, RepoName, Thread, ThreadFiling,
+    ThreadId,
+};
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
-use crate::{BoardApi, DesignApiError, Replies, Reply, Workspaces, full_reason};
+use crate::{BoardApi, BoardApiError, DesignApiError, Replies, Reply, Workspaces, full_reason};
 
 /// Everything a designer's agent is told about the one reply it writes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +18,9 @@ pub struct DesignJob {
     pub thread: Thread,
     /// The repos of the plume's roost, which the thread may be filed under.
     pub repos: Vec<RepoName>,
+    /// What plumes asked about the thread's items and nobody settled, oldest first. A person
+    /// answers them in the thread, in their own words.
+    pub questions: Vec<AskedQuestion>,
 }
 
 /// A designer's reply was not written in its thread.
@@ -33,6 +40,26 @@ pub enum WriteReplyError {
     NotWritten(#[source] DesignApiError),
 }
 
+/// An answer the designer gave was not recorded on its question.
+#[derive(Debug, thiserror::Error)]
+pub enum RecordAnswerError {
+    #[error("only a designer records answers in a design thread")]
+    NotADesigner,
+    #[error("this session's reply is written")]
+    SessionOver,
+    #[error("no open question in this thread is called {0}")]
+    NotAsked(QuestionId),
+    /// The thread's questions could not be read, so nothing was recorded. Asking again may work.
+    #[error("the thread's questions could not be read")]
+    Unread(#[source] DesignApiError),
+    /// The question is settled, or the answer has to change.
+    #[error("the answer was refused")]
+    Refused(#[source] BoardApiError),
+    /// Sending the same again may work.
+    #[error("the answer was not recorded")]
+    NotRecorded(#[source] BoardApiError),
+}
+
 impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
     /// Gives a designer's agent its thread, as it is now. The plume must still hold its reply.
     pub async fn designer_whoami(&mut self, thread: &ThreadId) -> Result<Whoami, WhoamiError> {
@@ -40,9 +67,16 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             return Ok(Whoami::Done);
         }
         let repos: Vec<RepoName> = self.seat.repos.iter().map(|one| one.name.clone()).collect();
-        let taken = self.board.take_reply(&self.seat.plume, &repos).await;
-        match taken {
+        let taken = match self.board.take_reply(&self.seat.plume, &repos).await {
             Ok(Some(held)) if &held.id == thread => {
+                let asked = self.board.open_questions(thread).await;
+                asked.map(|questions| Some((held, questions)))
+            }
+            Ok(Some(_) | None) => Ok(None),
+            Err(error) => Err(error),
+        };
+        match taken {
+            Ok(Some((held, questions))) => {
                 self.stage = Stage::Waiting(Standing::Designing {
                     thread: thread.clone(),
                     unheard: None,
@@ -52,9 +86,10 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     folder: self.folder().to_owned(),
                     thread: held,
                     repos,
+                    questions,
                 })))
             }
-            Ok(Some(_) | None) => {
+            Ok(None) => {
                 self.stage = Stage::Over(Standing::NoWork);
                 Ok(Whoami::NoWork)
             }
@@ -115,6 +150,29 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         })
     }
 
+    /// Records an answer on an open question about one of the thread's items, under the
+    /// designer's name, so the plume that asked carries on. The session goes on: the reply that
+    /// says so is still to be written.
+    pub async fn record_answer(
+        &mut self,
+        question: &QuestionId,
+        answer: &AnswerText,
+    ) -> Result<Question, RecordAnswerError> {
+        let Some(thread) = self.replying.clone() else {
+            return Err(RecordAnswerError::NotADesigner);
+        };
+        if let Stage::Over(_) = self.stage {
+            return Err(RecordAnswerError::SessionOver);
+        }
+        let open = self.board.open_questions(&thread).await;
+        let open = open.map_err(RecordAnswerError::Unread)?;
+        if !open.iter().any(|asked| &asked.question.id == question) {
+            return Err(RecordAnswerError::NotAsked(question.clone()));
+        }
+        let recorded = self.board.answer(question, &self.seat.plume, answer).await;
+        recorded.map_err(answer_refused)
+    }
+
     /// Writes the designer's answer, with what it proposes for a person to accept. This is the
     /// session's one job, so it is over once this worked.
     pub async fn reply(&mut self, reply: Reply) -> Result<(), WriteReplyError> {
@@ -171,5 +229,46 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 Err(WriteReplyError::NotWritten(error))
             }
         }
+    }
+}
+
+fn answer_refused(error: BoardApiError) -> RecordAnswerError {
+    match error {
+        BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::InvalidFields(_) => RecordAnswerError::Refused(error),
+        BoardApiError::NotFound
+        | BoardApiError::AlreadyExists
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::QuestionOpen { .. }
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Contended
+        | BoardApiError::BoardUnavailable
+        | BoardApiError::Unreachable(_)
+        | BoardApiError::BadResponse(_) => RecordAnswerError::NotRecorded(error),
     }
 }

@@ -28,11 +28,7 @@ abstract interface class DesignDesk {
   Future<DesignFailure?> draft(String thread, DraftInput draft);
   Future<DesignFailure?> discard(String thread, String name);
   Future<SentItems> send(String thread);
-  Future<DesignFailure?> answer(
-    String question,
-    String text,
-    RulingInput? ruling,
-  );
+  Future<DesignFailure?> moreContext(String question);
 }
 
 class DesignTexts {
@@ -552,56 +548,10 @@ class _DesignScreenState extends State<DesignScreen> {
     );
   }
 
-  Future<void> answer(QuestionDto question, {required bool decides}) async {
-    final key = 'answer/${question.id}';
-    final texts = widget.texts;
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (context) => FormDialog(
-        title: 'Answer ${question.id}',
-        action: decides ? 'Answer and record the decision' : 'Send the answer',
-        intro: question.statement.question,
-        fields: [
-          FieldSpec(
-            'Your answer',
-            texts.of('$key/text'),
-            lines: 3,
-            autofocus: true,
-          ),
-          if (decides) ...[
-            FieldSpec('Decided, in one line', texts.of('$key/decided')),
-            FieldSpec('Why', texts.of('$key/why'), lines: 2),
-            FieldSpec(
-              'What else was considered, one per line',
-              texts.of('$key/considered'),
-              lines: 2,
-            ),
-          ],
-        ],
-      ),
-    );
-    if (go != true) {
-      return;
-    }
-    final ruling = decides
-        ? RulingInput(
-            decided: texts.textOf('$key/decided'),
-            why: texts.textOf('$key/why'),
-            considered: linesOf(texts.textOf('$key/considered')),
-          )
-        : null;
-    await run(() async {
-      final failure = await widget.desk.answer(
-        question.id,
-        texts.textOf('$key/text'),
-        ruling,
-      );
-      if (failure == null) {
-        texts.clear('$key/');
-      }
-      return failure;
-    }, done: 'Answered. Plumes can go on with ${question.item}.');
-  }
+  Future<void> askForMore(QuestionDto question) => run(
+    () => widget.desk.moreContext(question.id),
+    done: 'Asked for more context. A plume explains ${question.id} here next.',
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -679,8 +629,7 @@ class _DesignScreenState extends State<DesignScreen> {
                 onEdit: (decision) => unawaited(editDecision(decision)),
                 onFollow: (decision) =>
                     unawaited(startThread(following: decision)),
-                onAnswer: (question, decides) =>
-                    unawaited(answer(question, decides: decides)),
+                onMoreContext: (question) => unawaited(askForMore(question)),
                 onClose: (reopen) => unawaited(
                   run(() => widget.desk.close(thread.id, reopen: reopen)),
                 ),
@@ -1042,6 +991,26 @@ class ThreadRow extends StatelessWidget {
                             : thread.summary,
                         style: TextStyle(color: colors.textMuted, fontSize: 12),
                       ),
+                      if (thread.openQuestions.isNotEmpty)
+                        Container(
+                          key: Key('waiting-${thread.id}'),
+                          margin: const EdgeInsets.only(top: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.attention.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            waitingCount(thread.openQuestions.length),
+                            style: TextStyle(
+                              color: colors.attention,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1066,7 +1035,7 @@ class Conversation extends StatelessWidget {
     required this.onDecide,
     required this.onEdit,
     required this.onFollow,
-    required this.onAnswer,
+    required this.onMoreContext,
     required this.onClose,
     required this.onFile,
     required this.onSwitch,
@@ -1083,7 +1052,7 @@ class Conversation extends StatelessWidget {
   final VoidCallback onDecide;
   final ValueChanged<DecisionDto> onEdit;
   final ValueChanged<DecisionDto> onFollow;
-  final void Function(QuestionDto question, bool decides) onAnswer;
+  final ValueChanged<QuestionDto> onMoreContext;
   final ValueChanged<bool> onClose;
   final VoidCallback onFile;
   final ValueChanged<bool> onSwitch;
@@ -1193,11 +1162,11 @@ class Conversation extends StatelessWidget {
                           ? null
                           : () => onFollow(entry.decision!),
                     ),
-                    EntryKind.question => QuestionCard(
+                    EntryKind.question => QuestionMessage(
                       question: entry.question!,
-                      onAnswer: isBusy || !isOpen
+                      onMoreContext: isBusy || !isOpen
                           ? null
-                          : (decides) => onAnswer(entry.question!, decides),
+                          : () => onMoreContext(entry.question!),
                     ),
                     EntryKind.proposal => ProposalCard(
                       proposal: entry.proposal!,
@@ -1302,7 +1271,9 @@ class Composer extends StatelessWidget {
                 maxLines: 6,
                 style: TextStyle(color: colors.text, fontSize: 15),
                 decoration: InputDecoration(
-                  hintText: 'Think out loud, ask about a trade-off, or state a decision',
+                  hintText: thread.openQuestions.isEmpty
+                      ? 'Think out loud, ask about a trade-off, or state a decision'
+                      : waitingHere(thread.openQuestions.length),
                   hintStyle: TextStyle(color: colors.textMuted),
                   border: InputBorder.none,
                 ),
@@ -1646,99 +1617,125 @@ class ProposalCard extends StatelessWidget {
   }
 }
 
-class QuestionCard extends StatelessWidget {
-  const QuestionCard({
+String waitingHere(int count) => count == 1
+    ? 'Answer the waiting question in your own words'
+    : 'Answer any of the $count waiting questions in your own words';
+
+String waitingCount(int count) =>
+    count == 1 ? '1 question waits' : '$count questions wait';
+
+class QuestionMessage extends StatelessWidget {
+  const QuestionMessage({
     super.key,
     required this.question,
-    required this.onAnswer,
+    required this.onMoreContext,
   });
 
   final QuestionDto question;
-  final ValueChanged<bool>? onAnswer;
+  final VoidCallback? onMoreContext;
 
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final isOpen = question.stage == QuestionStage.awaitsPerson;
-    final answer = onAnswer;
-    final answered = question.turns.lastOrNull?.kind == TurnKind.answered
-        ? question.turns.last
-        : null;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
-      decoration: BoxDecoration(
-        color: isOpen ? colors.attention.withValues(alpha: 0.09) : colors.panel,
-        border: Border.all(
-          color: isOpen
-              ? colors.attention.withValues(alpha: 0.45)
-              : colors.line,
-        ),
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: QuestionMark(
-              label: isOpen ? 'Open question' : 'Settled question',
-              look: isOpen ? QuestionLook.awaitsPerson : QuestionLook.settled,
+    final more = onMoreContext;
+    final last = question.turns.lastOrNull;
+    final settledBy = switch (last?.kind) {
+      TurnKind.answered =>
+        '${last?.by} answered ${last?.age}: ${last?.words ?? ''}',
+      TurnKind.withdrawn =>
+        '${last?.by} withdrew it ${last?.age}: ${last?.words ?? ''}',
+      TurnKind.asked ||
+      TurnKind.explained ||
+      TurnKind.moreWanted ||
+      null => null,
+    };
+    final statement = question.statement;
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${question.plume} asks about ${question.item}, ${question.age}',
+              style: TextStyle(color: colors.textMuted, fontSize: 12),
             ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  isOpen
-                      ? '${question.plume} needs a decision'
-                      : '${question.plume} asked about ${question.item}',
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
+            const SizedBox(height: 4),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              decoration: BoxDecoration(
+                color: isOpen
+                    ? colors.attention.withValues(alpha: 0.09)
+                    : colors.panel,
+                border: Border.all(
+                  color: isOpen
+                      ? colors.attention.withValues(alpha: 0.45)
+                      : colors.line,
+                ),
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(18),
+                  topRight: Radius.circular(18),
+                  bottomLeft: Radius.circular(6),
+                  bottomRight: Radius.circular(18),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SelectableText(
+                    statement.question,
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 15,
+                      height: 1.5,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 6),
-                SelectableText(
-                  question.statement.question,
-                  style: TextStyle(
-                    color: colors.text2,
-                    fontSize: 14,
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${question.item} waits on it. ${question.statement.whyItMatters}',
-                  style: TextStyle(color: colors.textMuted, fontSize: 12),
-                ),
-                if (answered != null) ...[
                   const SizedBox(height: 6),
-                  Text(
-                    '${answered.by} answered ${answered.age}: ${answered.words ?? ''}',
-                    style: TextStyle(color: colors.done, fontSize: 13),
+                  SelectableText(
+                    statement.whyItMatters,
+                    style: TextStyle(color: colors.text2, fontSize: 14),
                   ),
+                  const SizedBox(height: 4),
+                  SelectableText(
+                    statement.facts,
+                    style: TextStyle(color: colors.textMuted, fontSize: 13),
+                  ),
+                  for (final choice in statement.choices)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        '${choice.text}: ${choice.leadsTo}',
+                        style: TextStyle(color: colors.text2, fontSize: 13),
+                      ),
+                    ),
+                  if (question.awaitedPlume case final awaited?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        awaited,
+                        style: TextStyle(color: colors.textMuted, fontSize: 13),
+                      ),
+                    ),
+                  if (settledBy != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        settledBy,
+                        style: TextStyle(color: colors.done, fontSize: 13),
+                      ),
+                    ),
                 ],
-              ],
+              ),
             ),
-          ),
-          if (isOpen && answer != null)
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                OutlinedButton(
-                  onPressed: () => answer(true),
-                  child: const Text('Answer here'),
-                ),
-                TextButton(
-                  onPressed: () => answer(false),
-                  child: const Text('Answer, no decision'),
-                ),
-              ],
-            ),
-        ],
+            if (isOpen && more != null)
+              TextButton(
+                onPressed: more,
+                child: const Text('Ask for more context'),
+              ),
+          ],
+        ),
       ),
     );
   }

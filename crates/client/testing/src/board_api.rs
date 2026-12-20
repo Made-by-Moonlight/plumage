@@ -1117,7 +1117,44 @@ impl FakeBoardApi {
     }
 }
 
+impl FakeBoardApi {
+    fn open_questions_now(&self, id: &ThreadId) -> Result<Vec<AskedQuestion>, DesignApiError> {
+        let mut state = self.state();
+        state.replied("open_questions")?;
+        let opened_for = state
+            .threads
+            .iter()
+            .find(|known| &known.id == id)
+            .and_then(|known| known.opened_for.clone());
+        let from_thread = |item: &&ItemDetail| {
+            let decided_here = item
+                .links
+                .decided_in
+                .as_ref()
+                .is_some_and(|decision| decision.thread() == id);
+            decided_here || opened_for.as_ref() == Some(&item.card.name)
+        };
+        let asked = state.items.iter().filter(from_thread).flat_map(|item| {
+            item.questions
+                .iter()
+                .filter(|question| question.settled_at().is_none())
+                .map(|question| AskedQuestion {
+                    question: question.clone(),
+                    title: item.card.title.clone(),
+                    outcome: item.brief.outcome.clone(),
+                    explainer: item.card.holder().cloned(),
+                })
+        });
+        Ok(asked.collect())
+    }
+}
+
 impl Replies for FakeBoardApi {
+    async fn open_questions(&self, id: &ThreadId) -> Result<Vec<AskedQuestion>, DesignApiError> {
+        self.answering().await;
+        self.open_questions_now(id)
+    }
+
     async fn take_reply(
         &self,
         plume: &PlumeName,

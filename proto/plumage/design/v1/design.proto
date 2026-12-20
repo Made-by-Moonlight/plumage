@@ -183,6 +183,9 @@ message Thread {
   ThreadKind kind = 17;
   // Decisions of other threads, such as the big picture's, that it follows from.
   repeated string follows = 18;
+  // The item it was opened for, when a plume asked about an item that came from no thread. Empty
+  // for a thread a person started.
+  string opened_for = 19;
 }
 
 message ThreadView {

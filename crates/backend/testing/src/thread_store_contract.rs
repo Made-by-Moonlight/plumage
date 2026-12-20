@@ -80,6 +80,7 @@ fn started(id: &str) -> Result<Thread, Breach> {
         untitled: false,
         kind: ThreadKind::Feature,
         follows: BTreeSet::new(),
+        opened_for: None,
     })
 }
 
@@ -133,6 +134,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
         }),
         design_agent: true,
         untitled: true,
+        opened_for: Some(valid(ItemName::parse("fix-login"))?),
         kind: ThreadKind::BigPicture,
         follows: [
             valid(DecisionId::parse("big-picture-d2"))?,

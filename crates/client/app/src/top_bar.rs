@@ -30,6 +30,8 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
+    /// Opens the app on the design thread whose question waited longest.
+    OpenQuestions,
     /// Asks the board's server again, now.
     Retry,
     /// Stops all of Plumage on this machine. Plumes are paused or running as a person last left
@@ -95,6 +97,8 @@ pub enum Next {
     /// Stay, and write this in the log, because the menu shortens it.
     Report(String),
     Open,
+    /// Open the app on the design thread whose question waited longest.
+    OpenQuestions,
     Leave,
 }
 
@@ -256,7 +260,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                 seen.did_not_quit = None;
                 return true;
             }
-            Choice::Open | Choice::Retry | Choice::Leave => return true,
+            Choice::Open | Choice::OpenQuestions | Choice::Retry | Choice::Leave => return true,
         };
         if seen.busy.is_some() {
             return false;
@@ -271,6 +275,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
     pub async fn carry_out(&self, choice: Choice) -> Next {
         let done = match choice {
             Choice::Open => return Next::Open,
+            Choice::OpenQuestions => return Next::OpenQuestions,
             Choice::Leave => return Next::Leave,
             Choice::Retry => {
                 self.ask_server().await;
@@ -424,7 +429,14 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     ));
                 }
                 if let Some(waiting) = waiting_questions(seen.questions) {
-                    lines.push(text(&waiting));
+                    lines.push(match seen.window {
+                        Some(Window::App) => Entry::Choice {
+                            choice: Choice::OpenQuestions,
+                            label: waiting,
+                            enabled: !seen.is_quitting,
+                        },
+                        Some(Window::Terminal) | None => text(&waiting),
+                    });
                 }
             }
         }

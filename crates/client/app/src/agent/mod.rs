@@ -4,7 +4,7 @@ mod session;
 mod wording;
 
 pub use assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
-pub use reply::{DesignJob, WriteReplyError};
+pub use reply::{DesignJob, RecordAnswerError, WriteReplyError};
 pub use session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, OpenSessionError,
     SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,

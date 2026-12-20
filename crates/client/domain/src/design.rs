@@ -70,6 +70,17 @@ impl DesignView {
         }
     }
 
+    pub fn longest_waiting(&self) -> Option<&ThreadView> {
+        self.threads
+            .iter()
+            .filter_map(|view| {
+                let first = view.open_questions().map(|asked| asked.question.opening.at);
+                first.min().map(|at| (at, view))
+            })
+            .min_by_key(|(at, _)| *at)
+            .map(|(_, view)| view)
+    }
+
     pub fn waiting_questions(&self) -> usize {
         self.threads
             .iter()
@@ -83,14 +94,17 @@ mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        Awaited, DesignerSeen, PlumeName, ReplyHold, RepoName, Thread, ThreadId, Title, UnixMillis,
+        Awaited, Choices, DesignerSeen, ItemName, Opening, PlumeName, Question, QuestionId,
+        ReplyHold, RepoName, Statement, Step, Thread, ThreadId, Title, UnixMillis,
     };
 
     use super::{DesignView, Designing, ThreadView};
+    use crate::AskedQuestion;
 
     fn thread(on: bool, awaited: Option<Awaited>) -> ThreadView {
         ThreadView {
             thread: Thread {
+                opened_for: None,
                 id: ThreadId::parse("tokens").unwrap(),
                 title: Title::parse("Tokens").unwrap(),
                 tags: BTreeSet::new(),
@@ -112,6 +126,70 @@ mod tests {
             },
             questions: Vec::new(),
         }
+    }
+
+    fn asked(item: &str, at: i64, later: Vec<plumage_kernel::Turn>) -> AskedQuestion {
+        let item = ItemName::parse(item).unwrap();
+        AskedQuestion {
+            question: Question {
+                id: QuestionId::of(&item, 1),
+                item,
+                opening: Opening {
+                    by: PlumeName::parse("finch").unwrap(),
+                    at: UnixMillis::new(at),
+                    statement: Statement {
+                        question: "Keep it?".parse().unwrap(),
+                        why_it_matters: "It matters.".parse().unwrap(),
+                        facts: "It is there.".parse().unwrap(),
+                        choices: Choices::default(),
+                    },
+                },
+                later,
+            },
+            title: Title::parse("Work").unwrap(),
+            outcome: None,
+            explainer: None,
+        }
+    }
+
+    #[test]
+    fn finds_the_thread_whose_question_waited_longest() {
+        let named = |id: &str, questions: Vec<AskedQuestion>| ThreadView {
+            thread: Thread {
+                id: ThreadId::parse(id).unwrap(),
+                ..thread(true, None).thread
+            },
+            questions,
+        };
+        let answered = plumage_kernel::Turn {
+            by: PlumeName::parse("ana").unwrap(),
+            at: UnixMillis::new(9),
+            step: Step::Answered("Yes.".parse().unwrap()),
+        };
+        let view = DesignView {
+            now: UnixMillis::new(100),
+            threads: vec![
+                named("quiet", Vec::new()),
+                named("later", vec![asked("two", 20, Vec::new())]),
+                named("settled", vec![asked("one", 1, vec![answered])]),
+                named(
+                    "sooner",
+                    vec![
+                        asked("three", 30, Vec::new()),
+                        asked("four", 10, Vec::new()),
+                    ],
+                ),
+            ],
+            designers: Vec::new(),
+        };
+        let found = view.longest_waiting().map(|view| view.thread.id.as_str());
+        assert_eq!(found, Some("sooner"));
+        assert_eq!(view.waiting_questions(), 3);
+        let none = DesignView {
+            threads: vec![named("quiet", Vec::new())],
+            ..view
+        };
+        assert!(none.longest_waiting().is_none());
     }
 
     #[test]

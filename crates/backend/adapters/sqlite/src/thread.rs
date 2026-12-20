@@ -30,6 +30,7 @@ pub struct ThreadRow {
     untitled: bool,
     kind: String,
     follows: String,
+    opened_for: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -125,6 +126,7 @@ pub struct ThreadColumns<'a> {
     pub untitled: bool,
     pub kind: &'static str,
     pub follows: String,
+    pub opened_for: Option<&'a str>,
 }
 
 impl<'a> ThreadColumns<'a> {
@@ -153,6 +155,7 @@ impl<'a> ThreadColumns<'a> {
                 ThreadKind::BigPicture => BIG_PICTURE,
             },
             follows: decision_ids(&thread.follows),
+            opened_for: thread.opened_for.as_ref().map(ItemName::as_str),
         }
     }
 }
@@ -557,6 +560,8 @@ impl ThreadRows {
         })?;
         Ok(StoredThread {
             thread: Thread {
+                opened_for: optional(thread.opened_for.as_deref(), ItemName::parse)
+                    .map_err(bad_name(&row, "opened_for"))?,
                 title: Title::parse(&thread.title).map_err(|source| CorruptRow::Title {
                     row: row.clone(),
                     source,

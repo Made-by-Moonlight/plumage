@@ -4,10 +4,11 @@ use plumage_client_app::{
     DecidedQuestion, DesignApi, DesignApiError, NewThread, Replies, Reply, SentDrafts, ThreadView,
     Threads,
 };
+use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
     AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
     Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId,
-    ProposedThread, Prose, QuestionId, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread,
+    ProposedThread, Prose, QuestionId, ReplyHold, RepoName, Ruling, SentItem, Stage, Tag, Thread,
     ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
@@ -225,6 +226,7 @@ pub fn thread(sent: Option<&pb::Thread>) -> Result<Thread, WireError> {
             Err(_unknown) => return Err(WireError::UnknownThreadKind(sent.kind)),
         },
         follows: follows("follows", &sent.follows)?,
+        opened_for: given(&sent.opened_for, |raw| name("opened_for", raw))?,
     })
 }
 
@@ -332,6 +334,22 @@ impl Replies for GrpcBoardApi {
             .await
             .map_err(into_design_error)?;
         thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+    }
+
+    async fn open_questions(&self, id: &ThreadId) -> Result<Vec<AskedQuestion>, DesignApiError> {
+        let listed = DesignApi::threads(self).await?;
+        let view = listed
+            .threads
+            .into_iter()
+            .find(|view| &view.thread.id == id);
+        let asked = view.map(|view| view.questions).unwrap_or_default();
+        Ok(asked
+            .into_iter()
+            .filter(|asked| match asked.question.stage() {
+                Stage::AwaitsPerson | Stage::AwaitsPlume { .. } => true,
+                Stage::Settled(_) => false,
+            })
+            .collect())
     }
 
     async fn file_thread(
