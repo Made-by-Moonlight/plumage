@@ -83,6 +83,12 @@ struct AddArgs {
     checks: Vec<CheckCommand>,
     #[arg(long = "judge", help = "A point for the verifier to judge")]
     judge: Vec<Line>,
+    #[arg(
+        long = "verify-after-merge",
+        value_name = "REASON",
+        help = "Why this can only be judged once merged, such as an install trial or a deploy"
+    )]
+    verify_after_merge: Option<Line>,
     #[arg(long, help = "Makes this a verification of the named work item")]
     verifies: Option<ItemName>,
     #[arg(long, help = "The item this is part of")]

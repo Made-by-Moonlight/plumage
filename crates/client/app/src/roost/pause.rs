@@ -59,7 +59,7 @@ impl<P: RoostPorts> Keeper<P> {
 
     pub(super) fn show_paused(&self, untold: Option<String>) {
         let item = match self.ledger.record().duty {
-            Duty::Free => None,
+            Duty::Free | Duty::Merging { .. } => None,
             Duty::Working { item, .. } | Duty::Submitted { item, .. } => Some(item),
         };
         self.ledger.show(Doing::Paused { item, untold });
@@ -68,7 +68,7 @@ impl<P: RoostPorts> Keeper<P> {
     /// Tells the server about the pause, and finds out how long the claim will last.
     async fn look_after_claim(&mut self) -> Result<Claim, Trouble> {
         let (item, submitted) = match self.ledger.record().duty {
-            Duty::Free => return Ok(Claim::NotOurs),
+            Duty::Free | Duty::Merging { .. } => return Ok(Claim::NotOurs),
             Duty::Submitted { item, .. } => (self.read(&item).await?, true),
             Duty::Working {
                 item,

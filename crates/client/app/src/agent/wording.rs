@@ -723,6 +723,7 @@ impl Content {
         self.list("Out of scope", &brief.out_of_scope);
         self.list("Checks that must pass", &brief.checks);
         self.list("The verifier will judge", &brief.judge);
+        self.field("Verified after merge because", brief.verify.reason());
     }
 
     fn answers(&mut self, answered: &[Question], item: &ItemDetail) {
@@ -1008,6 +1009,12 @@ fn brief(assignment: &Assignment) -> String {
         content.brief(&work.brief);
         let summary = work.result.as_ref().map(|result| &result.summary);
         content.field("What its builder says", summary);
+        if work.brief.verify.after_merge() {
+            content.line(
+                "It is already merged into the default branch. Judge the outcome there, as it is \
+                 merged: a failed verdict puts it right with a rework.",
+            );
+        }
         if let Some(checked) = checked {
             content.ran(checked, commit.as_str(), item);
         }

@@ -2,7 +2,8 @@
 mod forge {
     use futures_executor::block_on;
     use plumage_client_app::{
-        CiState, Forge, MergeError, OpenPullRequestError, ReadCiError, RemoteAddress, RepoSource,
+        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, ReadCiError, RemoteAddress,
+        RepoSource,
     };
     use plumage_client_testing::{FakeForge, InjectedFault};
     use plumage_kernel::{BranchName, CommitId, Fault, RepoName};
@@ -100,14 +101,16 @@ mod forge {
     }
 
     #[test]
-    fn a_merge_names_the_head_and_lands_it_as_a_merge_commit() {
+    fn a_merge_names_the_head_and_the_method() {
         let forge = pushed();
         let number = open(&forge);
-        let landed = block_on(forge.merge(&repo(), number, &commit("a"))).unwrap();
+        let landed =
+            block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase)).unwrap();
         let merges = forge.merges();
         assert_eq!(merges.len(), 1);
         assert_eq!(merges[0].head, commit("a"));
         assert_eq!(merges[0].merge_commit, landed);
+        assert_eq!(merges[0].method, MergeMethod::Rebase);
         assert_ne!(landed, commit("a"));
     }
 
@@ -116,7 +119,7 @@ mod forge {
         let forge = pushed();
         let number = open(&forge);
         forge.push(&branch(), &commit("b"));
-        let refused = block_on(forge.merge(&repo(), number, &commit("a")));
+        let refused = block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
         assert!(matches!(
             refused,
             Err(MergeError::HeadMoved { now_at }) if now_at == commit("b")
@@ -128,8 +131,8 @@ mod forge {
     fn a_merged_pull_request_is_not_merged_again() {
         let forge = pushed();
         let number = open(&forge);
-        block_on(forge.merge(&repo(), number, &commit("a"))).unwrap();
-        let again = block_on(forge.merge(&repo(), number, &commit("a")));
+        block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase)).unwrap();
+        let again = block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
         assert!(matches!(again, Err(MergeError::AlreadyMerged)));
         assert_eq!(forge.merges().len(), 1);
     }
@@ -139,13 +142,13 @@ mod forge {
         let forge = pushed();
         let number = open(&forge);
         forge.conflict(&branch());
-        let conflict = block_on(forge.merge(&repo(), number, &commit("a")));
+        let conflict = block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
         assert!(matches!(conflict, Err(MergeError::Conflict)));
         let other = FakeForge::new();
         other.push(&branch(), &commit("a"));
         let number = open(&other);
         other.forbid_merging(&branch());
-        let forbidden = block_on(other.merge(&repo(), number, &commit("a")));
+        let forbidden = block_on(other.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
         assert!(matches!(forbidden, Err(MergeError::MethodNotAllowed)));
         assert_eq!(forge.merges().len() + other.merges().len(), 0);
     }
@@ -156,8 +159,8 @@ mod forge {
         let number = open(&forge);
         forge.fail_next_merge(MergeError::ForgeUnreachable("down".to_owned()));
         forge.fail_next_merge(MergeError::Unavailable(Fault::new(InjectedFault)));
-        let first = block_on(forge.merge(&repo(), number, &commit("a")));
-        let second = block_on(forge.merge(&repo(), number, &commit("a")));
+        let first = block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
+        let second = block_on(forge.merge(&repo(), number, &commit("a"), MergeMethod::Rebase));
         assert!(matches!(first, Err(MergeError::ForgeUnreachable(_))));
         assert!(matches!(second, Err(MergeError::Unavailable(_))));
     }

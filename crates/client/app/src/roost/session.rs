@@ -245,7 +245,7 @@ impl<P: RoostPorts> Keeper<P> {
     async fn take_note_of(&self, given: &ItemName, session: &SessionId) {
         match self.ledger.record().duty {
             Duty::Working { item, .. } if item == *given => {}
-            Duty::Working { .. } | Duty::Free | Duty::Submitted { .. } => {
+            Duty::Working { .. } | Duty::Free | Duty::Submitted { .. } | Duty::Merging { .. } => {
                 match self.begin(given).await {
                     Ok(_) | Err(_) => {}
                 }

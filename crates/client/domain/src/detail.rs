@@ -5,7 +5,7 @@ use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
     ItemName, Line, Outcome, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
-    TokenUsage, UnixMillis,
+    TokenUsage, UnixMillis, VerifyWhen,
 };
 
 use crate::{Card, CardState, age_label};
@@ -21,6 +21,7 @@ pub struct Brief {
     pub checks: Vec<CheckCommand>,
     pub judge: Vec<Line>,
     pub reads: Vec<RepoName>,
+    pub verify: VerifyWhen,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -160,6 +161,7 @@ mod tests {
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
+                after_merge: None,
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,

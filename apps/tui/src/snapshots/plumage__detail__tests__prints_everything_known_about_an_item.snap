@@ -23,6 +23,7 @@ Done when
   checks         just check
                  just test
   judge          Old tokens stop working
+  verified after merge The install trial runs on main
 
 Links
   parent         auth-overhaul

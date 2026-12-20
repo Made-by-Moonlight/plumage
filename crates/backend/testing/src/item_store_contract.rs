@@ -15,7 +15,7 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
     ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
-    TextError, Title, UnixMillis, Verdict,
+    TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
@@ -88,6 +88,9 @@ fn brief() -> Result<Brief, Breach> {
             text(RepoName::parse("docs"))?,
         ]
         .into(),
+        verify: VerifyWhen::AfterMerge {
+            reason: line("The install trial only runs on main")?,
+        },
     })
 }
 

@@ -120,3 +120,49 @@ async fn a_commit_the_copy_does_not_have_has_no_mergeability() {
         "{asked:?}"
     );
 }
+
+#[tokio::test]
+async fn a_commit_names_the_files_it_changes_and_the_rules_it_carries() {
+    let bench = Bench::new();
+    let commit = submitted(
+        &bench,
+        "tools/rules.toml",
+        "[guarded]\npaths = [\"tools/\"]\n",
+    )
+    .await;
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+
+    assert_eq!(changes.files, [PathBuf::from("tools/rules.toml")]);
+    assert_eq!(
+        changes.rules.as_deref(),
+        Some("[guarded]\npaths = [\"tools/\"]")
+    );
+}
+
+#[tokio::test]
+async fn a_repo_without_rules_has_none_and_an_unknown_commit_has_no_changes() {
+    let bench = Bench::new();
+    let commit = submitted(&bench, "feature", "x").await;
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+    assert_eq!(changes.files, [PathBuf::from("feature")]);
+    assert_eq!(changes.rules, None);
+
+    let unknown = CommitId::parse(&"d".repeat(40)).unwrap();
+    let asked = Workspaces::changes(&bench.workspaces, &bench.repo(), &unknown).await;
+    assert!(
+        matches!(&asked, Err(MergeabilityError::UnknownCommit(found)) if *found == unknown),
+        "{asked:?}"
+    );
+}

@@ -110,6 +110,10 @@ pub fn run<R: PlumeRecords>(records: &R) -> Result<(), Breach> {
                 repo: repo.clone(),
             },
             Duty::Free => Duty::Free,
+            Duty::Merging { item, repo } => Duty::Merging {
+                item: item.clone(),
+                repo: repo.clone(),
+            },
         },
         session: None,
         removal: Some(Removal {

@@ -8,7 +8,7 @@ use plumage_backend_domain::{
 use plumage_kernel::{
     CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, IssueRef, IssueRefError,
     ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title,
-    TitleError, UnixMillis, Verdict,
+    TitleError, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
 
@@ -29,6 +29,7 @@ pub struct ItemRow {
     checks: String,
     judge: String,
     reads: String,
+    verify_after_merge: Option<String>,
     parent: Option<String>,
     needs: String,
     reworks: Option<String>,
@@ -159,6 +160,7 @@ pub struct Columns<'a> {
     pub checks: String,
     pub judge: String,
     pub reads: String,
+    pub verify_after_merge: Option<&'a str>,
     pub parent: Option<&'a str>,
     pub needs: String,
     pub reworks: Option<&'a str>,
@@ -216,6 +218,7 @@ impl<'a> Columns<'a> {
             checks: joined(brief.checks.iter().map(CheckCommand::as_str), "\n"),
             judge: joined(brief.judge.iter().map(Line::as_str), "\n"),
             reads: joined(brief.reads.iter().map(RepoName::as_str), "\n"),
+            verify_after_merge: brief.verify.reason().map(Line::as_str),
             parent: links.parent.as_ref().map(ItemName::as_str),
             needs: joined(links.needs.iter().map(ItemName::as_str), " "),
             reworks: links.reworks.as_ref().map(ItemName::as_str),
@@ -455,6 +458,12 @@ impl ItemRow {
                 .map_err(bad_text(row, "reads"))?
                 .into_iter()
                 .collect(),
+            verify: match optional(self.verify_after_merge.as_deref(), Line::parse)
+                .map_err(bad_text(row, "verify_after_merge"))?
+            {
+                Some(reason) => VerifyWhen::AfterMerge { reason },
+                None => VerifyWhen::BeforeMerge,
+            },
         })
     }
 
