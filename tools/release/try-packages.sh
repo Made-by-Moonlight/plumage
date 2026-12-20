@@ -111,6 +111,9 @@ if refusal=$("$plumage" spawn tawny --harness claude --repo another --remote /no
 fi
 grep "brew install made-by-moonlight/tap/plumage-claude" <<< "$refusal"
 says "no plumes here yet"
+step "Give the roost a git identity, as a machine with none needs"
+"$plumage" identity --name try --email try@example.invalid
+"$plumage" identity | grep "this roost's identity: try <try@example.invalid>"
 "$plumage" add try-it --title "Try it" --outcome "It was tried" --repo one
 if [[ $(uname) == Linux ]] && systemctl --user is-enabled sh.brew.plumage sh.brew.plumage-server; then
   echo "\`brew services run\` made a service start at every login" >&2
