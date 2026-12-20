@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -53405330;
+  int get rustContentHash => -1983941500;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -232,6 +232,8 @@ abstract class RustLibApi extends BaseApi {
     required String thread,
     required bool on_,
   });
+
+  Stream<BoardPulse> crateApiBoardClientWatch({required BoardClient that});
 
   Future<void> crateApiBoardClientWithdraw({
     required BoardClient that,
@@ -1465,6 +1467,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Stream<BoardPulse> crateApiBoardClientWatch({required BoardClient that}) {
+    final pulses = RustStreamSink<BoardPulse>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_board_pulse_Sse(pulses, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 33,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_board_failure,
+          ),
+          constMeta: kCrateApiBoardClientWatchConstMeta,
+          argValues: [that, pulses],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return pulses.stream;
+  }
+
+  TaskConstMeta get kCrateApiBoardClientWatchConstMeta => const TaskConstMeta(
+    debugName: "BoardClient_watch",
+    argNames: ["that", "pulses"],
+  );
+
+  @override
   Future<void> crateApiBoardClientWithdraw({
     required BoardClient that,
     required String name,
@@ -1483,7 +1523,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1513,7 +1553,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1541,7 +1581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1568,6 +1608,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient;
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return AnyhowException(raw as String);
+  }
+
+  @protected
   BoardClient
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     dynamic raw,
@@ -1592,6 +1638,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return BoardClientImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  RustStreamSink<BoardPulse> dco_decode_StreamSink_board_pulse_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
   }
 
   @protected
@@ -1679,6 +1733,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BoardFailure dco_decode_board_failure(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return BoardFailure.values[raw as int];
+  }
+
+  @protected
+  BoardPulse dco_decode_board_pulse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return BoardPulse.values[raw as int];
   }
 
   @protected
@@ -2808,6 +2868,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_String(deserializer);
+    return AnyhowException(inner);
+  }
+
+  @protected
   BoardClient
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     SseDeserializer deserializer,
@@ -2841,6 +2908,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
+  }
+
+  @protected
+  RustStreamSink<BoardPulse> sse_decode_StreamSink_board_pulse_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
   }
 
   @protected
@@ -2929,6 +3004,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_i_32(deserializer);
     return BoardFailure.values[inner];
+  }
+
+  @protected
+  BoardPulse sse_decode_board_pulse(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return BoardPulse.values[inner];
   }
 
   @protected
@@ -4409,6 +4491,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.message, serializer);
+  }
+
+  @protected
   void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     BoardClient self,
@@ -4443,6 +4534,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as BoardClientImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_board_pulse_Sse(
+    RustStreamSink<BoardPulse> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_board_pulse,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
       serializer,
     );
   }
@@ -4507,6 +4615,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void sse_encode_board_failure(BoardFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_board_pulse(BoardPulse self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.index, serializer);
   }
@@ -5905,6 +6019,9 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
         thread: thread,
         on_: on_,
       );
+
+  Stream<BoardPulse> watch() =>
+      RustLib.instance.api.crateApiBoardClientWatch(that: this);
 
   Future<void> withdraw({required String name, required String reason}) =>
       RustLib.instance.api.crateApiBoardClientWithdraw(

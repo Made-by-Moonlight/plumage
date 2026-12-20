@@ -7,6 +7,10 @@ package plumage.board.v1;
 service BoardService {
   // Every item, with lapsed claims shown as open.
   rpc ListItems(ListItemsRequest) returns (ListItemsResponse);
+  // Says when the board, its questions or its design threads may have changed, so clients read them
+  // again instead of asking on a timer. The first message comes at once, then one for each change
+  // and one at least every half minute, which is how a lapsed claim shows up.
+  rpc WatchBoard(WatchBoardRequest) returns (stream WatchBoardResponse);
   // One item in full, so a plume can pick it up cold.
   rpc GetItem(GetItemRequest) returns (GetItemResponse);
   rpc AddItem(AddItemRequest) returns (AddItemResponse);
@@ -367,6 +371,10 @@ message ListItemsResponse {
   int64 now_ms = 1;
   repeated Item items = 2;
 }
+
+message WatchBoardRequest {}
+
+message WatchBoardResponse {}
 
 message GetItemRequest {
   string name = 1;

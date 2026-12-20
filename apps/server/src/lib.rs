@@ -1,5 +1,6 @@
 mod board;
 mod brain;
+mod changes;
 mod clock;
 mod design;
 mod status;
@@ -18,6 +19,8 @@ use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
 use plumage_protocol::brain::v1::brain_service_server::BrainServiceServer;
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
 use tonic::transport::server::TcpIncoming;
+
+use changes::{Announcing, Changes};
 
 pub use board::BoardHandler;
 pub use brain::{BrainHandler, MemoryBrain, NoVectorCache, OptionalEmbedder};
@@ -109,13 +112,16 @@ where
         Arc::new(brain.embedder),
         Arc::new(brain.vectors),
     );
+    let changes = Changes::new();
     tonic::transport::Server::builder()
+        .layer(Announcing::new(changes.clone()))
         .add_service(BoardServiceServer::new(BoardHandler::new(
             store,
             clock,
             tracker,
             limits,
             default_checks,
+            changes,
         )))
         .add_service(DesignServiceServer::new(design))
         .add_service(BrainServiceServer::new(brain_handler))

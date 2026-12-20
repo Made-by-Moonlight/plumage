@@ -106,6 +106,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> switchDesignAgent({required String thread, required bool on_});
 
+  Stream<BoardPulse> watch();
+
   Future<void> withdraw({required String name, required String reason});
 }
 
@@ -260,6 +262,8 @@ enum BoardFailure {
   boardUnavailable,
   serverMisbehaved,
 }
+
+enum BoardPulse { changed, lost }
 
 class CardDto {
   final String name;

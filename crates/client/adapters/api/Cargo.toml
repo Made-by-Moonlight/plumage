@@ -12,6 +12,7 @@ plumage-protocol.workspace = true
 plumage-client-domain.workspace = true
 plumage-client-app.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["time"] }
 tonic.workspace = true
 tonic-types.workspace = true
 

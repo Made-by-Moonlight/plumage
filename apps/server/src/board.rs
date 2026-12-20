@@ -20,6 +20,7 @@ use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
 use tonic::{Request, Response, Status};
 
+use crate::changes::{Changes, Watching};
 use crate::wire::Reader;
 use crate::{status, wire};
 
@@ -29,6 +30,7 @@ pub struct BoardHandler<S, C, T> {
     tracker: Arc<T>,
     limits: ClaimLimits,
     default_checks: DefaultChecks,
+    changes: Changes,
 }
 
 impl<S, C, T> BoardHandler<S, C, T> {
@@ -38,6 +40,7 @@ impl<S, C, T> BoardHandler<S, C, T> {
         tracker: Arc<T>,
         limits: ClaimLimits,
         default_checks: DefaultChecks,
+        changes: Changes,
     ) -> Self {
         Self {
             store,
@@ -45,6 +48,7 @@ impl<S, C, T> BoardHandler<S, C, T> {
             tracker,
             limits,
             default_checks,
+            changes,
         }
     }
 }
@@ -428,6 +432,15 @@ where
                 })
                 .collect(),
         }))
+    }
+
+    type WatchBoardStream = Watching;
+
+    async fn watch_board(
+        &self,
+        _request: Request<pb::WatchBoardRequest>,
+    ) -> Result<Response<Self::WatchBoardStream>, Status> {
+        Ok(Response::new(self.changes.watch()))
     }
 
     async fn get_item(

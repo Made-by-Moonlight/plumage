@@ -25,8 +25,6 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  static const refresh = Duration(seconds: 2);
-
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
@@ -39,7 +37,9 @@ class _HomePageState extends State<HomePage> {
   ServerHere serverHere = ServerHere.unknown;
   bool isStarting = false;
   String? startFailure;
-  Timer? timer;
+  StreamSubscription<BoardPulse>? pulses;
+  bool isLoading = false;
+  bool isStale = false;
 
   @override
   void initState() {
@@ -49,7 +49,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    timer?.cancel();
+    unawaited(pulses?.cancel());
     super.dispose();
   }
 
@@ -67,21 +67,33 @@ class _HomePageState extends State<HomePage> {
       }
       return;
     }
-    await load();
     if (mounted) {
-      timer = Timer.periodic(refresh, (_) => unawaited(load()));
+      pulses = client?.watch().listen((_) => unawaited(load()));
     }
   }
 
   Future<void> load() async {
     final current = client;
-    if (current != null) {
-      await Future.wait([
-        loadBoard(current),
-        loadDesign(current),
-        loadAtlas(current),
-        loadPlumes(current),
-      ]);
+    if (current == null) {
+      return;
+    }
+    if (isLoading) {
+      isStale = true;
+      return;
+    }
+    isLoading = true;
+    try {
+      do {
+        isStale = false;
+        await Future.wait([
+          loadBoard(current),
+          loadDesign(current),
+          loadAtlas(current),
+          loadPlumes(current),
+        ]);
+      } while (isStale && mounted);
+    } finally {
+      isLoading = false;
     }
   }
 
