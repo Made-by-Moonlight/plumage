@@ -1,7 +1,8 @@
 use std::collections::BTreeSet;
 
 use plumage_kernel::{
-    Awaited, Fault, Message, PlumeName, Prose, RepoName, Tag, Thread, ThreadId, Title,
+    Awaited, DecisionId, Fault, Message, PlumeName, Prose, RepoName, Tag, Thread, ThreadId,
+    ThreadKind, Title,
 };
 
 use crate::{Clock, ItemStoreError, ThreadChange, ThreadStore, UpdateError};
@@ -18,20 +19,25 @@ pub struct NewThread {
     pub by: PlumeName,
     /// What they say first, if anything.
     pub first: Option<Prose>,
+    /// Decisions of other threads, such as the big picture's, that it follows from.
+    pub follows: BTreeSet<DecisionId>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum StartThreadError {
     #[error("other threads kept taking the names this one could have; try again")]
     Contended,
+    #[error("there is no decision {0} to follow")]
+    UnknownDecision(DecisionId),
     #[error("the board is unavailable")]
     Unavailable(#[source] Fault),
 }
 
 const MOST_NAMES: u32 = 100;
 
-/// Starts a design thread, named after its title, or after the first words said in it. A second
-/// thread with the same title is numbered. Starting the very same thread again, as after a lost reply, gives the one started.
+/// Starts a feature thread, named after its title, or after the first words said in it. A second
+/// thread with the same title is numbered. It may follow decisions of other threads, which must
+/// exist. Starting the very same thread again, as after a lost reply, gives the one started.
 pub struct StartThread<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -39,6 +45,22 @@ pub struct StartThread<'a, S, C> {
 
 impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
     pub async fn run(&self, new: NewThread) -> Result<Thread, StartThreadError> {
+        for followed in &new.follows {
+            let stored = self
+                .store
+                .thread(followed.thread())
+                .await
+                .map_err(unavailable)?;
+            let known = stored.is_some_and(|stored| stored.thread.decision(followed).is_some());
+            if !known {
+                return Err(StartThreadError::UnknownDecision(followed.clone()));
+            }
+        }
+        self.start(&new).await
+    }
+
+    /// Starts it without looking at what it follows, which the caller knows to be there.
+    pub(crate) async fn start(&self, new: &NewThread) -> Result<Thread, StartThreadError> {
         let now = self.clock.now();
         let title = match (&new.title, &new.first) {
             (Some(title), _) => title.clone(),
@@ -73,6 +95,8 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                     && thread.tags == new.tags
                     && thread.repo == new.repo
                     && thread.reads == new.reads
+                    && thread.follows == new.follows
+                    && thread.kind == ThreadKind::Feature
                     && thread.decisions.is_empty()
                     && said(&thread);
                 if repeated {
@@ -100,6 +124,8 @@ impl<S: ThreadStore, C: Clock> StartThread<'_, S, C> {
                 }),
                 proposals: Vec::new(),
                 untitled,
+                kind: ThreadKind::Feature,
+                follows: new.follows.clone(),
             };
             let change = ThreadChange {
                 thread,

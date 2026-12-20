@@ -42,6 +42,7 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::InvalidFields(_) => LoadThreadsError::ServerMisbehaved(None),
     }
 }
@@ -51,6 +52,8 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
 pub enum StartThreadError {
     #[error("others kept changing this thread; try again")]
     Contended,
+    #[error("there is no decision {0} to follow")]
+    UnknownDecision(DecisionId),
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error("could not reach the server")]
@@ -64,6 +67,7 @@ pub enum StartThreadError {
 fn start_thread_failed(error: DesignApiError) -> StartThreadError {
     match error {
         DesignApiError::Contended => StartThreadError::Contended,
+        DesignApiError::UnknownDecision(decision) => StartThreadError::UnknownDecision(decision),
         DesignApiError::InvalidFields(fields) => StartThreadError::InvalidFields(fields),
         DesignApiError::Unreachable(fault) => StartThreadError::ServerUnreachable(fault),
         DesignApiError::BoardUnavailable => StartThreadError::BoardUnavailable,
@@ -71,7 +75,6 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         DesignApiError::ThreadNotFound
         | DesignApiError::ThreadClosed { .. }
         | DesignApiError::DecisionNotFound
-        | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
         | DesignApiError::DraftSent(_)
         | DesignApiError::NothingToSend
@@ -86,6 +89,7 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => StartThreadError::ServerMisbehaved(None),
     }
 }
@@ -134,6 +138,7 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => SayInThreadError::ServerMisbehaved(None),
     }
 }
@@ -180,6 +185,7 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => CloseThreadError::ServerMisbehaved(None),
     }
 }
@@ -230,6 +236,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => RecordDecisionError::ServerMisbehaved(None),
     }
 }
@@ -278,6 +285,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => EditDecisionError::ServerMisbehaved(None),
     }
 }
@@ -297,6 +305,8 @@ pub enum DraftWorkError {
     NameTaken(ItemName),
     #[error("there is no item or draft named {0} to finish first")]
     UnknownNeed(ItemName),
+    #[error("the big-picture thread drafts no work; start a feature thread from it")]
+    BigPicture,
     #[error("others kept changing this thread; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -317,6 +327,7 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         DesignApiError::DraftSent(item) => DraftWorkError::AlreadySent(item),
         DesignApiError::NameTaken(item) => DraftWorkError::NameTaken(item),
         DesignApiError::UnknownNeed(item) => DraftWorkError::UnknownNeed(item),
+        DesignApiError::BigPicture => DraftWorkError::BigPicture,
         DesignApiError::Contended => DraftWorkError::Contended,
         DesignApiError::InvalidFields(fields) => DraftWorkError::InvalidFields(fields),
         DesignApiError::Unreachable(fault) => DraftWorkError::ServerUnreachable(fault),
@@ -386,6 +397,7 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::QuestionWithdrawn { .. } => DiscardDraftError::ServerMisbehaved(None),
     }
 }
@@ -435,7 +447,8 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::BadResponse(fault) => SendDraftsError::ServerMisbehaved(Some(fault)),
         DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
         DesignApiError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
-        DesignApiError::DecisionNotFound
+        DesignApiError::BigPicture
+        | DesignApiError::DecisionNotFound
         | DesignApiError::UnknownDecision(_)
         | DesignApiError::DraftNotFound(_)
         | DesignApiError::DraftSent(_)
@@ -502,6 +515,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture
         | DesignApiError::UnknownNeed(_) => DecideQuestionError::ServerMisbehaved(None),
     }
 }
@@ -550,7 +564,8 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::OnlyProposes { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. } => SwitchDesignAgentError::ServerMisbehaved(None),
+        | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture => SwitchDesignAgentError::ServerMisbehaved(None),
     }
 }
 
@@ -609,7 +624,8 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. } => ProposalActionError::ServerMisbehaved(None),
+        | DesignApiError::NoChecks { .. }
+        | DesignApiError::BigPicture => ProposalActionError::ServerMisbehaved(None),
     }
 }
 
@@ -626,6 +642,14 @@ impl<A: DesignApi> DesignActions<'_, A> {
             threads: threads.threads,
             designers: threads.designers,
         })
+    }
+
+    /// The standing big-picture thread, for the design as a whole, started if it is not there.
+    pub async fn open_big_picture(&self, by: &PlumeName) -> Result<Thread, StartThreadError> {
+        self.api
+            .open_big_picture(by)
+            .await
+            .map_err(start_thread_failed)
     }
 
     pub async fn start(&self, new: &NewThread) -> Result<Thread, StartThreadError> {

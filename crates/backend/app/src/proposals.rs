@@ -1,9 +1,13 @@
+use std::collections::BTreeSet;
+
 use plumage_backend_domain::{ProposalError, thread};
 use plumage_kernel::{Fault, ItemName, PlumeName, ProposalId, Ruling, Thread};
 
 use crate::draft_work::on_board;
 use crate::rewrite::{Failed, Rewrite, rewrite};
-use crate::{Clock, ItemStore, ItemStoreError, ThreadStore};
+use crate::{
+    Clock, ItemStore, ItemStoreError, NewThread, StartThread, StartThreadError, ThreadStore,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AcceptProposalError {
@@ -26,8 +30,9 @@ pub enum AcceptProposalError {
 }
 
 /// A person takes what a designer proposed: the decision is recorded under their name, as they
-/// worded it if they edited it, and the drafts become ordinary drafts. Taking it again, as after
-/// a lost answer, changes nothing.
+/// worded it if they edited it, the drafts become ordinary drafts, and each feature thread it
+/// splits out is started by them, following its decisions and the one recorded. Taking it again,
+/// as after a lost answer, changes nothing.
 pub struct AcceptProposal<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -47,7 +52,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> AcceptProposal<'_, S, C> {
                 .map_err(|ItemStoreError::Unavailable(fault)| {
                     AcceptProposalError::Unavailable(fault)
                 })?;
-        rewrite(self.store, id.thread(), |current| {
+        let accepted = rewrite(self.store, id.thread(), |current| {
             if done_by(current, id, by, true) {
                 return Ok(Rewrite::Unchanged(current.clone()));
             }
@@ -74,7 +79,30 @@ impl<S: ItemStore + ThreadStore, C: Clock> AcceptProposal<'_, S, C> {
             }
             Failed::Contended => AcceptProposalError::Contended,
             Failed::Unavailable(fault) => AcceptProposalError::Unavailable(fault),
-        })
+        })?;
+        let splits = accepted.proposal(id).map(|it| it.threads.clone());
+        let start = StartThread {
+            store: self.store,
+            clock: self.clock,
+        };
+        for split in splits.unwrap_or_default() {
+            let new = NewThread {
+                title: Some(split.title),
+                tags: BTreeSet::new(),
+                repo: None,
+                reads: BTreeSet::new(),
+                by: by.clone(),
+                first: Some(split.about),
+                follows: split.follows,
+            };
+            start.start(&new).await.map_err(|error| match error {
+                StartThreadError::Contended | StartThreadError::UnknownDecision(_) => {
+                    AcceptProposalError::Contended
+                }
+                StartThreadError::Unavailable(fault) => AcceptProposalError::Unavailable(fault),
+            })?;
+        }
+        Ok(accepted)
     }
 }
 

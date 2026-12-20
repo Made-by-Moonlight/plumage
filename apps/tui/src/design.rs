@@ -4,8 +4,8 @@ use plumage_client_app::{
     DesignActions, DesignApi, DesignView, Designing, NewThread, ThreadView, age_label,
 };
 use plumage_kernel::{
-    Decision, DraftItem, ItemName, PlumeName, Proposal, ProposalId, Prose, Ruling, Tag, Thread,
-    ThreadFiling, ThreadId, Title, UnixMillis,
+    Decision, DraftItem, ItemName, Message, PlumeName, Proposal, ProposalId, Prose, Ruling, Tag,
+    Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
 use crate::commands::{named, print, say};
@@ -183,7 +183,19 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
         .drafts
         .iter()
         .map(|draft| format!("    draft {}: {}\n", draft.name, draft.title.as_str()));
-    text.extend(decided.chain(considered).chain(drafts));
+    let threads = proposal.threads.iter().map(|split| {
+        let follows: Vec<String> = split.follows.iter().map(ToString::to_string).collect();
+        if follows.is_empty() {
+            format!("    feature thread: {}\n", split.title.as_str())
+        } else {
+            format!(
+                "    feature thread: {}, following {}\n",
+                split.title.as_str(),
+                follows.join(", ")
+            )
+        }
+    });
+    text.extend(decided.chain(considered).chain(drafts).chain(threads));
     text
 }
 
@@ -194,6 +206,18 @@ fn reads_text(thread: &Thread) -> String {
     } else {
         format!("work drafted in {} reads {}", thread.id, reads.join(", "))
     }
+}
+
+fn message_text(message: &Message, now: UnixMillis) -> String {
+    let ago = age_label(now, message.at);
+    let role = if message.designer { ", designer" } else { "" };
+    let mut text = format!("  {}{role} {ago} ago\n", message.by);
+    for line in message.text.as_str().lines() {
+        text.push_str("    ");
+        text.push_str(line);
+        text.push('\n');
+    }
+    text
 }
 
 pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
@@ -215,6 +239,8 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         awaited: _,
         proposals,
         untitled,
+        kind,
+        follows,
     } = &view.thread;
     let state = match closed {
         Some(closing) => format!(
@@ -236,22 +262,18 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         untitled.then(|| {
             "untitled: named after its first words until a designer or you name it\n".to_owned()
         }),
+        (*kind == ThreadKind::BigPicture).then(|| {
+            "big picture: decisions across features; it drafts no work, start feature threads \
+             from it with `plumage new-thread --follows DECISION`\n"
+                .to_owned()
+        }),
+        rows("follows", &follows.iter().collect::<Vec<_>>()),
         row("repo", repo.as_ref()),
         rows("reads", &reads.iter().collect::<Vec<_>>()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
         designing_text(&design.designing(view)),
     ];
-    let said = messages.iter().map(|message| {
-        let ago = age_label(now, message.at);
-        let role = if message.designer { ", designer" } else { "" };
-        let mut text = format!("  {}{role} {ago} ago\n", message.by);
-        for line in message.text.as_str().lines() {
-            text.push_str("    ");
-            text.push_str(line);
-            text.push('\n');
-        }
-        text
-    });
+    let said = messages.iter().map(|message| message_text(message, now));
     let asked = view.questions.iter().map(|asked| {
         let question = &asked.question;
         let first = format!(
@@ -463,6 +485,7 @@ async fn with_designer<A: DesignApi>(
         }
         DesignCommand::Threads
         | DesignCommand::Thread { .. }
+        | DesignCommand::BigPicture { .. }
         | DesignCommand::NewThread { .. }
         | DesignCommand::Say { .. }
         | DesignCommand::Decide { .. }
@@ -483,6 +506,7 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
             tags,
             repo,
             reads,
+            follows,
             person,
         } => match title(named_as) {
             Ok(title) => {
@@ -493,6 +517,7 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
                     reads,
                     by: named(person),
                     first: Some(first),
+                    follows,
                 })
                 .await
             }
@@ -530,6 +555,7 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
         }
         DesignCommand::Threads
         | DesignCommand::Thread { .. }
+        | DesignCommand::BigPicture { .. }
         | DesignCommand::DesignAgent { .. }
         | DesignCommand::Accept { .. }
         | DesignCommand::PutAside { .. }
@@ -548,6 +574,12 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
     match command {
         DesignCommand::Threads => print(actions.load().await.map(|view| threads_text(&view))),
         DesignCommand::Thread { thread } => show(&actions, &thread).await,
+        DesignCommand::BigPicture { person } => {
+            match actions.open_big_picture(&named(person)).await {
+                Ok(opened) => show(&actions, &opened.id).await,
+                Err(error) => say(Err::<String, _>(error)),
+            }
+        }
         command @ (DesignCommand::DesignAgent { .. }
         | DesignCommand::Accept { .. }
         | DesignCommand::PutAside { .. }) => with_designer(&actions, command).await,
@@ -690,6 +722,8 @@ mod tests {
                 awaited: None,
                 proposals: Vec::new(),
                 untitled: false,
+                kind: plumage_kernel::ThreadKind::Feature,
+                follows: std::collections::BTreeSet::new(),
             },
             questions: Vec::<AskedQuestion>::new(),
         }

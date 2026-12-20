@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::{Decision, DecisionId, ItemName, Question, QuestionId};
+use plumage_kernel::{Decision, DecisionId, ItemName, Question, QuestionId, Thread};
 
 use crate::{Card, ItemDetail};
 
@@ -9,6 +9,7 @@ pub struct DecisionNode {
     pub id: DecisionId,
     pub decision: Option<Decision>,
     pub work: Vec<ItemName>,
+    pub follows: Vec<DecisionId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,6 +52,16 @@ pub struct LineageGraph {
 }
 
 impl LineageGraph {
+    #[must_use]
+    pub fn following(mut self, threads: &[Thread]) -> Self {
+        for node in &mut self.decisions {
+            let made_in = threads.iter().find(|thread| &thread.id == node.id.thread());
+            node.follows =
+                made_in.map_or_else(Vec::new, |thread| thread.follows.iter().cloned().collect());
+        }
+        self
+    }
+
     pub fn of(cards: &[Card], details: &[ItemDetail], decisions: &[Decision]) -> Self {
         let mut decisions_by_id = collect_decisions(decisions, details);
         let (cards_by_name, details_by_name) = collect_items(cards, details);
@@ -135,6 +146,7 @@ impl LineageGraph {
                     .map_or_else(Vec::new, |items| items.into_iter().collect()),
                 id,
                 decision,
+                follows: Vec::new(),
             })
             .collect();
 
@@ -306,10 +318,12 @@ fn waiting_question(card: &Card, detail: Option<&ItemDetail>) -> Option<Question
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use plumage_kernel::{
         Choices, Decision, DecisionId, ItemKind, ItemName, Line, Opening, PlumeName, Prose,
-        Question, QuestionId, Recorded, Ruling, Stage, Statement, Step, ThreadId, Title,
-        UnixMillis, Verdict,
+        Question, QuestionId, Recorded, Ruling, Stage, Statement, Step, Thread, ThreadId,
+        ThreadKind, Title, UnixMillis, Verdict,
     };
 
     use super::{DecisionNode, LineageGraph, ReworkLink};
@@ -439,9 +453,50 @@ mod tests {
                     id: first.id.clone(),
                     decision: Some(first),
                     work: Vec::new(),
+                    follows: Vec::new(),
                 }],
                 ..LineageGraph::default()
             }
+        );
+    }
+
+    #[test]
+    fn a_decision_follows_what_its_thread_follows() {
+        let big = decision("big-picture", 1, "Plumes are workers", None);
+        let first = decision("tokens", 1, "Rotate tokens daily", None);
+        let graph = LineageGraph::of(&[], &[], &[big.clone(), first.clone()]);
+        let tokens = Thread {
+            id: ThreadId::parse("tokens").unwrap(),
+            title: Title::parse("Tokens").unwrap(),
+            tags: BTreeSet::new(),
+            repo: None,
+            reads: BTreeSet::new(),
+            started_by: PlumeName::parse("ethan").unwrap(),
+            started_at: UnixMillis::new(0),
+            messages: Vec::new(),
+            decisions: vec![first],
+            drafts: Vec::new(),
+            sent: Vec::new(),
+            closed: None,
+            design_agent: true,
+            awaited: None,
+            proposals: Vec::new(),
+            untitled: false,
+            kind: ThreadKind::Feature,
+            follows: [big.id.clone()].into(),
+        };
+        let graph = graph.following(&[tokens]);
+        let follows: Vec<(String, Vec<DecisionId>)> = graph
+            .decisions
+            .iter()
+            .map(|node| (node.id.to_string(), node.follows.clone()))
+            .collect();
+        assert_eq!(
+            follows,
+            [
+                ("big-picture-d1".to_owned(), Vec::new()),
+                ("tokens-d1".to_owned(), vec![big.id])
+            ]
         );
     }
 

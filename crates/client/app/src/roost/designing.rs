@@ -220,6 +220,7 @@ impl<P: RoostPorts> Keeper<P> {
             text: text.parse().map_err(|error| Trouble::harness(&error))?,
             ruling: None,
             drafts: Vec::new(),
+            threads: Vec::new(),
         };
         let written = self.ports.board().reply(&thread.id, &plume, &reply).await;
         written.map_err(|error| Trouble::server(&error))?;

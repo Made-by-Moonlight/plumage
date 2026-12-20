@@ -18,14 +18,14 @@ mod board {
         AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
         ClaimAction, DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft,
         EditItemError, ItemChanges, Judgement, NewThread, Replies, Reply, ShowItemError,
-        Submission, WithdrawItemError,
+        StartThreadError, Submission, WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemField,
-        ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, Prose, Question,
-        QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag,
-        ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
+        ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, ProposedThread, Prose,
+        Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag,
+        ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -329,6 +329,7 @@ mod board {
                 reads: Vec::new(),
                 by: person(),
                 first: Some(prose("How long should a token live?")),
+                follows: Vec::new(),
             };
             self.api.start_thread(&new).await.unwrap().id
         }
@@ -960,6 +961,7 @@ mod board {
         ReplyNotAwaited,
         DraftedTwice,
         NoChecks,
+        BigPicture,
     }
 
     fn owl() -> PlumeName {
@@ -985,6 +987,7 @@ mod board {
             text: prose(text),
             ruling: Some(ruling()),
             drafts: drafts.iter().map(|name| drafted(name)).collect(),
+            threads: Vec::new(),
         }
     }
 
@@ -997,6 +1000,43 @@ mod board {
         let taken = world.api.take_reply(&owl(), &[repo]).await.unwrap();
         assert_eq!(taken.map(|thread| thread.id).as_ref(), Some(id));
         world.api.reply(id, &owl(), reply).await.map(|_| ())
+    }
+
+    async fn claim_unnamed(world: &World) -> Result<(), BoardApiError> {
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        let status = raw
+            .claim_item(pb::ClaimItemRequest {
+                name: "work".to_owned(),
+                plume: String::new(),
+            })
+            .await
+            .unwrap_err();
+        Err(plumage_client_api::status_to_api_error(status))
+    }
+
+    async fn draft_in_the_big_picture(world: &World) -> Result<(), DesignApiError> {
+        let big = world.api.open_big_picture(&person()).await.unwrap();
+        let decision = world
+            .api
+            .record_decision(&big.id, &person(), &ruling())
+            .await;
+        let rotate = DraftItem {
+            name: item("rotate"),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            decision: decision.unwrap().id,
+            tags: BTreeSet::new(),
+            outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
+            why: None,
+            repo: None,
+            checks: Vec::new(),
+            paths: Vec::new(),
+            out_of_scope: Vec::new(),
+            reads: BTreeSet::new(),
+            needs: BTreeSet::new(),
+        };
+        world.api.draft(&big.id, &rotate).await.map(|_| ())
     }
 
     async fn trigger_in_a_thread(world: &World, reason: InThread) -> Result<(), DesignApiError> {
@@ -1085,6 +1125,7 @@ mod board {
                 world.api.draft(id, &elsewhere).await.unwrap();
                 world.api.send(id, &ana).await.map(|_| ())
             }
+            InThread::BigPicture => draft_in_the_big_picture(world).await,
             InThread::NotFromAThread => {
                 world.claim("work", "tawny").await.unwrap();
                 world.ask("work", "tawny").await.unwrap();
@@ -1168,20 +1209,9 @@ mod board {
             ErrorReason::ReplyNotAwaited => return in_thread(InThread::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_thread(InThread::DraftedTwice).await,
             ErrorReason::NoChecks => return in_thread(InThread::NoChecks).await,
+            ErrorReason::BigPicture => return in_thread(InThread::BigPicture).await,
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
-            ErrorReason::InvalidField => {
-                let mut raw = BoardServiceClient::connect(world.url.clone())
-                    .await
-                    .unwrap();
-                let status = raw
-                    .claim_item(pb::ClaimItemRequest {
-                        name: "work".to_owned(),
-                        plume: String::new(),
-                    })
-                    .await
-                    .unwrap_err();
-                Err(plumage_client_api::status_to_api_error(status))
-            }
+            ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
             ErrorReason::ItemAlreadyExists => world.add("work", None).await,
             ErrorReason::UnknownVerifiedItem => world.add("verify-missing", Some("missing")).await,
@@ -1367,8 +1397,93 @@ mod board {
                 "ERROR_REASON_ITEM_HAS_HISTORY -> HasHistory(work)",
                 "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
                 "ERROR_REASON_NO_CHECKS -> Err(NoChecks { item: ItemName(\"unchecked\"), repo: RepoName(\"ninox\") })",
+                "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn the_big_picture_splits_into_feature_threads_that_follow_its_decisions() {
+        let world = World::start();
+        let design = DesignActions { api: &world.api };
+        let big = design.open_big_picture(&person()).await.unwrap();
+        assert_eq!(big.kind, ThreadKind::BigPicture);
+        let again = design.open_big_picture(&person()).await.unwrap();
+        assert_eq!(again.id, big.id);
+        design
+            .say(
+                &big.id,
+                &person(),
+                &prose("Plumes, tokens and the atlas: how do they fit?"),
+            )
+            .await
+            .unwrap();
+        let repo = RepoName::parse("plumage").unwrap();
+        let taken = world
+            .api
+            .take_reply(&owl(), std::slice::from_ref(&repo))
+            .await
+            .unwrap();
+        assert_eq!(taken.map(|thread| thread.id), Some(big.id.clone()));
+        let drafting = proposing("Rotate first.", &["rotate"]);
+        assert!(matches!(
+            world.api.reply(&big.id, &owl(), &drafting).await,
+            Err(DesignApiError::BigPicture)
+        ));
+        let split = Reply {
+            threads: vec![ProposedThread {
+                title: Title::parse("Token rotation").unwrap(),
+                about: prose("Work out how tokens rotate."),
+                follows: BTreeSet::new(),
+            }],
+            ..proposing("Tokens are their own feature.", &[])
+        };
+        world.api.reply(&big.id, &owl(), &split).await.unwrap();
+        let replied = design.load().await.unwrap();
+        let proposal = replied.thread(big.id.as_str()).unwrap().thread.proposals[0].clone();
+        assert_eq!(proposal.threads.len(), 1);
+        let accepted = design
+            .accept_proposal(&proposal.id, &person(), None)
+            .await
+            .unwrap();
+        let decided = accepted.decisions[0].id.clone();
+
+        let view = design.load().await.unwrap();
+        let feature = view
+            .threads
+            .iter()
+            .map(|view| &view.thread)
+            .find(|thread| thread.title.as_str() == "Token rotation")
+            .unwrap();
+        assert_eq!(feature.kind, ThreadKind::Feature);
+        assert_eq!(feature.follows, [decided.clone()].into());
+        assert!(feature.awaited.is_some());
+
+        let followed = design
+            .start(&NewThread {
+                title: None,
+                tags: Vec::new(),
+                repo: None,
+                reads: Vec::new(),
+                by: person(),
+                first: Some(prose("How the atlas shows plumes.")),
+                follows: vec![decided],
+            })
+            .await
+            .unwrap();
+        assert_eq!(followed.follows.len(), 1);
+        let unknown = design
+            .start(&NewThread {
+                title: None,
+                tags: Vec::new(),
+                repo: None,
+                reads: Vec::new(),
+                by: person(),
+                first: Some(prose("Something else.")),
+                follows: vec![DecisionId::parse("big-picture-d9").unwrap()],
+            })
+            .await;
+        assert!(matches!(unknown, Err(StartThreadError::UnknownDecision(_))));
     }
 
     #[tokio::test]
@@ -1383,6 +1498,7 @@ mod board {
                 reads: Vec::new(),
                 by: person(),
                 first: Some(prose("How long should a plume token live?")),
+                follows: Vec::new(),
             })
             .await
             .unwrap();
@@ -1413,6 +1529,7 @@ mod board {
             text: prose("A day; it limits a leak."),
             ruling: None,
             drafts: Vec::new(),
+            threads: Vec::new(),
         };
         world.api.reply(&started.id, &owl(), &reply).await.unwrap();
 

@@ -63,6 +63,7 @@ mod design_actions {
             repo: None,
             by: ana(),
             first: Some(prose()),
+            follows: Vec::new(),
         }
     }
 
@@ -374,6 +375,7 @@ mod design_actions {
             DesignApiError::ThreadClosed { by: ana() },
             DesignApiError::DecisionNotFound,
             DesignApiError::UnknownDecision(decision_id()),
+            DesignApiError::BigPicture,
             DesignApiError::DraftSent(item()),
             DesignApiError::DraftNotFound(item()),
             DesignApiError::NothingToSend,
@@ -423,11 +425,16 @@ mod design_actions {
             block_on(actions.start(&new_thread())),
             Err(StartThreadError::ServerMisbehaved(Some(_)))
         ));
+        api.fail_next(DesignApiError::UnknownDecision(decision_id()));
+        assert!(matches!(
+            block_on(actions.start(&new_thread())),
+            Err(StartThreadError::UnknownDecision(_))
+        ));
         for error in [
             DesignApiError::ThreadNotFound,
             DesignApiError::ThreadClosed { by: ana() },
             DesignApiError::DecisionNotFound,
-            DesignApiError::UnknownDecision(decision_id()),
+            DesignApiError::BigPicture,
             DesignApiError::DraftSent(item()),
             DesignApiError::DraftNotFound(item()),
             DesignApiError::NothingToSend,
@@ -711,6 +718,11 @@ mod design_actions {
         assert!(matches!(
             block_on(actions.draft(&thread_id(), &drafted())),
             Err(DraftWorkError::UnknownNeed(_))
+        ));
+        let big = block_on(actions.open_big_picture(&ana())).unwrap();
+        assert!(matches!(
+            block_on(actions.draft(&big.id, &drafted())),
+            Err(DraftWorkError::BigPicture)
         ));
         api.fail_next(DesignApiError::Contended);
         assert!(matches!(

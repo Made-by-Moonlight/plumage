@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,7 +9,7 @@ use plumage_client_app::{
 use plumage_kernel::{
     AnswerText, Awaited, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled, ItemName,
     Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Ruling, SentItem, Stage,
-    Step, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+    Step, Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
 use crate::FakeClock;
@@ -117,6 +117,7 @@ impl FakeDesignApi {
                     ..draft
                 })
                 .collect(),
+            threads: Vec::new(),
             handled: None,
         });
         Ok(proposal)
@@ -218,6 +219,8 @@ impl FakeDesignApi {
                 hold: None,
             }),
             proposals: Vec::new(),
+            kind: ThreadKind::Feature,
+            follows: new.follows.iter().cloned().collect(),
         };
         state.threads.push(ThreadView {
             thread: thread.clone(),
@@ -311,6 +314,9 @@ impl FakeDesignApi {
         let mut state = self.state();
         state.called("draft")?;
         let thread = state.open(id)?;
+        if thread.kind == ThreadKind::BigPicture {
+            return Err(DesignApiError::BigPicture);
+        }
         if thread.decision(&draft.decision).is_none() {
             return Err(DesignApiError::UnknownDecision(draft.decision.clone()));
         }
@@ -397,11 +403,23 @@ impl FakeDesignApi {
                 accepted: handled.accepted,
             });
         }
+        let mut splits = Vec::new();
         if let Handling::Accept(edited) = handling {
             let carried = proposal
                 .ruling
                 .as_ref()
                 .map(|ruling| decided(thread, by, at, edited.unwrap_or(ruling), None).id);
+            for split in &proposal.threads {
+                splits.push(NewThread {
+                    title: Some(split.title.clone()),
+                    tags: Vec::new(),
+                    repo: None,
+                    reads: Vec::new(),
+                    by: by.clone(),
+                    first: Some(split.about.clone()),
+                    follows: split.follows.iter().chain(&carried).cloned().collect(),
+                });
+            }
             for draft in &proposal.drafts {
                 let decision = carried.clone().unwrap_or(draft.decision.clone());
                 thread.drafts.retain(|kept| kept.name != draft.name);
@@ -418,7 +436,49 @@ impl FakeDesignApi {
                 accepted: matches!(handling, Handling::Accept(_)),
             });
         }
-        Ok(thread.clone())
+        let handled = thread.clone();
+        drop(state);
+        for split in &splits {
+            self.start_thread_now(split)?;
+        }
+        Ok(handled)
+    }
+
+    fn open_big_picture_now(&self, by: &PlumeName) -> Result<Thread, DesignApiError> {
+        let mut state = self.state();
+        let at = state.called("open_big_picture")?;
+        let standing = state
+            .threads
+            .iter()
+            .find(|view| view.thread.kind == ThreadKind::BigPicture);
+        if let Some(standing) = standing {
+            return Ok(standing.thread.clone());
+        }
+        let thread = Thread {
+            id: ThreadId::from_title("big picture", 1),
+            title: Title::from_words("The big picture"),
+            tags: BTreeSet::new(),
+            repo: None,
+            reads: BTreeSet::new(),
+            started_by: by.clone(),
+            started_at: at,
+            messages: Vec::new(),
+            decisions: Vec::new(),
+            drafts: Vec::new(),
+            sent: Vec::new(),
+            closed: None,
+            design_agent: true,
+            awaited: None,
+            proposals: Vec::new(),
+            untitled: false,
+            kind: ThreadKind::BigPicture,
+            follows: BTreeSet::new(),
+        };
+        state.threads.push(ThreadView {
+            thread: thread.clone(),
+            questions: Vec::new(),
+        });
+        Ok(thread)
     }
 
     fn decide_question_now(
@@ -492,6 +552,13 @@ impl DesignApi for FakeDesignApi {
 
     fn threads(&self) -> impl Future<Output = Result<Threads, DesignApiError>> + Send {
         std::future::ready(self.threads_now())
+    }
+
+    fn open_big_picture(
+        &self,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
+        std::future::ready(self.open_big_picture_now(by))
     }
 
     fn start_thread(

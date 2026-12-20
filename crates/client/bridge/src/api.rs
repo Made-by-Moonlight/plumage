@@ -18,8 +18,8 @@ use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemField, ItemKind, ItemName, Line,
     NameError, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
-    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, Title, Turn,
-    UnixMillis,
+    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, ThreadKind,
+    Title, Turn, UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -497,6 +497,7 @@ pub enum DesignProblem {
     ServerUnreachable,
     BoardUnavailable,
     ServerMisbehaved,
+    BigPicture,
 }
 
 pub struct DesignFailure {
@@ -521,8 +522,15 @@ pub struct ProposalDto {
     pub why: Option<String>,
     pub considered: Vec<String>,
     pub drafts: Vec<DraftDto>,
+    pub threads: Vec<ProposedThreadDto>,
     pub handled_by: Option<String>,
     pub accepted: bool,
+}
+
+pub struct ProposedThreadDto {
+    pub title: String,
+    pub about: String,
+    pub follows: Vec<String>,
 }
 
 pub enum DesigningKind {
@@ -589,6 +597,8 @@ pub struct ThreadDto {
     pub id: String,
     pub title: String,
     pub untitled: bool,
+    pub big_picture: bool,
+    pub follows: Vec<String>,
     pub tags: Vec<String>,
     pub repo: Option<String>,
     pub reads: Vec<String>,
@@ -651,7 +661,20 @@ impl BoardClient {
         Ok(design_dto(&view))
     }
 
-    pub fn start_thread(&self, first: &str, tags: &str) -> Result<String, DesignFailure> {
+    pub fn open_big_picture(&self) -> Result<String, DesignFailure> {
+        let opened = design_runtime()?
+            .block_on(DesignActions { api: &self.api }.open_big_picture(&person()));
+        opened
+            .map(|thread| thread.id.to_string())
+            .map_err(|error| start_thread_refused(&error))
+    }
+
+    pub fn start_thread(
+        &self,
+        first: &str,
+        tags: &str,
+        follows: Vec<String>,
+    ) -> Result<String, DesignFailure> {
         let new = NewThread {
             title: None,
             tags: words(tags, "tags", Tag::parse)?,
@@ -659,6 +682,10 @@ impl BoardClient {
             reads: Vec::new(),
             by: person(),
             first: Some(text_in(first, "what you say", Prose::parse)?),
+            follows: follows
+                .iter()
+                .map(|raw| name_in(raw, "follows", DecisionId::parse))
+                .collect::<Result<_, _>>()?,
         };
         let started = design_runtime()?.block_on(DesignActions { api: &self.api }.start(&new));
         started
@@ -946,6 +973,9 @@ fn ruling_in(ruling: &RulingInput) -> Result<Ruling, DesignFailure> {
 fn start_thread_refused(error: &StartThreadError) -> DesignFailure {
     match error {
         StartThreadError::Contended => refused(DesignProblem::Contended),
+        StartThreadError::UnknownDecision(decision) => {
+            naming(DesignProblem::UnknownDecision, decision)
+        }
         StartThreadError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         StartThreadError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
         StartThreadError::BoardUnavailable => refused(DesignProblem::BoardUnavailable),
@@ -1041,6 +1071,7 @@ fn draft_work_refused(error: &DraftWorkError) -> DesignFailure {
         DraftWorkError::AlreadySent(item) => naming(DesignProblem::DraftSent, item),
         DraftWorkError::NameTaken(item) => naming(DesignProblem::NameTaken, item),
         DraftWorkError::UnknownNeed(item) => naming(DesignProblem::UnknownNeed, item),
+        DraftWorkError::BigPicture => refused(DesignProblem::BigPicture),
         DraftWorkError::Contended => refused(DesignProblem::Contended),
         DraftWorkError::InvalidFields(_) => refused(DesignProblem::ServerMisbehaved),
         DraftWorkError::ServerUnreachable(_) => refused(DesignProblem::ServerUnreachable),
@@ -1170,6 +1201,15 @@ fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
             .map(|ruling| all(&ruling.considered))
             .unwrap_or_default(),
         drafts: proposal.drafts.iter().map(draft_dto).collect(),
+        threads: proposal
+            .threads
+            .iter()
+            .map(|split| ProposedThreadDto {
+                title: split.title.as_str().to_owned(),
+                about: split.about.to_string(),
+                follows: all(&split.follows),
+            })
+            .collect(),
         handled_by: proposal
             .handled
             .as_ref()
@@ -1260,6 +1300,8 @@ fn thread_dto(view: &ThreadView, design: &DesignView) -> ThreadDto {
         id: thread.id.to_string(),
         title: thread.title.as_str().to_owned(),
         untitled: thread.untitled,
+        big_picture: thread.kind == ThreadKind::BigPicture,
+        follows: all(&thread.follows),
         tags: all(&thread.tags),
         repo: thread.repo.as_ref().map(ToString::to_string),
         reads: all(&thread.reads),
@@ -1800,6 +1842,7 @@ pub struct LineageDecisionDto {
     pub id: String,
     pub decided: Option<String>,
     pub work: Vec<String>,
+    pub follows: Vec<String>,
 }
 
 pub struct LineageItemDto {
@@ -1913,6 +1956,7 @@ fn lineage_dto(graph: &LineageGraph) -> LineageDto {
                     .as_ref()
                     .map(|decision| decision.latest().ruling.decided.to_string()),
                 work: all(&node.work),
+                follows: all(&node.follows),
             })
             .collect(),
         work: graph

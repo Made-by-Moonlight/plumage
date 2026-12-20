@@ -52,7 +52,30 @@ pub struct Proposal {
     pub ruling: Option<Ruling>,
     /// Work to draft. Without a ruling, each names a decision the thread has.
     pub drafts: Vec<DraftItem>,
+    /// Feature threads to split the conversation into, started once a person accepts.
+    pub threads: Vec<ProposedThread>,
     pub handled: Option<Handled>,
+}
+
+/// A feature thread a designer proposes to split out of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProposedThread {
+    pub title: Title,
+    /// What it is to work out, said first in it by the person who accepts.
+    pub about: Prose,
+    /// Decisions it follows from. With a ruling in the proposal, it follows that one too.
+    pub follows: BTreeSet<DecisionId>,
+}
+
+/// What a thread is for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ThreadKind {
+    /// One feature, worked out until its drafts are sent to the board.
+    #[default]
+    Feature,
+    /// The standing place for the design as a whole. It records decisions and starts feature
+    /// threads, and sends nothing to the board itself.
+    BigPicture,
 }
 
 /// A designer plume that asked for replies to write, and when it last did.
@@ -187,6 +210,9 @@ pub struct Thread {
     pub proposals: Vec<Proposal>,
     /// Nobody named it yet: its title is the first words said in it.
     pub untitled: bool,
+    pub kind: ThreadKind,
+    /// Decisions of other threads, such as the big picture's, that it follows from.
+    pub follows: BTreeSet<DecisionId>,
 }
 
 /// How a thread is named and filed. Only what is set changes.
@@ -309,6 +335,8 @@ mod tests {
             awaited: None,
             proposals: Vec::new(),
             untitled: true,
+            kind: super::ThreadKind::default(),
+            follows: BTreeSet::new(),
         };
         assert!(thread.designers().is_empty());
         let filing = super::ThreadFiling {

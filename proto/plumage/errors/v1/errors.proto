@@ -99,4 +99,6 @@ enum ErrorReason {
   // A draft for a repo names no checks, and the server has no default checks for that repo.
   // ErrorInfo.metadata["item"] names the draft and metadata["repo"] the repo.
   ERROR_REASON_NO_CHECKS = 46;
+  // The big-picture thread drafts no work; start a feature thread that follows its decisions.
+  ERROR_REASON_BIG_PICTURE = 47;
 }

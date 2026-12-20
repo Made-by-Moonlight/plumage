@@ -4,8 +4,8 @@ use std::sync::Arc;
 use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
 use plumage_kernel::{
     CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line, NameError,
-    Outcome, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag, TextError,
-    ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    Outcome, ProposedThread, Prose, QuestionText, Remark, RepoName, Ruling, Statement, Tag,
+    TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -24,6 +24,7 @@ const TAGS: &str = "tags";
 const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
+const THREADS: &str = "threads";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 
@@ -113,6 +114,15 @@ struct ReplyArguments {
     text: String,
     decision: Option<DecisionArgument>,
     drafts: Option<Vec<DraftArgument>>,
+    threads: Option<Vec<ThreadArgument>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ThreadArgument {
+    title: String,
+    about: String,
+    follows: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -256,6 +266,18 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
             .into_iter()
             .map(|draft| proposed_draft(draft, proposes))
             .collect::<Result<_, _>>()?,
+        threads: arguments
+            .threads
+            .unwrap_or_default()
+            .into_iter()
+            .map(|split| {
+                Ok(ProposedThread {
+                    title: Title::parse(&split.title).map_err(CallProblem::Title)?,
+                    about: prose("about", &split.about)?,
+                    follows: names("follows", split.follows, DecisionId::parse)?,
+                })
+            })
+            .collect::<Result<_, CallProblem>>()?,
     })
 }
 
@@ -473,8 +495,9 @@ fn reply_tool() -> Tool {
     tool(
         REPLY,
         "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
-         may propose one decision and the work items that carry it out; a person accepts, \
-         edits or discards them. This ends your work: end your turn afterwards.",
+         may propose one decision and the work items that carry it out, or feature threads to \
+         split the conversation into; a person accepts, edits or discards them. This ends your \
+         work: end your turn afterwards.",
         &[(
             "text",
             "Your answer: the ways it could go, what each leads to, and which you would take \
@@ -494,7 +517,14 @@ fn reply_tool() -> Tool {
                  the thread's repo unless its `repo` names another, and `reads` names other \
                  repos to read beside it. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
-                 `carries_out`.",
+                 `carries_out`. The big-picture thread takes no drafts.",
+            ),
+            (
+                THREADS,
+                "Feature threads to split the conversation into, each with a `title`, `about` \
+                 (what it works out, said as its first message) and `follows`, ids of this \
+                 thread's decisions it starts from. Accepted, each is started following them \
+                 and the proposed `decision`.",
             ),
         ],
     )
@@ -562,6 +592,20 @@ fn tool(
                             "needs": lines,
                         },
                         "required": ["name", "title", "outcome"],
+                        "additionalProperties": false,
+                    });
+                    json!({"type": "array", "items": items, "description": meaning})
+                }
+                THREADS => {
+                    let lines = json!({"type": "array", "items": {"type": "string"}});
+                    let items = json!({
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string"},
+                            "about": {"type": "string"},
+                            "follows": lines,
+                        },
+                        "required": ["title", "about"],
                         "additionalProperties": false,
                     });
                     json!({"type": "array", "items": items, "description": meaning})
@@ -654,6 +698,15 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(reply.drafts[0].decision.to_string(), "tokens-d2");
+        let split = json!({
+            "text": "This is two features.",
+            "threads": [{"title": "Token rotation", "about": "How tokens rotate.",
+                         "follows": ["big-picture-d1"]}],
+        });
+        let AgentCall::Reply(reply) = parse("reply", object(split)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(reply.threads[0].follows.len(), 1);
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),

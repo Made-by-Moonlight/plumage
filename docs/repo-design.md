@@ -803,3 +803,23 @@ So prose is fixed and small, and enforced by `just check`:
 - `untitled` is a new field and column (migration 0013), so older clients see the first words as
   the title. An older server refuses a thread without a title and knows no `FileThread`; the
   client then says the server is older than it.
+
+### Built in the big-picture slice
+
+- `Thread.kind` is `FEATURE` (the default, `THREAD_KIND_UNSPECIFIED` on the wire) or
+  `BIG_PICTURE`. `OpenBigPicture` returns the one big-picture thread, starting it under the
+  person's name the first time; its id is `big-picture`, numbered past any feature thread that
+  took the name. A designer answers in it like any thread.
+- The big picture records decisions but drafts no work: `DraftWork` and a reply that proposes
+  drafts there fail with `ERROR_REASON_BIG_PICTURE`. A designer proposes feature threads instead
+  (`Proposal.threads`, the reply tool's `threads`), each with a title, what it works out and the
+  decisions of the thread it follows. Any thread may propose them, to split a conversation.
+- Accepting such a proposal records its decision, then starts each feature thread under the
+  accepting person, with `about` as its first message and following the decisions named plus the
+  one just recorded. A person starts one directly with `StartThreadRequest.follows`
+  (`plumage new-thread --follows`, the app's "Start a feature from this" on a big-picture
+  decision); every followed decision must exist.
+- `Thread.follows` is shown in the thread, and the lineage puts it on each decision the thread
+  records (`DecisionNode.follows`), so the Atlas inspector says what a decision follows. The graph
+  draws no edge for it yet.
+- Migration 0014 adds `threads.kind`, `threads.follows` and `proposed_threads`.

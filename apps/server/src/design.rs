@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
-    EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread, PresenceStore,
-    RecordDecision, ReplyInThread, SayInThread, SendDrafts, StartThread, SwitchDesignAgent,
-    TakeReply, ThreadStore, ThreadView,
+    EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread, OpenBigPicture,
+    PresenceStore, RecordDecision, ReplyInThread, SayInThread, SendDrafts, StartThread,
+    SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
     AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, ItemName, Line, Outcome,
-    PlumeName, Proposal, ProposalId, Prose, QuestionId, RepoName, Tag, Thread, ThreadFiling,
-    ThreadId, Title,
+    PlumeName, Proposal, ProposalId, ProposedThread, Prose, QuestionId, RepoName, Tag, Thread,
+    ThreadFiling, ThreadId, ThreadKind, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -111,6 +111,12 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         }),
         proposals: thread.proposals.iter().map(proposal).collect(),
         untitled: thread.untitled,
+        kind: match thread.kind {
+            ThreadKind::Feature => pb::ThreadKind::Unspecified,
+            ThreadKind::BigPicture => pb::ThreadKind::BigPicture,
+        }
+        .into(),
+        follows: texts(&thread.follows),
     }
 }
 
@@ -122,6 +128,15 @@ fn proposal(proposal: &Proposal) -> pb::Proposal {
         at_ms: proposal.at.get(),
         ruling: proposal.ruling.as_ref().map(wire::ruling),
         drafts: proposal.drafts.iter().map(draft_item).collect(),
+        threads: proposal
+            .threads
+            .iter()
+            .map(|split| pb::ProposedThread {
+                title: split.title.as_str().to_owned(),
+                about: split.about.to_string(),
+                follows: texts(&split.follows),
+            })
+            .collect(),
         handled_by: handled.map(|it| it.by.to_string()).unwrap_or_default(),
         handled_at_ms: handled.map(|it| it.at.get()).unwrap_or_default(),
         accepted: handled.is_some_and(|it| it.accepted),
@@ -154,6 +169,7 @@ fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
     let repo = reader.optional("repo", &request.repo, RepoName::parse);
     let reads = reader.many("reads", &request.reads, RepoName::parse);
     let by = reader.one("by", PlumeName::parse(&request.by));
+    let follows = reader.many("follows", &request.follows, DecisionId::parse);
     let first = if title.is_some() || !request.title.trim().is_empty() {
         reader.optional("text", &request.text, Prose::parse)
     } else {
@@ -167,9 +183,21 @@ fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
             reads,
             by,
             first,
+            follows,
         }),
         Some(_) | None => Err(invalid(&reader)),
     }
+}
+
+fn proposed_thread(reader: &mut Reader, raw: &pb::ProposedThread) -> Option<ProposedThread> {
+    let title = reader.one("threads.title", Title::parse(&raw.title));
+    let about = reader.one("threads.about", Prose::parse(&raw.about));
+    let follows = reader.many("threads.follows", &raw.follows, DecisionId::parse);
+    Some(ProposedThread {
+        title: title?,
+        about: about?,
+        follows,
+    })
 }
 
 fn thread_and_by(reader: &mut Reader, id: &str, by: &str) -> (Option<ThreadId>, Option<PlumeName>) {
@@ -242,6 +270,26 @@ where
             now_ms: threads.now.get(),
             threads: threads.threads.iter().map(view).collect(),
             designers: threads.designers.iter().map(designer).collect(),
+        }))
+    }
+
+    async fn open_big_picture(
+        &self,
+        request: Request<pb::OpenBigPictureRequest>,
+    ) -> Result<Response<pb::OpenBigPictureResponse>, Status> {
+        let mut reader = Reader::default();
+        let Some(by) = reader.one("by", PlumeName::parse(&request.get_ref().by)) else {
+            return Err(invalid(&reader));
+        };
+        let opened = OpenBigPicture {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&by)
+        .await
+        .map_err(|error| status::open_big_picture(&error))?;
+        Ok(Response::new(pb::OpenBigPictureResponse {
+            thread: Some(thread(&opened)),
         }))
     }
 
@@ -604,16 +652,28 @@ where
             .iter()
             .map(|raw| proposed_draft(&mut reader, Some(raw), carries_out))
             .collect();
+        let threads: Vec<Option<ProposedThread>> = request
+            .threads
+            .iter()
+            .map(|raw| proposed_thread(&mut reader, raw))
+            .collect();
         let (Some(id), Some(plume), Some(text)) = (id, plume, text) else {
             return Err(invalid(&reader));
         };
         let Some(drafts) = drafts.into_iter().collect::<Option<Vec<_>>>() else {
             return Err(invalid(&reader));
         };
+        let Some(threads) = threads.into_iter().collect::<Option<Vec<_>>>() else {
+            return Err(invalid(&reader));
+        };
         if !reader.violations.is_empty() {
             return Err(invalid(&reader));
         }
-        let proposed = Proposed { ruling, drafts };
+        let proposed = Proposed {
+            ruling,
+            drafts,
+            threads,
+        };
         let replied = ReplyInThread {
             store: &*self.store,
             clock: &*self.clock,

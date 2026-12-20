@@ -268,12 +268,29 @@ class ClientDesk implements DesignDesk {
   }
 
   @override
-  Future<Started> startThread(String first, String tags) async {
+  Future<Started> startThread(
+    String first,
+    String tags, {
+    List<String> follows = const [],
+  }) async {
     String? started;
     final failure = await call((client) async {
-      started = await client.startThread(first: first, tags: tags);
+      started = await client.startThread(
+        first: first,
+        tags: tags,
+        follows: follows,
+      );
     });
     return (thread: started, failure: failure);
+  }
+
+  @override
+  Future<Started> openBigPicture() async {
+    String? opened;
+    final failure = await call((client) async {
+      opened = await client.openBigPicture();
+    });
+    return (thread: opened, failure: failure);
   }
 
   @override

@@ -54,6 +54,26 @@ service DesignService {
   // Names and files an open thread: its title, tags, repo and the repos it reads. A person or the
   // thread's designer may. Only what is set changes; its id stays. Safe to repeat.
   rpc FileThread(FileThreadRequest) returns (FileThreadResponse);
+  // The standing big-picture thread, for the design as a whole, started on first use. It records
+  // decisions and starts feature threads that follow them, and sends nothing to the board.
+  rpc OpenBigPicture(OpenBigPictureRequest) returns (OpenBigPictureResponse);
+}
+
+// What a thread is for.
+enum ThreadKind {
+  // One feature, worked out until its drafts go on the board. Older servers send only these.
+  THREAD_KIND_UNSPECIFIED = 0;
+  // The standing place for the design as a whole: no drafts, only decisions and feature threads.
+  THREAD_KIND_BIG_PICTURE = 1;
+}
+
+// A feature thread a designer proposes to split out of a conversation.
+message ProposedThread {
+  string title = 1;
+  // What it is to work out, said first in it by the person who accepts.
+  string about = 2;
+  // Decisions it follows from, such as `big-picture-d2`.
+  repeated string follows = 3;
 }
 
 message Message {
@@ -87,6 +107,8 @@ message Proposal {
   string handled_by = 6;
   int64 handled_at_ms = 7;
   bool accepted = 8;
+  // Feature threads to split out, started once a person accepts.
+  repeated ProposedThread threads = 9;
 }
 
 // A designer plume that asked for replies to write, once for each repo it asked in.
@@ -158,6 +180,9 @@ message Thread {
   repeated string reads = 15;
   // Nobody named it yet: its title is the first words said in it.
   bool untitled = 16;
+  ThreadKind kind = 17;
+  // Decisions of other threads, such as the big picture's, that it follows from.
+  repeated string follows = 18;
 }
 
 message ThreadView {
@@ -188,6 +213,8 @@ message StartThreadRequest {
   bool design_agent = 6;
   // Other repos that work drafted in it reads.
   repeated string reads = 7;
+  // Decisions of other threads it follows from, such as `big-picture-d2`.
+  repeated string follows = 8;
 }
 
 message StartThreadResponse {
@@ -324,6 +351,8 @@ message ReplyRequest {
   plumage.board.v1.Ruling ruling = 4;
   // Drafts to propose. With a ruling they carry it out and their decision is ignored.
   repeated DraftItem drafts = 5;
+  // Feature threads to propose splitting the conversation into.
+  repeated ProposedThread threads = 6;
 }
 
 message ReplyResponse {
@@ -379,5 +408,14 @@ message FileThreadRequest {
 }
 
 message FileThreadResponse {
+  Thread thread = 1;
+}
+
+message OpenBigPictureRequest {
+  // Who starts it, if it is not there yet.
+  string by = 1;
+}
+
+message OpenBigPictureResponse {
   Thread thread = 1;
 }

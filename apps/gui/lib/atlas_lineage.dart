@@ -1352,6 +1352,24 @@ class _DecisionInspector extends StatelessWidget {
             style: TextStyle(color: colors.textMuted, fontSize: 14),
           ),
         ],
+        if (decision.follows.isNotEmpty) ...[
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+          _InspectorSection(
+            heading: 'Follows',
+            children: [
+              for (final followed in decision.follows)
+                Text(
+                  [
+                    followed,
+                    if (resolveDecision(followed, design).detail
+                        case final detail?)
+                      detail.now.decided,
+                  ].join(': '),
+                  style: TextStyle(color: colors.text2, fontSize: 14),
+                ),
+            ],
+          ),
+        ],
         if (answeredQuestions.isNotEmpty) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
           _InspectorSection(

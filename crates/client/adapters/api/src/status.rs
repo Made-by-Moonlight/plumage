@@ -139,6 +139,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
             let repo = named(info, "repo", wire::repo)?;
             Ok(DesignApiError::NoChecks { item, repo })
         })),
+        ErrorReason::BigPicture => DesignApiError::BigPicture,
         ErrorReason::ItemWithdrawn
         | ErrorReason::NeedsItself
         | ErrorReason::OutcomeOnVerification
@@ -273,7 +274,8 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::OnlyProposes
         | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
-        | ErrorReason::NoChecks => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::NoChecks
+        | ErrorReason::BigPicture => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 

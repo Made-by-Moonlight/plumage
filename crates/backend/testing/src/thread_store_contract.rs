@@ -6,8 +6,9 @@ use plumage_backend_app::{
 use plumage_backend_domain::{Brief, Item, Links, Task};
 use plumage_kernel::{
     Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled,
-    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded,
-    ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, Title, UnixMillis,
+    ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId, ProposedThread, Prose,
+    QuestionId, Recorded, ReplyHold, RepoName, Ruling, SentItem, Tag, Thread, ThreadId, ThreadKind,
+    Title, UnixMillis,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -77,6 +78,8 @@ fn started(id: &str) -> Result<Thread, Breach> {
         awaited: None,
         proposals: Vec::new(),
         untitled: false,
+        kind: ThreadKind::Feature,
+        follows: BTreeSet::new(),
     })
 }
 
@@ -120,20 +123,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
     Ok(Thread {
         tags: [valid(Tag::parse("auth"))?].into(),
         repo: Some(valid(RepoName::parse("made-by-moonlight/plumage"))?),
-        messages: vec![
-            Message {
-                by: plume("ethan")?,
-                at: UnixMillis::new(11),
-                text: valid(Prose::parse("Plumes keep one token for life.\n\nA risk?"))?,
-                designer: false,
-            },
-            Message {
-                by: plume("tawny")?,
-                at: UnixMillis::new(11),
-                text: valid(Prose::parse("Yes \u{1f989} \"quoted\" \\ back"))?,
-                designer: true,
-            },
-        ],
+        messages: said()?,
         decisions: vec![decided, answered],
         drafts: vec![draft("token-renewal", &first)?, lean],
         sent: vec![sent],
@@ -143,6 +133,12 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
         }),
         design_agent: true,
         untitled: true,
+        kind: ThreadKind::BigPicture,
+        follows: [
+            valid(DecisionId::parse("big-picture-d2"))?,
+            valid(DecisionId::parse("sandboxing-d1"))?,
+        ]
+        .into(),
         awaited: Some(Awaited {
             asked_at: UnixMillis::new(17),
             hold: Some(ReplyHold {
@@ -158,6 +154,7 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 at: UnixMillis::new(11),
                 ruling: Some(ruling("Rotate weekly")?),
                 drafts: vec![draft("token-renewal", &DecisionId::of(&thread.id, 3))?],
+                threads: splits(&first)?,
                 handled: Some(Handled {
                     by: plume("ethan")?,
                     at: UnixMillis::new(13),
@@ -170,11 +167,44 @@ fn full(thread: &Thread) -> Result<Thread, Breach> {
                 at: UnixMillis::new(19),
                 ruling: None,
                 drafts: vec![lean_draft(&first)?, draft("token-audit", &first)?],
+                threads: Vec::new(),
                 handled: None,
             },
         ],
         ..thread.clone()
     })
+}
+
+fn said() -> Result<Vec<Message>, Breach> {
+    Ok(vec![
+        Message {
+            by: plume("ethan")?,
+            at: UnixMillis::new(11),
+            text: valid(Prose::parse("Plumes keep one token for life.\n\nA risk?"))?,
+            designer: false,
+        },
+        Message {
+            by: plume("tawny")?,
+            at: UnixMillis::new(11),
+            text: valid(Prose::parse("Yes \u{1f989} \"quoted\" \\ back"))?,
+            designer: true,
+        },
+    ])
+}
+
+fn splits(decision: &DecisionId) -> Result<Vec<ProposedThread>, Breach> {
+    Ok(vec![
+        ProposedThread {
+            title: valid(Title::parse("Token rotation"))?,
+            about: valid(Prose::parse("How tokens rotate.\nAnd when."))?,
+            follows: [decision.clone()].into(),
+        },
+        ProposedThread {
+            title: valid(Title::parse("Token audit"))?,
+            about: valid(Prose::parse("Who sees old tokens."))?,
+            follows: BTreeSet::new(),
+        },
+    ])
 }
 
 fn lean_draft(decision: &DecisionId) -> Result<DraftItem, Breach> {
