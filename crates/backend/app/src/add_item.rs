@@ -46,6 +46,12 @@ pub struct AddItem<'a, S, C> {
 
 impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
     pub async fn run(&self, new: NewItem) -> Result<Item, AddItemError> {
+        let item = self.prepare(new).await?;
+        self.store.insert(&item).await.map_err(insert_failed)?;
+        Ok(item)
+    }
+
+    pub(crate) async fn prepare(&self, new: NewItem) -> Result<Item, AddItemError> {
         let brief = match &new.task {
             Task::Work => self.default_checks.fill(new.brief),
             Task::Verify(_) => new.brief,
@@ -76,14 +82,14 @@ impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
                 return Err(AddItemError::UnknownLinkedItem(linked.clone()));
             }
         }
-        self.store
-            .insert(&item)
-            .await
-            .map_err(|error| match error {
-                InsertError::AlreadyExists => AddItemError::AlreadyExists,
-                InsertError::Unavailable(fault) => AddItemError::Unavailable(fault),
-            })?;
         Ok(item)
+    }
+}
+
+pub(crate) fn insert_failed(error: InsertError) -> AddItemError {
+    match error {
+        InsertError::AlreadyExists => AddItemError::AlreadyExists,
+        InsertError::Unavailable(fault) => AddItemError::Unavailable(fault),
     }
 }
 

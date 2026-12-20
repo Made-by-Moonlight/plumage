@@ -39,8 +39,10 @@ mod rewrite;
 mod save_progress;
 mod say_in_thread;
 mod send_drafts;
+mod split_item;
 mod start_thread;
 mod submit_item;
+mod suggest_item;
 mod withdraw_question;
 
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
@@ -94,8 +96,10 @@ pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use say_in_thread::{SayInThread, SayInThreadError};
 pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
+pub use split_item::{Split, SplitItem, SplitItemError};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
+pub use suggest_item::SuggestItem;
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.
