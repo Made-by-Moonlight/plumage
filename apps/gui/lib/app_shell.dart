@@ -2,6 +2,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'arrivals.dart';
 import 'atlas_screen.dart';
 import 'board_screen.dart';
 import 'design_screen.dart';
@@ -69,10 +70,13 @@ class _AppShellState extends State<AppShell> {
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
   String? discussTag;
+  Set<String>? seenQuestions;
+  List<QuestionDto> arrived = [];
 
   @override
   void initState() {
     super.initState();
+    noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
       looksForQuestions = true;
@@ -84,6 +88,27 @@ class _AppShellState extends State<AppShell> {
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
     openLongestWaiting();
+    noticeArrivals();
+  }
+
+  void noticeArrivals() {
+    final design = widget.design;
+    if (design == null) {
+      return;
+    }
+    final fresh = newlyArrived(seenQuestions, design);
+    final waiting = waitingQuestionIds(design);
+    seenQuestions = waiting;
+    final kept = {
+      for (final question in arrived)
+        if (waiting.contains(question.id)) question.id: question,
+    };
+    if (section != Section.design) {
+      for (final question in fresh) {
+        kept[question.id] = question;
+      }
+    }
+    arrived = kept.values.toList();
   }
 
   void openLongestWaiting() {
@@ -111,6 +136,7 @@ class _AppShellState extends State<AppShell> {
     final existing = threadFor(design, tag);
     setState(() {
       section = Section.design;
+      arrived = [];
       if (existing == null) {
         discussTag = tag;
       } else {
@@ -122,12 +148,14 @@ class _AppShellState extends State<AppShell> {
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
+    arrived = [];
     discussTag = null;
     thread = threadAsking(widget.design, id) ?? thread;
   });
 
   void openDesign(String id) => setState(() {
     section = Section.design;
+    arrived = [];
     discussTag = null;
     thread = id;
   });
@@ -143,13 +171,24 @@ class _AppShellState extends State<AppShell> {
           Rail(
             selected: section,
             designQuestions: widget.design?.waitingQuestions ?? 0,
-            onSelect: (chosen) => setState(() => section = chosen),
+            onSelect: (chosen) => setState(() {
+              section = chosen;
+              if (chosen == Section.design) {
+                arrived = [];
+              }
+            }),
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 HeaderBar(title: section.label, server: widget.server),
+                if (section != Section.design && arrived.isNotEmpty)
+                  NewQuestionLine(
+                    arrived: arrived,
+                    onOpen: () => openQuestion(arrived.first.id),
+                    onDismiss: () => setState(() => arrived = []),
+                  ),
                 Expanded(
                   child: switch (section) {
                     Section.atlas => AtlasScreen(
@@ -239,6 +278,52 @@ class HeaderBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(color: colors.textMuted, fontSize: 12),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class NewQuestionLine extends StatelessWidget {
+  const NewQuestionLine({
+    super.key,
+    required this.arrived,
+    required this.onOpen,
+    required this.onDismiss,
+  });
+
+  final List<QuestionDto> arrived;
+  final VoidCallback onOpen;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final words = arrived.length == 1
+        ? 'New question: ${arrived.first.statement.question}'
+        : '${arrived.length} new questions are waiting';
+    return Container(
+      key: const Key('new-question-line'),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+      decoration: BoxDecoration(
+        color: colors.panel,
+        border: Border(bottom: BorderSide(color: colors.line)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              words,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: colors.textMuted, fontSize: 12),
+            ),
+          ),
+          TextButton(onPressed: onOpen, child: const Text('Open')),
+          IconButton(
+            tooltip: 'Dismiss',
+            onPressed: onDismiss,
+            icon: const Icon(Icons.close, size: 16),
           ),
         ],
       ),
