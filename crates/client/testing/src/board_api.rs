@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
-    DesignApiError, Draft, Edited, ItemChanges, Judgement, ProgressNote, Questions, Replies, Reply,
-    RunReport, Snapshot, Submission,
+    DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote,
+    Questions, Replies, Reply, RunReport, Snapshot, Submission,
 };
 use plumage_client_domain::{
     AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
@@ -114,6 +114,7 @@ struct State {
     plume_costs: BTreeMap<PlumeName, plumage_kernel::ItemCost>,
     plume_costs_since: Option<UnixMillis>,
     usage: Vec<(ItemName, PlumeName, RunReport)>,
+    prices: BTreeMap<String, ModelPrice>,
     design_usage: Vec<(ThreadId, PlumeName, RunReport)>,
 }
 
@@ -1473,6 +1474,29 @@ impl BoardApi for FakeBoardApi {
     async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {
         self.answering().await;
         self.offer_again_now(plume)
+    }
+
+    async fn prices(&self) -> Result<Vec<ModelPrice>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("prices")?;
+        Ok(state.prices.values().cloned().collect())
+    }
+
+    async fn set_price(&self, change: &PriceChange) -> Result<ModelPrice, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("set_price")?;
+        let price = ModelPrice {
+            model: change.model.clone(),
+            input: change.input,
+            output: change.output,
+            cache_read: change.cache_read,
+            cache_write: change.cache_write,
+            set_at: state.clock.now(),
+        };
+        state.prices.insert(price.model.clone(), price.clone());
+        Ok(price)
     }
 
     async fn report_usage(

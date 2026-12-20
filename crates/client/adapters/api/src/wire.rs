@@ -1,7 +1,8 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Asking, Assignee, CheckReport, ItemChanges, ProgressNote, Questions, RunReport,
+    Asking, Assignee, CheckReport, ItemChanges, ModelPrice, PriceChange, ProgressNote, Questions,
+    RunReport,
 };
 use plumage_client_domain::{
     AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, Pausing,
@@ -45,6 +46,8 @@ pub enum WireError {
     },
     #[error("a session of the item has no price or word that it has none")]
     MissingPrice,
+    #[error("the response has no model price")]
+    MissingModelPrice,
     #[error("the response has no question")]
     MissingQuestion,
     #[error("question {question} has nobody asking it")]
@@ -785,6 +788,27 @@ pub fn links_request(links: &Links) -> pb::Links {
         reworks: sent(links.reworks.as_ref()),
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
+    }
+}
+
+pub fn model_price(sent: &pb::ModelPrice) -> ModelPrice {
+    ModelPrice {
+        model: sent.model.clone(),
+        input: Micros(sent.input_micros),
+        output: Micros(sent.output_micros),
+        cache_read: sent.cache_read_micros.map(Micros),
+        cache_write: sent.cache_write_micros.map(Micros),
+        set_at: UnixMillis::new(sent.set_at_ms),
+    }
+}
+
+pub fn set_price_request(change: &PriceChange) -> pb::SetPriceRequest {
+    pb::SetPriceRequest {
+        model: change.model.clone(),
+        input_micros: change.input.0,
+        output_micros: change.output.0,
+        cache_read_micros: change.cache_read.map(|price| price.0),
+        cache_write_micros: change.cache_write.map(|price| price.0),
     }
 }
 

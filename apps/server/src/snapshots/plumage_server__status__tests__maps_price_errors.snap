@@ -1,0 +1,7 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ListPricesError::Unavailable\",\nsuper::list_prices(&ListPricesError::Unavailable(fault())),),\n(\"SetPriceError::Unnamed\", super::set_price(&SetPriceError::Unnamed)),\n(\"SetPriceError::Unavailable\",\nsuper::set_price(&SetPriceError::Unavailable(fault())),),])"
+---
+ListPricesError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
+SetPriceError::Unnamed                 InvalidArgument      ERROR_REASON_INVALID_FIELD             []
+SetPriceError::Unavailable             Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

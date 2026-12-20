@@ -4,9 +4,9 @@ mod cost {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, GetItem, GetItemError, ItemStore, ListPlumeCosts, ListPlumeCostsError, NewItem,
-        ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError, ThreadChange,
-        ThreadStore, UsageStore,
+        AddItem, GetItem, GetItemError, ItemStore, ListPlumeCosts, ListPlumeCostsError, ListPrices,
+        ListPricesError, NewItem, NewPrice, ReportDesignUsage, ReportDesignUsageError, ReportUsage,
+        ReportUsageError, SetPrice, SetPriceError, ThreadChange, ThreadStore, UsageStore,
     };
     use plumage_backend_domain::{
         Brief, DefaultChecks, DesignUsage, Links, ModelPrice, SessionUsage, Task, thread,
@@ -502,6 +502,67 @@ mod cost {
                 .run(None)
             ),
             Err(ListPlumeCostsError::Unavailable(_))
+        ));
+    }
+
+    fn new_price(model: &str, input: u64) -> NewPrice {
+        NewPrice {
+            model: model.to_owned(),
+            input: Micros(input),
+            output: Micros(0),
+            cache_read: Some(Micros(0)),
+            cache_write: Some(Micros(0)),
+        }
+    }
+
+    #[test]
+    fn setting_a_price_dates_it_now_and_recomputes_an_items_cost() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        block_on(ReportUsage { store: &store }.run(&run("s1", 1, Some(1_000_000)))).unwrap();
+        assert_eq!(view(&store, &clock).cost.priced, Micros(2_000_000));
+
+        let later = FixedClock::at(UnixMillis::new(77));
+        let set = SetPrice {
+            store: &store,
+            clock: &later,
+        };
+        let kept = block_on(set.run(new_price("m", 5_000_000))).unwrap();
+
+        assert_eq!(kept.set_at, UnixMillis::new(77));
+        assert_eq!(view(&store, &clock).cost.priced, Micros(5_000_000));
+        let listed = block_on(ListPrices { store: &store }.run()).unwrap();
+        assert_eq!(listed, vec![kept]);
+    }
+
+    #[test]
+    fn a_price_needs_a_model_name() {
+        let (store, clock) = world();
+        let set = SetPrice {
+            store: &store,
+            clock: &clock,
+        };
+        assert!(matches!(
+            block_on(set.run(new_price("  ", 1))),
+            Err(SetPriceError::Unnamed)
+        ));
+    }
+
+    #[test]
+    fn prices_cannot_be_read_or_set_while_the_board_is_unavailable() {
+        let (store, clock) = world();
+        store.set_unavailable(true);
+        assert!(matches!(
+            block_on(ListPrices { store: &store }.run()),
+            Err(ListPricesError::Unavailable(_))
+        ));
+        let set = SetPrice {
+            store: &store,
+            clock: &clock,
+        };
+        assert!(matches!(
+            block_on(set.run(new_price("m", 1))),
+            Err(SetPriceError::Unavailable(_))
         ));
     }
 }

@@ -84,12 +84,18 @@ service BoardService {
   // that rework is done.
   rpc OpenRework(OpenReworkRequest) returns (OpenReworkResponse);
 
+
   // A roost says how many tokens one run of a session spent on an item. Saying it again for the
   // same run replaces the figure.
   rpc ReportUsage(ReportUsageRequest) returns (ReportUsageResponse);
   // A roost says how many tokens one run of a designer's session spent in a design thread. Saying
   // it again for the same run replaces the figure.
   rpc ReportDesignUsage(ReportDesignUsageRequest) returns (ReportDesignUsageResponse);
+  // What every model's tokens are priced at, ordered by model.
+  rpc ListPrices(ListPricesRequest) returns (ListPricesResponse);
+  // A person sets what a million tokens of a model cost, or adds a model. The price is dated now,
+  // and every item's cost follows it, because costs are priced when an item is read.
+  rpc SetPrice(SetPriceRequest) returns (SetPriceResponse);
 }
 
 // An item as the board lists it. GetItem returns the rest.
@@ -815,3 +821,36 @@ message ReportDesignUsageRequest {
 }
 
 message ReportDesignUsageResponse {}
+
+// What a million tokens of a model cost, in millionths of a dollar.
+message ModelPrice {
+  string model = 1;
+  uint64 input_micros = 2;
+  uint64 output_micros = 3;
+  // Not set if the model has no price for cached reads; runs that used them stay unpriced.
+  optional uint64 cache_read_micros = 4;
+  // Not set if the model has no price for cache writes; runs that used them stay unpriced.
+  optional uint64 cache_write_micros = 5;
+  // When the price was set.
+  int64 set_at_ms = 6;
+}
+
+message ListPricesRequest {}
+
+message ListPricesResponse {
+  // Ordered by model.
+  repeated ModelPrice prices = 1;
+}
+
+message SetPriceRequest {
+  string model = 1;
+  uint64 input_micros = 2;
+  uint64 output_micros = 3;
+  optional uint64 cache_read_micros = 4;
+  optional uint64 cache_write_micros = 5;
+}
+
+message SetPriceResponse {
+  // The price as kept, with the time it was set.
+  ModelPrice price = 1;
+}

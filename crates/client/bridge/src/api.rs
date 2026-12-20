@@ -11,10 +11,11 @@ use plumage_client_app::{
     DesignView, Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges,
     ItemDetail, LineageGraph, ListPlumesError, ListQuestionsError, LoadBoardError,
     LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError, LocalServices, Machine,
-    NewThread, PlumeActivity, PlumeRow, PlumesActions, PlumesView, ProposalAcceptance,
-    ProposalActionError, QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError,
-    SendDraftsError, ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView,
-    add_proposed_repos, age_label, full_reason, replaced_words, total_text,
+    ModelPrice, NewThread, PlumeActivity, PlumeRow, PlumesActions, PlumesView, PriceChange,
+    ProposalAcceptance, ProposalActionError, QuestionsView, RecordDecisionError,
+    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
+    SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label, date_label, full_reason,
+    price_dollars, replaced_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1563,6 +1564,74 @@ pub struct ItemDto {
     pub tags: Vec<String>,
     pub found_by: Option<String>,
     pub proposal: Option<String>,
+}
+
+pub struct PriceDto {
+    pub model: String,
+    pub input: String,
+    pub output: String,
+    pub cache_read: Option<String>,
+    pub cache_write: Option<String>,
+    pub set_on: String,
+}
+
+pub struct PriceInput {
+    pub model: String,
+    pub input: String,
+    pub output: String,
+    pub cache_read: String,
+    pub cache_write: String,
+}
+
+pub struct PriceFailure {
+    pub reason: String,
+}
+
+fn price_dto(price: &ModelPrice) -> PriceDto {
+    PriceDto {
+        model: price.model.clone(),
+        input: price_dollars(price.input),
+        output: price_dollars(price.output),
+        cache_read: price.cache_read.map(price_dollars),
+        cache_write: price.cache_write.map(price_dollars),
+        set_on: date_label(price.set_at),
+    }
+}
+
+fn price_refused(error: &dyn std::error::Error) -> PriceFailure {
+    PriceFailure {
+        reason: full_reason(error),
+    }
+}
+
+fn price_runtime() -> Result<&'static Runtime, PriceFailure> {
+    runtime().map_err(|_unstartable| PriceFailure {
+        reason: "the app has no async runtime".to_owned(),
+    })
+}
+
+impl BoardClient {
+    pub fn prices(&self) -> Result<Vec<PriceDto>, PriceFailure> {
+        let prices = price_runtime()?
+            .block_on(BoardActions { api: &self.api }.prices())
+            .map_err(|error| price_refused(&error))?;
+        Ok(prices.iter().map(price_dto).collect())
+    }
+
+    pub fn set_price(&self, input: PriceInput) -> Result<PriceDto, PriceFailure> {
+        let change = PriceChange::typed(
+            &input.model,
+            &input.input,
+            &input.output,
+            &input.cache_read,
+            &input.cache_write,
+        )
+        .map_err(|error| price_refused(&error))?;
+        let kept = price_runtime()?
+            .block_on(BoardActions { api: &self.api }.set_price(&change))
+            .map_err(|error| price_refused(&error))?;
+        Ok(price_dto(&kept))
+    }
 }
 
 pub struct CurateFailure {

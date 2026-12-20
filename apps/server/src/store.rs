@@ -186,6 +186,13 @@ impl UsageStore for AnyStore {
             AnyStore::Postgres(store) => store.prices().await,
         }
     }
+
+    async fn replace_price(&self, price: &ModelPrice) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.replace_price(price).await,
+            AnyStore::Postgres(store) => store.replace_price(price).await,
+        }
+    }
 }
 
 impl PresenceStore for AnyStore {

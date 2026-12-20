@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1609968322;
+  int get rustContentHash => -53405330;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -176,6 +176,8 @@ abstract class RustLibApi extends BaseApi {
 
   Future<PlumesDto> crateApiBoardClientPlumes({required BoardClient that});
 
+  Future<List<PriceDto>> crateApiBoardClientPrices({required BoardClient that});
+
   Future<QuestionsDto> crateApiBoardClientQuestions({
     required BoardClient that,
   });
@@ -210,6 +212,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ServerHere> crateApiBoardClientServerHere({required BoardClient that});
+
+  Future<PriceDto> crateApiBoardClientSetPrice({
+    required BoardClient that,
+    required PriceInput input,
+  });
 
   Future<void> crateApiBoardClientStartPlumage({required BoardClient that});
 
@@ -1002,7 +1009,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "BoardClient_plumes", argNames: ["that"]);
 
   @override
-  Future<QuestionsDto> crateApiBoardClientQuestions({
+  Future<List<PriceDto>> crateApiBoardClientPrices({
     required BoardClient that,
   }) {
     return handler.executeNormal(
@@ -1017,6 +1024,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 21,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_price_dto,
+          decodeErrorData: sse_decode_price_failure,
+        ),
+        constMeta: kCrateApiBoardClientPricesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientPricesConstMeta =>
+      const TaskConstMeta(debugName: "BoardClient_prices", argNames: ["that"]);
+
+  @override
+  Future<QuestionsDto> crateApiBoardClientQuestions({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1056,7 +1096,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1096,7 +1136,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1136,7 +1176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1176,7 +1216,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1213,7 +1253,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1249,7 +1289,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1271,6 +1311,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<PriceDto> crateApiBoardClientSetPrice({
+    required BoardClient that,
+    required PriceInput input,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_box_autoadd_price_input(input, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 29,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_price_dto,
+          decodeErrorData: sse_decode_price_failure,
+        ),
+        constMeta: kCrateApiBoardClientSetPriceConstMeta,
+        argValues: [that, input],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientSetPriceConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_set_price",
+        argNames: ["that", "input"],
+      );
+
+  @override
   Future<void> crateApiBoardClientStartPlumage({required BoardClient that}) {
     return handler.executeNormal(
       NormalTask(
@@ -1283,7 +1361,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1325,7 +1403,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1365,7 +1443,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1405,7 +1483,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1435,7 +1513,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1463,7 +1541,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1637,6 +1715,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MessageDto dco_decode_box_autoadd_message_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_message_dto(raw);
+  }
+
+  @protected
+  PriceInput dco_decode_box_autoadd_price_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_price_input(raw);
   }
 
   @protected
@@ -2154,6 +2238,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PriceDto> dco_decode_list_price_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_price_dto).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -2359,6 +2449,46 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return PlumesDto(
       paused: dco_decode_opt_String(arr[0]),
       plumes: dco_decode_list_plume_row_dto(arr[1]),
+    );
+  }
+
+  @protected
+  PriceDto dco_decode_price_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return PriceDto(
+      model: dco_decode_String(arr[0]),
+      input: dco_decode_String(arr[1]),
+      output: dco_decode_String(arr[2]),
+      cacheRead: dco_decode_opt_String(arr[3]),
+      cacheWrite: dco_decode_opt_String(arr[4]),
+      setOn: dco_decode_String(arr[5]),
+    );
+  }
+
+  @protected
+  PriceFailure dco_decode_price_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return PriceFailure(reason: dco_decode_String(arr[0]));
+  }
+
+  @protected
+  PriceInput dco_decode_price_input(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PriceInput(
+      model: dco_decode_String(arr[0]),
+      input: dco_decode_String(arr[1]),
+      output: dco_decode_String(arr[2]),
+      cacheRead: dco_decode_String(arr[3]),
+      cacheWrite: dco_decode_String(arr[4]),
     );
   }
 
@@ -2818,6 +2948,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_message_dto(deserializer));
+  }
+
+  @protected
+  PriceInput sse_decode_box_autoadd_price_input(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_price_input(deserializer));
   }
 
   @protected
@@ -3513,6 +3649,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PriceDto> sse_decode_list_price_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PriceDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_price_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -3854,6 +4002,49 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_paused = sse_decode_opt_String(deserializer);
     var var_plumes = sse_decode_list_plume_row_dto(deserializer);
     return PlumesDto(paused: var_paused, plumes: var_plumes);
+  }
+
+  @protected
+  PriceDto sse_decode_price_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_model = sse_decode_String(deserializer);
+    var var_input = sse_decode_String(deserializer);
+    var var_output = sse_decode_String(deserializer);
+    var var_cacheRead = sse_decode_opt_String(deserializer);
+    var var_cacheWrite = sse_decode_opt_String(deserializer);
+    var var_setOn = sse_decode_String(deserializer);
+    return PriceDto(
+      model: var_model,
+      input: var_input,
+      output: var_output,
+      cacheRead: var_cacheRead,
+      cacheWrite: var_cacheWrite,
+      setOn: var_setOn,
+    );
+  }
+
+  @protected
+  PriceFailure sse_decode_price_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return PriceFailure(reason: var_reason);
+  }
+
+  @protected
+  PriceInput sse_decode_price_input(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_model = sse_decode_String(deserializer);
+    var var_input = sse_decode_String(deserializer);
+    var var_output = sse_decode_String(deserializer);
+    var var_cacheRead = sse_decode_String(deserializer);
+    var var_cacheWrite = sse_decode_String(deserializer);
+    return PriceInput(
+      model: var_model,
+      input: var_input,
+      output: var_output,
+      cacheRead: var_cacheRead,
+      cacheWrite: var_cacheWrite,
+    );
   }
 
   @protected
@@ -4316,6 +4507,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_message_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_price_input(
+    PriceInput self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_price_input(self, serializer);
   }
 
   @protected
@@ -4845,6 +5045,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_price_dto(
+    List<PriceDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_price_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -5166,6 +5378,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.paused, serializer);
     sse_encode_list_plume_row_dto(self.plumes, serializer);
+  }
+
+  @protected
+  void sse_encode_price_dto(PriceDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.model, serializer);
+    sse_encode_String(self.input, serializer);
+    sse_encode_String(self.output, serializer);
+    sse_encode_opt_String(self.cacheRead, serializer);
+    sse_encode_opt_String(self.cacheWrite, serializer);
+    sse_encode_String(self.setOn, serializer);
+  }
+
+  @protected
+  void sse_encode_price_failure(PriceFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
+  }
+
+  @protected
+  void sse_encode_price_input(PriceInput self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.model, serializer);
+    sse_encode_String(self.input, serializer);
+    sse_encode_String(self.output, serializer);
+    sse_encode_String(self.cacheRead, serializer);
+    sse_encode_String(self.cacheWrite, serializer);
   }
 
   @protected
@@ -5515,6 +5754,9 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
   Future<PlumesDto> plumes() =>
       RustLib.instance.api.crateApiBoardClientPlumes(that: this);
 
+  Future<List<PriceDto>> prices() =>
+      RustLib.instance.api.crateApiBoardClientPrices(that: this);
+
   Future<QuestionsDto> questions() =>
       RustLib.instance.api.crateApiBoardClientQuestions(that: this);
 
@@ -5555,6 +5797,9 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<ServerHere> serverHere() =>
       RustLib.instance.api.crateApiBoardClientServerHere(that: this);
+
+  Future<PriceDto> setPrice({required PriceInput input}) => RustLib.instance.api
+      .crateApiBoardClientSetPrice(that: this, input: input);
 
   Future<void> startPlumage() =>
       RustLib.instance.api.crateApiBoardClientStartPlumage(that: this);

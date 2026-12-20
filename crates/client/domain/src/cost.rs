@@ -1,4 +1,4 @@
-use plumage_kernel::{ItemCost, Micros, SessionCost};
+use plumage_kernel::{ItemCost, Micros, SessionCost, UnixMillis};
 
 use crate::{ItemDetail, RunCost, SharedDesign};
 
@@ -84,6 +84,73 @@ impl ItemDetail {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MoneyError {
+    #[error("an amount of dollars is needed")]
+    Empty,
+    #[error("{0:?} is not an amount of dollars, such as 2 or 0.30")]
+    NotMoney(String),
+}
+
+pub fn parse_dollars(text: &str) -> Result<Micros, MoneyError> {
+    let trimmed = text.trim().trim_start_matches('$');
+    if trimmed.is_empty() {
+        return Err(MoneyError::Empty);
+    }
+    let not_money = || MoneyError::NotMoney(text.trim().to_owned());
+    let (whole, fraction) = trimmed.split_once('.').unwrap_or((trimmed, ""));
+    let digits = |part: &str| part.chars().all(|digit| digit.is_ascii_digit());
+    if !digits(whole)
+        || !digits(fraction)
+        || fraction.len() > 6
+        || (whole.is_empty() && fraction.is_empty())
+    {
+        return Err(not_money());
+    }
+    let whole: u64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().map_err(|_unparsed| not_money())?
+    };
+    let fraction: u64 = if fraction.is_empty() {
+        0
+    } else {
+        format!("{fraction:0<6}")
+            .parse()
+            .map_err(|_unparsed| not_money())?
+    };
+    whole
+        .checked_mul(1_000_000)
+        .and_then(|micros| micros.checked_add(fraction))
+        .map(Micros)
+        .ok_or_else(not_money)
+}
+
+pub fn price_dollars(money: Micros) -> String {
+    let whole = money.0 / 1_000_000;
+    let fraction = format!("{:06}", money.0 % 1_000_000);
+    let trimmed = fraction.trim_end_matches('0');
+    format!("{whole}.{trimmed:0<2}")
+}
+
+pub fn date_label(at: UnixMillis) -> String {
+    let days = at.get().div_euclid(86_400_000) + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
 pub fn total_text(cost: &ItemCost) -> String {
     let nothing_else = cost.unpriced == 0 && cost.not_reported == 0;
     let mut parts = Vec::new();
@@ -103,7 +170,9 @@ pub fn total_text(cost: &ItemCost) -> String {
 mod tests {
     use plumage_kernel::{ItemCost, Micros, PlumeName, SessionCost, TokenUsage, UnixMillis};
 
-    use super::{dollars, tokens_label, total_text};
+    use super::{
+        MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
+    };
     use crate::RunCost;
 
     fn run(model: Option<&str>, tokens: Option<u64>, cost: SessionCost) -> RunCost {
@@ -184,5 +253,39 @@ mod tests {
             not_reported: 2,
         };
         assert_eq!(total_text(&cost), "2 not reported + 1 without a price");
+    }
+
+    #[test]
+    fn dollars_are_read_to_the_micro() {
+        assert_eq!(parse_dollars("2"), Ok(Micros(2_000_000)));
+        assert_eq!(parse_dollars("$0.30"), Ok(Micros(300_000)));
+        assert_eq!(parse_dollars(" .000001 "), Ok(Micros(1)));
+        assert_eq!(parse_dollars(""), Err(MoneyError::Empty));
+        assert_eq!(parse_dollars("$"), Err(MoneyError::Empty));
+        for bad in ["abc", "1.2.3", "-1", "0.0000001", ".", "1e3"] {
+            assert_eq!(
+                parse_dollars(bad),
+                Err(MoneyError::NotMoney(bad.to_owned()))
+            );
+        }
+        assert!(matches!(
+            parse_dollars("99999999999999999999"),
+            Err(MoneyError::NotMoney(_))
+        ));
+    }
+
+    #[test]
+    fn a_price_reads_back_as_it_was_typed() {
+        for typed in ["2.00", "0.30", "0.125", "40.00", "0.000001"] {
+            assert_eq!(price_dollars(parse_dollars(typed).unwrap()), typed);
+        }
+    }
+
+    #[test]
+    fn a_day_is_told_in_utc() {
+        assert_eq!(date_label(UnixMillis::new(0)), "1970-01-01");
+        assert_eq!(date_label(UnixMillis::new(1_793_664_000_000)), "2026-11-03");
+        assert_eq!(date_label(UnixMillis::new(951_782_400_000)), "2000-02-29");
+        assert_eq!(date_label(UnixMillis::new(-1)), "1969-12-31");
     }
 }

@@ -8,14 +8,15 @@ mod board_actions {
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
-        Judgement, ListPlumesError, ListQuestionsError, LoadBoardError, OfferAgainError,
-        ProgressNote, Replies, ReportChecksError, RequestContextError, SaveProgressError,
-        ShowItemError, Submission, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
+        OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
+        RequestContextError, SaveProgressError, SetPriceError, ShowItemError, Submission,
+        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
-        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Outcome, PlumeName,
+        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Micros, Outcome, PlumeName,
         PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark, RepoName, Statement,
         Tag, Title, UnixMillis, Verdict,
     };
@@ -1388,5 +1389,108 @@ mod board_actions {
         let questions = block_on(actions.questions()).unwrap();
         assert_eq!((questions.open.len(), questions.settled.len()), (0, 1));
         block_on(actions.claim(&name("x"), &tawny())).unwrap();
+    }
+
+    fn sonnet() -> PriceChange {
+        PriceChange {
+            model: "claude-sonnet-5-5".to_owned(),
+            input: Micros(2_000_000),
+            output: Micros(10_000_000),
+            cache_read: Some(Micros(100_000)),
+            cache_write: None,
+        }
+    }
+
+    #[test]
+    fn a_price_set_is_listed_dated_when_it_was_set() {
+        let api = FakeBoardApi::new(UnixMillis::new(42));
+        let actions = BoardActions { api: &api };
+        assert_eq!(block_on(actions.prices()).unwrap(), []);
+        let kept = block_on(actions.set_price(&sonnet())).unwrap();
+        assert_eq!(kept.set_at, UnixMillis::new(42));
+        assert_eq!(kept.cache_write, None);
+        assert_eq!(block_on(actions.prices()).unwrap(), [kept]);
+    }
+
+    #[test]
+    fn listing_prices_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.prices()) {
+                Err(ListPricesError::InvalidFields(_)) => placed.push("invalid"),
+                Err(ListPricesError::BoardUnavailable) => placed.push("unavailable"),
+                Err(ListPricesError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(ListPricesError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(ListPricesError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            ["invalid", "unavailable", "unreachable", "bad response"]
+        );
+    }
+
+    #[test]
+    fn setting_a_price_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut placed = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            match block_on(actions.set_price(&sonnet())) {
+                Err(SetPriceError::InvalidFields(_)) => placed.push("invalid"),
+                Err(SetPriceError::BoardUnavailable) => placed.push("unavailable"),
+                Err(SetPriceError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(SetPriceError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(SetPriceError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            ["invalid", "unavailable", "unreachable", "bad response"]
+        );
+    }
+
+    #[test]
+    fn a_typed_price_is_read_in_dollars_and_a_blank_cache_price_is_none() {
+        let change = PriceChange::typed(" m ", "2", "$10.50", "", " ").unwrap();
+        assert_eq!(change.model, "m");
+        assert_eq!(change.input, Micros(2_000_000));
+        assert_eq!(change.output, Micros(10_500_000));
+        assert_eq!((change.cache_read, change.cache_write), (None, None));
+        let cached = PriceChange::typed("m", "2", "10", "0.1", "2.5").unwrap();
+        assert_eq!(cached.cache_read, Some(Micros(100_000)));
+        assert_eq!(cached.cache_write, Some(Micros(2_500_000)));
+    }
+
+    #[test]
+    fn a_typed_price_names_what_is_wrong_with_it() {
+        assert_eq!(
+            PriceChange::typed("  ", "2", "10", "", ""),
+            Err(PriceTextError::Unnamed)
+        );
+        assert!(matches!(
+            PriceChange::typed("m", "", "10", "", ""),
+            Err(PriceTextError::Money { field: "input", .. })
+        ));
+        assert!(matches!(
+            PriceChange::typed("m", "2", "ten", "", ""),
+            Err(PriceTextError::Money {
+                field: "output",
+                ..
+            })
+        ));
+        assert!(matches!(
+            PriceChange::typed("m", "2", "10", "x", ""),
+            Err(PriceTextError::Money {
+                field: "cache read",
+                ..
+            })
+        ));
     }
 }

@@ -1,12 +1,14 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
+use plumage_client_domain::{
+    AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, MoneyError, ThreadView, parse_dollars,
+};
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemCost, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo,
-    ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
-    Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis, Verdict,
+    DraftLabels, Fault, ItemCost, ItemName, Micros, PlumeName, PlumePresence, ProposalId,
+    ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+    Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -28,6 +30,77 @@ pub struct RunReport {
     pub model: Option<String>,
     /// `None` if the harness reported no tokens.
     pub tokens: Option<TokenUsage>,
+}
+
+/// What a million tokens of a model cost, as the server's price table holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelPrice {
+    pub model: String,
+    pub input: Micros,
+    pub output: Micros,
+    /// `None` if there is no price for cached reads; runs that used them stay unpriced.
+    pub cache_read: Option<Micros>,
+    /// `None` if there is no price for cache writes; runs that used them stay unpriced.
+    pub cache_write: Option<Micros>,
+    /// When the price was set.
+    pub set_at: UnixMillis,
+}
+
+/// What a person sets a model's price to. The server dates it when it keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriceChange {
+    pub model: String,
+    pub input: Micros,
+    pub output: Micros,
+    pub cache_read: Option<Micros>,
+    pub cache_write: Option<Micros>,
+}
+
+/// What a person typed for a price was not an amount of dollars.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PriceTextError {
+    #[error("the model needs a name")]
+    Unnamed,
+    #[error("the {field} price: {source}")]
+    Money {
+        field: &'static str,
+        #[source]
+        source: MoneyError,
+    },
+}
+
+impl PriceChange {
+    /// A price as a person types it, in dollars per million tokens. A cache price left blank is
+    /// no price, which leaves the runs that used that cache unpriced.
+    pub fn typed(
+        model: &str,
+        input: &str,
+        output: &str,
+        cache_read: &str,
+        cache_write: &str,
+    ) -> Result<Self, PriceTextError> {
+        let model = model.trim();
+        if model.is_empty() {
+            return Err(PriceTextError::Unnamed);
+        }
+        let required = |field, text: &str| {
+            parse_dollars(text).map_err(|source| PriceTextError::Money { field, source })
+        };
+        let optional = |field, text: &str| {
+            if text.trim().is_empty() {
+                Ok(None)
+            } else {
+                required(field, text).map(Some)
+            }
+        };
+        Ok(Self {
+            model: model.to_owned(),
+            input: required("input", input)?,
+            output: required("output", output)?,
+            cache_read: optional("cache read", cache_read)?,
+            cache_write: optional("cache write", cache_write)?,
+        })
+    }
 }
 
 /// A new item to put on the board.
@@ -382,6 +455,15 @@ pub trait BoardApi: Send + Sync {
         &self,
         plume: &PlumeName,
     ) -> impl Future<Output = Result<Vec<ItemName>, BoardApiError>> + Send;
+
+    /// What every model's tokens are priced at, ordered by model.
+    fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, BoardApiError>> + Send;
+
+    /// Sets the price of a model, or adds the model, and returns it as the server kept it.
+    fn set_price(
+        &self,
+        change: &PriceChange,
+    ) -> impl Future<Output = Result<ModelPrice, BoardApiError>> + Send;
 
     /// Tells the board what a run of a session spent on an item. Telling it again for the same
     /// run replaces the figure, so the last report is the total.

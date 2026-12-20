@@ -2416,6 +2416,7 @@ name = "plumage-client-domain"
 version = "0.7.8"
 dependencies = [
  "plumage-kernel",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

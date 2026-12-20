@@ -29,9 +29,9 @@ pub use atlas::{
 pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
-    ListPlumesError, ListQuestionsError, LoadBoardError, OfferAgainError, ReportChecksError,
-    RequestContextError, SaveProgressError, ShowItemError, SubmitItemError, WithdrawItemError,
-    WithdrawQuestionError,
+    ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
+    ReportChecksError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
+    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use crossing::{Crossing, crossings};
@@ -56,16 +56,18 @@ pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardLinks, CardState,
     CheckRun, Checked, Column, ColumnKind, DESIGNER_AROUND, DecisionGroup, DecisionNode,
     DesignView, Designing, FOCUS_REACH, Focus, Footprint, GaveUp, ItemDetail, LineageGraph, Links,
-    Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView,
-    ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ThreadView, VerificationNode,
-    Weight, WorkNode, WorkResult, age_label, dollars, overlap, tokens_label, total_text,
+    MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode,
+    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ThreadView,
+    VerificationNode, Weight, WorkNode, WorkResult, age_label, date_label, dollars, overlap,
+    parse_dollars, price_dollars, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
-    DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread,
-    ProgressNote, ProposalAcceptance, Questions, ReplacedDraft, Replies, Reply, RunReport,
-    SentDrafts, Snapshot, Submission, Threads, replaced_words,
+    DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice,
+    NewThread, PriceChange, PriceTextError, ProgressNote, ProposalAcceptance, Questions,
+    ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, Submission, Threads,
+    replaced_words,
 };
 pub use reason::full_reason;
 pub use roost::{

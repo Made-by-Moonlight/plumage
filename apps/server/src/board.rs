@@ -4,9 +4,9 @@ use std::sync::Arc;
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
-    ListPlumes, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks,
-    ReportDesignUsage, ReportUsage, RequestContext, SaveProgress, Submission, SubmitItem,
-    ThreadStore, UsageStore, WithdrawItem, WithdrawQuestion,
+    ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
+    ReportChecks, ReportDesignUsage, ReportUsage, RequestContext, SaveProgress, SetPrice,
+    Submission, SubmitItem, ThreadStore, UsageStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -674,6 +674,37 @@ where
         .await
         .map_err(|error| status::report_usage(&error))?;
         Ok(Response::new(pb::ReportUsageResponse {}))
+    }
+
+    async fn list_prices(
+        &self,
+        _request: Request<pb::ListPricesRequest>,
+    ) -> Result<Response<pb::ListPricesResponse>, Status> {
+        let prices = ListPrices {
+            store: &*self.store,
+        }
+        .run()
+        .await
+        .map_err(|error| status::list_prices(&error))?;
+        Ok(Response::new(pb::ListPricesResponse {
+            prices: prices.iter().map(wire::model_price).collect(),
+        }))
+    }
+
+    async fn set_price(
+        &self,
+        request: Request<pb::SetPriceRequest>,
+    ) -> Result<Response<pb::SetPriceResponse>, Status> {
+        let price = SetPrice {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(wire::new_price(request.get_ref()))
+        .await
+        .map_err(|error| status::set_price(&error))?;
+        Ok(Response::new(pb::SetPriceResponse {
+            price: Some(wire::model_price(&price)),
+        }))
     }
 
     async fn report_design_usage(

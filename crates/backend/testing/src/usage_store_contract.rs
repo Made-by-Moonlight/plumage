@@ -1,6 +1,6 @@
 use plumage_backend_app::UsageStore;
-use plumage_backend_domain::{DesignUsage, SessionUsage};
-use plumage_kernel::{ItemName, PlumeName, ThreadId, TokenUsage, UnixMillis};
+use plumage_backend_domain::{DesignUsage, ModelPrice, SessionUsage};
+use plumage_kernel::{ItemName, Micros, PlumeName, ThreadId, TokenUsage, UnixMillis};
 
 pub use crate::item_store_contract::Breach;
 use crate::item_store_contract::{ensure, must};
@@ -145,10 +145,37 @@ async fn orders_prices_by_model<S: UsageStore>(store: &S) -> Result<(), Breach> 
     ensure(models == sorted, check, &models)
 }
 
+async fn replaces_the_price_of_a_model<S: UsageStore>(store: &S) -> Result<(), Breach> {
+    let check = "replaces the price of a model and adds a new one";
+    let price = |model: &str, input: u64, set_at: i64| ModelPrice {
+        model: model.to_owned(),
+        input: Micros(input),
+        output: Micros(input * 5),
+        cache_read: Some(Micros(input / 10)),
+        cache_write: None,
+        set_at: UnixMillis::new(set_at),
+    };
+    must(
+        store.replace_price(&price("contract-model", 1, 5)).await,
+        check,
+    )?;
+    must(
+        store.replace_price(&price("contract-model", 2, 9)).await,
+        check,
+    )?;
+    let prices = must(store.prices().await, check)?;
+    let found: Vec<&ModelPrice> = prices
+        .iter()
+        .filter(|price| price.model == "contract-model")
+        .collect();
+    ensure(found == [&price("contract-model", 2, 9)], check, &found)
+}
+
 pub async fn run<S: UsageStore>(store: &S) -> Result<(), Breach> {
     keeps_the_last_report_of_each_run(store).await?;
     knows_no_runs_of_an_item_nobody_reported(store).await?;
     keeps_the_last_design_report_of_each_run(store).await?;
     lists_only_the_runs_that_started_since_a_time(store).await?;
-    orders_prices_by_model(store).await
+    orders_prices_by_model(store).await?;
+    replaces_the_price_of_a_model(store).await
 }

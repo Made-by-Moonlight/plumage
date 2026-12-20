@@ -91,6 +91,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MessageDto dco_decode_box_autoadd_message_dto(dynamic raw);
 
   @protected
+  PriceInput dco_decode_box_autoadd_price_input(dynamic raw);
+
+  @protected
   ProposalDto dco_decode_box_autoadd_proposal_dto(dynamic raw);
 
   @protected
@@ -244,6 +247,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeRowDto> dco_decode_list_plume_row_dto(dynamic raw);
 
   @protected
+  List<PriceDto> dco_decode_list_price_dto(dynamic raw);
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
@@ -329,6 +335,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlumesDto dco_decode_plumes_dto(dynamic raw);
+
+  @protected
+  PriceDto dco_decode_price_dto(dynamic raw);
+
+  @protected
+  PriceFailure dco_decode_price_failure(dynamic raw);
+
+  @protected
+  PriceInput dco_decode_price_input(dynamic raw);
 
   @protected
   ProposalDto dco_decode_proposal_dto(dynamic raw);
@@ -464,6 +479,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer);
+
+  @protected
+  PriceInput sse_decode_box_autoadd_price_input(SseDeserializer deserializer);
 
   @protected
   ProposalDto sse_decode_box_autoadd_proposal_dto(SseDeserializer deserializer);
@@ -639,6 +657,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<PlumeRowDto> sse_decode_list_plume_row_dto(SseDeserializer deserializer);
 
   @protected
+  List<PriceDto> sse_decode_list_price_dto(SseDeserializer deserializer);
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
@@ -744,6 +765,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlumesDto sse_decode_plumes_dto(SseDeserializer deserializer);
+
+  @protected
+  PriceDto sse_decode_price_dto(SseDeserializer deserializer);
+
+  @protected
+  PriceFailure sse_decode_price_failure(SseDeserializer deserializer);
+
+  @protected
+  PriceInput sse_decode_price_input(SseDeserializer deserializer);
 
   @protected
   ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
@@ -897,6 +927,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_message_dto(
     MessageDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_price_input(
+    PriceInput self,
     SseSerializer serializer,
   );
 
@@ -1117,6 +1153,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_price_dto(List<PriceDto> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -1259,6 +1298,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_plumes_dto(PlumesDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_price_dto(PriceDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_price_failure(PriceFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_price_input(PriceInput self, SseSerializer serializer);
 
   @protected
   void sse_encode_proposal_dto(ProposalDto self, SseSerializer serializer);

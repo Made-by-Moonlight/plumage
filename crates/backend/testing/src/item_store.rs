@@ -512,6 +512,19 @@ impl UsageStore for InMemoryItemStore {
         });
         ready(found)
     }
+
+    fn replace_price(
+        &self,
+        price: &ModelPrice,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let kept = self.threads_now().map(|_| {
+            self.prices
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(price.model.clone(), price.clone());
+        });
+        ready(kept)
+    }
 }
 
 impl ItemStore for InMemoryItemStore {

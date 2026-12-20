@@ -185,6 +185,9 @@ mod board {
         async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
             self.store.prices().await
         }
+        async fn replace_price(&self, price: &ModelPrice) -> Result<(), ItemStoreError> {
+            self.store.replace_price(price).await
+        }
     }
 
     impl Clock for Shared<FixedClock> {
