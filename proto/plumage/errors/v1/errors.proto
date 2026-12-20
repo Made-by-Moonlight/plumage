@@ -105,4 +105,8 @@ enum ErrorReason {
   // ErrorInfo.metadata["items"] names them, separated by spaces, and metadata["decisions"] the
   // decision of each, in the same order. Accept again with replace set to go on.
   ERROR_REASON_REPLACES_OTHER_DECISION = 48;
+  // A plume's question or a designer's reply is longer than a person reads at a glance.
+  // ErrorInfo.metadata["max"] is the most characters it may have. Say it shorter, and give the
+  // detail when the person asks for it.
+  ERROR_REASON_TOO_LONG = 49;
 }

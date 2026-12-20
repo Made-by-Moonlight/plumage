@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
+  flutter_markdown_plus: ^1.1.0
   core_bridge:
     path: ../../packages/core_bridge
   design_system:

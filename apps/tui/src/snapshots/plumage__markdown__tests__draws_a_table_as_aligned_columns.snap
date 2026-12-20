@@ -1,0 +1,10 @@
+---
+source: apps/tui/src/markdown.rs
+expression: plain(table)
+---
+Pick one:
+
+Option  Leads to
+──────  ─────────────
+A       A token a day
+B       never

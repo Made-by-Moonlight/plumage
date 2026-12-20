@@ -1601,6 +1601,24 @@ mod board {
     }
 
     #[test]
+    fn a_long_question_is_refused_unless_it_explains_one_a_person_wanted_more_context_for() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.assign("tawny").unwrap();
+        let long = "Which name? ".repeat(40);
+        assert!(matches!(
+            world.ask("x", "tawny", &long),
+            Err(AskQuestionError::TooLong { max: 400 })
+        ));
+        assert_eq!(world.detail("x").questions.len(), 0);
+        world.ask("x", "tawny", "Which name?").unwrap();
+        world.want_more("x-q1", "barn", None).unwrap();
+        world.assign("snowy").unwrap();
+        let explained = world.put("x", "snowy", &long, Some("x-q1"));
+        assert_eq!(explained.unwrap().stage(), Stage::AwaitsPerson);
+    }
+
+    #[test]
     fn more_context_is_wanted_once_at_a_time() {
         let world = unclear(None);
         let first = world.want_more("x-q1", "barn", None).unwrap();

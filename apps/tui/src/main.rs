@@ -2,6 +2,7 @@ mod commands;
 mod design;
 mod detail;
 mod interactive;
+mod markdown;
 mod plumes;
 mod questions;
 mod theme;

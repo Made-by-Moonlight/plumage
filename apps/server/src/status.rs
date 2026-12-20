@@ -418,6 +418,7 @@ pub fn ask(error: &AskQuestionError) -> Status {
         AskQuestionError::AlreadyDone => {
             status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
         }
+        AskQuestionError::TooLong { max } => too_long(*max, message),
         AskQuestionError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         AskQuestionError::Unavailable(fault) => unavailable(fault),
     }
@@ -492,6 +493,16 @@ pub fn questions(error: &ListQuestionsError) -> Status {
 
 fn naming(code: Code, reason: ErrorReason, key: &str, value: String, message: String) -> Status {
     status_with(code, reason, message, vec![(key.to_owned(), value)])
+}
+
+fn too_long(max: usize, message: String) -> Status {
+    naming(
+        Code::InvalidArgument,
+        ErrorReason::TooLong,
+        "max",
+        max.to_string(),
+        message,
+    )
 }
 
 fn contended(message: String) -> Status {
@@ -803,6 +814,7 @@ pub fn reply(error: &ReplyInThreadError) -> Status {
         ),
         ReplyInThreadError::UnknownNeed(item) => unknown_need(item, message),
         ReplyInThreadError::BigPicture => big_picture(message),
+        ReplyInThreadError::TooLong { max } => too_long(*max, message),
         ReplyInThreadError::Contended => contended(message),
         ReplyInThreadError::Unavailable(fault) => unavailable(fault),
     }
@@ -927,6 +939,10 @@ mod tests {
             (
                 "AskQuestionError::AlreadyDone",
                 super::ask(&AskQuestionError::AlreadyDone)
+            ),
+            (
+                "AskQuestionError::TooLong",
+                super::ask(&AskQuestionError::TooLong { max: 400 })
             ),
             (
                 "AskQuestionError::Contended",
@@ -1883,6 +1899,10 @@ mod tests {
             (
                 "ReplyInThreadError::BigPicture",
                 super::reply(&ReplyInThreadError::BigPicture)
+            ),
+            (
+                "ReplyInThreadError::TooLong",
+                super::reply(&ReplyInThreadError::TooLong { max: 1_200 })
             ),
             (
                 "ReplyInThreadError::Contended",

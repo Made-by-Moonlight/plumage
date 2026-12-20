@@ -7,6 +7,7 @@ use plumage_kernel::{
     UnixMillis,
 };
 
+use crate::brevity::{TooLong, reply_fits};
 use crate::{Brief, DefaultChecks, Item, ItemState, Lease, Links, Task};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -51,6 +52,8 @@ pub enum ReplyError {
     UnknownNeed(ItemName),
     #[error(transparent)]
     BigPicture(#[from] BigPicture),
+    #[error("the reply is too long: {0}")]
+    TooLong(#[from] TooLong),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -318,6 +321,7 @@ pub fn reply(
     on_board: &BTreeSet<ItemName>,
 ) -> Result<Thread, ReplyError> {
     let hold = own_hold(thread, plume)?.clone();
+    reply_fits(thread, &text)?;
     let mut replied = thread.clone();
     replied.messages.push(Message {
         by: plume.clone(),
@@ -913,7 +917,7 @@ mod tests {
         draft, edit, items_from, keep_reply, opened_for, refuse, reopen, reply, say, send, switch,
         take_reply,
     };
-    use crate::{DefaultChecks, Item, Lease, Links, Task};
+    use crate::{DefaultChecks, Item, Lease, Links, SHORT_REPLY, Task, TooLong};
 
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
@@ -1313,6 +1317,22 @@ mod tests {
             switch(&close(&on, &ethan(), at(4)), true),
             Err(Closed { by: ethan() })
         );
+    }
+
+    #[test]
+    fn a_long_reply_is_refused_unless_the_person_asked_for_detail() {
+        let board = BTreeSet::new();
+        let long = || Prose::parse(&"word ".repeat(300)).unwrap();
+        let on = switch(&thread(), true).unwrap();
+        let asked = say(&on, &ethan(), at(2), Prose::parse("Which?").unwrap()).unwrap();
+        let held = take_reply(&[asked], &barn(), &[repo()].into(), at(3), &lease()).unwrap();
+        assert_eq!(
+            reply(&held, &barn(), at(4), long(), None, &board),
+            Err(ReplyError::TooLong(TooLong { max: SHORT_REPLY }))
+        );
+        let pressed = say(&on, &ethan(), at(2), Prose::parse("More detail?").unwrap()).unwrap();
+        let held = take_reply(&[pressed], &barn(), &[repo()].into(), at(3), &lease()).unwrap();
+        assert!(reply(&held, &barn(), at(4), long(), None, &board).is_ok());
     }
 
     #[test]

@@ -3,6 +3,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'home_page.dart';
+import 'markdown_text.dart';
 
 const defaultServer = String.fromEnvironment(
   'PLUMAGE_SERVER',
@@ -21,6 +22,14 @@ String serverIn(List<String> arguments) {
 bool opensOnQuestions(List<String> arguments) =>
     arguments.contains(questionsOption);
 
+Future<void> openInBrowser(String url) async {
+  try {
+    await openLink(url: url);
+  } on LinkFailure catch (failure) {
+    debugPrint('The link did not open: ${failure.reason}');
+  }
+}
+
 Future<void> main(List<String> arguments) async {
   await loadCore();
   runApp(
@@ -38,26 +47,31 @@ class PlumageApp extends StatelessWidget {
     super.key,
     required this.home,
     this.colors = PlumageColors.night,
+    this.linkOpener = openInBrowser,
   });
 
   final Widget home;
   final PlumageColors colors;
+  final OpenLink linkOpener;
 
   @override
   Widget build(BuildContext context) {
     return PlumageTheme(
       colors: colors,
-      child: MaterialApp(
-        title: 'Plumage',
-        theme: ThemeData(
-          brightness: colors.brightness,
-          scaffoldBackgroundColor: colors.bg,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: colors.accent,
+      child: LinkOpener(
+        open: linkOpener,
+        child: MaterialApp(
+          title: 'Plumage',
+          theme: ThemeData(
             brightness: colors.brightness,
+            scaffoldBackgroundColor: colors.bg,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: colors.accent,
+              brightness: colors.brightness,
+            ),
           ),
+          home: home,
         ),
-        home: home,
       ),
     );
   }

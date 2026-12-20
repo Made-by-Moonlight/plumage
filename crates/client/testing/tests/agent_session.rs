@@ -1649,6 +1649,20 @@ mod agent_session {
             block_on(session.ask(inquiry())),
             Err(AskPersonError::NotAsked(AskQuestionError::Contended))
         ));
+        world.board.fail_next(BoardApiError::TooLong { max: 400 });
+        assert!(matches!(
+            block_on(session.ask(inquiry())),
+            Err(AskPersonError::TooLong { max: 400 })
+        ));
+        world.board.fail_next(BoardApiError::TooLong { max: 400 });
+        let said = say(&mut session, AgentCall::Ask(inquiry()));
+        assert!(
+            said.failed
+                && said.text.contains("over 400 characters")
+                && said.text.contains("ask for more context"),
+            "{}",
+            said.text
+        );
         world.board.fail_next(BoardApiError::LeaseExpired);
         assert!(matches!(
             block_on(session.ask(inquiry())),

@@ -287,6 +287,10 @@ pub enum AskPersonError {
     /// The question that was to be explained needs nothing more.
     #[error("{by} settled the question meanwhile")]
     Settled { by: PlumeName },
+    /// A person reads it at a glance, so it has to be said shorter, with the detail left for
+    /// when they want more context.
+    #[error("the question and why it matters are over {max} characters together")]
+    TooLong { max: usize },
     #[error("the question was not recorded")]
     NotAsked(#[source] AskQuestionError),
 }
@@ -1166,6 +1170,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(AskQuestionError::AlreadyAnswered { by } | AskQuestionError::Withdrawn { by }) => {
                 Err(AskPersonError::Settled { by })
             }
+            Err(AskQuestionError::TooLong { max }) => Err(AskPersonError::TooLong { max }),
             Err(
                 error @ (AskQuestionError::UnknownQuestion
                 | AskQuestionError::Contended
@@ -1407,6 +1412,7 @@ fn server_failed_a_question(error: &AskQuestionError) -> bool {
         | AskQuestionError::ClaimedByOther { .. }
         | AskQuestionError::LeaseExpired
         | AskQuestionError::AlreadyDone
+        | AskQuestionError::TooLong { .. }
         | AskQuestionError::InvalidFields(_) => false,
     }
 }

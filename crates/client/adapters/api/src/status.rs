@@ -96,6 +96,10 @@ fn replaced(info: &ErrorInfo) -> Result<DesignApiError, WireError> {
     Ok(DesignApiError::ReplacesOtherDecision(replaced))
 }
 
+fn longest(info: &ErrorInfo) -> Result<usize, WireError> {
+    named(info, "max", wire::count)
+}
+
 pub fn into_design_error(status: Status) -> DesignApiError {
     let details = status.get_error_details();
     let Some(info) = details.error_info() else {
@@ -164,6 +168,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         })),
         ErrorReason::BigPicture => DesignApiError::BigPicture,
         ErrorReason::ReplacesOtherDecision => read(replaced(info)),
+        ErrorReason::TooLong => read(longest(info).map(|max| DesignApiError::TooLong { max })),
         ErrorReason::ItemWithdrawn
         | ErrorReason::NeedsItself
         | ErrorReason::OutcomeOnVerification
@@ -286,6 +291,9 @@ pub fn into_api_error(status: Status) -> BoardApiError {
             Err(error) => bad(error),
         },
         ErrorReason::ItemNeeded => needed(info),
+        ErrorReason::TooLong => {
+            longest(info).map_or_else(bad, |max| BoardApiError::TooLong { max })
+        }
         ErrorReason::ThreadNotFound
         | ErrorReason::ThreadClosed
         | ErrorReason::DecisionNotFound
@@ -387,6 +395,27 @@ mod tests {
         assert!(matches!(
             into_api_error(Status::unimplemented("no such method")),
             BoardApiError::BadResponse(fault) if std::error::Error::source(&fault).is_some_and(|source| source.to_string().contains("older"))
+        ));
+    }
+
+    #[test]
+    fn reads_how_long_a_question_or_reply_may_be() {
+        let reason = ErrorReason::TooLong.as_str_name();
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("max", "400")])),
+            BoardApiError::TooLong { max: 400 }
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(reason, &[("max", "1200")])),
+            DesignApiError::TooLong { max: 1_200 }
+        ));
+        assert!(matches!(
+            into_api_error(with_reason(reason, &[("max", "many")])),
+            BoardApiError::BadResponse(_)
+        ));
+        assert!(matches!(
+            into_design_error(with_reason(reason, &[])),
+            DesignApiError::BadResponse(_)
         ));
     }
 

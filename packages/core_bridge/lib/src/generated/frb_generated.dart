@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -985044223;
+  int get rustContentHash => 1030664849;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -231,6 +231,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<void> crateApiInitApp();
+
+  Future<void> crateApiOpenLink({required String url});
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_BoardClient;
@@ -1418,6 +1420,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiInitAppConstMeta =>
       const TaskConstMeta(debugName: "init_app", argNames: []);
 
+  @override
+  Future<void> crateApiOpenLink({required String url}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(url, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 32,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_link_failure,
+        ),
+        constMeta: kCrateApiOpenLinkConstMeta,
+        argValues: [url],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiOpenLinkConstMeta =>
+      const TaskConstMeta(debugName: "open_link", argNames: ["url"]);
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_BoardClient => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient;
@@ -1957,6 +1987,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       asked: dco_decode_String(arr[2]),
       answeredBy: dco_decode_opt_String(arr[3]),
     );
+  }
+
+  @protected
+  LinkFailure dco_decode_link_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return LinkFailure(reason: dco_decode_String(arr[0]));
   }
 
   @protected
@@ -3058,6 +3097,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       asked: var_asked,
       answeredBy: var_answeredBy,
     );
+  }
+
+  @protected
+  LinkFailure sse_decode_link_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return LinkFailure(reason: var_reason);
   }
 
   @protected
@@ -4252,6 +4298,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.item, serializer);
     sse_encode_String(self.asked, serializer);
     sse_encode_opt_String(self.answeredBy, serializer);
+  }
+
+  @protected
+  void sse_encode_link_failure(LinkFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
   }
 
   @protected

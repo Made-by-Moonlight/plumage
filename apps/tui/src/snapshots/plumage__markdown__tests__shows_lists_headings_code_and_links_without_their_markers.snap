@@ -1,0 +1,21 @@
+---
+source: apps/tui/src/markdown.rs
+expression: plain(reply)
+---
+Folding #158 in
+───────────────
+
+I propose two steps:
+
+1. Rotate daily
+  • keep token.rs
+  • drop the cron
+2. Ship it
+
+    let a = 1;
+
+See the issue (https://example.com/158) or https://example.com.
+
+│ Quoted
+
+<b>raw</b> html

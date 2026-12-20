@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
 import 'labels.dart';
+import 'markdown_text.dart';
 
 typedef Started = ({String? thread, DesignFailure? failure});
 typedef SentItems = ({List<String> items, DesignFailure? failure});
@@ -1418,7 +1419,7 @@ class MessageBubble extends StatelessWidget {
                   bottomRight: Radius.circular(isDesigner ? 18 : 6),
                 ),
               ),
-              child: SelectableText(
+              child: MarkdownText(
                 message.text,
                 style: TextStyle(color: colors.text, fontSize: 15, height: 1.5),
               ),
@@ -1481,7 +1482,7 @@ class DecisionCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText(
+                MarkdownText(
                   'Decision recorded: ${wording.decided}',
                   style: TextStyle(
                     color: colors.text,
@@ -1490,7 +1491,7 @@ class DecisionCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 6),
-                SelectableText(
+                MarkdownText(
                   rulingWords(wording),
                   style: TextStyle(
                     color: colors.text2,
@@ -1600,7 +1601,7 @@ class ProposalCard extends StatelessWidget {
                     ),
                     if (proposal.decided case final decided?) ...[
                       const SizedBox(height: 6),
-                      SelectableText(
+                      MarkdownText(
                         'Decide: $decided',
                         style: TextStyle(
                           color: colors.text,
@@ -1610,7 +1611,7 @@ class ProposalCard extends StatelessWidget {
                       ),
                       if (!isCompact) ...[
                         const SizedBox(height: 4),
-                        SelectableText(
+                        MarkdownText(
                           reasonWords(proposal.why, proposal.considered),
                           style: TextStyle(
                             color: colors.text2,
@@ -1622,7 +1623,7 @@ class ProposalCard extends StatelessWidget {
                     ],
                     for (final draft in proposal.drafts) ...[
                       const SizedBox(height: 6),
-                      Text(
+                      MarkdownText(
                         isCompact
                             ? 'Work: ${draft.name}'
                             : 'Work: ${draft.name}, ${draft.outcome}',
@@ -1647,7 +1648,7 @@ class ProposalCard extends StatelessWidget {
                     ],
                     for (final split in proposal.threads) ...[
                       const SizedBox(height: 6),
-                      Text(
+                      MarkdownText(
                         isCompact
                             ? 'Feature thread: ${split.title}'
                             : 'Feature thread: ${split.title}, ${split.about}',
@@ -1770,7 +1771,7 @@ class QuestionMessage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SelectableText(
+                  MarkdownText(
                     statement.question,
                     style: TextStyle(
                       color: colors.text,
@@ -1779,19 +1780,19 @@ class QuestionMessage extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 6),
-                  SelectableText(
+                  MarkdownText(
                     statement.whyItMatters,
                     style: TextStyle(color: colors.text2, fontSize: 14),
                   ),
                   const SizedBox(height: 4),
-                  SelectableText(
+                  MarkdownText(
                     statement.facts,
                     style: TextStyle(color: colors.textMuted, fontSize: 13),
                   ),
                   for (final choice in statement.choices)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
-                      child: Text(
+                      child: MarkdownText(
                         '${choice.text}: ${choice.leadsTo}',
                         style: TextStyle(color: colors.text2, fontSize: 13),
                       ),
@@ -1807,7 +1808,7 @@ class QuestionMessage extends StatelessWidget {
                   if (settledBy != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
-                      child: Text(
+                      child: MarkdownText(
                         settledBy,
                         style: TextStyle(color: colors.done, fontSize: 13),
                       ),

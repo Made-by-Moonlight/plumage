@@ -1358,6 +1358,11 @@ mod board {
             ErrorReason::OutcomeOnVerification => curating(world, Curating::Outcome).await,
             ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
+            ErrorReason::TooLong => {
+                world.claim("work", "tawny").await.unwrap();
+                let long = "Which one? ".repeat(40);
+                world.put(&long, None, "work", "tawny").await.map(|_| ())
+            }
         })
     }
 
@@ -1405,6 +1410,7 @@ mod board {
             Err(BoardApiError::OutcomeOnVerification) => "OutcomeOnVerification".to_owned(),
             Err(BoardApiError::HasHistory { item }) => format!("HasHistory({item})"),
             Err(BoardApiError::NeededBy { item, by }) => format!("NeededBy({item}, {by:?})"),
+            Err(BoardApiError::TooLong { max }) => format!("TooLong({max})"),
             Ok(()) => "Ok".to_owned(),
         }
     }
@@ -1479,6 +1485,7 @@ mod board {
                 "ERROR_REASON_NO_CHECKS -> Err(NoChecks { item: ItemName(\"unchecked\"), repo: RepoName(\"ninox\") })",
                 "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
+                "ERROR_REASON_TOO_LONG -> TooLong(400)",
             ]
         );
     }

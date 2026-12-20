@@ -1091,7 +1091,10 @@ mod board_actions {
         let api = FakeBoardApi::new(UnixMillis::new(0));
         let actions = BoardActions { api: &api };
         let mut placed = Vec::new();
-        for error in every_api_error() {
+        for error in every_api_error()
+            .into_iter()
+            .chain([BoardApiError::TooLong { max: 400 }])
+        {
             api.fail_next(error);
             match block_on(actions.ask(&name("x"), &tawny(), &asking())) {
                 Err(AskQuestionError::NotFound) => placed.push("not found"),
@@ -1102,6 +1105,10 @@ mod board_actions {
                 Err(AskQuestionError::ClaimedByOther { .. }) => placed.push("held"),
                 Err(AskQuestionError::LeaseExpired) => placed.push("lapsed"),
                 Err(AskQuestionError::AlreadyDone) => placed.push("done"),
+                Err(AskQuestionError::TooLong { max }) => {
+                    assert_eq!(max, 400);
+                    placed.push("too long");
+                }
                 Err(AskQuestionError::Contended) => placed.push("contended"),
                 Err(AskQuestionError::InvalidFields(_)) => placed.push("invalid"),
                 Err(AskQuestionError::BoardUnavailable) => placed.push("unavailable"),
@@ -1127,6 +1134,7 @@ mod board_actions {
                 "no question",
                 "answered",
                 "withdrawn",
+                "too long",
             ]
         );
     }
