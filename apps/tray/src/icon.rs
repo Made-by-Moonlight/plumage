@@ -45,9 +45,13 @@ impl Icons {
 
     pub fn draw(&self, face: Face) -> Vec<Picture> {
         let mark = mark(face);
+        let resting = is_resting(face.look);
         let sizes = self.sizes.iter().cloned();
         sizes
             .map(|mut picture| {
+                if resting {
+                    picture.pixels = picture.pixels.into_iter().map(grey).collect();
+                }
                 if let Some(sign) = mark {
                     picture.stamp(Corner::Bottom, sign);
                 }
@@ -72,7 +76,7 @@ fn read(png: &[u8]) -> Result<Picture, IconError> {
     let (pixels, _) = bytes.as_chunks::<4>();
     Ok(Picture {
         side: info.width,
-        pixels: pixels.iter().copied().map(grey).collect(),
+        pixels: pixels.to_vec(),
     })
 }
 
@@ -80,6 +84,13 @@ fn grey([red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
     let weighted = u32::from(red) * 299 + u32::from(green) * 587 + u32::from(blue) * 114;
     let level = u8::try_from(weighted / 1000).unwrap_or(u8::MAX);
     [level, level, level, alpha]
+}
+
+fn is_resting(look: Look) -> bool {
+    match look {
+        Look::Paused | Look::NoRoost => true,
+        Look::Fine | Look::Problem => false,
+    }
 }
 
 fn mark(face: Face) -> Option<[u8; 5]> {
@@ -186,26 +197,25 @@ mod tests {
         }
     }
 
+    fn is_grey(pixels: &[[u8; 4]]) -> bool {
+        let mut visible = pixels.iter().filter(|pixel| pixel[3] > 0).peekable();
+        visible.peek().is_some()
+            && visible.all(|[red, green, blue, _]| red == green && green == blue)
+    }
+
     #[test]
-    fn every_visible_pixel_of_every_state_is_monochrome() {
+    fn a_running_roost_is_in_colour_and_a_resting_one_is_grey() {
         let icons = Icons::load().unwrap();
         let states = [
-            (Look::Fine, false),
-            (Look::Fine, true),
-            (Look::Paused, false),
-            (Look::Problem, false),
-            (Look::NoRoost, false),
+            (Look::Fine, false, false),
+            (Look::Fine, true, false),
+            (Look::Problem, false, false),
+            (Look::Paused, false, true),
+            (Look::NoRoost, false, true),
         ];
-        for (look, asking) in states {
+        for (look, asking, grey) in states {
             for size in icons.draw(face(look, asking)) {
-                let visible = size.pixels.iter().filter(|pixel| pixel[3] > 0);
-                assert!(visible.clone().count() > 0);
-                let mut visible = visible;
-                assert!(visible.clone().count() > 0);
-                assert!(
-                    visible.all(|[red, green, blue, _]| red == green && green == blue),
-                    "{look:?} {asking}"
-                );
+                assert_eq!(is_grey(&size.pixels), grey, "{look:?} {asking}");
             }
         }
     }
