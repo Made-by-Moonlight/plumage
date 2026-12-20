@@ -622,7 +622,7 @@ mod designer {
             FakeStep::Call(AgentCall::Reply(reply())),
         ]));
 
-        world.run_for(HOUR, false);
+        world.run_for(HOUR, Pause::None);
 
         assert!(world.thread().awaited.is_none());
         assert_eq!(world.thread().proposals.len(), 1);
