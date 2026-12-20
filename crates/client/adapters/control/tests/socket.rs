@@ -6,7 +6,8 @@ mod socket {
     use plumage_client_app::{
         ChosenIdentity, Doing, GitIdentity, HarnessMissing, IdentitySource, PlumeSetup,
         PlumeStatus, RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError,
-        RoostStatus, Toolchain, UnsavedWork, full_reason,
+        RoostStatus, ToolCall, ToolKind, ToolStatus, Toolchain, Transcript, UnsavedWork,
+        full_reason,
     };
     use plumage_client_control::{RoostSocket, SOCKET, run_folder, serve};
     use plumage_client_testing::InjectedFault;
@@ -174,6 +175,13 @@ mod socket {
             ready(self.answer("resume".to_owned(), ()))
         }
 
+        fn watch(
+            &self,
+            plume: &PlumeName,
+        ) -> impl Future<Output = Result<Transcript, RoostControlError>> {
+            ready(self.answer(format!("watch {plume}"), heard()))
+        }
+
         fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer(format!("retry {plume}"), ()))
         }
@@ -201,6 +209,25 @@ mod socket {
         ) -> impl Future<Output = Result<Removed, RoostControlError>> {
             ready(self.answer(format!("remove {plume} {unsaved:?}"), removed(unsaved)))
         }
+    }
+
+    fn heard() -> Transcript {
+        let mut transcript = Transcript::default();
+        transcript.hear(&plumage_client_app::HarnessEvent::Text("on it".to_owned()));
+        for (number, kind) in [ToolKind::Read, ToolKind::Execute, ToolKind::Other]
+            .into_iter()
+            .enumerate()
+        {
+            let call = ToolCall {
+                id: number.to_string(),
+                title: "just test".to_owned(),
+                kind,
+                status: [ToolStatus::Pending, ToolStatus::Running, ToolStatus::Failed][number],
+                output: "ok\nnot ok".to_owned(),
+            };
+            transcript.hear(&plumage_client_app::HarnessEvent::ToolStarted(call));
+        }
+        transcript
     }
 
     fn removed(unsaved: UnsavedWork) -> Removed {
@@ -260,6 +287,7 @@ mod socket {
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
         socket.retry(&tawny).await.unwrap();
+        assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
         socket.set_toolchain(&toolchain()).await.unwrap();
         socket.set_toolchain(&Toolchain::default()).await.unwrap();
         let kit = GitIdentity::parse("Kit", "kit@example.com").unwrap();
@@ -286,6 +314,7 @@ mod socket {
                 "pause".to_owned(),
                 "resume".to_owned(),
                 "retry tawny".to_owned(),
+                "watch tawny".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
                 "toolchain []".to_owned(),
                 format!("identity None Some({kit:?})"),

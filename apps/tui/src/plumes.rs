@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
@@ -8,6 +10,8 @@ use plumage_client_app::{
     RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError, RoostStatus,
     Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
 };
+
+use crate::watching::Following;
 use plumage_kernel::{PlumeName, UnixMillis};
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
@@ -324,6 +328,10 @@ async fn act(
                 loaded.map_or_else(|_unreachable| BTreeMap::new(), |view| given_back(&view));
             Ok(plumes_text(&status, &skipping, now()))
         }
+        PlumeCommand::Watch { name, .. } => {
+            let transcript = roost.watch(&name).await.map_err(refused)?;
+            Ok(Following::default().show(&transcript))
+        }
         PlumeCommand::Pause { design: false } => {
             roost.pause().await.map_err(refused)?;
             Ok("paused; builds stop, designers go on answering\n".to_owned())
@@ -381,11 +389,39 @@ async fn act(
     }
 }
 
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+
+async fn follow(roost: &impl RoostControl, name: &PlumeName) -> ExitCode {
+    eprintln!(
+        "watching {name}, read only; nothing typed here reaches it, and Ctrl-C closes this without \
+         touching it"
+    );
+    let mut following = Following::default();
+    loop {
+        match roost.watch(name).await {
+            Ok(transcript) => {
+                print!("{}", following.show(&transcript));
+                if std::io::stdout().flush().is_err() {
+                    return ExitCode::FAILURE;
+                }
+            }
+            Err(error) => {
+                eprintln!("plumage: {}", full_reason(&Refused::Roost(error)));
+                return ExitCode::FAILURE;
+            }
+        }
+        tokio::time::sleep(WATCH_EVERY).await;
+    }
+}
+
 pub async fn run(
     roost: &impl RoostControl,
     board: &impl BoardApi,
     command: PlumeCommand,
 ) -> ExitCode {
+    if let PlumeCommand::Watch { name, once: false } = &command {
+        return follow(roost, name).await;
+    }
     match act(roost, board, command).await {
         Ok(text) => {
             print!("{text}");

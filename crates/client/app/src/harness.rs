@@ -239,6 +239,8 @@ pub struct ToolCall {
     pub title: String,
     pub kind: ToolKind,
     pub status: ToolStatus,
+    /// What the tool has printed so far, as far as the harness says. Empty if it said nothing.
+    pub output: String,
 }
 
 /// Something the agent did.

@@ -76,6 +76,10 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
             });
         }
+        Request::Watch { plume } => {
+            let plume = wire::parse("plume", &plume).map_err(misread)?;
+            return Ok(Reply::watching(&roost.watch(&plume).await?));
+        }
         Request::Pause => roost.pause().await?,
         Request::PauseDesign => roost.pause_design().await?,
         Request::Resume => roost.resume().await?,

@@ -14,6 +14,7 @@ mod session;
 mod signal;
 mod sweeping;
 mod toolchain;
+mod transcript;
 mod trouble;
 
 pub use control::{Doing, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus};
@@ -30,3 +31,4 @@ pub use toolchain::{
     OfferedFolder, SHIM_FOLDERS, ShimFolder, Toolchain, ToolchainError, ToolchainVariable,
     shim_folders,
 };
+pub use transcript::{Heard, Moment, Transcript};

@@ -7,6 +7,7 @@ mod roost {
     mod pause;
     mod removal;
     mod repos;
+    mod watch;
 
     use std::future::{Future, poll_fn};
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -109,6 +110,7 @@ mod roost {
             title: "just test".to_owned(),
             kind: ToolKind::Execute,
             status,
+            output: String::new(),
         }))
     }
 

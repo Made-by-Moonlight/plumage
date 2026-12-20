@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     GitIdentity, PlumeSetup, Removed, RepoSource, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, UnsavedWork,
+    Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, Fault, PlumeName, RepoName, UnixMillis};
 use tokio::io::BufReader;
@@ -57,6 +57,7 @@ impl RoostSocket {
             Reply::Refused { refusal } => Err(refusal.into_error()),
             reply @ (Reply::Done
             | Reply::Plumes { .. }
+            | Reply::Watching { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }) => Ok(reply),
         }
@@ -66,6 +67,7 @@ impl RoostSocket {
         match self.ask(request).await? {
             Reply::Done => Ok(()),
             Reply::Plumes { .. }
+            | Reply::Watching { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -131,6 +133,7 @@ impl RoostControl for RoostSocket {
                     .collect::<Result<_, _>>()?,
             }),
             Reply::Done
+            | Reply::Watching { .. }
             | Reply::Removed { .. }
             | Reply::StillRemoving { .. }
             | Reply::Refused { .. } => Err(failed(WrongAnswer)),
@@ -162,6 +165,18 @@ impl RoostControl for RoostSocket {
         self.order(&Request::identity(plume, identity)).await
     }
 
+    async fn watch(&self, plume: &PlumeName) -> Result<Transcript, RoostControlError> {
+        let plume = plume.to_string();
+        match self.ask(&Request::Watch { plume }).await? {
+            Reply::Watching { moments } => Ok(Reply::transcript(moments)),
+            Reply::Done
+            | Reply::Plumes { .. }
+            | Reply::Removed { .. }
+            | Reply::StillRemoving { .. }
+            | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+        }
+    }
+
     async fn retry(&self, plume: &PlumeName) -> Result<(), RoostControlError> {
         let plume = plume.to_string();
         self.order(&Request::Retry { plume }).await
@@ -175,7 +190,9 @@ impl RoostControl for RoostSocket {
         match self.ask(&Request::remove(plume, unsaved)).await? {
             Reply::Removed { notes } => Ok(Removed::Gone { notes }),
             Reply::StillRemoving { waiting, notes } => Ok(Removed::GoesOn { waiting, notes }),
-            Reply::Done | Reply::Plumes { .. } | Reply::Refused { .. } => Err(failed(WrongAnswer)),
+            Reply::Done | Reply::Plumes { .. } | Reply::Watching { .. } | Reply::Refused { .. } => {
+                Err(failed(WrongAnswer))
+            }
         }
     }
 }

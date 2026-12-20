@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use super::signal::Asks;
 use super::trouble::Trouble;
 use crate::{
-    Doing, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _, PlumeStatus, RoostPorts,
-    SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
+    Doing, HarnessEvent, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _, PlumeStatus,
+    RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Transcript,
 };
 
 const MOST_NOTICES: usize = 20;
@@ -15,6 +15,7 @@ pub struct Ledger<P> {
     ports: Arc<P>,
     record: Mutex<PlumeRecord>,
     doing: Mutex<Doing>,
+    transcript: Mutex<Transcript>,
     pub asks: Asks,
 }
 
@@ -28,6 +29,7 @@ impl<P: RoostPorts> Ledger<P> {
             ports,
             record: Mutex::new(record),
             doing: Mutex::new(Doing::LookingForWork),
+            transcript: Mutex::default(),
             asks: Asks::default(),
         }
     }
@@ -51,6 +53,18 @@ impl<P: RoostPorts> Ledger<P> {
 
     pub fn show(&self, doing: Doing) {
         *lock(&self.doing) = doing;
+    }
+
+    pub fn hear(&self, event: &HarnessEvent) {
+        lock(&self.transcript).hear(event);
+    }
+
+    pub fn begin_transcript(&self) {
+        *lock(&self.transcript) = Transcript::default();
+    }
+
+    pub fn transcript(&self) -> Transcript {
+        lock(&self.transcript).clone()
     }
 
     pub fn status(&self) -> PlumeStatus {
