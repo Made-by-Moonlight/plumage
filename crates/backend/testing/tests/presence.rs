@@ -7,7 +7,7 @@ mod presence {
     use plumage_backend_app::{AssignItem, ListPlumes, ListPlumesError, TakeReply};
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
-    use plumage_kernel::{PlumeName, PlumeRole, RepoName, Tag, UnixMillis};
+    use plumage_kernel::{Craft, PlumeName, PlumeRole, RepoName, Tag, UnixMillis};
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
@@ -18,7 +18,7 @@ mod presence {
     }
 
     #[test]
-    fn a_builder_and_a_designer_are_listed_with_their_tags_and_last_ask() {
+    fn a_builder_and_a_designer_are_listed_with_their_tags_craft_and_last_ask() {
         let store = InMemoryItemStore::new();
         let clock = FixedClock::at(UnixMillis::new(1_000));
         let repos: BTreeSet<RepoName> = [RepoName::parse("plumage").unwrap()].into();
@@ -28,7 +28,7 @@ mod presence {
             lease: LEASE,
         };
         let assignee = Assignee {
-            craft: None,
+            craft: Some(Craft::parse("claude", Some("claude-sonnet-4-5"), None).unwrap()),
             plume: PlumeName::parse("wren").unwrap(),
             repos: repos.clone(),
             tags: tags(&["auth"]),
@@ -43,10 +43,24 @@ mod presence {
         };
         let barn = PlumeName::parse("barn").unwrap();
         assert!(
-            block_on(take.run(&barn, &repos, &tags(&["ui"])))
-                .unwrap()
-                .is_none()
+            block_on(take.run(
+                &barn,
+                &repos,
+                &tags(&["ui"]),
+                Some(&Craft::parse("codex", None, None).unwrap()),
+            ))
+            .unwrap()
+            .is_none()
         );
+        clock.advance(Duration::from_secs(1));
+        let older = Assignee {
+            craft: None,
+            plume: PlumeName::parse("old-roost").unwrap(),
+            repos: repos.clone(),
+            tags: BTreeSet::new(),
+            explains_questions: false,
+        };
+        assert!(block_on(assign.run(&older)).unwrap().is_none());
 
         let listed = block_on(ListPlumes { store: &store }.run()).unwrap();
 
@@ -57,6 +71,7 @@ mod presence {
                     it.plume.as_str(),
                     it.role,
                     it.tags.clone(),
+                    it.craft.as_ref().map(ToString::to_string),
                     it.asked_at.get(),
                 )
             })
@@ -64,8 +79,27 @@ mod presence {
         assert_eq!(
             seen,
             [
-                ("barn", PlumeRole::Designer, tags(&["ui"]), 3_000),
-                ("wren", PlumeRole::Builder, tags(&["auth"]), 1_000),
+                (
+                    "barn",
+                    PlumeRole::Designer,
+                    tags(&["ui"]),
+                    Some("codex".to_owned()),
+                    3_000
+                ),
+                (
+                    "old-roost",
+                    PlumeRole::Builder,
+                    BTreeSet::new(),
+                    None,
+                    4_000
+                ),
+                (
+                    "wren",
+                    PlumeRole::Builder,
+                    tags(&["auth"]),
+                    Some("claude claude-sonnet-4-5".to_owned()),
+                    1_000
+                ),
             ]
         );
     }

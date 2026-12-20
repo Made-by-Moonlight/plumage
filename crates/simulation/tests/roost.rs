@@ -13,7 +13,7 @@ mod roost {
     };
     use plumage_client_control::RoostSocket;
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
-    use plumage_kernel::{ItemName, PlumeName, Tag, Title, Verdict};
+    use plumage_kernel::{Craft, ItemName, PlumeName, PlumeRole, Tag, Title, Verdict};
     use plumage_server::SystemClock;
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -925,6 +925,77 @@ mod roost {
 
         world.spawn("snowy".parse().unwrap(), "uncommitted").await;
         world.until_judged("verify-draft", Verdict::Pass).await;
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_roost_registers_its_plumes_with_their_role_and_craft() {
+        let world = World::with_item().await;
+        let roost = world.start().await;
+        let remote = world.home.path().join("remote");
+        let repo = RepoSource {
+            name: "greeter".parse().unwrap(),
+            remote: RemoteAddress::new(remote.to_str().unwrap()),
+            checks: Vec::new(),
+        };
+        world
+            .socket
+            .spawn(
+                &PlumeSetup {
+                    effort: None,
+                    plume: tawny(),
+                    harness: "careful".to_owned(),
+                    model: Some("sonnet".to_owned()),
+                    tags: vec![Tag::parse("auth").unwrap()],
+                    role: Role::Builder,
+                },
+                Some(&repo),
+            )
+            .await
+            .unwrap();
+        world
+            .socket
+            .spawn(
+                &PlumeSetup {
+                    effort: None,
+                    plume: PlumeName::parse("barn").unwrap(),
+                    harness: "careful".to_owned(),
+                    model: None,
+                    tags: vec![Tag::parse("ui").unwrap()],
+                    role: Role::Designer,
+                },
+                Some(&repo),
+            )
+            .await
+            .unwrap();
+
+        until("both plumes are registered on the server", async || {
+            let plumes = world.api.plumes().await.unwrap();
+            plumes.len() == 2
+        })
+        .await;
+
+        let plumes = world.api.plumes().await.unwrap();
+        let seen: Vec<_> = plumes
+            .iter()
+            .map(|plume| (plume.plume.as_str(), plume.role, plume.craft.clone()))
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    "barn",
+                    PlumeRole::Designer,
+                    Some(Craft::parse("careful", None, None).unwrap())
+                ),
+                (
+                    "tawny",
+                    PlumeRole::Builder,
+                    Some(Craft::parse("careful", Some("sonnet"), None).unwrap())
+                ),
+            ]
+        );
         roost.signal("-TERM");
         assert!(roost.wait().success());
     }

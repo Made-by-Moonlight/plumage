@@ -4,7 +4,7 @@ use plumage_backend_domain::{
     Closed, Lease, Proposed, ReplyError, TooLong, UnknownDecision, thread,
 };
 use plumage_kernel::{
-    DecisionId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, PlumeRole, Prose,
+    Craft, DecisionId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, PlumeRole, Prose,
     RepoName, Tag, Thread, ThreadId,
 };
 
@@ -74,6 +74,7 @@ impl<S: ThreadStore + PresenceStore, C: Clock> TakeReply<'_, S, C> {
         plume: &PlumeName,
         repos: &BTreeSet<RepoName>,
         tags: &BTreeSet<Tag>,
+        craft: Option<&Craft>,
     ) -> Result<Option<Thread>, TakeReplyError> {
         let now = self.clock.now();
         for repo in repos {
@@ -88,7 +89,7 @@ impl<S: ThreadStore + PresenceStore, C: Clock> TakeReply<'_, S, C> {
                 .map_err(take_unavailable)?;
         }
         let presence = PlumePresence {
-            craft: None,
+            craft: craft.cloned(),
             plume: plume.clone(),
             role: PlumeRole::Designer,
             repos: repos.clone(),

@@ -353,6 +353,8 @@ message TakeReplyRequest {
   repeated string repos = 3;
   // What the plume is good at, noted with the ask so people can see it. May be left out.
   repeated string tags = 4;
+  // What the plume works with, shown beside it. Not set by older roosts.
+  plumage.board.v1.Craft craft = 5;
 }
 
 message TakeReplyResponse {

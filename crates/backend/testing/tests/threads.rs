@@ -232,6 +232,7 @@ mod threads {
                 &plume(who),
                 &[RepoName::parse("plumage").unwrap()].into(),
                 &BTreeSet::new(),
+                None,
             ))
         }
 

@@ -218,7 +218,7 @@ fn craft_of(sent: &pb::Craft) -> Result<Craft, WireError> {
     })
 }
 
-fn craft_to_wire(craft: &Craft) -> pb::Craft {
+pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
     pb::Craft {
         harness: craft.harness.to_string(),
         model: craft
