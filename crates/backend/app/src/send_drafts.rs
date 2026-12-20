@@ -1,5 +1,5 @@
 use plumage_backend_domain::{DefaultChecks, SendError, thread};
-use plumage_kernel::{Fault, ItemName, PlumeName, RepoName, Thread, ThreadId};
+use plumage_kernel::{Fault, ItemName, PlumeName, Thread, ThreadId};
 
 use crate::draft_work::on_board;
 use crate::rewrite::{Failed, Rewrite, rewrite};
@@ -19,11 +19,6 @@ pub enum SendDraftsError {
     NameTaken(ItemName),
     #[error("{0} is neither on the board nor drafted in this thread")]
     UnknownNeed(ItemName),
-    /// Name the draft's checks, or have the server given default checks for its repo.
-    #[error(
-        "{item} names no checks and the server has no default checks for {repo}; name its checks"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
     /// Name the one repo the draft changes.
     #[error("{0} names no repo; name the one repo it changes")]
     NoRepo(ItemName),
@@ -43,9 +38,10 @@ pub struct SentDrafts {
 
 /// Puts every draft of a thread on the board as open work, linked to its decision, or none of
 /// them: the items and the thread are one write. Work in a repo that names no checks gets the
-/// repo's default checks, as `AddItem` gives it, and if the repo has none nothing is sent. Every
-/// draft names its own repo, and nothing is sent while one does not. Once sent, drafts are kept in the thread as sent,
-/// so sending again adds nothing.
+/// server's default checks for the repo, as `AddItem` gives it, and is sent bare if there are none:
+/// the roost fills in its repo's checks when a plume claims it. Every draft names its own repo, and
+/// nothing is sent while one does not. Once sent, drafts are kept in the thread as sent, so sending
+/// again adds nothing.
 pub struct SendDrafts<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -114,7 +110,6 @@ fn failed(failed: Failed<SendError>) -> SendDraftsError {
             SendError::NothingToSend => SendDraftsError::NothingToSend,
             SendError::NameTaken(name) => SendDraftsError::NameTaken(name),
             SendError::UnknownNeed(name) => SendDraftsError::UnknownNeed(name),
-            SendError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
             SendError::NoRepo(name) => SendDraftsError::NoRepo(name),
         },
         Failed::Contended => SendDraftsError::Contended,

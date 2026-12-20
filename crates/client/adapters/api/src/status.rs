@@ -162,10 +162,6 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         ErrorReason::DraftedTwice => {
             read(named(info, "name", wire::name).map(DesignApiError::DraftedTwice))
         }
-        ErrorReason::NoChecks => read(named(info, "item", wire::name).and_then(|item| {
-            let repo = named(info, "repo", wire::repo)?;
-            Ok(DesignApiError::NoChecks { item, repo })
-        })),
         ErrorReason::NoRepo => read(named(info, "item", wire::name).map(DesignApiError::NoRepo)),
         ErrorReason::BigPicture => DesignApiError::BigPicture,
         ErrorReason::ReplacesOtherDecision => read(replaced(info)),
@@ -302,7 +298,6 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::OnlyProposes
         | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
-        | ErrorReason::NoChecks
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::ReplacesOtherDecision

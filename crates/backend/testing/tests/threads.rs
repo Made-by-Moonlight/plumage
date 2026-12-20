@@ -777,7 +777,7 @@ mod threads {
     }
 
     #[test]
-    fn sending_refuses_a_draft_for_a_repo_without_checks_or_defaults() {
+    fn sending_puts_a_draft_without_checks_on_the_board_bare() {
         let world = World::new();
         let thread = world.start("Tokens").unwrap();
         let decision = world.decide(&thread.id, "Daily").unwrap().id;
@@ -786,17 +786,9 @@ mod threads {
             ..drafted("rotate", &decision, &[])
         };
         world.draft(&thread.id, &elsewhere).unwrap();
-        assert!(matches!(
-            world.send(&thread.id),
-            Err(SendDraftsError::NoChecks { item, repo })
-                if item == name("rotate") && repo.as_str() == "ninox"
-        ));
-        let checked = DraftItem {
-            checks: vec![CheckCommand::parse("cargo test").unwrap()],
-            ..elsewhere
-        };
-        world.draft(&thread.id, &checked).unwrap();
         world.send(&thread.id).unwrap();
+        let sent = block_on(world.store.get(&name("rotate"))).unwrap().unwrap();
+        assert_eq!(sent.item.brief.checks, []);
 
         let unfiled = World::new();
         let thread = unfiled.start("Tokens").unwrap();
@@ -1672,14 +1664,11 @@ mod threads {
             .reply(&thread.id, "barn", Some(&proposed))
             .unwrap();
         let id = replied.proposals[0].id.clone();
-        assert!(matches!(
-            elsewhere.accept(&id, "ethan", None),
-            Err(AcceptProposalError::NoChecks { item, repo })
-                if item == name("rotate") && repo.as_str() == "ninox"
-        ));
-        let noted = elsewhere.threads().unwrap().threads[0].thread.clone();
-        assert_eq!(noted.decisions, [] as [plumage_kernel::Decision; 0]);
-        assert!(noted.proposal(&id).unwrap().refused.is_some());
+        elsewhere.accept(&id, "ethan", None).unwrap();
+        let accepted = block_on(elsewhere.store.get(&name("rotate")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted.item.brief.checks, []);
     }
 
     #[test]

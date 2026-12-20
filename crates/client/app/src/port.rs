@@ -472,8 +472,6 @@ pub enum DesignApiError {
     ReplyNotAwaited { by: Option<PlumeName> },
     #[error("{0} is proposed twice")]
     DraftedTwice(ItemName),
-    #[error("{item} names no checks and the server has no default checks for {repo}")]
-    NoChecks { item: ItemName, repo: RepoName },
     #[error("{0} names no repo; name the one repo it changes")]
     NoRepo(ItemName),
     #[error("the big-picture thread drafts no work; start a feature thread from it")]

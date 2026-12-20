@@ -93,10 +93,6 @@ fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
     }
 }
 
-pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
-    text(field, RepoName::parse)(raw)
-}
-
 pub fn count(field: &'static str, raw: &str) -> Result<usize, WireError> {
     raw.parse()
         .map_err(|_bad: std::num::ParseIntError| WireError::BadCount {

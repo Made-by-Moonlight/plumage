@@ -27,9 +27,10 @@ service DesignService {
   // Takes a draft that is not sent out of a thread.
   rpc DiscardDraft(DiscardDraftRequest) returns (DiscardDraftResponse);
   // Puts every draft of the thread on the board as open work, each linked to its decision, or none of
-  // them. Drafts are kept as sent, so sending again adds nothing. A draft that names no repo, or one
-  // for a repo with no checks of its own and no default checks on the server, is refused. Drafts
-  // take neither the thread's repo nor the repos it reads.
+  // them. Drafts are kept as sent, so sending again adds nothing. A draft that names no repo is
+  // refused. A draft that names no checks goes without them, or with the server's defaults for its
+  // repo, and a roost gives it its repo's checks when a plume claims it.
+  // Drafts take neither the thread's repo nor the repos it reads.
   rpc SendDrafts(SendDraftsRequest) returns (SendDraftsResponse);
   // Answers a question about an item from a thread, and records the answer as a decision of that
   // thread, in one step. AnswerQuestion stays as it is and records no decision.

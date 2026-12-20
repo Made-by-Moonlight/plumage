@@ -45,7 +45,6 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -95,7 +94,6 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -147,7 +145,6 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -197,7 +194,6 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -251,7 +247,6 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -303,7 +298,6 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -366,7 +360,6 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::TooLong { .. }
@@ -421,7 +414,6 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -443,10 +435,6 @@ pub enum SendDraftsError {
     NameTaken(ItemName),
     #[error("there is no item or draft named {0} to finish first")]
     UnknownNeed(ItemName),
-    #[error(
-        "{item} names no checks and the server has no default checks for {repo}; name its checks"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
     #[error("{0} names no repo; name the one repo it changes")]
     NoRepo(ItemName),
     #[error("{by} answers in this thread as its designer, so it may only propose")]
@@ -476,7 +464,6 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         DesignApiError::BoardUnavailable => SendDraftsError::BoardUnavailable,
         DesignApiError::BadResponse(fault) => SendDraftsError::ServerMisbehaved(Some(fault)),
         DesignApiError::OnlyProposes { by } => SendDraftsError::OnlyProposes { by },
-        DesignApiError::NoChecks { item, repo } => SendDraftsError::NoChecks { item, repo },
         DesignApiError::NoRepo(item) => SendDraftsError::NoRepo(item),
         DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -547,7 +534,6 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -600,7 +586,6 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::OnlyProposes { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoChecks { .. }
         | DesignApiError::NoRepo(_)
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
@@ -623,10 +608,6 @@ pub enum ProposalActionError {
     NameTaken(ItemName),
     #[error("{0} is not on the board and not proposed with it; ask the designer to revise it")]
     UnknownNeed(ItemName),
-    #[error(
-        "{item} names no checks and the server has none for {repo}; ask the designer to name them"
-    )]
-    NoChecks { item: ItemName, repo: RepoName },
     #[error("{0} names no repo; give it one, or ask the designer to name it")]
     NoRepo(ItemName),
     /// Accept again replacing them, once the person agrees.
@@ -656,7 +637,6 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         }
         DesignApiError::NameTaken(name) => ProposalActionError::NameTaken(name),
         DesignApiError::UnknownNeed(name) => ProposalActionError::UnknownNeed(name),
-        DesignApiError::NoChecks { item, repo } => ProposalActionError::NoChecks { item, repo },
         DesignApiError::NoRepo(item) => ProposalActionError::NoRepo(item),
         DesignApiError::ReplacesOtherDecision(replaced) => ProposalActionError::Replaces(replaced),
         DesignApiError::Contended => ProposalActionError::Contended,

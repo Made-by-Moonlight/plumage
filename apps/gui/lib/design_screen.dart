@@ -113,9 +113,6 @@ String designFailureMessage(DesignFailure failure) {
     DesignProblem.bigPicture =>
       'The big picture drafts no work. Start a feature thread from one of '
           'its decisions.',
-    DesignProblem.noChecks =>
-      'Nothing was accepted: $named names no checks and the server has none '
-          'for $field. The designer is told, and can revise it.',
     DesignProblem.replacesOtherDecision =>
       'Accepting it replaces drafts of other decisions: $named.',
     DesignProblem.noRepo =>

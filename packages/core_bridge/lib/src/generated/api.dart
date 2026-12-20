@@ -544,7 +544,6 @@ enum DesignProblem {
   boardUnavailable,
   serverMisbehaved,
   bigPicture,
-  noChecks,
   replacesOtherDecision,
   noRepo,
   repoNotAdded,

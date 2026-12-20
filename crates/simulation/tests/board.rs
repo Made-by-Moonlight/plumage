@@ -1096,7 +1096,6 @@ mod board {
         OnlyProposes,
         ReplyNotAwaited,
         DraftedTwice,
-        NoChecks,
         NoRepo,
         BigPicture,
         ReplacesOtherDecision,
@@ -1249,7 +1248,6 @@ mod board {
             | InThread::ProposalNotFound
             | InThread::ReplyNotAwaited
             | InThread::DraftedTwice
-            | InThread::NoChecks
             | InThread::NoRepo
             | InThread::BigPicture => Ok(()),
         }
@@ -1300,25 +1298,6 @@ mod board {
             }
             InThread::DraftedTwice => {
                 designer_replies(world, id, &proposing("Twice.", &["rotate", "rotate"])).await
-            }
-            InThread::NoChecks => {
-                let decision = world.decide_and_draft(id, "rotate", &[]).await;
-                let elsewhere = DraftItem {
-                    name: item("unchecked"),
-                    title: Title::parse("Rotate plume tokens daily").unwrap(),
-                    decision,
-                    tags: std::collections::BTreeSet::new(),
-                    outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
-                    why: None,
-                    repo: Some(RepoName::parse("ninox").unwrap()),
-                    checks: Vec::new(),
-                    paths: Vec::new(),
-                    out_of_scope: Vec::new(),
-                    reads: std::collections::BTreeSet::new(),
-                    needs: std::collections::BTreeSet::new(),
-                };
-                world.api.draft(id, &elsewhere).await.unwrap();
-                world.api.send(id, &ana).await.map(|_| ())
             }
             InThread::NoRepo => {
                 let mut reply = proposing("Rotate daily.", &["rotate"]);
@@ -1436,7 +1415,6 @@ mod board {
             ErrorReason::OnlyProposes => return in_thread(InThread::OnlyProposes).await,
             ErrorReason::ReplyNotAwaited => return in_thread(InThread::ReplyNotAwaited).await,
             ErrorReason::DraftedTwice => return in_thread(InThread::DraftedTwice).await,
-            ErrorReason::NoChecks => return in_thread(InThread::NoChecks).await,
             ErrorReason::NoRepo => return in_thread(InThread::NoRepo).await,
             ErrorReason::BigPicture => return in_thread(InThread::BigPicture).await,
             ErrorReason::ReplacesOtherDecision => {
@@ -1568,13 +1546,21 @@ mod board {
         }
     }
 
+    const RESERVED_RUN_LIMIT: usize = 8;
+
     #[tokio::test]
     async fn every_error_reason_survives_the_trip_from_server_to_client() {
         let mut outcomes = Vec::new();
+        let mut unnumbered_in_a_row = 0;
         for value in 1..=i32::MAX {
             let Ok(reason) = ErrorReason::try_from(value) else {
-                break;
+                unnumbered_in_a_row += 1;
+                if unnumbered_in_a_row > RESERVED_RUN_LIMIT {
+                    break;
+                }
+                continue;
             };
+            unnumbered_in_a_row = 0;
             let world = World::start();
             let tried = match trigger(&world, reason).await {
                 Tried::Board(tried) => tried,
@@ -1639,7 +1625,6 @@ mod board {
                 "ERROR_REASON_OUTCOME_ON_VERIFICATION -> OutcomeOnVerification",
                 "ERROR_REASON_ITEM_HAS_HISTORY -> HasHistory(work)",
                 "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
-                "ERROR_REASON_NO_CHECKS -> Err(NoChecks { item: ItemName(\"unchecked\"), repo: RepoName(\"ninox\") })",
                 "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
                 "ERROR_REASON_TOO_LONG -> TooLong(400)",
@@ -1864,7 +1849,7 @@ mod board {
     }
 
     #[tokio::test]
-    async fn a_proposal_whose_work_cannot_go_stays_unaccepted_with_the_reason() {
+    async fn a_proposal_for_a_repo_with_no_default_checks_is_accepted_without_them() {
         let world = World::start();
         let id = world.start_thread("Token lives").await;
         let mut reply = proposing("Rotate daily.", &["rotate"]);
@@ -1872,26 +1857,11 @@ mod board {
         designer_replies(&world, &id, &reply).await.unwrap();
         let design = DesignActions { api: &world.api };
         let proposal = ProposalId::parse("token-lives-p1").unwrap();
-        let refused = design
+        let accepted = design
             .accept_proposal(&proposal, &accepting(person()))
-            .await;
-        assert!(matches!(
-            refused,
-            Err(ProposalActionError::NoChecks { item: named, .. }) if named == item("rotate")
-        ));
-        let view = design.load().await.unwrap();
-        let thread = &view.thread(id.as_str()).unwrap().thread;
-        assert_eq!(thread.decisions, [] as [plumage_kernel::Decision; 0]);
-        let shown = thread.proposal(&proposal).unwrap();
-        assert!(shown.handled.is_none());
-        let refusal = shown.refused.as_ref().unwrap();
-        assert_eq!(refusal.by, person());
-        assert!(refusal.reason.as_str().contains("ninox"));
-        assert!(thread.awaited.is_some());
-        assert_eq!(
-            world.api.snapshot().await.unwrap().cards,
-            [] as [plumage_client_app::Card; 0]
-        );
+            .await
+            .unwrap();
+        assert_eq!(accepted.items, [item("rotate")]);
     }
 
     #[tokio::test]
