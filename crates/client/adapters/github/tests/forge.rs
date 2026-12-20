@@ -1,0 +1,849 @@
+#[cfg(test)]
+mod forge {
+    use std::fs::{Permissions, read_to_string, set_permissions, write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    use plumage_client_app::{
+        CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError, RemoteAddress,
+        RepoSource,
+    };
+    use plumage_client_github::GithubForge;
+    use plumage_kernel::{BranchName, CommitId, RepoName};
+    use tempfile::TempDir;
+
+    struct RecordedReply {
+        stdout: String,
+        stderr: String,
+        code: i32,
+    }
+
+    impl RecordedReply {
+        fn ok(stdout: &str) -> Self {
+            Self {
+                stdout: stdout.to_owned(),
+                stderr: String::new(),
+                code: 0,
+            }
+        }
+
+        fn err(code: i32, stdout: &str, stderr: &str) -> Self {
+            Self {
+                stdout: stdout.to_owned(),
+                stderr: stderr.to_owned(),
+                code,
+            }
+        }
+    }
+
+    struct FakeGh {
+        folder: TempDir,
+        forge: GithubForge,
+    }
+
+    impl FakeGh {
+        fn replaying(replies: &[RecordedReply]) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let root = folder.path();
+            write(root.join("step"), "0\n").unwrap();
+            for (index, reply) in replies.iter().enumerate() {
+                write(root.join(format!("stdout.{index}")), &reply.stdout).unwrap();
+                write(root.join(format!("stderr.{index}")), &reply.stderr).unwrap();
+                write(
+                    root.join(format!("code.{index}")),
+                    format!("{}\n", reply.code),
+                )
+                .unwrap();
+            }
+            let script = root.join("gh");
+            let body = format!(
+                "#!/bin/sh\n\
+                 set -eu\n\
+                 dir=\"{}\"\n\
+                 idx=$(cat \"$dir/step\")\n\
+                 echo $((idx + 1)) > \"$dir/step\"\n\
+                 first=1\n\
+                 for arg in \"$@\"; do\n\
+                   if [ \"$first\" -eq 1 ]; then\n\
+                     printf '%s' \"$arg\" >> \"$dir/calls\"\n\
+                     first=0\n\
+                   else\n\
+                     printf '\\t%s' \"$arg\" >> \"$dir/calls\"\n\
+                   fi\n\
+                 done\n\
+                 printf '\\n' >> \"$dir/calls\"\n\
+                 if [ ! -f \"$dir/code.$idx\" ]; then\n\
+                   echo \"unexpected gh call #$idx\" >&2\n\
+                   exit 99\n\
+                 fi\n\
+                 cat \"$dir/stdout.$idx\"\n\
+                 cat \"$dir/stderr.$idx\" >&2\n\
+                 exit \"$(cat \"$dir/code.$idx\")\"\n",
+                root.display()
+            );
+            write(&script, body).unwrap();
+            set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
+            let forge = GithubForge::with_program(&script);
+            Self { folder, forge }
+        }
+
+        fn sleeping() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let script = folder.path().join("gh");
+            write(&script, "#!/bin/sh\nsleep 5\n").unwrap();
+            set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
+            let forge = GithubForge::with_program(&script).with_timeout(Duration::from_millis(80));
+            Self { folder, forge }
+        }
+
+        fn calls(&self) -> Vec<Vec<String>> {
+            let log = read_to_string(self.folder.path().join("calls")).unwrap();
+            log.lines()
+                .map(|line| line.split('\t').map(ToOwned::to_owned).collect())
+                .collect()
+        }
+    }
+
+    fn repo() -> RepoSource {
+        RepoSource {
+            name: RepoName::parse("plumage").unwrap(),
+            remote: RemoteAddress::new("git@github.com:plumage-dev/plumage.git"),
+            checks: Vec::new(),
+        }
+    }
+
+    fn enterprise_repo() -> RepoSource {
+        RepoSource {
+            name: RepoName::parse("plumage").unwrap(),
+            remote: RemoteAddress::new("https://github.example.com/team/plumage.git"),
+            checks: Vec::new(),
+        }
+    }
+
+    fn branch() -> BranchName {
+        BranchName::parse("plumage/token-rotation").unwrap()
+    }
+
+    fn sha(digit: &str) -> String {
+        digit.repeat(40)
+    }
+
+    fn commit(digit: &str) -> CommitId {
+        CommitId::parse(&sha(digit)).unwrap()
+    }
+
+    fn pr_json(number: u64, state: &str, merged_at: Option<&str>, head_sha: &str) -> String {
+        let merged_at_json = match merged_at {
+            Some(ts) => format!("\"{ts}\""),
+            None => "null".to_owned(),
+        };
+        format!(
+            r#"{{"number":{number},"state":"{state}","merged_at":{merged_at_json},"head":{{"ref":"plumage/token-rotation","sha":"{head_sha}"}}}}"#
+        )
+    }
+
+    fn pr_detail_json(
+        number: u64,
+        state: &str,
+        merged: bool,
+        mergeable: Option<bool>,
+        mergeable_state: &str,
+        head_sha: &str,
+    ) -> String {
+        let mergeable_json = match mergeable {
+            Some(value) => value.to_string(),
+            None => "null".to_owned(),
+        };
+        let merged_at = if merged {
+            "\"2026-12-20T01:00:00Z\""
+        } else {
+            "null"
+        };
+        format!(
+            r#"{{"number":{number},"state":"{state}","merged":{merged},"merged_at":{merged_at},"mergeable":{mergeable_json},"mergeable_state":"{mergeable_state}","head":{{"ref":"plumage/token-rotation","sha":"{head_sha}"}}}}"#
+        )
+    }
+
+    #[tokio::test]
+    async fn find_or_open_returns_existing_open_pull_request() {
+        let list = format!("[{}]", pr_json(17, "open", None, &sha("a")));
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&list)]);
+
+        let found = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            found,
+            PullRequest {
+                number: 17,
+                branch: branch(),
+                head: commit("a"),
+                merged: false,
+            }
+        );
+        assert_eq!(
+            fake.calls(),
+            vec![vec![
+                "api",
+                "--hostname",
+                "github.com",
+                "-X",
+                "GET",
+                "repos/plumage-dev/plumage/pulls",
+                "-f",
+                "head=plumage-dev:plumage/token-rotation",
+                "-f",
+                "state=all",
+                "-f",
+                "per_page=100",
+            ]]
+        );
+    }
+
+    #[tokio::test]
+    async fn find_or_open_returns_existing_merged_pull_request() {
+        let list = format!(
+            "[{},{}]",
+            pr_json(18, "closed", None, &sha("b")),
+            pr_json(12, "closed", Some("2026-12-19T22:00:00Z"), &sha("a"))
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&list)]);
+
+        let found = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap();
+
+        assert_eq!(
+            found,
+            PullRequest {
+                number: 12,
+                branch: branch(),
+                head: commit("a"),
+                merged: true,
+            }
+        );
+        assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn find_or_open_opens_pull_request_against_default_branch_on_enterprise_host() {
+        let closed_only = format!("[{}]", pr_json(5, "closed", None, &sha("1")));
+        let repo_info = r#"{"default_branch":"trunk"}"#;
+        let created = pr_json(23, "open", None, &sha("a"));
+        let fake = FakeGh::replaying(&[
+            RecordedReply::ok(&closed_only),
+            RecordedReply::ok(repo_info),
+            RecordedReply::ok(&created),
+        ]);
+
+        let opened = fake
+            .forge
+            .find_or_open(&enterprise_repo(), &branch(), "Rotate tokens")
+            .await
+            .unwrap();
+
+        assert_eq!(opened.number, 23);
+        assert!(!opened.merged);
+        assert_eq!(opened.head, commit("a"));
+        assert_eq!(
+            fake.calls(),
+            vec![
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.example.com",
+                    "-X",
+                    "GET",
+                    "repos/team/plumage/pulls",
+                    "-f",
+                    "head=team:plumage/token-rotation",
+                    "-f",
+                    "state=all",
+                    "-f",
+                    "per_page=100",
+                ],
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.example.com",
+                    "-X",
+                    "GET",
+                    "repos/team/plumage",
+                ],
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.example.com",
+                    "-X",
+                    "POST",
+                    "repos/team/plumage/pulls",
+                    "-f",
+                    "title=Rotate tokens",
+                    "-f",
+                    "head=plumage/token-rotation",
+                    "-f",
+                    "base=trunk",
+                    "-f",
+                    "body=",
+                ],
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn find_or_open_recovers_when_another_caller_opened_the_pr_first() {
+        let already_exists = r#"{"message":"Validation Failed","errors":[{"resource":"PullRequest","code":"custom","message":"A pull request already exists for plumage-dev:plumage/token-rotation."}],"status":"422"}"#;
+        let list_after = format!("[{}]", pr_json(31, "open", None, &sha("a")));
+        let fake = FakeGh::replaying(&[
+            RecordedReply::ok("[]"),
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::err(1, already_exists, "gh: Validation Failed (HTTP 422)\n"),
+            RecordedReply::ok(&list_after),
+        ]);
+
+        let found = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap();
+
+        assert_eq!(found.number, 31);
+    }
+
+    #[tokio::test]
+    async fn find_or_open_maps_branch_not_pushed_error() {
+        let head_invalid = r#"{"message":"Validation Failed","errors":[{"resource":"PullRequest","field":"head","code":"invalid"}],"documentation_url":"https://docs.github.com/rest/pulls/pulls#create-a-pull-request","status":"422"}"#;
+        let fake = FakeGh::replaying(&[
+            RecordedReply::ok("[]"),
+            RecordedReply::ok(r#"{"default_branch":"main"}"#),
+            RecordedReply::err(1, head_invalid, "gh: Validation Failed (HTTP 422)\n"),
+        ]);
+
+        let error = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            OpenPullRequestError::BranchNotPushed(named) if named == branch()
+        ));
+    }
+
+    #[tokio::test]
+    async fn find_or_open_maps_unreachable_and_unavailable_errors() {
+        let dns_down = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "",
+            "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n",
+        )]);
+        assert!(matches!(
+            dns_down.forge.find_or_open(&repo(), &branch(), "x").await,
+            Err(OpenPullRequestError::ForgeUnreachable(_))
+        ));
+
+        let bad_gateway = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "<html>502 Bad Gateway</html>",
+            "gh: HTTP 502: Bad Gateway\n",
+        )]);
+        assert!(matches!(
+            bad_gateway
+                .forge
+                .find_or_open(&repo(), &branch(), "x")
+                .await,
+            Err(OpenPullRequestError::ForgeUnreachable(_))
+        ));
+
+        let timed_out = FakeGh::sleeping();
+        assert!(matches!(
+            timed_out.forge.find_or_open(&repo(), &branch(), "x").await,
+            Err(OpenPullRequestError::ForgeUnreachable(_))
+        ));
+
+        let not_logged_in = FakeGh::replaying(&[RecordedReply::err(
+            4,
+            "",
+            "To get started with GitHub CLI, please run:  gh auth login\n",
+        )]);
+        assert!(matches!(
+            not_logged_in
+                .forge
+                .find_or_open(&repo(), &branch(), "x")
+                .await,
+            Err(OpenPullRequestError::Unavailable(_))
+        ));
+
+        let missing_gh = GithubForge::with_program("/nowhere/gh");
+        assert!(matches!(
+            missing_gh.find_or_open(&repo(), &branch(), "x").await,
+            Err(OpenPullRequestError::Unavailable(_))
+        ));
+
+        let bad_json = FakeGh::replaying(&[RecordedReply::ok("not-json")]);
+        assert!(matches!(
+            bad_json.forge.find_or_open(&repo(), &branch(), "x").await,
+            Err(OpenPullRequestError::Unavailable(_))
+        ));
+
+        let bad_remote = RepoSource {
+            name: RepoName::parse("plumage").unwrap(),
+            remote: RemoteAddress::new("/tmp/local-only"),
+            checks: Vec::new(),
+        };
+        let unused = FakeGh::replaying(&[]);
+        assert!(matches!(
+            unused.forge.find_or_open(&bad_remote, &branch(), "x").await,
+            Err(OpenPullRequestError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn ci_at_reads_check_runs_for_exact_commit() {
+        let empty_checks = r#"[{"total_count":0,"check_runs":[]}]"#;
+        let empty_status = r#"{"state":"pending","total_count":0,"statuses":[]}"#;
+        let nothing_yet = FakeGh::replaying(&[
+            RecordedReply::ok(empty_checks),
+            RecordedReply::ok(empty_status),
+        ]);
+        assert_eq!(
+            nothing_yet
+                .forge
+                .ci_at(&repo(), &commit("a"))
+                .await
+                .unwrap(),
+            CiState::Pending
+        );
+        assert_eq!(
+            nothing_yet.calls(),
+            vec![
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "--paginate",
+                    "--slurp",
+                    "-X",
+                    "GET",
+                    &format!("repos/plumage-dev/plumage/commits/{}/check-runs", sha("a")),
+                    "-f",
+                    "filter=latest",
+                    "-f",
+                    "per_page=100",
+                ],
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "-X",
+                    "GET",
+                    &format!("repos/plumage-dev/plumage/commits/{}/status", sha("a")),
+                ],
+            ]
+        );
+
+        let passed_paginated = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"success"},{"status":"completed","conclusion":"neutral"}]},{"total_count":3,"check_runs":[{"status":"completed","conclusion":"skipped"}]}]"#;
+        let passed = FakeGh::replaying(&[
+            RecordedReply::ok(passed_paginated),
+            RecordedReply::ok(empty_status),
+        ]);
+        assert_eq!(
+            passed.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Passed
+        );
+
+        let in_progress = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"success"},{"status":"in_progress","conclusion":null}]}]"#;
+        let pending = FakeGh::replaying(&[
+            RecordedReply::ok(in_progress),
+            RecordedReply::ok(empty_status),
+        ]);
+        assert_eq!(
+            pending.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Pending
+        );
+
+        let failed_and_running = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"failure"},{"status":"queued","conclusion":null}]}]"#;
+        let failed = FakeGh::replaying(&[
+            RecordedReply::ok(failed_and_running),
+            RecordedReply::ok(empty_status),
+        ]);
+        assert_eq!(
+            failed.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Failed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_combines_check_runs_with_commit_statuses() {
+        let empty_checks = r#"[{"total_count":0,"check_runs":[]}]"#;
+        let passed_checks =
+            r#"[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"success"}]}]"#;
+
+        let status_failed =
+            r#"{"state":"failure","total_count":1,"statuses":[{"state":"failure"}]}"#;
+        let failed_by_status = FakeGh::replaying(&[
+            RecordedReply::ok(passed_checks),
+            RecordedReply::ok(status_failed),
+        ]);
+        assert_eq!(
+            failed_by_status
+                .forge
+                .ci_at(&repo(), &commit("a"))
+                .await
+                .unwrap(),
+            CiState::Failed
+        );
+
+        let status_pending =
+            r#"{"state":"pending","total_count":1,"statuses":[{"state":"pending"}]}"#;
+        let pending_by_status = FakeGh::replaying(&[
+            RecordedReply::ok(passed_checks),
+            RecordedReply::ok(status_pending),
+        ]);
+        assert_eq!(
+            pending_by_status
+                .forge
+                .ci_at(&repo(), &commit("a"))
+                .await
+                .unwrap(),
+            CiState::Pending
+        );
+
+        let status_passed =
+            r#"{"state":"success","total_count":1,"statuses":[{"state":"success"}]}"#;
+        let passed_by_status_only = FakeGh::replaying(&[
+            RecordedReply::ok(empty_checks),
+            RecordedReply::ok(status_passed),
+        ]);
+        assert_eq!(
+            passed_by_status_only
+                .forge
+                .ci_at(&repo(), &commit("a"))
+                .await
+                .unwrap(),
+            CiState::Passed
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_maps_unknown_commit_unreachable_and_unavailable_errors() {
+        let no_commit_422 = format!(
+            r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,
+            sha("c")
+        );
+        let unknown = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            &no_commit_422,
+            &format!("gh: No commit found for SHA: {} (HTTP 422)\n", sha("c")),
+        )]);
+        assert!(matches!(
+            unknown.forge.ci_at(&repo(), &commit("c")).await,
+            Err(ReadCiError::UnknownCommit(id)) if id == commit("c")
+        ));
+
+        let rate_limited = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"API rate limit exceeded for user ID 1.","status":"403"}"#,
+            "gh: API rate limit exceeded for user ID 1. (HTTP 403)\n",
+        )]);
+        assert!(matches!(
+            rate_limited.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::ForgeUnreachable(_))
+        ));
+
+        let service_down = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "",
+            "gh: 503 Service Unavailable (HTTP 503)\n",
+        )]);
+        assert!(matches!(
+            service_down.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::ForgeUnreachable(_))
+        ));
+
+        let repo_not_found = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Not Found","status":"404"}"#,
+            "gh: Not Found (HTTP 404)\n",
+        )]);
+        assert!(matches!(
+            repo_not_found.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+
+        let bad_auth = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Bad credentials","status":"401"}"#,
+            "gh: Bad credentials (HTTP 401)\n",
+        )]);
+        assert!(matches!(
+            bad_auth.forge.ci_at(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_always_requests_merge_commit_with_expected_head_sha() {
+        let merged_reply = format!(
+            r#"{{"sha":"{}","merged":true,"message":"Pull Request successfully merged"}}"#,
+            sha("f")
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&merged_reply)]);
+
+        let landed = fake.forge.merge(&repo(), 42, &commit("a")).await.unwrap();
+
+        assert_eq!(landed, commit("f"));
+        assert_eq!(
+            fake.calls(),
+            vec![vec![
+                "api",
+                "--hostname",
+                "github.com",
+                "-X",
+                "PUT",
+                "repos/plumage-dev/plumage/pulls/42/merge",
+                "-f",
+                "merge_method=merge",
+                "-f",
+                &format!("sha={}", sha("a")),
+            ]]
+        );
+    }
+
+    #[tokio::test]
+    async fn merge_maps_head_moved_error() {
+        let head_modified = r#"{"message":"Head branch was modified. Review and try the merge again.","status":"409"}"#;
+        let moved_pr = pr_detail_json(42, "open", false, Some(true), "clean", &sha("b"));
+        let fake = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                head_modified,
+                "gh: Head branch was modified. Review and try the merge again. (HTTP 409)\n",
+            ),
+            RecordedReply::ok(&moved_pr),
+        ]);
+
+        let error = fake
+            .forge
+            .merge(&repo(), 42, &commit("a"))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            MergeError::HeadMoved { now_at } if now_at == commit("b")
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_maps_already_merged_error_from_405_and_from_pr_state() {
+        let direct_405 = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Pull Request is already merged","status":"405"}"#,
+            "gh: Pull Request is already merged (HTTP 405)\n",
+        )]);
+        assert!(matches!(
+            direct_405.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::AlreadyMerged)
+        ));
+
+        let merged_pr = pr_detail_json(42, "closed", true, Some(false), "unknown", &sha("a"));
+        let via_not_mergeable = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Pull Request is not mergeable","status":"405"}"#,
+                "gh: Pull Request is not mergeable (HTTP 405)\n",
+            ),
+            RecordedReply::ok(&merged_pr),
+        ]);
+        assert!(matches!(
+            via_not_mergeable
+                .forge
+                .merge(&repo(), 42, &commit("a"))
+                .await,
+            Err(MergeError::AlreadyMerged)
+        ));
+
+        let via_409 = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Head branch was modified. Review and try the merge again.","status":"409"}"#,
+                "gh: Head branch was modified. Review and try the merge again. (HTTP 409)\n",
+            ),
+            RecordedReply::ok(&merged_pr),
+        ]);
+        assert!(matches!(
+            via_409.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::AlreadyMerged)
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_maps_conflict_error() {
+        let dirty_pr = pr_detail_json(42, "open", false, Some(false), "dirty", &sha("a"));
+        let fake = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Pull Request is not mergeable","status":"405"}"#,
+                "gh: Pull Request is not mergeable (HTTP 405)\n",
+            ),
+            RecordedReply::ok(&dirty_pr),
+        ]);
+
+        assert!(matches!(
+            fake.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Conflict)
+        ));
+
+        let conflict_409 = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Merge conflict","status":"409"}"#,
+                "gh: Merge conflict (HTTP 409)\n",
+            ),
+            RecordedReply::ok(&dirty_pr),
+        ]);
+
+        assert!(matches!(
+            conflict_409.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Conflict)
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_maps_method_not_allowed_error() {
+        let merge_commits_disabled = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Merge commits are not allowed on this repository.","status":"405"}"#,
+            "gh: Merge commits are not allowed on this repository. (HTTP 405)\n",
+        )]);
+        assert!(matches!(
+            merge_commits_disabled
+                .forge
+                .merge(&repo(), 42, &commit("a"))
+                .await,
+            Err(MergeError::MethodNotAllowed)
+        ));
+
+        let blocked_pr = pr_detail_json(42, "open", false, Some(true), "blocked", &sha("a"));
+        let blocked = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Pull Request is not mergeable","status":"405"}"#,
+                "gh: Pull Request is not mergeable (HTTP 405)\n",
+            ),
+            RecordedReply::ok(&blocked_pr),
+        ]);
+        assert!(matches!(
+            blocked.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::MethodNotAllowed)
+        ));
+
+        let closed_unmerged_pr =
+            pr_detail_json(42, "closed", false, Some(false), "unknown", &sha("a"));
+        let closed = FakeGh::replaying(&[
+            RecordedReply::err(
+                1,
+                r#"{"message":"Pull Request is not mergeable","status":"405"}"#,
+                "gh: Pull Request is not mergeable (HTTP 405)\n",
+            ),
+            RecordedReply::ok(&closed_unmerged_pr),
+        ]);
+        assert!(matches!(
+            closed.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::MethodNotAllowed)
+        ));
+
+        let required_checks = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Required status check \"ci\" is expected.","status":"405"}"#,
+            "gh: Required status check \"ci\" is expected. (HTTP 405)\n",
+        )]);
+        assert!(matches!(
+            required_checks.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::MethodNotAllowed)
+        ));
+
+        let merge_queue = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Pull request must be merged via merge queue","status":"422"}"#,
+            "gh: Pull request must be merged via merge queue (HTTP 422)\n",
+        )]);
+        assert!(matches!(
+            merge_queue.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::MethodNotAllowed)
+        ));
+    }
+
+    #[tokio::test]
+    async fn merge_maps_unreachable_and_unavailable_errors() {
+        let network_error = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "",
+            "Put \"https://api.github.com/repos/plumage-dev/plumage/pulls/42/merge\": dial tcp: lookup api.github.com: no such host\n",
+        )]);
+        assert!(matches!(
+            network_error.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::ForgeUnreachable(_))
+        ));
+
+        let too_many_requests = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"You have exceeded a secondary rate limit.","status":"429"}"#,
+            "gh: You have exceeded a secondary rate limit. (HTTP 429)\n",
+        )]);
+        assert!(matches!(
+            too_many_requests
+                .forge
+                .merge(&repo(), 42, &commit("a"))
+                .await,
+            Err(MergeError::ForgeUnreachable(_))
+        ));
+
+        let timed_out = FakeGh::sleeping();
+        assert!(matches!(
+            timed_out.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::ForgeUnreachable(_))
+        ));
+
+        let not_confirmed = FakeGh::replaying(&[RecordedReply::ok(
+            r#"{"sha":"","merged":false,"message":"Not merged"}"#,
+        )]);
+        assert!(matches!(
+            not_confirmed.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Unavailable(_))
+        ));
+
+        let not_found = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            r#"{"message":"Not Found","status":"404"}"#,
+            "gh: Not Found (HTTP 404)\n",
+        )]);
+        assert!(matches!(
+            not_found.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Unavailable(_))
+        ));
+
+        let unauthenticated = FakeGh::replaying(&[RecordedReply::err(
+            4,
+            "",
+            "To get started with GitHub CLI, please run:  gh auth login\n",
+        )]);
+        assert!(matches!(
+            unauthenticated.forge.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Unavailable(_))
+        ));
+
+        let missing_gh = GithubForge::with_program("/nowhere/gh");
+        assert!(matches!(
+            missing_gh.merge(&repo(), 42, &commit("a")).await,
+            Err(MergeError::Unavailable(_))
+        ));
+    }
+}

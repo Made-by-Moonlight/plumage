@@ -1,0 +1,483 @@
+mod fault;
+mod gh;
+mod remote;
+mod wire;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use plumage_client_app::{
+    CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError, RepoSource,
+};
+use plumage_kernel::{BranchName, CommitId, Fault};
+
+use crate::fault::GithubFault;
+use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
+use crate::remote::Repository;
+use crate::wire::{
+    CheckRunsResponse, CombinedStatus, MergeResponse, PullRequestSummary, RepositoryInfo,
+    aggregate_ci, decode_json,
+};
+
+#[derive(Debug, Clone)]
+pub struct GithubForge {
+    gh: GhCli,
+}
+
+impl Default for GithubForge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl GithubForge {
+    pub fn new() -> Self {
+        Self { gh: GhCli::new() }
+    }
+
+    pub fn with_program(program: impl Into<PathBuf>) -> Self {
+        Self {
+            gh: GhCli::with_program(program.into()),
+        }
+    }
+
+    #[must_use]
+    pub fn with_timeout(mut self, limit: Duration) -> Self {
+        self.gh = self.gh.with_timeout(limit);
+        self
+    }
+
+    async fn find_existing_pull(
+        &self,
+        repo: &Repository,
+        branch: &BranchName,
+    ) -> Result<Option<PullRequest>, OpenPullRequestError> {
+        let endpoint = format!("{}/pulls", repo.api_prefix());
+        let head_filter = format!("head={}:{}", repo.owner, branch.as_str());
+        let stdout = self
+            .gh
+            .api(
+                &repo.host,
+                &endpoint,
+                [
+                    "-X",
+                    "GET",
+                    endpoint.as_str(),
+                    "-f",
+                    head_filter.as_str(),
+                    "-f",
+                    "state=all",
+                    "-f",
+                    "per_page=100",
+                ],
+            )
+            .await
+            .map_err(map_open_failure)?;
+        let pulls: Vec<PullRequestSummary> =
+            decode_json(&endpoint, &stdout).map_err(open_unavailable)?;
+        let mut matching: Vec<PullRequestSummary> = pulls
+            .into_iter()
+            .filter(|pull| pull.head.branch == branch.as_str())
+            .collect();
+        if let Some(pos) = matching.iter().position(PullRequestSummary::is_open) {
+            let open = matching.swap_remove(pos);
+            return open.into_pull_request().map(Some).map_err(open_unavailable);
+        }
+        if let Some(pos) = matching.iter().position(PullRequestSummary::is_merged) {
+            let merged = matching.swap_remove(pos);
+            return merged
+                .into_pull_request()
+                .map(Some)
+                .map_err(open_unavailable);
+        }
+        Ok(None)
+    }
+
+    async fn default_branch(&self, repo: &Repository) -> Result<String, OpenPullRequestError> {
+        let endpoint = repo.api_prefix();
+        let stdout = self
+            .gh
+            .api(&repo.host, &endpoint, ["-X", "GET", endpoint.as_str()])
+            .await
+            .map_err(map_open_failure)?;
+        let info: RepositoryInfo = decode_json(&endpoint, &stdout).map_err(open_unavailable)?;
+        if info.default_branch.trim().is_empty() {
+            return Err(open_unavailable(GithubFault::EmptyDefaultBranch {
+                repo: repo.slug(),
+            }));
+        }
+        Ok(info.default_branch)
+    }
+
+    async fn create_pull(
+        &self,
+        repo: &Repository,
+        branch: &BranchName,
+        base: &str,
+        title: &str,
+    ) -> Result<PullRequest, OpenPullRequestError> {
+        let endpoint = format!("{}/pulls", repo.api_prefix());
+        let title_field = format!("title={title}");
+        let head_field = format!("head={}", branch.as_str());
+        let base_field = format!("base={base}");
+        let created = self
+            .gh
+            .api(
+                &repo.host,
+                &endpoint,
+                [
+                    "-X",
+                    "POST",
+                    endpoint.as_str(),
+                    "-f",
+                    title_field.as_str(),
+                    "-f",
+                    head_field.as_str(),
+                    "-f",
+                    base_field.as_str(),
+                    "-f",
+                    "body=",
+                ],
+            )
+            .await;
+        match created {
+            Ok(stdout) => {
+                let pull: PullRequestSummary =
+                    decode_json(&endpoint, &stdout).map_err(open_unavailable)?;
+                pull.into_pull_request().map_err(open_unavailable)
+            }
+            Err(GhFailure::Api {
+                status: 422,
+                ref errors,
+                ..
+            }) if is_head_branch_missing(errors) => {
+                Err(OpenPullRequestError::BranchNotPushed(branch.clone()))
+            }
+            Err(GhFailure::Api {
+                status: 422,
+                ref message,
+                ref errors,
+                ..
+            }) if is_pull_already_exists(message, errors) => {
+                if let Some(existing) = self.find_existing_pull(repo, branch).await? {
+                    Ok(existing)
+                } else {
+                    Err(open_unavailable(GithubFault::Api {
+                        endpoint,
+                        status: 422,
+                        message: message.clone(),
+                    }))
+                }
+            }
+            Err(failure) => Err(map_open_failure(failure)),
+        }
+    }
+
+    async fn fetch_pull_for_merge(
+        &self,
+        repo: &Repository,
+        number: u64,
+    ) -> Result<PullRequestSummary, MergeError> {
+        let endpoint = format!("{}/pulls/{number}", repo.api_prefix());
+        let stdout = self
+            .gh
+            .api(&repo.host, &endpoint, ["-X", "GET", endpoint.as_str()])
+            .await
+            .map_err(map_merge_failure)?;
+        decode_json(&endpoint, &stdout).map_err(merge_unavailable)
+    }
+
+    async fn diagnose_merge_refusal(
+        &self,
+        repo: &Repository,
+        number: u64,
+        expected_head: &CommitId,
+        status: u16,
+        endpoint: String,
+        message: String,
+    ) -> MergeError {
+        let pull = match self.fetch_pull_for_merge(repo, number).await {
+            Ok(pull) => pull,
+            Err(error) => return error,
+        };
+        if pull.is_merged() {
+            return MergeError::AlreadyMerged;
+        }
+        let actual_head = match pull.head_commit() {
+            Ok(commit) => commit,
+            Err(fault) => return merge_unavailable(fault),
+        };
+        if actual_head != *expected_head {
+            return MergeError::HeadMoved {
+                now_at: actual_head,
+            };
+        }
+        if pull.has_conflict() || message.to_ascii_lowercase().contains("conflict") {
+            return MergeError::Conflict;
+        }
+        if status == 405 {
+            return MergeError::MethodNotAllowed;
+        }
+        merge_unavailable(GithubFault::Api {
+            endpoint,
+            status,
+            message,
+        })
+    }
+}
+
+impl Forge for GithubForge {
+    async fn find_or_open(
+        &self,
+        repo: &RepoSource,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<PullRequest, OpenPullRequestError> {
+        let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
+        if let Some(existing) = self.find_existing_pull(&parsed, branch).await? {
+            return Ok(existing);
+        }
+        let base = self.default_branch(&parsed).await?;
+        self.create_pull(&parsed, branch, &base, title).await
+    }
+
+    async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let checks_endpoint = format!("{}/commits/{}/check-runs", parsed.api_prefix(), commit);
+        let checks_stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &checks_endpoint,
+                [
+                    "--paginate",
+                    "--slurp",
+                    "-X",
+                    "GET",
+                    checks_endpoint.as_str(),
+                    "-f",
+                    "filter=latest",
+                    "-f",
+                    "per_page=100",
+                ],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let check_runs: CheckRunsResponse =
+            decode_json(&checks_endpoint, &checks_stdout).map_err(ci_unavailable)?;
+
+        let status_endpoint = format!("{}/commits/{}/status", parsed.api_prefix(), commit);
+        let status_stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &status_endpoint,
+                ["-X", "GET", status_endpoint.as_str()],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let combined: CombinedStatus =
+            decode_json(&status_endpoint, &status_stdout).map_err(ci_unavailable)?;
+
+        Ok(aggregate_ci(&check_runs.into_runs(), &combined))
+    }
+
+    async fn merge(
+        &self,
+        repo: &RepoSource,
+        number: u64,
+        head: &CommitId,
+    ) -> Result<CommitId, MergeError> {
+        let parsed = Repository::parse(&repo.remote).map_err(merge_unavailable)?;
+        let endpoint = format!("{}/pulls/{number}/merge", parsed.api_prefix());
+        let sha_field = format!("sha={head}");
+        let merged = self
+            .gh
+            .api(
+                &parsed.host,
+                &endpoint,
+                [
+                    "-X",
+                    "PUT",
+                    endpoint.as_str(),
+                    "-f",
+                    "merge_method=merge",
+                    "-f",
+                    sha_field.as_str(),
+                ],
+            )
+            .await;
+
+        let stdout = match merged {
+            Ok(stdout) => stdout,
+            Err(GhFailure::Api {
+                status: 405,
+                endpoint,
+                message,
+                errors: _,
+            }) => {
+                let lower = message.to_ascii_lowercase();
+                if lower.contains("already merged") {
+                    return Err(MergeError::AlreadyMerged);
+                }
+                if lower.contains("not allowed on this repository")
+                    || lower.contains("merge commits are not allowed")
+                {
+                    return Err(MergeError::MethodNotAllowed);
+                }
+                if lower.contains("not mergeable") {
+                    return Err(self
+                        .diagnose_merge_refusal(&parsed, number, head, 405, endpoint, message)
+                        .await);
+                }
+                if lower.contains("conflict") {
+                    return Err(MergeError::Conflict);
+                }
+                return Err(MergeError::MethodNotAllowed);
+            }
+            Err(GhFailure::Api {
+                status: 409,
+                endpoint,
+                message,
+                errors: _,
+            }) => {
+                return Err(self
+                    .diagnose_merge_refusal(&parsed, number, head, 409, endpoint, message)
+                    .await);
+            }
+            Err(GhFailure::Api {
+                status: 422,
+                endpoint,
+                message,
+                errors: _,
+            }) => {
+                let lower = message.to_ascii_lowercase();
+                if lower.contains("merge queue")
+                    || lower.contains("merge method")
+                    || lower.contains("not allowed")
+                {
+                    return Err(MergeError::MethodNotAllowed);
+                }
+                return Err(merge_unavailable(GithubFault::Api {
+                    endpoint,
+                    status: 422,
+                    message,
+                }));
+            }
+            Err(failure) => return Err(map_merge_failure(failure)),
+        };
+
+        let response: MergeResponse = decode_json(&endpoint, &stdout).map_err(merge_unavailable)?;
+        if !response.merged {
+            return Err(merge_unavailable(GithubFault::MergeNotConfirmed {
+                message: response.message,
+            }));
+        }
+        CommitId::parse(&response.sha)
+            .map_err(|source| GithubFault::BadCommitId {
+                raw: response.sha,
+                source,
+            })
+            .map_err(merge_unavailable)
+    }
+}
+
+fn is_head_branch_missing(errors: &[ApiErrorDetail]) -> bool {
+    errors.iter().any(|detail| {
+        detail
+            .field
+            .as_deref()
+            .is_some_and(|field| field.eq_ignore_ascii_case("head"))
+            && detail.code.as_deref().is_some_and(|code| {
+                code.eq_ignore_ascii_case("invalid") || code.eq_ignore_ascii_case("missing")
+            })
+    })
+}
+
+fn is_pull_already_exists(message: &str, errors: &[ApiErrorDetail]) -> bool {
+    if message
+        .to_ascii_lowercase()
+        .contains("pull request already exists")
+    {
+        return true;
+    }
+    errors.iter().any(|detail| {
+        detail.message.as_deref().is_some_and(|text| {
+            text.to_ascii_lowercase()
+                .contains("pull request already exists")
+        })
+    })
+}
+
+fn open_unavailable(fault: GithubFault) -> OpenPullRequestError {
+    OpenPullRequestError::Unavailable(Fault::new(fault))
+}
+
+fn ci_unavailable(fault: GithubFault) -> ReadCiError {
+    ReadCiError::Unavailable(Fault::new(fault))
+}
+
+fn merge_unavailable(fault: GithubFault) -> MergeError {
+    MergeError::Unavailable(Fault::new(fault))
+}
+
+fn map_open_failure(failure: GhFailure) -> OpenPullRequestError {
+    match failure {
+        GhFailure::Unreachable(reason) => OpenPullRequestError::ForgeUnreachable(reason),
+        GhFailure::Api {
+            endpoint,
+            status,
+            message,
+            errors: _,
+        } => open_unavailable(GithubFault::Api {
+            endpoint,
+            status,
+            message,
+        }),
+        GhFailure::Fault(fault) => open_unavailable(fault),
+    }
+}
+
+fn map_ci_failure(failure: GhFailure, commit: &CommitId) -> ReadCiError {
+    match failure {
+        GhFailure::Unreachable(reason) => ReadCiError::ForgeUnreachable(reason),
+        GhFailure::Api {
+            endpoint,
+            status,
+            message,
+            errors: _,
+        } => {
+            let lower = message.to_ascii_lowercase();
+            let unknown_commit = (status == 422 || status == 404)
+                && (lower.contains("no commit found")
+                    || (status == 422 && lower.contains("unprocessable")));
+            if unknown_commit {
+                ReadCiError::UnknownCommit(commit.clone())
+            } else {
+                ci_unavailable(GithubFault::Api {
+                    endpoint,
+                    status,
+                    message,
+                })
+            }
+        }
+        GhFailure::Fault(fault) => ci_unavailable(fault),
+    }
+}
+
+fn map_merge_failure(failure: GhFailure) -> MergeError {
+    match failure {
+        GhFailure::Unreachable(reason) => MergeError::ForgeUnreachable(reason),
+        GhFailure::Api {
+            endpoint,
+            status,
+            message,
+            errors: _,
+        } => merge_unavailable(GithubFault::Api {
+            endpoint,
+            status,
+            message,
+        }),
+        GhFailure::Fault(fault) => merge_unavailable(fault),
+    }
+}
