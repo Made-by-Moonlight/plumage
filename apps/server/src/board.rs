@@ -5,16 +5,16 @@ use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
     ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
-    ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportUsage, RequestContext, SaveProgress,
-    SetPrice, Submission, SubmitItem, ThreadStore, Tracker, UsageStore, WithdrawItem,
+    ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage, RequestContext,
+    SaveProgress, SetPrice, Submission, SubmitItem, ThreadStore, Tracker, UsageStore, WithdrawItem,
     WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, Tag, Title,
-    UnixMillis,
+    AnswerText, BranchName, CommitId, ItemName, Line, Phase, PlumeName, Prose, QuestionId, Remark,
+    Tag, Title, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -136,6 +136,35 @@ fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
                 commit,
             },
         }),
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Reported {
+    item: ItemName,
+    plume: PlumeName,
+    phase: Phase,
+    line: Line,
+    issue: Option<Line>,
+}
+
+fn reported(request: &pb::ReportStatusRequest) -> Result<Reported, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let line = reader.one("line", Line::parse(&request.line));
+    let issue = reader.optional("issue", &request.issue, Line::parse);
+    let phase = reader.one("phase", wire::phase(request.phase));
+    match (item, plume, line, phase) {
+        (Some(item), Some(plume), Some(line), Some(phase)) if reader.violations.is_empty() => {
+            Ok(Reported {
+                item,
+                plume,
+                phase,
+                line,
+                issue,
+            })
+        }
         _ => Err(status::invalid(&reader.violations)),
     }
 }
@@ -505,6 +534,27 @@ where
         .await
         .map_err(|error| status::save_progress(&error))?;
         Ok(Response::new(pb::SaveProgressResponse {}))
+    }
+
+    async fn report_status(
+        &self,
+        request: Request<pb::ReportStatusRequest>,
+    ) -> Result<Response<pb::ReportStatusResponse>, Status> {
+        let Reported {
+            item,
+            plume,
+            phase,
+            line,
+            issue,
+        } = reported(request.get_ref())?;
+        ReportStatus {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&item, &plume, phase, &line, issue.as_ref())
+        .await
+        .map_err(|error| status::report_status(&error))?;
+        Ok(Response::new(pb::ReportStatusResponse {}))
     }
 
     async fn submit_item(

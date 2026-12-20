@@ -1,5 +1,5 @@
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, PlumeName, Prose, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Line, Phase, PlumeName, Prose, UnixMillis,
 };
 
 const MOST_OUTPUT: usize = 100_000;
@@ -24,6 +24,15 @@ impl ProgressNote {
     pub fn names_work(&self) -> bool {
         self.branch.is_some() || self.commit.is_some()
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusReport {
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub phase: Phase,
+    pub line: Line,
+    pub issue: Option<Line>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

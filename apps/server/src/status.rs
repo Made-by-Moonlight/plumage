@@ -9,8 +9,8 @@ use plumage_backend_app::{
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
-    ReportUsageError, RequestContextError, SaveProgressError, SetPriceError, SubmitItemError,
-    WithdrawItemError, WithdrawQuestionError,
+    ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
+    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -272,6 +272,25 @@ pub fn save_progress(error: &SaveProgressError) -> Status {
         }
         SaveProgressError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         SaveProgressError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_status(error: &ReportStatusError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReportStatusError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        ReportStatusError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        ReportStatusError::ClaimedByOther { by } => claimed_by(by),
+        ReportStatusError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        ReportStatusError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        ReportStatusError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        ReportStatusError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -935,8 +954,8 @@ mod tests {
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
-        ReportUsageError, RequestContextError, SaveProgressError, SetPriceError, SubmitItemError,
-        WithdrawItemError, WithdrawQuestionError,
+        ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
+        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::Replaced;
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
@@ -1370,6 +1389,40 @@ mod tests {
             (
                 "SaveProgressError::Unavailable",
                 super::save_progress(&SaveProgressError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_report_status_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "ReportStatusError::NotFound",
+                super::report_status(&ReportStatusError::NotFound)
+            ),
+            (
+                "ReportStatusError::NotClaimed",
+                super::report_status(&ReportStatusError::NotClaimed)
+            ),
+            (
+                "ReportStatusError::ClaimedByOther",
+                super::report_status(&ReportStatusError::ClaimedByOther { by: tawny() }),
+            ),
+            (
+                "ReportStatusError::LeaseExpired",
+                super::report_status(&ReportStatusError::LeaseExpired)
+            ),
+            (
+                "ReportStatusError::AlreadyDone",
+                super::report_status(&ReportStatusError::AlreadyDone)
+            ),
+            (
+                "ReportStatusError::Contended",
+                super::report_status(&ReportStatusError::Contended)
+            ),
+            (
+                "ReportStatusError::Unavailable",
+                super::report_status(&ReportStatusError::Unavailable(fault()))
             ),
         ]));
     }

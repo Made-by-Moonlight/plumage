@@ -2,11 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, ItemKind, ItemLevel, ItemName, PlumeName, QuestionId, ReleaseReason, Tag, Title,
-    UnixMillis, Verdict,
+    Craft, ItemKind, ItemLevel, ItemName, Line, Phase, PlumeName, QuestionId, ReleaseReason, Tag,
+    Title, UnixMillis, Verdict,
 };
 
-use crate::{Brief, Links, ProgressEntry, ProgressNote, Question};
+use crate::{Brief, Links, ProgressEntry, ProgressNote, Question, StatusReport};
 use plumage_kernel::Withdrawal;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -367,6 +367,24 @@ impl Item {
         Ok((item, entry))
     }
 
+    pub fn report_status(
+        &self,
+        plume: &PlumeName,
+        now: UnixMillis,
+        phase: Phase,
+        line: Line,
+        issue: Option<Line>,
+    ) -> Result<StatusReport, HoldError> {
+        self.held_by(plume, now)?;
+        Ok(StatusReport {
+            by: plume.clone(),
+            at: now,
+            phase,
+            line,
+            issue,
+        })
+    }
+
     pub(crate) fn worked_on_by(&self, plume: &PlumeName) -> Item {
         let mut item = self.clone();
         item.built_by.insert(plume.clone());
@@ -405,7 +423,8 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        BranchName, ItemKind, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Title, UnixMillis,
+        BranchName, ItemKind, ItemName, Line, Outcome, Phase, PlumeName, Prose, ReleaseReason,
+        Title, UnixMillis,
     };
 
     use super::{
@@ -481,6 +500,30 @@ mod tests {
             claimed.log(&plume("tawny"), at(70), note),
             Err(HoldError::LeaseExpired)
         );
+    }
+
+    #[test]
+    fn only_the_holder_reports_status_and_the_item_stays_as_it_was() {
+        let say = |item: &Item, who: &str, now| {
+            item.report_status(
+                &plume(who),
+                at(now),
+                Phase::Building,
+                Line::parse("Writing the job.").unwrap(),
+                None,
+            )
+        };
+        let claimed = work()
+            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
+            .unwrap();
+        let report = say(&claimed, "tawny", 20).unwrap();
+        assert_eq!((report.by, report.at), (plume("tawny"), at(20)));
+        assert_eq!(say(&work(), "tawny", 20), Err(HoldError::NotClaimed));
+        assert_eq!(
+            say(&claimed, "snowy", 20),
+            Err(HoldError::ClaimedByOther { by: plume("tawny") })
+        );
+        assert_eq!(say(&claimed, "tawny", 70), Err(HoldError::LeaseExpired));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use plumage_kernel::{
 
 use crate::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Submission,
+    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, StatusSaid, Submission,
 };
 
 /// Loading the board failed.
@@ -131,6 +131,31 @@ pub enum ActOnClaimError {
 /// Adding a note to an item failed.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveProgressError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Saying how the work goes failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReportStatusError {
     #[error("there is no item with this name")]
     NotFound,
     #[error("nobody holds this item")]
@@ -850,6 +875,58 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::NeededBy { .. }
                 | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => SaveProgressError::ServerMisbehaved(None),
+            })
+    }
+
+    pub async fn report_status(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        said: &StatusSaid,
+    ) -> Result<(), ReportStatusError> {
+        self.api
+            .report_status(name, plume, said)
+            .await
+            .map_err(|error| match error {
+                BoardApiError::NotFound => ReportStatusError::NotFound,
+                BoardApiError::NotClaimed => ReportStatusError::NotClaimed,
+                BoardApiError::ClaimedByOther { by } => ReportStatusError::ClaimedByOther { by },
+                BoardApiError::LeaseExpired => ReportStatusError::LeaseExpired,
+                BoardApiError::ItemDone => ReportStatusError::AlreadyDone,
+                BoardApiError::Contended => ReportStatusError::Contended,
+                BoardApiError::InvalidFields(fields) => ReportStatusError::InvalidFields(fields),
+                BoardApiError::Unreachable(fault) => ReportStatusError::ServerUnreachable(fault),
+                BoardApiError::BoardUnavailable => ReportStatusError::BoardUnavailable,
+                BoardApiError::BadResponse(fault) => {
+                    ReportStatusError::ServerMisbehaved(Some(fault))
+                }
+                BoardApiError::AlreadyExists
+                | BoardApiError::UnknownVerifiedItem
+                | BoardApiError::VerifiesAVerification
+                | BoardApiError::MissingOutcome
+                | BoardApiError::UnknownLinkedItem(_)
+                | BoardApiError::OwnWork
+                | BoardApiError::NeedsPerson
+                | BoardApiError::MissingVerdict
+                | BoardApiError::VerdictOnWork
+                | BoardApiError::MissingCommit
+                | BoardApiError::WorkNotBuilt
+                | BoardApiError::OtherCommit
+                | BoardApiError::ChecksOnVerification
+                | BoardApiError::NotSubmitted
+                | BoardApiError::ChecksDiffer
+                | BoardApiError::AwaitsAnswer { .. }
+                | BoardApiError::QuestionNotFound
+                | BoardApiError::AlreadyAnswered { .. }
+                | BoardApiError::QuestionWithdrawn { .. }
+                | BoardApiError::ContextAlreadyWanted { .. }
+                | BoardApiError::Withdrawn { .. }
+                | BoardApiError::NeedsItself
+                | BoardApiError::OutcomeOnVerification
+                | BoardApiError::HasHistory { .. }
+                | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
+                | BoardApiError::QuestionOpen { .. } => ReportStatusError::ServerMisbehaved(None),
             })
     }
 

@@ -1,7 +1,8 @@
 use std::future::Future;
 
 use plumage_backend_domain::{
-    DesignUsage, Item, ModelPrice, Noted, ProgressEntry, Question, SessionUsage, WorkResult,
+    DesignUsage, Item, ModelPrice, Noted, ProgressEntry, Question, SessionUsage, StatusReport,
+    WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
@@ -64,6 +65,8 @@ pub struct Detail {
     pub item: Item,
     /// Oldest first.
     pub progress: Vec<ProgressEntry>,
+    /// The last thing the holder said about how it is going, which is not in the progress log.
+    pub status: Option<StatusReport>,
     pub result: Option<WorkResult>,
     /// Oldest first. Only the last one may be open.
     pub questions: Vec<Question>,
@@ -79,6 +82,8 @@ pub struct Change {
     pub expected: Option<Revision>,
     /// Goes at the end of the item's progress log. Nothing changes or removes an entry.
     pub progress: Option<ProgressEntry>,
+    /// Takes the place of the item's status.
+    pub status: Option<StatusReport>,
     /// Takes the place of the item's result.
     pub result: Option<WorkResult>,
     /// Takes the place of the item's question with this id, or is a new one. Turns are only ever
@@ -94,6 +99,7 @@ impl Change {
             item,
             expected,
             progress: None,
+            status: None,
             result: None,
             question: None,
             edit: None,

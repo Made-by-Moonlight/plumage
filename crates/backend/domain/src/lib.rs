@@ -22,7 +22,8 @@ pub use cost::{
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{
-    CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, WorkResult,
+    CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, StatusReport,
+    WorkResult,
 };
 pub use hold::FailedVerdict;
 pub use item::{

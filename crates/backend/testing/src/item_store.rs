@@ -9,7 +9,8 @@ use plumage_backend_app::{
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{
-    DesignUsage, Item, ItemState, ModelPrice, ProgressEntry, Question, SessionUsage, WorkResult,
+    DesignUsage, Item, ItemState, ModelPrice, ProgressEntry, Question, SessionUsage, StatusReport,
+    WorkResult,
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
@@ -24,6 +25,7 @@ struct Entry {
     revision: Revision,
     item: Item,
     progress: Vec<ProgressEntry>,
+    status: Option<StatusReport>,
     result: Option<WorkResult>,
     questions: Vec<Question>,
     edits: Vec<ItemEdit>,
@@ -41,6 +43,7 @@ impl Entry {
         Detail {
             item: self.item.clone(),
             progress: self.progress.clone(),
+            status: self.status.clone(),
             result: self.result.clone(),
             questions: self.questions.clone(),
             edits: self.edits.clone(),
@@ -162,6 +165,7 @@ impl InMemoryItemStore {
                 revision: Revision::FIRST,
                 item: item.clone(),
                 progress: Vec::new(),
+                status: None,
                 result: None,
                 questions: Vec::new(),
                 edits: Vec::new(),
@@ -291,9 +295,15 @@ fn applied(
         if before.as_ref().map(|entry| entry.revision) != change.expected {
             return Err(UpdateError::Stale);
         }
-        let (progress, result, mut questions, edits) = before
-            .map_or_else(Default::default, |entry| {
-                (entry.progress, entry.result, entry.questions, entry.edits)
+        let (progress, status, result, mut questions, edits) =
+            before.map_or_else(Default::default, |entry| {
+                (
+                    entry.progress,
+                    entry.status,
+                    entry.result,
+                    entry.questions,
+                    entry.edits,
+                )
             });
         if let Some(question) = &change.question {
             questions.retain(|known| known.id != question.id);
@@ -309,6 +319,7 @@ fn applied(
                     .into_iter()
                     .chain(change.progress.clone())
                     .collect(),
+                status: change.status.clone().or(status),
                 result: change.result.clone().or(result),
                 questions,
                 edits: edits.into_iter().chain(change.edit.clone()).collect(),
