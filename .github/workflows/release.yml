@@ -4,18 +4,6 @@ on:
   push:
     tags: ['v*']
   pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - apps/gui/linux/**
-      - apps/gui/macos/**
-      - apps/tray/**
-      - crates/client/adapters/acp/bundles/**
-      - crates/client/adapters/acp/harnesses.toml
-      - Cargo.toml
-      - justfile
-      - mise.toml
-      - packages/core_bridge/**
-      - tools/release/**
 
 permissions:
   contents: read
