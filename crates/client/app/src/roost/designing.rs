@@ -236,6 +236,7 @@ fn unwritten_because(ending: &Ending) -> String {
         }
         Ending::Turn(last_words) => format!("ended without replying: {last_words:?}"),
         Ending::Failed(why) => format!("broke off: {why}"),
+        Ending::UsageLimited(said) => format!("reached the harness's usage limit: {said}"),
         Ending::LoggedOut(needed) => format!("needs a login: {}", full_reason(needed)),
         Ending::Lingered | Ending::RanTooLong => "ran for too long".to_owned(),
         Ending::Quiet => "went quiet".to_owned(),

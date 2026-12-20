@@ -413,6 +413,7 @@ impl<P: RoostPorts> Roost<P> {
                 | Trouble::Workspace(_)
                 | Trouble::Damaged(_)
                 | Trouble::Harness(_)
+                | Trouble::UsageLimit(_)
                 | Trouble::Checks(_)
                 | Trouble::Deleting(_)) => RoostControlError::NotEnded(trouble.words()),
             }),

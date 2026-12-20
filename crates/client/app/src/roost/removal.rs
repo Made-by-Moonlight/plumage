@@ -42,6 +42,7 @@ impl<P: RoostPorts> Keeper<P> {
             | Trouble::Workspace(_)
             | Trouble::Damaged(_)
             | Trouble::Harness(_)
+            | Trouble::UsageLimit(_)
             | Trouble::Checks(_)
             | Trouble::Deleting(_) => Farewell::Going,
         });

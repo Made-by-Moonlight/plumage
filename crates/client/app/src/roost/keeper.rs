@@ -729,6 +729,9 @@ impl<P: RoostPorts> Keeper<P> {
                 if let Ending::LoggedOut(needed) = &ending {
                     return Err(Trouble::harness(needed));
                 }
+                if let Ending::UsageLimited(said) = ending {
+                    return Err(Trouble::UsageLimit(said));
+                }
                 let broke_off = matches!(ending, Ending::Failed(_));
                 self.ledger.change(|record| {
                     if broke_off {
@@ -807,6 +810,7 @@ impl<P: RoostPorts> Keeper<P> {
         let how = match ending {
             Ending::Failed(why) => return Err(Trouble::Harness(why)),
             Ending::LoggedOut(needed) => return Err(Trouble::harness(&needed)),
+            Ending::UsageLimited(said) => return Err(Trouble::UsageLimit(said)),
             Ending::ClaimLost => return Ok(Rest::No),
             Ending::Turn(last_words) if last_words.is_empty() => "said nothing".to_owned(),
             Ending::Turn(last_words) => format!("ended with {last_words:?}"),
@@ -930,6 +934,7 @@ fn unfinished_because(ending: &Ending) -> String {
         }
         Ending::Failed(why) => format!("failed: {why}"),
         Ending::LoggedOut(needed) => format!("could not go on: {needed}"),
+        Ending::UsageLimited(said) => format!("reached the harness's usage limit: {said}"),
         Ending::Quiet => "went quiet and was stopped".to_owned(),
         Ending::RanTooLong => "ran for too long and was stopped".to_owned(),
         Ending::Lingered | Ending::ClaimLost => "was stopped".to_owned(),

@@ -307,6 +307,10 @@ pub enum PromptError {
     /// Some harnesses say so only now, and a login can run out in the middle of the work.
     #[error(transparent)]
     LoginRequired(LoginNeeded),
+    /// The account behind the harness has used up what it may use until a reset. The plume is
+    /// not at fault, and trying again before the reset only fails again.
+    #[error("the harness has reached its usage limit: {0}")]
+    UsageLimit(String),
     #[error("the harness failed the prompt: {0}")]
     Failed(String),
     #[error("the harness answered in a way Plumage does not understand")]
