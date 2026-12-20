@@ -251,10 +251,39 @@ impl<P: RoostPorts> Roost<P> {
         Ok(())
     }
 
-    /// Lets plumes here take work from the repo from now on. Adding it again is fine.
+    /// Lets plumes here take work from the repo from now on. Adding it again is fine. A registered
+    /// name given a new remote moves to it, keeping its checks, even while plumes hold items in it.
     pub fn add_repo(&self, repo: &RepoSource) -> Result<(), RoostControlError> {
         let mut known = self.known();
-        self.note_repo(&mut known.repos, repo)?;
+        let moved = known
+            .repos
+            .iter()
+            .find(|registered| registered.name == repo.name && registered.remote != repo.remote)
+            .cloned();
+        match moved {
+            Some(registered) => {
+                let changed: Vec<RepoSource> = known
+                    .repos
+                    .iter()
+                    .map(|one| {
+                        if one.name == repo.name {
+                            RepoSource {
+                                remote: repo.remote.clone(),
+                                ..registered.clone()
+                            }
+                        } else {
+                            one.clone()
+                        }
+                    })
+                    .collect();
+                self.ports
+                    .records()
+                    .set_repos(&changed)
+                    .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+                known.repos = changed;
+            }
+            None => self.note_repo(&mut known.repos, repo)?,
+        }
         for ledger in known.plumes.values() {
             ledger.asks.try_again();
         }

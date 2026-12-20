@@ -106,10 +106,12 @@ fn repos_are_added_and_removed_but_not_while_an_item_is_held_in_one() {
             remote: RemoteAddress::new("elsewhere"),
             ..design_source()
         };
-        assert!(matches!(
-            roost.add_repo(&elsewhere),
-            Err(RoostControlError::OtherAddress)
-        ));
+        roost.add_repo(&elsewhere).unwrap();
+        let moved = roost.status().repos;
+        assert!(moved.iter().any(|one| one.name == design_source().name
+            && one.remote == elsewhere.remote
+            && one.checks == design_source().checks));
+        roost.add_repo(&design_source()).unwrap();
         assert!(matches!(
             roost.remove_repo(&repo()),
             Err(RoostControlError::RepoInUse { holding }) if holding == [(plume("tawny"), name("a"))]
