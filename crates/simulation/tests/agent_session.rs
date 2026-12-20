@@ -61,6 +61,7 @@ mod agent_session {
                 incoming,
                 InMemoryItemStore::new(),
                 FixedClock::at(UnixMillis::new(1_000_000)),
+                plumage_server::UnconfiguredTracker,
                 ClaimLimits {
                     lease: Lease {
                         ttl: Duration::from_secs(60),

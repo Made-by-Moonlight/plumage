@@ -5,8 +5,9 @@ use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
     ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
-    ReportChecks, ReportDesignUsage, ReportUsage, RequestContext, SaveProgress, SetPrice,
-    Submission, SubmitItem, ThreadStore, UsageStore, WithdrawItem, WithdrawQuestion,
+    ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportUsage, RequestContext, SaveProgress,
+    SetPrice, Submission, SubmitItem, ThreadStore, Tracker, UsageStore, WithdrawItem,
+    WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -22,23 +23,26 @@ use tonic::{Request, Response, Status};
 use crate::wire::Reader;
 use crate::{status, wire};
 
-pub struct BoardHandler<S, C> {
+pub struct BoardHandler<S, C, T> {
     store: Arc<S>,
     clock: Arc<C>,
+    tracker: Arc<T>,
     limits: ClaimLimits,
     default_checks: DefaultChecks,
 }
 
-impl<S, C> BoardHandler<S, C> {
+impl<S, C, T> BoardHandler<S, C, T> {
     pub fn new(
         store: Arc<S>,
         clock: Arc<C>,
+        tracker: Arc<T>,
         limits: ClaimLimits,
         default_checks: DefaultChecks,
     ) -> Self {
         Self {
             store,
             clock,
+            tracker,
             limits,
             default_checks,
         }
@@ -271,11 +275,23 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
     }
 }
 
-impl<S, C> BoardHandler<S, C>
+impl<S, C, T> BoardHandler<S, C, T>
 where
     S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
+    T: Tracker + 'static,
 {
+    async fn linked_issues(&self, item: &Item) -> Result<Vec<pb::LinkedIssue>, Status> {
+        let read = ReadLinkedIssues {
+            store: &*self.store,
+            tracker: &*self.tracker,
+        }
+        .run(item)
+        .await
+        .map_err(|error| status::read_linked_issues(&error))?;
+        Ok(read.iter().map(wire::linked_issue).collect())
+    }
+
     async fn act(&self, name: &str, plume: &str, action: ClaimAction) -> Result<Item, Status> {
         let (name, plume) = holder(name, plume)?;
         ActOnClaim {
@@ -291,10 +307,11 @@ where
 }
 
 #[tonic::async_trait]
-impl<S, C> BoardService for BoardHandler<S, C>
+impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
     S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
+    T: Tracker + 'static,
 {
     async fn list_items(
         &self,
@@ -373,6 +390,7 @@ where
         .map_err(|error| status::claim(&error))?;
         Ok(Response::new(pb::ClaimItemResponse {
             item: Some(wire::item(&item)),
+            linked_issues: self.linked_issues(&item).await?,
         }))
     }
 
@@ -389,8 +407,13 @@ where
         .run(&assignee)
         .await
         .map_err(|error| status::assign_item(&error))?;
+        let linked_issues = match &item {
+            Some(item) => self.linked_issues(item).await?,
+            None => Vec::new(),
+        };
         Ok(Response::new(pb::AssignItemResponse {
             item: item.as_ref().map(wire::item),
+            linked_issues,
         }))
     }
 

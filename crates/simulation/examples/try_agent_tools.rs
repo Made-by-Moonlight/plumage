@@ -48,6 +48,7 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         incoming,
         InMemoryItemStore::new(),
         FixedClock::at(UnixMillis::new(1_000_000)),
+        plumage_server::UnconfiguredTracker,
         ClaimLimits {
             lease: Lease { ttl: LONGEST * 2 },
             pause: PauseLimit::default(),

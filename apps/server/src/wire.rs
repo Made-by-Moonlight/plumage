@@ -2,7 +2,8 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_backend_app::{
-    AskedQuestion, ItemView, NewPrice, PricedDesign, PricedSession, Questions, SharedDesign,
+    AskedQuestion, ItemView, LinkedIssue, NewPrice, PricedDesign, PricedSession, Questions,
+    SharedDesign, TrackerError,
 };
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
@@ -17,6 +18,30 @@ use plumage_kernel::{
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
+
+pub fn linked_issue(linked: &LinkedIssue) -> pb::LinkedIssue {
+    let reading = match &linked.read {
+        Ok(found) => pb::linked_issue::Reading::Found(pb::TrackedIssue {
+            title: found.title.clone(),
+            body: found.body.clone(),
+            state: found.state.clone(),
+        }),
+        Err(error) => {
+            let reason = match error {
+                TrackerError::NotFound => pb::IssueUnread::NotFound,
+                TrackerError::NoAccess => pb::IssueUnread::NoAccess,
+                TrackerError::Unavailable => pb::IssueUnread::Unavailable,
+            };
+            pb::linked_issue::Reading::Unread(pb::IssueNote {
+                reason: reason.into(),
+            })
+        }
+    };
+    pb::LinkedIssue {
+        issue: linked.issue.to_string(),
+        reading: Some(reading),
+    }
+}
 
 pub fn item(item: &Item) -> pb::Item {
     let state = match &item.state {

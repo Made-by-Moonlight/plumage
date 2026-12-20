@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
-use plumage_server::{AnyStore, OpenStoreError, SystemClock};
+use plumage_server::{AnyStore, OpenStoreError, SystemClock, UnconfiguredTracker};
 use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
 
@@ -103,8 +103,15 @@ fn serve(args: &Args) -> Result<(), ServeError> {
         for RepoCheck { repo, check } in &args.default_checks {
             default_checks.add(repo.clone(), check.clone());
         }
-        plumage_server::serve(incoming, store, SystemClock, limits, default_checks)
-            .await
-            .map_err(ServeError::Transport)
+        plumage_server::serve(
+            incoming,
+            store,
+            SystemClock,
+            UnconfiguredTracker,
+            limits,
+            default_checks,
+        )
+        .await
+        .map_err(ServeError::Transport)
     })
 }

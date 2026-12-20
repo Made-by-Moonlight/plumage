@@ -152,6 +152,7 @@ mod roost {
                 incoming,
                 store,
                 SystemClock,
+                plumage_server::UnconfiguredTracker,
                 limits,
                 checks,
             ));
