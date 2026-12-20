@@ -532,6 +532,75 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn rerun_failed_requests_each_failed_check_suite_once() {
+        let runs = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"success","check_suite":{"id":78}},{"status":"completed","conclusion":"timed_out","check_suite":{"id":79}}]}]"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok("{}"),
+            RecordedReply::ok("{}"),
+        ]);
+
+        gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
+
+        let calls = gh.calls();
+        assert_eq!(calls.len(), 3);
+        for (call, suite) in calls[1..].iter().zip([77, 79]) {
+            assert_eq!(
+                call,
+                &vec![
+                    "api".to_owned(),
+                    "--hostname".to_owned(),
+                    "github.com".to_owned(),
+                    "-X".to_owned(),
+                    "POST".to_owned(),
+                    format!("repos/plumage-dev/plumage/check-suites/{suite}/rerequest"),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rerun_failed_maps_unknown_unreachable_and_unavailable_errors() {
+        let no_commit_422 = format!(
+            r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,
+            sha("c")
+        );
+        let unknown = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            &no_commit_422,
+            "gh: No commit found (HTTP 422)\n",
+        )]);
+        assert!(matches!(
+            unknown.forge.rerun_failed(&repo(), &commit("c")).await,
+            Err(ReadCiError::UnknownCommit(id)) if id == commit("c")
+        ));
+
+        let offline = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "",
+            "error connecting to api.github.com\n",
+        )]);
+        assert!(matches!(
+            offline.forge.rerun_failed(&repo(), &commit("a")).await,
+            Err(ReadCiError::ForgeUnreachable(_))
+        ));
+
+        let runs = r#"[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}}]}]"#;
+        let refused = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::err(
+                1,
+                r#"{"message":"Resource not accessible by integration","status":"403"}"#,
+                "gh: Resource not accessible by integration (HTTP 403)\n",
+            ),
+        ]);
+        assert!(matches!(
+            refused.forge.rerun_failed(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn ci_at_maps_unknown_commit_unreachable_and_unavailable_errors() {
         let no_commit_422 = format!(
             r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,

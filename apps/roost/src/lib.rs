@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
-use plumage_client_app::{HarnessDefinition, LoadRecordError, Pace, Roost, full_reason};
+use plumage_client_app::{Forge, HarnessDefinition, LoadRecordError, Pace, Roost, full_reason};
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
@@ -55,7 +55,11 @@ fn shared_cache(mut pace: Pace, home: &Path) -> Pace {
     pace
 }
 
-pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(), RunError> {
+pub async fn run<F: Forge + 'static>(
+    options: Options,
+    forge: F,
+    stop: impl Future<Output = ()>,
+) -> Result<(), RunError> {
     let Options {
         server,
         home,
@@ -100,6 +104,7 @@ pub async fn run(options: Options, stop: impl Future<Output = ()>) -> Result<(),
         workspaces,
         harnesses: AcpHarnesses::default().with_programs(programs),
         checks: ShellChecks::default(),
+        forge,
         records: RecordFiles::new(home.join("records")),
         door,
         clock: SystemClock,

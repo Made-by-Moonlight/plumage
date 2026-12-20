@@ -103,6 +103,24 @@ pub struct CheckRun {
     pub status: String,
     #[serde(default)]
     pub conclusion: Option<String>,
+    #[serde(default)]
+    pub check_suite: Option<CheckSuite>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CheckSuite {
+    pub id: u64,
+}
+
+impl CheckRun {
+    pub fn failed(&self) -> bool {
+        self.status.eq_ignore_ascii_case("completed")
+            && self.conclusion.as_deref().is_some_and(|conclusion| {
+                !(conclusion.eq_ignore_ascii_case("success")
+                    || conclusion.eq_ignore_ascii_case("neutral")
+                    || conclusion.eq_ignore_ascii_case("skipped"))
+            })
+    }
 }
 
 #[derive(Debug, Deserialize)]

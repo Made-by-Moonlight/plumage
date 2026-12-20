@@ -3,8 +3,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Clock, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost, RoostControl,
-    RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
+    Clock, Forge, GitIdentity, Keeper, PlumeSetup, PlumeStatus, Removed, RepoSource, Roost,
+    RoostControl, RoostControlError, RoostStatus, Toolchain, Transcript, UnsavedWork,
 };
 use plumage_kernel::{CheckCommand, PlumeName, RepoName};
 use tokio::task::JoinSet;
@@ -12,16 +12,16 @@ use tokio::task::JoinSet;
 use crate::ports::{Outside, SystemClock};
 use crate::surroundings::Surroundings;
 
-pub struct Running {
-    roost: Roost<Outside>,
+pub struct Running<F: Forge + 'static> {
+    roost: Roost<Outside<F>>,
     keepers: Mutex<Option<JoinSet<()>>>,
     surroundings: Surroundings,
 }
 
-impl Running {
+impl<F: Forge + 'static> Running<F> {
     pub fn start(
-        roost: Roost<Outside>,
-        keepers: Vec<Keeper<Outside>>,
+        roost: Roost<Outside<F>>,
+        keepers: Vec<Keeper<Outside<F>>>,
         surroundings: Surroundings,
     ) -> Self {
         let mut running = JoinSet::new();
@@ -122,7 +122,7 @@ impl Running {
     }
 }
 
-impl RoostControl for Running {
+impl<F: Forge + 'static> RoostControl for Running<F> {
     fn spawn(
         &self,
         setup: &PlumeSetup,

@@ -83,6 +83,13 @@ pub trait Forge: Send + Sync {
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send;
 
+    /// Runs the failed checks of exactly this commit again, for a failure that may be a flake.
+    fn rerun_failed(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<(), ReadCiError>> + Send;
+
     /// Merges the pull request with a merge commit, never squashed or rebased, so the commits
     /// that were verified stay in the default branch's history. Only if the branch is still at
     /// `head`. Returns the merge commit.

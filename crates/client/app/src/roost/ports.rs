@@ -4,7 +4,7 @@ use std::time::Duration;
 use plumage_kernel::{Fault, UnixMillis};
 
 use crate::{
-    AgentSession, BoardApi, CheckRunner, HarnessDefinition, Harnesses, McpServer, Pace,
+    AgentSession, BoardApi, CheckRunner, Forge, HarnessDefinition, Harnesses, McpServer, Pace,
     PlumeRecords, Replies, Standing, Workspaces,
 };
 
@@ -51,6 +51,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     type Harnesses: Harnesses;
     type Checks: CheckRunner;
     type Records: PlumeRecords;
+    type Forge: Forge;
     type Door: AgentDoor<Self::Board, Self::Workspaces>;
     type Clock: Clock;
 
@@ -59,6 +60,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     fn harnesses(&self) -> &Self::Harnesses;
     fn checks(&self) -> &Self::Checks;
     fn records(&self) -> &Self::Records;
+    fn forge(&self) -> &Self::Forge;
     fn door(&self) -> &Self::Door;
     fn clock(&self) -> &Self::Clock;
     /// Every harness a plume can run on.
