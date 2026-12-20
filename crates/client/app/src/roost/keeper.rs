@@ -864,7 +864,7 @@ impl<P: RoostPorts> Keeper<P> {
                 self.after_verdict(item, verdict)?;
                 Ok(Rest::No)
             }
-            Standing::GaveUp { .. } | Standing::Asked { .. } => {
+            Standing::GaveUp { .. } | Standing::Asked { .. } | Standing::Split { .. } => {
                 self.retry.reset();
                 self.finished()?;
                 Ok(Rest::No)
@@ -1121,6 +1121,7 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }
+        | Standing::Split { .. }
         | Standing::NoWork
         | Standing::ClaimLost { .. }
         | Standing::RemoteUnreachable { .. }

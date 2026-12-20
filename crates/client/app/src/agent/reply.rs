@@ -315,6 +315,7 @@ fn answer_refused(error: BoardApiError) -> RecordAnswerError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself

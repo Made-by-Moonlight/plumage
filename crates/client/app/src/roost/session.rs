@@ -220,6 +220,7 @@ fn is_over(standing: &Standing) -> bool {
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }
+        | Standing::Split { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }
         | Standing::ClaimLost { .. } => true,
@@ -251,6 +252,7 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }
+        | Standing::Split { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }
         | Standing::ClaimLost { .. }

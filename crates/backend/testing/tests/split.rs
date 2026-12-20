@@ -169,6 +169,7 @@ mod split {
         let big = world.item("big").unwrap();
         assert!(!matches!(big.state, ItemState::Claimed(_)));
         assert_eq!(world.log_len("big"), 1);
+        assert_eq!(big.links.needs, BTreeSet::from([name("one"), name("two")]));
         let one = world.item("one").unwrap();
         assert_eq!(one.links.parent, Some(name("big")));
         assert!(one.is_allowed());

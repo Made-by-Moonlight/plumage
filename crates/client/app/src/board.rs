@@ -8,7 +8,8 @@ use plumage_kernel::{
 
 use crate::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, StatusSaid, Submission,
+    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, SplitMade, Splitting,
+    StatusSaid, Submission,
 };
 
 /// Loading the board failed.
@@ -166,6 +167,38 @@ pub enum ReportStatusError {
     LeaseExpired,
     #[error("this item is done")]
     AlreadyDone,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Splitting an item failed, and nothing changed: the plume still holds the item, if it did.
+#[derive(Debug, thiserror::Error)]
+pub enum SplitItemError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("nobody holds this item")]
+    NotClaimed,
+    #[error("{by} holds this item")]
+    ClaimedByOther { by: PlumeName },
+    #[error("the claim lapsed")]
+    LeaseExpired,
+    #[error("this item is done")]
+    AlreadyDone,
+    /// The server's words say which part is wrong and how.
+    #[error("{0}")]
+    Refused(String),
+    #[error("an item with the name of one of the parts exists")]
+    NameTaken,
+    #[error("there is no item named {0} to link to")]
+    UnknownLinkedItem(ItemName),
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -583,6 +616,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OtherCommit
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
+            | BoardApiError::SplitRefused(_)
             | BoardApiError::ChecksDiffer
             | BoardApiError::AwaitsAnswer { .. }
             | BoardApiError::QuestionNotFound
@@ -626,6 +660,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OtherCommit
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
+            | BoardApiError::SplitRefused(_)
             | BoardApiError::ChecksDiffer
             | BoardApiError::AwaitsAnswer { .. }
             | BoardApiError::QuestionNotFound
@@ -643,45 +678,24 @@ impl<A: BoardApi> BoardActions<'_, A> {
     }
 
     pub async fn add(&self, draft: &Draft) -> Result<Card, AddItemError> {
-        self.api.add(draft).await.map_err(|error| match error {
-            BoardApiError::AlreadyExists => AddItemError::AlreadyExists,
-            BoardApiError::UnknownVerifiedItem => AddItemError::UnknownVerifiedItem,
-            BoardApiError::MissingOutcome => AddItemError::MissingOutcome,
-            BoardApiError::UnknownLinkedItem(item) => AddItemError::UnknownLinkedItem(item),
-            BoardApiError::VerifiesAVerification => AddItemError::VerifiesAVerification,
-            BoardApiError::InvalidFields(fields) => AddItemError::InvalidFields(fields),
-            BoardApiError::Unreachable(fault) => AddItemError::ServerUnreachable(fault),
-            BoardApiError::BoardUnavailable => AddItemError::BoardUnavailable,
-            BoardApiError::BadResponse(fault) => AddItemError::ServerMisbehaved(Some(fault)),
-            BoardApiError::NotFound
-            | BoardApiError::ClaimedByOther { .. }
-            | BoardApiError::ItemDone
-            | BoardApiError::OwnWork
-            | BoardApiError::NotClaimed
-            | BoardApiError::LeaseExpired
-            | BoardApiError::Contended
-            | BoardApiError::NeedsPerson
-            | BoardApiError::MissingVerdict
-            | BoardApiError::VerdictOnWork
-            | BoardApiError::MissingCommit
-            | BoardApiError::WorkNotBuilt
-            | BoardApiError::OtherCommit
-            | BoardApiError::ChecksOnVerification
-            | BoardApiError::NotSubmitted
-            | BoardApiError::ChecksDiffer
-            | BoardApiError::AwaitsAnswer { .. }
-            | BoardApiError::QuestionNotFound
-            | BoardApiError::AlreadyAnswered { .. }
-            | BoardApiError::QuestionWithdrawn { .. }
-            | BoardApiError::ContextAlreadyWanted { .. }
-            | BoardApiError::Withdrawn { .. }
-            | BoardApiError::NeedsItself
-            | BoardApiError::OutcomeOnVerification
-            | BoardApiError::HasHistory { .. }
-            | BoardApiError::NeededBy { .. }
-            | BoardApiError::TooLong { .. }
-            | BoardApiError::QuestionOpen { .. } => AddItemError::ServerMisbehaved(None),
-        })
+        self.api.add(draft).await.map_err(item_not_added)
+    }
+
+    /// Like `add`, but no plume takes the item until a person allows it.
+    pub async fn suggest(&self, draft: &Draft) -> Result<Card, AddItemError> {
+        self.api.suggest(draft).await.map_err(item_not_added)
+    }
+
+    pub async fn split(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        splitting: &Splitting,
+    ) -> Result<SplitMade, SplitItemError> {
+        self.api
+            .split(name, plume, splitting)
+            .await
+            .map_err(item_not_split)
     }
 
     pub async fn claim(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, ClaimItemError> {
@@ -717,6 +731,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::QuestionNotFound
                 | BoardApiError::AlreadyAnswered { .. }
@@ -760,6 +775,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionNotFound
@@ -810,6 +826,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionNotFound
@@ -862,6 +879,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionNotFound
@@ -925,6 +943,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => ReportStatusError::ServerMisbehaved(None),
             })
@@ -967,6 +986,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionNotFound
@@ -1021,6 +1041,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionNotFound
@@ -1129,6 +1150,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer => AskQuestionError::ServerMisbehaved(None),
             })
     }
@@ -1176,6 +1198,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
@@ -1233,6 +1256,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OtherCommit
                 | BoardApiError::ChecksOnVerification
                 | BoardApiError::NotSubmitted
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer
                 | BoardApiError::NotClaimed
                 | BoardApiError::Withdrawn { .. }
@@ -1302,6 +1326,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
                 | BoardApiError::TooLong { .. }
+                | BoardApiError::SplitRefused(_)
                 | BoardApiError::ChecksDiffer => WithdrawQuestionError::ServerMisbehaved(None),
             })
     }
@@ -1334,6 +1359,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OtherCommit
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
+            | BoardApiError::SplitRefused(_)
             | BoardApiError::ChecksDiffer
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
@@ -1433,6 +1459,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OtherCommit
             | BoardApiError::ChecksOnVerification
             | BoardApiError::NotSubmitted
+            | BoardApiError::SplitRefused(_)
             | BoardApiError::ChecksDiffer
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
@@ -1476,6 +1503,7 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1521,6 +1549,7 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::WorkNotBuilt
         | BoardApiError::OtherCommit
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1560,6 +1589,7 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1605,6 +1635,7 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1649,6 +1680,7 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1691,6 +1723,7 @@ fn prices_not_listed(error: BoardApiError) -> ListPricesError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1733,6 +1766,7 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
@@ -1742,6 +1776,92 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
         | BoardApiError::TooLong { .. } => SetPriceError::ServerMisbehaved(None),
+    }
+}
+
+fn item_not_added(error: BoardApiError) -> AddItemError {
+    match error {
+        BoardApiError::AlreadyExists => AddItemError::AlreadyExists,
+        BoardApiError::UnknownVerifiedItem => AddItemError::UnknownVerifiedItem,
+        BoardApiError::MissingOutcome => AddItemError::MissingOutcome,
+        BoardApiError::UnknownLinkedItem(item) => AddItemError::UnknownLinkedItem(item),
+        BoardApiError::VerifiesAVerification => AddItemError::VerifiesAVerification,
+        BoardApiError::InvalidFields(fields) => AddItemError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => AddItemError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => AddItemError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => AddItemError::ServerMisbehaved(Some(fault)),
+        BoardApiError::NotFound
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::OwnWork
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::Contended
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
+        | BoardApiError::QuestionOpen { .. } => AddItemError::ServerMisbehaved(None),
+    }
+}
+
+fn item_not_split(error: BoardApiError) -> SplitItemError {
+    match error {
+        BoardApiError::NotFound => SplitItemError::NotFound,
+        BoardApiError::NotClaimed => SplitItemError::NotClaimed,
+        BoardApiError::ClaimedByOther { by } => SplitItemError::ClaimedByOther { by },
+        BoardApiError::LeaseExpired => SplitItemError::LeaseExpired,
+        BoardApiError::ItemDone => SplitItemError::AlreadyDone,
+        BoardApiError::SplitRefused(problem) => SplitItemError::Refused(problem),
+        BoardApiError::AlreadyExists => SplitItemError::NameTaken,
+        BoardApiError::UnknownLinkedItem(item) => SplitItemError::UnknownLinkedItem(item),
+        BoardApiError::Contended => SplitItemError::Contended,
+        BoardApiError::InvalidFields(fields) => SplitItemError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => SplitItemError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => SplitItemError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => SplitItemError::ServerMisbehaved(Some(fault)),
+        BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::OwnWork
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
+        | BoardApiError::QuestionOpen { .. } => SplitItemError::ServerMisbehaved(None),
     }
 }
 
@@ -1782,6 +1902,7 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::TooLong { .. }
         | BoardApiError::QuestionOpen { .. } => ReportChecksError::ServerMisbehaved(None),
     }

@@ -16,12 +16,13 @@ use super::reply::DesignJob;
 use super::wording;
 use crate::crossing;
 use crate::{
-    ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
-    CheckoutError, ClaimAction, Clock, DesignApiError, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
-    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
-    SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, StatusSaid, Submission,
-    SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
+    ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
+    BoardActions, BoardApi, CheckoutError, ClaimAction, Clock, DesignApiError, Draft,
+    JudgeItemError, Judgement, Leftovers, LoadBoardError, Needed, Opening, Place, PrepareError,
+    Prepared, ProgressNote, ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError,
+    ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError,
+    SplitItemError, Splitting, StartFrom, StatusSaid, Submission, SubmitItemError,
+    WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -80,6 +81,11 @@ pub enum Standing {
     GaveUp {
         item: ItemName,
         why: Prose,
+    },
+    /// The item was broken into smaller ones. It is no longer the plume's, and waits for them.
+    Split {
+        item: ItemName,
+        parts: Vec<ItemName>,
     },
     /// A person has to decide something. The item is no longer the plume's, and waits.
     Asked {
@@ -223,6 +229,14 @@ pub struct Handoff {
     pub left: Option<Prose>,
 }
 
+/// How an agent breaks its item into smaller work items, and what it leaves for whoever carries on
+/// with the item once they are done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Division {
+    pub parts: Vec<Draft>,
+    pub note: Handoff,
+}
+
 /// What an agent wants a person to decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inquiry {
@@ -334,6 +348,41 @@ pub enum AskPersonError {
     TooLong { max: usize },
     #[error("the question was not recorded")]
     NotAsked(#[source] AskQuestionError),
+}
+
+/// An item was not split.
+#[derive(Debug, thiserror::Error)]
+pub enum SplitWorkError {
+    #[error("this session has no item yet")]
+    NoItemYet,
+    #[error("this session's item is behind it")]
+    SessionOver,
+    #[error("a verifier judges the work it was given and splits nothing")]
+    Verifier,
+    #[error("the plume no longer holds the item")]
+    ClaimLost,
+    /// Whoever carries on with the item would have to start over.
+    #[error("the files could not be saved")]
+    FilesNotSaved(#[source] SaveError),
+    /// Nothing changed on the board. The parts have to change before they are sent again.
+    #[error("the split was refused")]
+    Refused(#[source] SplitItemError),
+    #[error("the split was not recorded")]
+    NotSplit(#[source] SplitItemError),
+}
+
+/// An item was not suggested.
+#[derive(Debug, thiserror::Error)]
+pub enum SuggestWorkError {
+    #[error("this session has no item yet")]
+    NoItemYet,
+    #[error("this session's item is behind it")]
+    SessionOver,
+    /// What was suggested has to change before it is sent again.
+    #[error("the suggestion was refused")]
+    Refused(#[source] AddItemError),
+    #[error("the suggestion was not recorded")]
+    NotSuggested(#[source] AddItemError),
 }
 
 /// A question was not taken back.
@@ -1334,6 +1383,108 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
     }
 
+    /// Breaks the item into smaller work items and gives it back to wait for them, all in one step
+    /// on the board. The files are saved first, and the note names where, so that whoever carries
+    /// on with the item once its parts are done starts from them.
+    pub async fn split(&mut self, division: Division) -> Result<Vec<ItemName>, SplitWorkError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => SplitWorkError::NoItemYet,
+            NoItem::Anymore => SplitWorkError::SessionOver,
+        })?;
+        if matches!(assignment.job, Job::Verify { .. }) {
+            return Err(SplitWorkError::Verifier);
+        }
+        let item = assignment.item.card.name.clone();
+        let (work, files) = self.keep_files(&assignment.job).await;
+        if let FilesKept::Failed(why) = files {
+            return Err(SplitWorkError::FilesNotSaved(why));
+        }
+        let (branch, commit) = work.map(|work| (work.branch, work.commit)).unzip();
+        let splitting = Splitting {
+            parts: division.parts,
+            note: ProgressNote {
+                done: division.note.done,
+                learned: division.note.learned,
+                left: division.note.left,
+                branch,
+                commit,
+            },
+        };
+        let split = BoardActions { api: &self.board }
+            .split(&item, &self.seat.plume, &splitting)
+            .await;
+        self.heard(
+            split
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_split(error)),
+        );
+        match split {
+            Ok(made) => {
+                let parts: Vec<ItemName> = made.parts.into_iter().map(|card| card.name).collect();
+                self.stage = Stage::Over(Standing::Split {
+                    item,
+                    parts: parts.clone(),
+                });
+                Ok(parts)
+            }
+            Err(
+                SplitItemError::NotFound
+                | SplitItemError::NotClaimed
+                | SplitItemError::ClaimedByOther { .. }
+                | SplitItemError::LeaseExpired
+                | SplitItemError::AlreadyDone,
+            ) => {
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(SplitWorkError::ClaimLost)
+            }
+            Err(
+                error @ (SplitItemError::Refused(_)
+                | SplitItemError::NameTaken
+                | SplitItemError::UnknownLinkedItem(_)
+                | SplitItemError::InvalidFields(_)),
+            ) => Err(SplitWorkError::Refused(error)),
+            Err(
+                error @ (SplitItemError::Contended
+                | SplitItemError::ServerUnreachable(_)
+                | SplitItemError::BoardUnavailable
+                | SplitItemError::ServerMisbehaved(_)),
+            ) => Err(SplitWorkError::NotSplit(error)),
+        }
+    }
+
+    /// Puts an item on the board that no plume takes until a person allows it. The plume keeps its
+    /// own item and goes on with it.
+    pub async fn suggest(&mut self, draft: Draft) -> Result<ItemName, SuggestWorkError> {
+        self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => SuggestWorkError::NoItemYet,
+            NoItem::Anymore => SuggestWorkError::SessionOver,
+        })?;
+        let suggested = BoardActions { api: &self.board }.suggest(&draft).await;
+        self.heard(
+            suggested
+                .as_ref()
+                .err()
+                .filter(|error| server_failed_a_suggestion(error)),
+        );
+        match suggested {
+            Ok(card) => Ok(card.name),
+            Err(
+                error @ (AddItemError::MissingOutcome
+                | AddItemError::UnknownLinkedItem(_)
+                | AddItemError::AlreadyExists
+                | AddItemError::UnknownVerifiedItem
+                | AddItemError::VerifiesAVerification
+                | AddItemError::InvalidFields(_)),
+            ) => Err(SuggestWorkError::Refused(error)),
+            Err(
+                error @ (AddItemError::ServerUnreachable(_)
+                | AddItemError::BoardUnavailable
+                | AddItemError::ServerMisbehaved(_)),
+            ) => Err(SuggestWorkError::NotSuggested(error)),
+        }
+    }
+
     /// Says that nobody has to answer the question this session was to explain, and why. The plume
     /// keeps the item and goes on with it.
     pub async fn withdraw_question(&mut self, why: Remark) -> Result<QuestionId, WithdrawError> {
@@ -1548,6 +1699,38 @@ fn answered_in(questions: &[Question]) -> impl Iterator<Item = Question> + '_ {
             )
         })
         .cloned()
+}
+
+fn server_failed_a_split(error: &SplitItemError) -> bool {
+    match error {
+        SplitItemError::Contended
+        | SplitItemError::ServerUnreachable(_)
+        | SplitItemError::BoardUnavailable
+        | SplitItemError::ServerMisbehaved(_) => true,
+        SplitItemError::NotFound
+        | SplitItemError::NotClaimed
+        | SplitItemError::ClaimedByOther { .. }
+        | SplitItemError::LeaseExpired
+        | SplitItemError::AlreadyDone
+        | SplitItemError::Refused(_)
+        | SplitItemError::NameTaken
+        | SplitItemError::UnknownLinkedItem(_)
+        | SplitItemError::InvalidFields(_) => false,
+    }
+}
+
+fn server_failed_a_suggestion(error: &AddItemError) -> bool {
+    match error {
+        AddItemError::ServerUnreachable(_)
+        | AddItemError::BoardUnavailable
+        | AddItemError::ServerMisbehaved(_) => true,
+        AddItemError::MissingOutcome
+        | AddItemError::UnknownLinkedItem(_)
+        | AddItemError::AlreadyExists
+        | AddItemError::UnknownVerifiedItem
+        | AddItemError::VerifiesAVerification
+        | AddItemError::InvalidFields(_) => false,
+    }
 }
 
 fn server_failed_a_question(error: &AskQuestionError) -> bool {
