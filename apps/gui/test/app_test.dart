@@ -136,6 +136,76 @@ void main() {
       expect(find.text('Goal'), findsNothing);
     });
 
+    testWidgets('shows who gave it up and why it needs a person', (
+      tester,
+    ) async {
+      final desk = FakeBoardDesk(
+        item: const ItemDto(
+          name: 'verify-token-rotation',
+          title: 'Rotate plume tokens daily',
+          kind: CardKind.work,
+          level: CardLevel.standard,
+          state: 'unclaimed, waits for a person to allow it',
+          canChange: true,
+          canDelete: false,
+          current: EditInput(repo: 'plumage', giveBack: false),
+          repo: 'plumage',
+          reads: [],
+          tags: ['auth'],
+          sections: [
+            SectionDto(
+              heading: 'Waiting',
+              rows: [
+                RowDto(
+                  label: 'needs a person',
+                  value:
+                      'snowy, wren each gave this item up, so no plume may '
+                      'take it until a person allows it.',
+                ),
+                RowDto(
+                  label: 'given back',
+                  value:
+                      'snowy is not offered it for 45 min more, unless it '
+                      'changes first',
+                ),
+                RowDto(
+                  label: '',
+                  value:
+                      'wren is not offered it for 30 min more, unless it '
+                      'changes first',
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(boardDesk: desk));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting'), findsOneWidget);
+      expect(find.text('needs a person'), findsOneWidget);
+      expect(
+        find.text(
+          'snowy, wren each gave this item up, so no plume may take it until '
+          'a person allows it.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('given back'), findsOneWidget);
+      expect(
+        find.text(
+          'snowy is not offered it for 45 min more, unless it changes first',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'wren is not offered it for 30 min more, unless it changes first',
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('is withdrawn with a reason and says so', (tester) async {
       final desk = await openItem(tester);
       await tester.tap(button('Withdraw'));
