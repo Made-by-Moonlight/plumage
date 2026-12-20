@@ -8,6 +8,11 @@ members = [
   "crates/backend/testing",
   "crates/backend/adapters/sqlite",
   "crates/backend/adapters/postgres",
+  "crates/backend/adapters/brain-embedder",
+  "crates/backend/adapters/brain-folder",
+  "crates/backend/adapters/brain-git",
+  "crates/backend/adapters/brain-s3",
+  "crates/backend/adapters/brain-vectors",
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
@@ -57,8 +62,15 @@ plumage-client-systemd = { path = "crates/client/adapters/systemd" }
 plumage-roost = { path = "apps/roost" }
 plumage-backend-sqlite = { path = "crates/backend/adapters/sqlite" }
 plumage-backend-postgres = { path = "crates/backend/adapters/postgres" }
+plumage-backend-brain-embedder = { path = "crates/backend/adapters/brain-embedder" }
+plumage-backend-brain-vectors = { path = "crates/backend/adapters/brain-vectors" }
+plumage-backend-brain-folder = { path = "crates/backend/adapters/brain-folder" }
+plumage-backend-brain-git = { path = "crates/backend/adapters/brain-git" }
+plumage-backend-brain-s3 = { path = "crates/backend/adapters/brain-s3" }
 
 thiserror = "2.0.21"
+model2vec-rs = { version = "0.6.1", default-features = false, features = ["local-only"] }
+tokenizers = { version = "0.21.4", default-features = false, features = ["fancy-regex"] }
 prost = "0.14.6"
 tonic = "0.14.10"
 tonic-prost = "0.14.10"

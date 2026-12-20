@@ -1,4 +1,8 @@
 mod backlog;
+mod brain;
+mod brain_merge;
+mod brain_page;
+mod brain_search;
 mod brevity;
 mod brief;
 mod cost;
@@ -12,6 +16,10 @@ mod question;
 pub mod thread;
 
 pub use backlog::{Assignee, Backlog, GIVING_UP_LASTS, Offer, REWORKS_WITHOUT_NEWS, Rank};
+pub use brain::{ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale};
+pub use brain_merge::{Field, Reconciled, reconcile, settle};
+pub use brain_page::{PageError, parse_page, render_page};
+pub use brain_search::{Candidate, Hit, Match, cosine, embedding_text, rank};
 pub use brevity::{
     DETAILED, SHORT_QUESTION, SHORT_REPLY, TooLong, asks_for_detail, question_fits, reply_fits,
 };
