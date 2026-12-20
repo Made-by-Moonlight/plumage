@@ -922,7 +922,10 @@ fn reads_text(reads: &[ReadCheckout]) -> String {
     }
     text.push_str(
         "They are for reading only. Nothing you change or commit there is saved or submitted, \
-         and the next session finds them fresh. Make every change in your own folder.",
+         and the next session finds them fresh. Make every change in your own folder. If your work \
+         changes what a person sees and one of these is the design repo, find the matching note in \
+         its `screen-notes` and judge your work against it before you submit; say in what you \
+         submit how it matches.",
     );
     text
 }
