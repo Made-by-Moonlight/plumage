@@ -12,13 +12,14 @@ use plumage_kernel::{
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
 use super::reply::DesignJob;
 use super::wording;
+use crate::crossing;
 use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
     CheckoutError, ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReadOrder,
-    RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError, SavedKind,
-    SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError, WithdrawQuestionError,
-    WorkOrder, Workspaces, full_reason,
+    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
+    ReadOrder, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError,
+    SavedKind, SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError,
+    WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -253,6 +254,15 @@ pub enum SubmitWorkError {
     /// What is on the disk may be half of a merge, which nobody can check.
     #[error("a merge is still open in the workspace")]
     MergeOpen,
+    /// The default branch changed files that the work changes too, and the work does not have
+    /// them yet, so merging the work there would conflict.
+    #[error("the default branch changed {} of the files you changed", files.len())]
+    MainMoved {
+        files: Vec<String>,
+        default: CommitId,
+    },
+    #[error("what the default branch changed could not be read")]
+    NotReached(#[source] ReachError),
     #[error("a verifier submits a verdict: pass or fail")]
     VerdictMissing,
     #[error("a builder has no verdict to give")]
@@ -462,6 +472,12 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 *unheard = read.as_ref().err().map(|error| full_reason(error));
                 assignment.item = read?;
                 let item = &assignment.item;
+                let place = Place {
+                    plume: self.seat.plume.clone(),
+                    repo: self.seat.repo.name.clone(),
+                };
+                assignment.crossings =
+                    crossing::around(&self.board, &self.workspaces, &place, item).await;
                 assignment
                     .answered
                     .retain(|known| known.item != item.card.name);
@@ -560,6 +576,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
         };
         self.renew(&card.name).await?;
+        let crossings = crossing::around(&self.board, &self.workspaces, &self.place(), &item).await;
         let assignment = Box::new(Assignment {
             plume: self.seat.plume.clone(),
             workspace: self.folder.clone(),
@@ -570,6 +587,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             decision,
             job,
             reads: beside,
+            crossings,
         });
         self.stage = Stage::Working {
             assignment: assignment.clone(),
@@ -1031,6 +1049,21 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
+        }
+        let reach = self
+            .workspaces
+            .reach(&self.place(), Some(&self.seat.repo.remote))
+            .await
+            .map_err(SubmitWorkError::NotReached)?;
+        let contested = reach.contested();
+        match reach.default {
+            Some(default) if !contested.is_empty() => {
+                return Err(SubmitWorkError::MainMoved {
+                    files: contested,
+                    default,
+                });
+            }
+            Some(_) | None => {}
         }
         let submission = Submission {
             summary: summary.clone(),

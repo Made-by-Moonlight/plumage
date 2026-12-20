@@ -329,6 +329,7 @@ pub fn release_reason(field: &'static str, raw: i32) -> Result<ReleaseReason, Fi
             pb::ReleaseReason::AskedQuestion => ReleaseReason::AskedQuestion,
             pb::ReleaseReason::PausedTooLong => ReleaseReason::PausedTooLong,
             pb::ReleaseReason::PlumeRemoved => ReleaseReason::PlumeRemoved,
+            pb::ReleaseReason::Overlapping => ReleaseReason::Overlapping,
         })
         .map_err(|error| violation(field, &error))
 }

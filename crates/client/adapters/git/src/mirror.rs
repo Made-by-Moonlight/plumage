@@ -154,6 +154,10 @@ impl<'a> Mirror<'a> {
         Ok(tip)
     }
 
+    pub async fn default_tip(&self) -> Result<Option<CommitId>, Trouble> {
+        self.resolve(DEFAULT_BRANCH).await
+    }
+
     pub async fn resolve(&self, name: &str) -> Result<Option<CommitId>, Trouble> {
         if !disk::exists(&self.dir.join("plumage-ready"))? {
             return Ok(None);

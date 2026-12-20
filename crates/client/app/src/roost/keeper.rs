@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::{CommitId, ItemName, Prose, RepoName, ThreadId, UnixMillis};
+use plumage_kernel::{CommitId, ItemName, Prose, ReleaseReason, RepoName, ThreadId, UnixMillis};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
@@ -10,7 +10,7 @@ use super::roster::Known;
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
-use crate::agent::{checks_failed, failed_checks};
+use crate::agent::{Files, checks_failed, failed_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, Assignee, BoardActions,
     CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept,
@@ -18,6 +18,7 @@ use crate::{
     Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId,
     SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
+use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
 
 pub(super) enum Rest {
@@ -37,6 +38,8 @@ enum Found<P: RoostPorts> {
     /// What the plume has to do changed. Look again.
     Changed,
     ToCheck(Box<ItemDetail>),
+    /// The item it was given overlaps work in progress too much, and was given back.
+    HeldBack(Box<ItemDetail>, Box<Crossing>),
     OutOfTries(Box<ItemDetail>, u32),
     Work {
         item: ItemName,
@@ -286,6 +289,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Found::Changed => Ok(Rest::No),
             Found::ToCheck(item) => self.check(&item).await,
+            Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
             Found::OutOfTries(item, tries) => self.out_of_tries(&item, tries).await,
             Found::Work {
                 item,
@@ -401,6 +405,9 @@ impl<P: RoostPorts> Keeper<P> {
                 };
                 let repo = self.begin(&card.name).await?;
                 self.may_hold = false;
+                if let Some((detail, crossing)) = self.heavy_crossing(&card.name, &repo).await? {
+                    return Ok(Found::HeldBack(Box::new(detail), Box::new(crossing)));
+                }
                 let session = match remote_answers {
                     Some((tried, session)) if tried == repo => session,
                     Some(_) | None => self.open(&repo).await?,
@@ -412,6 +419,56 @@ impl<P: RoostPorts> Keeper<P> {
                 })
             }
         }
+    }
+
+    /// Work in progress of another plume that changes most of the files the item names.
+    async fn heavy_crossing(
+        &self,
+        item: &ItemName,
+        repo: &RepoName,
+    ) -> Result<Option<(ItemDetail, Crossing)>, Trouble> {
+        let detail = self.read(item).await?;
+        if detail.card.verifies.is_some() {
+            return Ok(None);
+        }
+        let plume = self.ledger.record().setup.plume;
+        let mine = crossing::declared(&detail);
+        let found = crossings(
+            self.ports.board(),
+            self.ports.workspaces(),
+            &plume,
+            repo,
+            &mine,
+        )
+        .await;
+        Ok(found
+            .into_iter()
+            .find(Crossing::is_heavy)
+            .map(|crossing| (detail, crossing)))
+    }
+
+    /// Gives the item back, saying which work it waits for, and looks for other work meanwhile.
+    /// The server keeps the item from this plume for a while, so that other items come first.
+    async fn hold_back(&mut self, item: &ItemDetail, crossing: &Crossing) -> Result<Rest, Trouble> {
+        let why = format!(
+            "it changes most of the same files as work in progress: {}",
+            crossing.words()
+        );
+        self.hand_over(
+            item,
+            &why,
+            None,
+            Files::Saved(None),
+            ReleaseReason::Overlapping,
+        )
+        .await?;
+        self.finished()?;
+        let wait = self.ask.step();
+        self.ledger.show(Doing::Held {
+            why: format!("{} waits: {why}", item.card.name),
+            until: self.ports.clock().now().plus(wait),
+        });
+        Ok(Rest::For(wait))
     }
 
     pub(super) async fn read(&self, item: &ItemName) -> Result<ItemDetail, Trouble> {

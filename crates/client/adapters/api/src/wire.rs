@@ -591,6 +591,7 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
         ReleaseReason::AskedQuestion => pb::ReleaseReason::AskedQuestion,
         ReleaseReason::PausedTooLong => pb::ReleaseReason::PausedTooLong,
         ReleaseReason::PlumeRemoved => pb::ReleaseReason::PlumeRemoved,
+        ReleaseReason::Overlapping => pb::ReleaseReason::Overlapping,
     }
 }
 

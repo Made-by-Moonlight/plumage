@@ -209,6 +209,45 @@ pub struct Published {
     pub commit: CommitId,
 }
 
+/// The files a workspace's work changes, and the files the default branch has changed since the
+/// work branched from it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reach {
+    /// Everything the work differs in from where it branched, uncommitted files included, as
+    /// paths from the root of the repo.
+    pub own: Vec<String>,
+    /// What the default branch has changed since then. Empty once the work has it merged in.
+    pub main: Vec<String>,
+    /// The default branch's latest commit this machine knows, to merge in. `None` if it has none.
+    pub default: Option<CommitId>,
+}
+
+impl Reach {
+    /// The files both sides changed, which is where merging them conflicts.
+    #[must_use]
+    pub fn contested(&self) -> Vec<String> {
+        self.own
+            .iter()
+            .filter(|file| self.main.contains(file))
+            .cloned()
+            .collect()
+    }
+}
+
+/// What a workspace changes could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum ReachError {
+    #[error("another operation is still using the workspace or repo")]
+    Busy,
+    /// Trying again will not help; a person has to look.
+    #[error("the workspace cannot be read: {0}")]
+    Damaged(String),
+    #[error("the remote could not be reached: {0}")]
+    RemoteUnreachable(String),
+    #[error("what the workspace changes could not be read")]
+    Unavailable(#[source] Fault),
+}
+
 /// Saving work failed. The workspace was not changed.
 #[derive(Debug, thiserror::Error)]
 pub enum SaveError {
@@ -459,6 +498,16 @@ pub trait Workspaces: Send + Sync {
         &self,
         place: &Place,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send;
+
+    /// Reads which files the plume's work changes, as [`save`](Self::save) would take it but
+    /// without keeping anything, and which the default branch has changed since the work branched
+    /// from it. A workspace that holds no item has no reach. The default branch is the one this
+    /// machine last saw, unless `fresh` names the remote to ask first.
+    fn reach(
+        &self,
+        place: &Place,
+        fresh: Option<&RemoteAddress>,
+    ) -> impl Future<Output = Result<Reach, ReachError>> + Send;
 
     /// Puts the commits on the item's branch on the remote. Uncommitted changes are not included.
     fn publish(

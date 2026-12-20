@@ -430,6 +430,10 @@ enum ReleaseReason {
   RELEASE_REASON_PAUSED_TOO_LONG = 5;
   // The plume was removed from its machine.
   RELEASE_REASON_PLUME_REMOVED = 6;
+  // The roost held the item back because other plumes' work in progress changes most of the files
+  // it is about. Like giving up, it keeps AssignItem from giving the item to that plume again for
+  // a while, so that the plume takes other work.
+  RELEASE_REASON_OVERLAPPING = 7;
 }
 
 message ReleaseClaimRequest {

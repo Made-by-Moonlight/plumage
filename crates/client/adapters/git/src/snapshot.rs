@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{Leftovers, SavedKind, SavedWork, Submitted};
+use plumage_client_app::{Leftovers, Reach, SavedKind, SavedWork, Submitted};
 use plumage_kernel::{BranchName, CommitId, PlumeName};
 
 use crate::command::Git;
@@ -32,6 +32,17 @@ pub struct Snapshot<'a> {
 pub enum SaveMode {
     Unfinished,
     Vacate,
+}
+
+#[derive(Debug)]
+struct Captured<'a> {
+    view: View<'a>,
+    found: Found,
+    holds_repos: bool,
+    hidden: Vec<PathBuf>,
+    work: CommitId,
+    merge_open: bool,
+    matched: Option<CommitId>,
 }
 
 #[derive(Debug, Default)]
@@ -156,7 +167,7 @@ impl<'a> Snapshot<'a> {
         })
     }
 
-    pub async fn take(&self, mode: SaveMode) -> Result<Taken, Trouble> {
+    async fn capture(&self) -> Result<Captured<'a>, Trouble> {
         let tree = self.tree.to_owned();
         let (found, repos) = disk::aside(self.lock, move || {
             Ok((
@@ -197,7 +208,69 @@ impl<'a> Snapshot<'a> {
                     .await?
             }
         };
+        Ok(Captured {
+            view,
+            found,
+            holds_repos: files.holds_repos,
+            hidden,
+            work,
+            merge_open,
+            matched,
+        })
+    }
 
+    pub async fn reach(&self, default: Option<&CommitId>) -> Result<Reach, Trouble> {
+        let captured = self.capture().await?;
+        let Some(default) = default else {
+            return Ok(Reach::default());
+        };
+        let tip = default.clone();
+        let (view, work) = (&captured.view, &captured.work);
+        let joint = view.call(&["merge-base", default.as_str(), work.as_str()]);
+        let joint = self.git.ask(joint).await?;
+        let base = if joint.success {
+            commit_in(joint)?
+        } else {
+            self.held.start.clone()
+        };
+        let own = self.changed_between(view, &base, work).await?;
+        let main = self.changed_between(view, &base, default).await?;
+        Ok(Reach {
+            own,
+            main,
+            default: Some(tip),
+        })
+    }
+
+    async fn changed_between(
+        &self,
+        view: &View<'a>,
+        from: &CommitId,
+        to: &CommitId,
+    ) -> Result<Vec<String>, Trouble> {
+        let listed = view
+            .call(&["diff", "--name-only", "--no-renames", "--no-ext-diff", "-z"])
+            .arg(from.as_str())
+            .arg(to.as_str());
+        let listed = self.git.run(listed).await?;
+        let mut files: Vec<String> = paths(&listed.output)
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        files.sort();
+        Ok(files)
+    }
+
+    pub async fn take(&self, mode: SaveMode) -> Result<Taken, Trouble> {
+        let Captured {
+            view,
+            found,
+            holds_repos,
+            hidden,
+            work,
+            merge_open,
+            matched,
+        } = self.capture().await?;
         let mut wanted = vec![(work.clone(), SavedKind::Work)];
         wanted.extend(self.others(&view, found).await?);
         for (commit, _kind) in &wanted {
@@ -215,7 +288,7 @@ impl<'a> Snapshot<'a> {
                 });
             }
         }
-        let kept = if files.holds_repos {
+        let kept = if holds_repos {
             Some(self.free_place()?)
         } else {
             None

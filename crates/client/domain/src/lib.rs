@@ -4,6 +4,7 @@ mod board;
 mod design;
 mod detail;
 mod lineage;
+mod overlap;
 mod question;
 
 pub use age::age_label;
@@ -17,4 +18,5 @@ pub use detail::{
 pub use lineage::{
     DecisionNode, LineageGraph, QuestionNode, ReworkLink, VerificationNode, WorkNode,
 };
+pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
