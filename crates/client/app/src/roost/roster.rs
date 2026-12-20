@@ -29,6 +29,8 @@ pub struct Known<P> {
     pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// Harnesses at their account's usage limit, with when each is tried again and what it said.
+    pub limited: BTreeMap<String, (UnixMillis, String)>,
 }
 
 /// The plumes of this machine.
@@ -81,6 +83,7 @@ impl<P: RoostPorts> Roost<P> {
             identity,
             machine,
             repos,
+            limited: BTreeMap::new(),
         }));
         Self::apply_identities(
             &ports,
