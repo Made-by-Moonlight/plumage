@@ -252,15 +252,16 @@ async fn write_progress(
 
 async fn write_status(
     connection: &mut SqliteConnection,
+    table: &str,
     name: &ItemName,
     report: &StatusReport,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO item_status (item, plume, reported_at, phase, line, issue) \
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO {table} (item, plume, reported_at, phase, line, issue) \
          VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
          ON CONFLICT (item) DO UPDATE SET plume = excluded.plume, reported_at = excluded.reported_at, \
-         phase = excluded.phase, line = excluded.line, issue = excluded.issue",
-    )
+         phase = excluded.phase, line = excluded.line, issue = excluded.issue"
+    )))
     .bind(name.as_str())
     .bind(report.by.as_str())
     .bind(report.at.get())
@@ -270,6 +271,20 @@ async fn write_status(
     .execute(connection)
     .await
     .map(|_| ())
+}
+
+async fn read_status(
+    connection: &mut SqliteConnection,
+    table: &str,
+    name: &ItemName,
+) -> Result<Option<StatusRow>, ItemStoreError> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT item, plume, reported_at, phase, line, issue FROM {table} WHERE item = ?1"
+    )))
+    .bind(name.as_str())
+    .fetch_optional(connection)
+    .await
+    .map_err(unreadable)
 }
 
 async fn write_result(
@@ -393,13 +408,8 @@ impl ItemStore for SqliteItemStore {
         .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
-        let status: Option<StatusRow> = sqlx::query_as(
-            "SELECT item, plume, reported_at, phase, line, issue FROM item_status WHERE item = ?1",
-        )
-        .bind(name.as_str())
-        .fetch_optional(&mut *snapshot)
-        .await
-        .map_err(unreadable)?;
+        let status = read_status(&mut snapshot, "item_status", name).await?;
+        let observed = read_status(&mut snapshot, "item_observed", name).await?;
         let result: Option<ResultRow> = sqlx::query_as(
             "SELECT name, result_by, result_summary, result_commit, result_checked_at \
              FROM items WHERE name = ?1 AND result_summary IS NOT NULL",
@@ -438,6 +448,10 @@ impl ItemStore for SqliteItemStore {
                 .collect::<Result<_, _>>()
                 .map_err(corrupt)?,
             status: status
+                .map(StatusRow::into_report)
+                .transpose()
+                .map_err(corrupt)?,
+            observed: observed
                 .map(StatusRow::into_report)
                 .transpose()
                 .map_err(corrupt)?,
@@ -615,7 +629,12 @@ async fn apply_in(
                 .map_err(unwritable)?;
         }
         if let Some(report) = &change.status {
-            write_status(connection, name, report)
+            write_status(connection, "item_status", name, report)
+                .await
+                .map_err(unwritable)?;
+        }
+        if let Some(report) = &change.observed {
+            write_status(connection, "item_observed", name, report)
                 .await
                 .map_err(unwritable)?;
         }
@@ -677,6 +696,7 @@ async fn delete_in(
             "DELETE FROM item_edits WHERE item = ?1",
             "DELETE FROM item_progress WHERE item = ?1",
             "DELETE FROM item_status WHERE item = ?1",
+            "DELETE FROM item_observed WHERE item = ?1",
             "DELETE FROM item_usage WHERE item = ?1",
             "DELETE FROM item_check_runs WHERE item = ?1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = ?1)",
