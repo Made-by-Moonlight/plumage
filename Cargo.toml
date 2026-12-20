@@ -13,6 +13,7 @@ members = [
   "crates/backend/adapters/brain-git",
   "crates/backend/adapters/brain-s3",
   "crates/backend/adapters/brain-vectors",
+  "crates/backend/adapters/linear",
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
@@ -69,6 +70,7 @@ plumage-backend-brain-vectors = { path = "crates/backend/adapters/brain-vectors"
 plumage-backend-brain-folder = { path = "crates/backend/adapters/brain-folder" }
 plumage-backend-brain-git = { path = "crates/backend/adapters/brain-git" }
 plumage-backend-brain-s3 = { path = "crates/backend/adapters/brain-s3" }
+plumage-backend-linear = { path = "crates/backend/adapters/linear" }
 
 thiserror = "2.0.21"
 model2vec-rs = { version = "0.6.1", default-features = false, features = ["local-only"] }
