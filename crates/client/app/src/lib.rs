@@ -6,6 +6,7 @@ mod atlas;
 mod board;
 mod check;
 mod design;
+mod forge;
 mod harness;
 mod machine;
 mod port;
@@ -36,6 +37,7 @@ pub use design::{
     EditDecisionError, LoadThreadsError, ProposalActionError, RecordDecisionError,
     SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
 };
+pub use forge::{CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError};
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
     InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
