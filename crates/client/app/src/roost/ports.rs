@@ -4,8 +4,8 @@ use std::time::Duration;
 use plumage_kernel::{Fault, UnixMillis};
 
 use crate::{
-    AgentSession, BoardApi, CheckRunner, Forge, HarnessDefinition, Harnesses, McpServer, Pace,
-    PlumeRecords, Replies, Standing, Workspaces,
+    AgentSession, BoardApi, BrainApi, CheckRunner, Forge, HarnessDefinition, Harnesses, McpServer,
+    Pace, PlumeRecords, Replies, Standing, Workspaces,
 };
 
 /// The time on this machine. It may jump, for example when the machine wakes up.
@@ -46,7 +46,7 @@ pub trait Admittance<B, W>: Send + Sync {
 
 /// Everything a roost needs from the outside, chosen by its composition root.
 pub trait RoostPorts: Send + Sync + 'static {
-    type Board: BoardApi + Replies + Clone + 'static;
+    type Board: BoardApi + Replies + BrainApi + Clone + 'static;
     type Workspaces: Workspaces + Clone + 'static;
     type Harnesses: Harnesses;
     type Checks: CheckRunner;

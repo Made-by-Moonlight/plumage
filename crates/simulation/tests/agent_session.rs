@@ -2,20 +2,28 @@
 mod agent_session {
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
-    use plumage_backend_testing::{FixedClock, InMemoryItemStore};
+    use plumage_backend_app::{Author, BrainStore, Edit};
+    use plumage_backend_domain::{
+        ClaimLimits, DefaultChecks, Entry, EntryDraft, Lease, Merge, PauseLimit,
+    };
+    use plumage_backend_testing::{
+        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryVectorCache,
+    };
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentSession, Beginning, BoardActions, BoardApi, Division, Draft, FilesKept, Handoff,
-        Inquiry, Job, RemoteAddress, RepoSource, Seat, Standing, SubmitWorkError, Whoami,
+        AgentCall, AgentSession, Beginning, BoardActions, BoardApi, BrainLearn, DesignApi,
+        Division, Draft, FilesKept, Handoff, Inquiry, Job, NewThread, RemoteAddress, RepoSource,
+        Seat, Standing, SubmitWorkError, Whoami,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question,
-        RepoName, Statement, Step, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, ItemName, Line, Outcome,
+        PlumeName, Prose, Question, RepoName, Ruling, Statement, Step, Tag, Title, UnixMillis,
+        Verdict,
     };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -138,6 +146,7 @@ mod agent_session {
                 tags: Vec::new(),
                 repo: source.clone(),
                 repos: vec![source],
+                model: None,
             };
             let session = AgentSession::open(self.api.clone(), workspaces, seat)
                 .await
@@ -505,5 +514,264 @@ mod agent_session {
         std::fs::rename(&away, &remote).unwrap();
         let (mut tawny, _) = world.session("tawny").await;
         assert!(matches!(job(&mut tawny).await, Job::Build { .. }));
+    }
+
+    struct SharedBrain(Arc<InMemoryBrainStore<FixedClock>>);
+
+    impl BrainStore for SharedBrain {
+        async fn brain(
+            &self,
+        ) -> Result<plumage_backend_app::Brain, plumage_backend_app::BrainStoreError> {
+            self.0.brain().await
+        }
+
+        async fn sync(
+            &self,
+        ) -> Result<plumage_backend_app::Freshness, plumage_backend_app::BrainStoreError> {
+            self.0.sync().await
+        }
+
+        async fn write(
+            &self,
+            edit: &Edit,
+        ) -> Result<plumage_backend_app::Written, plumage_backend_app::BrainStoreError> {
+            self.0.write(edit).await
+        }
+    }
+
+    async fn seed_stale_entries(brain: &InMemoryBrainStore<FixedClock>) {
+        let merged = Merge {
+            repo: RepoName::parse("greeter").unwrap(),
+            changed_paths: vec![Line::parse("greeting").unwrap()],
+        };
+        let seed_author = Author {
+            plume: PlumeName::parse("seed").unwrap(),
+            item: name("seed"),
+            model: Line::parse("test").unwrap(),
+        };
+        for (raw, kind, text) in [
+            (
+                "greeting-case",
+                EntryKind::Lesson,
+                "Greeting file is lowercase.",
+            ),
+            ("old-shout", EntryKind::Lesson, "Old greeting was shouty."),
+            ("greeting-word", EntryKind::Feature, "Greeting says hi."),
+        ] {
+            let entry = Entry::write(EntryDraft {
+                kind,
+                text: prose(text),
+                repos: vec![RepoName::parse("greeter").unwrap()],
+                paths: vec![Line::parse("greeting").unwrap()],
+                tags: vec![Tag::parse("greet").unwrap()],
+                links: Vec::new(),
+                confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            })
+            .unwrap()
+            .after_merge(&merged);
+            brain
+                .write(&Edit {
+                    name: EntryName::parse(raw).unwrap(),
+                    base: None,
+                    entry,
+                    author: seed_author.clone(),
+                })
+                .await
+                .unwrap();
+        }
+    }
+
+    fn test_workspaces(home: &TempDir) -> GitWorkspaces {
+        GitWorkspaces::new(
+            &home.path().join("data"),
+            Identity {
+                name: "Test".to_owned(),
+                email: "test@localhost".to_owned(),
+            },
+            Limits::default(),
+        )
+        .unwrap()
+    }
+
+    async fn start_brain_world() -> (GrpcBoardApi, TempDir, PathBuf, plumage_kernel::ThreadId) {
+        let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+        let brain = Arc::new(InMemoryBrainStore::new(FixedClock::at(UnixMillis::new(
+            1_000_000,
+        ))));
+        seed_stale_entries(&brain).await;
+        tokio::spawn(plumage_server::serve_with_brain(
+            incoming,
+            InMemoryItemStore::new(),
+            FixedClock::at(UnixMillis::new(1_000_000)),
+            plumage_server::UnconfiguredTracker,
+            ClaimLimits {
+                lease: Lease {
+                    ttl: Duration::from_secs(60),
+                },
+                pause: PauseLimit::default(),
+            },
+            DefaultChecks::default(),
+            plumage_server::BrainServices {
+                store: SharedBrain(Arc::clone(&brain)),
+                embedder: ConceptEmbedder::new(&[&["greeting", "welcome", "salutation"]]),
+                vectors: InMemoryVectorCache::default(),
+            },
+        ));
+        let home = tempfile::tempdir().unwrap();
+        git(
+            home.path(),
+            &["init", "-q", "--bare", "-b", "main", "remote"],
+        );
+        git(home.path(), &["init", "-q", "-b", "main", "author"]);
+        let author_dir = home.path().join("author");
+        std::fs::write(author_dir.join("readme"), "hello\n").unwrap();
+        git(&author_dir, &["add", "."]);
+        git(&author_dir, &["commit", "-qm", "Start"]);
+        git(&author_dir, &["push", "-q", "../remote", "main"]);
+
+        let ana = PlumeName::parse("ana").unwrap();
+        let big = api.open_big_picture(&ana).await.unwrap();
+        api.record_decision(
+            &big.id,
+            &ana,
+            &Ruling {
+                decided: Line::parse("Greetings are polite.").unwrap(),
+                why: prose("Users appreciate it."),
+                considered: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+        let feature = api
+            .start_thread(&NewThread {
+                title: Some(Title::parse("Greetings").unwrap()),
+                tags: vec![Tag::parse("greet").unwrap()],
+                repo: None,
+                reads: Vec::new(),
+                by: ana,
+                first: Some(prose("How should we greet users?")),
+                follows: Vec::new(),
+            })
+            .await
+            .unwrap();
+        let draft = Draft {
+            name: name("greeting"),
+            title: Title::parse("Write the greeting").unwrap(),
+            verifies: None,
+            tags: vec![Tag::parse("greet").unwrap()],
+            brief: Brief {
+                outcome: Some(Outcome::parse("greeting holds hello.").unwrap()),
+                repo: Some(RepoName::parse("greeter").unwrap()),
+                paths: vec![Line::parse("greeting").unwrap()],
+                ..Brief::default()
+            },
+            links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
+        };
+        api.add(&draft).await.unwrap();
+        (api, home, author_dir, feature.id)
+    }
+
+    #[tokio::test]
+    async fn briefs_designers_and_plumes_read_and_update_the_brain_over_grpc() {
+        let (api, home, author_dir, feature_id) = start_brain_world().await;
+        let workspaces = test_workspaces(&home);
+        let source = RepoSource {
+            name: RepoName::parse("greeter").unwrap(),
+            remote: RemoteAddress::new(home.path().join("remote").to_str().unwrap()),
+            checks: Vec::new(),
+        };
+        let seat = |who: &str| Seat {
+            plume: PlumeName::parse(who).unwrap(),
+            tags: Vec::new(),
+            repo: source.clone(),
+            repos: vec![source.clone()],
+            model: Some(Line::parse("gemini").unwrap()),
+            craft: None,
+        };
+
+        let mut builder = AgentSession::open(api.clone(), workspaces.clone(), seat("tawny"))
+            .await
+            .unwrap();
+        let brief = builder.answer(AgentCall::Whoami).await;
+        assert!(!brief.failed, "{}", brief.text);
+        assert!(
+            brief
+                .text
+                .contains("greeting-case (lesson) [STALE] [touches this item's paths]")
+                && brief.text.contains("old-shout (lesson) [STALE]")
+                && brief.text.contains("greeting-word (feature) [STALE]"),
+            "{}",
+            brief.text
+        );
+        let recalled = builder
+            .answer(AgentCall::Recall {
+                query: prose("salutation"),
+                limit: 5,
+            })
+            .await;
+        assert!(!recalled.failed && recalled.text.contains("greeting-case"));
+
+        std::fs::write(builder.folder().join("greeting"), "hello\n").unwrap();
+        git(builder.folder(), &["add", "."]);
+        git(builder.folder(), &["commit", "-qm", "Greet"]);
+
+        for call in [
+            AgentCall::ConfirmEntry {
+                name: EntryName::parse("greeting-case").unwrap(),
+                confirmed_by: None,
+            },
+            AgentCall::RetireEntry {
+                name: EntryName::parse("old-shout").unwrap(),
+                confirmed_by: None,
+            },
+            AgentCall::Learn(BrainLearn {
+                name: EntryName::parse("greeting-word").unwrap(),
+                kind: EntryKind::Feature,
+                text: prose("Greeting says hello."),
+                repos: Vec::new(),
+                paths: vec![Line::parse("greeting").unwrap()],
+                tags: vec![Tag::parse("greet").unwrap()],
+                links: Vec::new(),
+                confirmed_by: None,
+            }),
+        ] {
+            assert!(!builder.answer(call).await.failed);
+        }
+        builder
+            .submit(prose("Greeting written and brain updated."), None)
+            .await
+            .unwrap();
+        BoardActions { api: &api }
+            .report_checks_by_hand(&name("greeting"), &PlumeName::parse("tawny").unwrap(), &[])
+            .await
+            .unwrap();
+
+        let mut verifier = AgentSession::open(api.clone(), workspaces.clone(), seat("snowy"))
+            .await
+            .unwrap();
+        let vbrief = verifier.answer(AgentCall::Whoami).await;
+        assert!(
+            !vbrief.failed
+                && vbrief.text.contains("Greeting says hello.")
+                && !vbrief.text.contains("[STALE]")
+                && !vbrief.text.contains("old-shout"),
+            "{}",
+            vbrief.text
+        );
+
+        let mut designer =
+            AgentSession::replying(api.clone(), workspaces, seat("owl"), author_dir, feature_id);
+        let dbrief = designer.answer(AgentCall::Whoami).await;
+        assert!(
+            !dbrief.failed
+                && dbrief.text.contains("Greetings are polite.")
+                && dbrief.text.contains("Features:")
+                && dbrief.text.contains("Greeting says hello.")
+                && !dbrief.text.contains("old-shout"),
+            "{}",
+            dbrief.text
+        );
     }
 }

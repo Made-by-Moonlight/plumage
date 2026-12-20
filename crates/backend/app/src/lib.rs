@@ -6,6 +6,7 @@ mod allow_item;
 mod answer_question;
 mod ask_question;
 mod assign_item;
+mod brain_brief;
 mod brain_store;
 mod claim_item;
 mod close_thread;
@@ -53,6 +54,10 @@ pub use allow_item::{AllowItem, AllowItemError};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
 pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
+pub use brain_brief::{
+    BriefBrain, BriefBrainError, DesignerBrain, DesignerBrainError, DesignerContext, MatchedBrain,
+    MatchedEntry, WriteBrain, WriteBrainError, WriteOutcome,
+};
 pub use brain_store::{
     Author, Brain, BrainStore, BrainStoreError, Edit, Freshness, Kept, Overlap, Written,
 };
@@ -101,8 +106,8 @@ pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use say_in_thread::{SayInThread, SayInThreadError};
 pub use search_brain::{
-    Cached, Embedder, EmbedderError, Found, Ranking, SearchBrain, SearchBrainError, VectorCache,
-    VectorCacheError,
+    Cached, Embedder, EmbedderError, Found, FoundEntries, FoundEntry, Ranking, SearchBrain,
+    SearchBrainError, VectorCache, VectorCacheError,
 };
 pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
 pub use split_item::{Split, SplitItem, SplitItemError};

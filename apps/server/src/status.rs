@@ -1,8 +1,9 @@
 use plumage_backend_app::{
-    AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
-    DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
-    ListThreadsError, OpenBigPictureError, RecordDecisionError, ReplyInThreadError,
-    SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
+    AcceptProposalError, BriefBrainError, CloseThreadError, DecideQuestionError,
+    DesignerBrainError, DiscardDraftError, DiscardProposalError, DraftWorkError, EditDecisionError,
+    FileThreadError, KeepReplyError, ListThreadsError, OpenBigPictureError, RecordDecisionError,
+    ReplyInThreadError, SayInThreadError, SearchBrainError, SendDraftsError, StartThreadError,
+    SwitchDesignAgentError, TakeReplyError, WriteBrainError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -92,6 +93,69 @@ pub fn invalid(violations: &[FieldViolation]) -> Status {
         format!("invalid {}", fields.join(", ")),
         details,
     )
+}
+
+fn brain_unavailable(fault: &Fault) -> Status {
+    eprintln!("plumage-server: brain unavailable: {fault:?}");
+    status(
+        Code::Unavailable,
+        ErrorReason::BrainUnavailable,
+        "the brain is unavailable".to_owned(),
+    )
+}
+
+pub fn search_brain(error: &SearchBrainError) -> Status {
+    match error {
+        SearchBrainError::Unavailable(fault) => brain_unavailable(fault),
+    }
+}
+
+pub fn brief_brain(error: &BriefBrainError) -> Status {
+    match error {
+        BriefBrainError::Unavailable(fault) => brain_unavailable(fault),
+    }
+}
+
+pub fn designer_brain(error: &DesignerBrainError) -> Status {
+    match error {
+        DesignerBrainError::BrainUnavailable(fault) => brain_unavailable(fault),
+        DesignerBrainError::BoardUnavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn write_brain(error: &WriteBrainError) -> Status {
+    let message = error.to_string();
+    match error {
+        WriteBrainError::TooLong { length, max } => status_with(
+            Code::InvalidArgument,
+            ErrorReason::BrainEntryTooLong,
+            message,
+            vec![
+                ("length".to_owned(), length.to_string()),
+                ("max".to_owned(), max.to_string()),
+            ],
+        ),
+        WriteBrainError::NoRepo => status(Code::InvalidArgument, ErrorReason::BrainNoRepo, message),
+        WriteBrainError::NotFound(entry) => naming(
+            Code::NotFound,
+            ErrorReason::BrainEntryNotFound,
+            "entry",
+            entry.to_string(),
+            message,
+        ),
+        WriteBrainError::BrokenPage(entry) => naming(
+            Code::FailedPrecondition,
+            ErrorReason::BrainBrokenPage,
+            "entry",
+            entry.to_string(),
+            message,
+        ),
+        WriteBrainError::Unreachable(fault) => {
+            eprintln!("plumage-server: brain remote unreachable: {fault:?}");
+            status(Code::Unavailable, ErrorReason::BrainUnreachable, message)
+        }
+        WriteBrainError::Unavailable(fault) => brain_unavailable(fault),
+    }
 }
 
 pub fn list(error: &ListBoardError) -> Status {
@@ -2268,6 +2332,59 @@ mod tests {
             (
                 "DiscardProposalError::Unavailable",
                 super::discard_proposal(&DiscardProposalError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_brain_errors() {
+        use plumage_backend_app::{
+            BriefBrainError, DesignerBrainError, SearchBrainError, WriteBrainError,
+        };
+        let entry = plumage_kernel::EntryName::parse("tokens").unwrap();
+        insta::assert_snapshot!(table(&[
+            (
+                "SearchBrainError::Unavailable",
+                super::search_brain(&SearchBrainError::Unavailable(fault()))
+            ),
+            (
+                "BriefBrainError::Unavailable",
+                super::brief_brain(&BriefBrainError::Unavailable(fault()))
+            ),
+            (
+                "DesignerBrainError::BrainUnavailable",
+                super::designer_brain(&DesignerBrainError::BrainUnavailable(fault()))
+            ),
+            (
+                "DesignerBrainError::BoardUnavailable",
+                super::designer_brain(&DesignerBrainError::BoardUnavailable(fault()))
+            ),
+            (
+                "WriteBrainError::TooLong",
+                super::write_brain(&WriteBrainError::TooLong {
+                    length: 601,
+                    max: 600,
+                })
+            ),
+            (
+                "WriteBrainError::NoRepo",
+                super::write_brain(&WriteBrainError::NoRepo)
+            ),
+            (
+                "WriteBrainError::NotFound",
+                super::write_brain(&WriteBrainError::NotFound(entry.clone()))
+            ),
+            (
+                "WriteBrainError::BrokenPage",
+                super::write_brain(&WriteBrainError::BrokenPage(entry))
+            ),
+            (
+                "WriteBrainError::Unreachable",
+                super::write_brain(&WriteBrainError::Unreachable(fault()))
+            ),
+            (
+                "WriteBrainError::Unavailable",
+                super::write_brain(&WriteBrainError::Unavailable(fault()))
             ),
         ]));
     }

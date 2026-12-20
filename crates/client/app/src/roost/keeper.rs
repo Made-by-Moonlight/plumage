@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
-    CommitId, Craft, ItemLevel, ItemName, Prose, ReleaseReason, RepoName, ThreadId, UnixMillis,
+    CommitId, Craft, ItemLevel, ItemName, Line, Prose, ReleaseReason, RepoName, ThreadId,
+    UnixMillis,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -731,12 +732,17 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) fn seat(&self, repo: &RepoName) -> Result<Seat, Trouble> {
         let setup = self.ledger.record().setup;
         let craft = setup.craft();
+        let model = match setup.model.as_deref().map(Line::parse) {
+            Some(Ok(line)) => Some(line),
+            Some(Err(_)) | None => None,
+        };
         Ok(Seat {
             craft,
             plume: setup.plume,
             tags: setup.tags,
             repo: self.source(repo)?,
             repos: self.repos(),
+            model,
         })
     }
 

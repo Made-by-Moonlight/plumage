@@ -100,6 +100,7 @@ async fn set_up(home: &Path) -> Result<AgentSession<GrpcBoardApi, GitWorkspaces>
         tags: Vec::new(),
         repo: source.clone(),
         repos: vec![source],
+        model: None,
     };
     AgentSession::open(api, workspaces, seat)
         .await

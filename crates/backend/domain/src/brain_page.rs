@@ -110,6 +110,9 @@ pub fn render_page(entry: &Entry) -> String {
     lines.extend(list("tags", entry.tags.iter().map(Tag::as_str)));
     lines.push(format!("confirmed-at: {}", entry.confirmed_by.as_str()));
     lines.push(format!("stale: {}", entry.stale));
+    if entry.retired {
+        lines.push("retired: true".to_owned());
+    }
     lines.extend([
         FENCE.to_owned(),
         String::new(),
@@ -265,6 +268,11 @@ pub fn parse_page(source: &str) -> Result<Entry, PageError> {
         Some("true") => true,
         Some(other) => return Err(bad("stale", format!("{other:?} is not true or false"))),
     };
+    let retired = match fields.one("retired")? {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(other) => return Err(bad("retired", format!("{other:?} is not true or false"))),
+    };
     let text = Prose::parse(&body).map_err(|why| bad("text", why.to_string()))?;
     let linked = linked
         .iter()
@@ -281,6 +289,7 @@ pub fn parse_page(source: &str) -> Result<Entry, PageError> {
     })
     .map_err(PageError::Entry)?;
     entry.stale = stale;
+    entry.retired = retired;
     Ok(entry)
 }
 
@@ -370,6 +379,16 @@ mod tests {
     fn an_over_long_hand_edited_page_is_read_and_flagged() {
         let page = render_page(&entry("short", &[])).replace("short", &"x".repeat(ENTRY_LIMIT + 5));
         assert!(parse_page(&page).unwrap().over_limit);
+    }
+
+    #[test]
+    fn a_retired_page_round_trips() {
+        let retired = entry("Old fact.", &[]).retire(CommitId::parse(&"b".repeat(40)).unwrap());
+        let page = render_page(&retired);
+        assert!(page.contains("retired: true\n"), "{page}");
+        assert_eq!(parse_page(&page), Ok(retired));
+        let bad = page.replace("retired: true", "retired: maybe");
+        assert!(matches!(parse_page(&bad), Err(PageError::BadField { .. })));
     }
 
     #[test]

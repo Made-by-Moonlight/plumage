@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{RepoName, Thread, ThreadId};
+use plumage_kernel::{Line, RepoName, Thread, ThreadId};
 
 use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
@@ -99,12 +99,17 @@ impl<P: RoostPorts> Keeper<P> {
             let why = format!("this roost knows no harness called {}", setup.harness);
             return self.give_up_on_plume(why);
         };
+        let model = match setup.model.as_deref().map(Line::parse) {
+            Some(Ok(line)) => Some(line),
+            Some(Err(_)) | None => None,
+        };
         let seat = Seat {
             craft: setup.craft(),
             plume: setup.plume,
             tags: setup.tags,
             repo,
             repos: self.repos(),
+            model,
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =

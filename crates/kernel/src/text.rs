@@ -112,6 +112,13 @@ text_type!(
     Shape::Line,
     500
 );
+
+impl Line {
+    /// A placeholder when a value such as a harness's default model is not known.
+    pub fn unknown() -> Self {
+        Self("unknown".to_owned())
+    }
+}
 text_type!(
     /// The repo an item is about, such as `made-by-moonlight/plumage`. Compared exactly as written.
     RepoName,

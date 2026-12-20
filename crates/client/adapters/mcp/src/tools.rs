@@ -1,12 +1,14 @@
 use std::sync::Arc;
 
-use plumage_client_app::{AgentCall, Division, Draft, Handoff, Inquiry, Reply, StatusSaid};
+use plumage_client_app::{
+    AgentCall, BrainLearn, Division, Draft, Handoff, Inquiry, Reply, StatusSaid,
+};
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
-    AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
-    NameError, Outcome, Phase, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText,
-    Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, ThreadFiling, ThreadId,
-    Title, TitleError, Verdict,
+    AnswerText, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
+    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, ProposedRepo,
+    ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling, Statement,
+    StatusSource, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -32,6 +34,10 @@ const REPLY: &str = "reply";
 const FILE_THREAD: &str = "file_thread";
 const ANSWER_QUESTION: &str = "answer_question";
 const READ_REPO: &str = "read_repo";
+const RECALL: &str = "recall";
+const LEARN: &str = "learn";
+const CONFIRM_ENTRY: &str = "confirm_entry";
+const RETIRE_ENTRY: &str = "retire_entry";
 const REPOS: &str = "repos";
 const TAGS: &str = "tags";
 const READS: &str = "reads";
@@ -41,10 +47,15 @@ const THREADS: &str = "threads";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 
+const DEFAULT_RECALL_LIMIT: usize = 10;
+const MAX_RECALL_LIMIT: usize = 50;
+
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `file_thread`, `answer_question` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, \
+         `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `file_thread`, \
+         `answer_question`, `reply`, `recall`, `learn`, `confirm_entry` and `retire_entry`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -62,6 +73,11 @@ pub(crate) enum CallProblem {
     Name {
         field: &'static str,
         problem: NameError,
+    },
+    #[error("`{field}` is wrong: {problem}")]
+    Commit {
+        field: &'static str,
+        problem: CommitIdError,
     },
     #[error("`title` is wrong: {0}")]
     Title(#[source] TitleError),
@@ -184,6 +200,42 @@ struct RepoArgument {
 #[serde(deny_unknown_fields)]
 struct ReadRepoArguments {
     repo: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecallArguments {
+    query: String,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum EntryKindArgument {
+    Decision,
+    Feature,
+    Lesson,
+    Repo,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LearnArguments {
+    name: String,
+    kind: EntryKindArgument,
+    text: String,
+    repos: Option<Vec<String>>,
+    paths: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+    links: Option<Vec<String>>,
+    confirmed_by: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntryRefArguments {
+    name: String,
+    confirmed_by: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -395,6 +447,17 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
     })
 }
 
+fn answered(arguments: AnswerArguments) -> Result<AgentCall, CallProblem> {
+    let AnswerArguments { question, answer } = arguments;
+    Ok(AgentCall::AnswerQuestion {
+        question: QuestionId::parse(question.trim()).map_err(|problem| CallProblem::Name {
+            field: "question",
+            problem,
+        })?,
+        answer: text("answer", AnswerText::parse(&answer))?,
+    })
+}
+
 fn reported(arguments: StatusArguments) -> Result<StatusSaid, CallProblem> {
     let StatusArguments { phase, line, issue } = arguments;
     Ok(StatusSaid {
@@ -485,20 +548,76 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 RepoName::parse(repo.trim()),
             )?))
         }
-        ANSWER_QUESTION => {
-            let AnswerArguments { question, answer } = read(arguments)?;
-            Ok(AgentCall::AnswerQuestion {
-                question: QuestionId::parse(question.trim()).map_err(|problem| {
-                    CallProblem::Name {
-                        field: "question",
-                        problem,
-                    }
-                })?,
-                answer: text("answer", AnswerText::parse(&answer))?,
-            })
+        ANSWER_QUESTION => answered(read(arguments)?),
+        RECALL => parse_recall(arguments),
+        LEARN => parse_learn(arguments),
+        CONFIRM_ENTRY => {
+            let (name, confirmed_by) = parse_entry_ref(arguments)?;
+            Ok(AgentCall::ConfirmEntry { name, confirmed_by })
+        }
+        RETIRE_ENTRY => {
+            let (name, confirmed_by) = parse_entry_ref(arguments)?;
+            Ok(AgentCall::RetireEntry { name, confirmed_by })
         }
         unknown => Err(CallProblem::UnknownTool(unknown.to_owned())),
     }
+}
+
+fn parse_entry_ref(
+    arguments: Map<String, Value>,
+) -> Result<(EntryName, Option<CommitId>), CallProblem> {
+    let EntryRefArguments {
+        name: raw,
+        confirmed_by,
+    } = read(arguments)?;
+    Ok((
+        name("name", EntryName::parse(raw.trim()))?,
+        optional_commit("confirmed_by", confirmed_by)?,
+    ))
+}
+
+fn parse_recall(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    let RecallArguments { query, limit } = read(arguments)?;
+    let limit = limit
+        .unwrap_or(DEFAULT_RECALL_LIMIT)
+        .clamp(1, MAX_RECALL_LIMIT);
+    Ok(AgentCall::Recall {
+        query: prose("query", &query)?,
+        limit,
+    })
+}
+
+fn parse_learn(arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
+    let arguments: LearnArguments = read(arguments)?;
+    let kind = match arguments.kind {
+        EntryKindArgument::Decision => EntryKind::Decision,
+        EntryKindArgument::Feature => EntryKind::Feature,
+        EntryKindArgument::Lesson => EntryKind::Lesson,
+        EntryKindArgument::Repo => EntryKind::Repo,
+    };
+    Ok(AgentCall::Learn(BrainLearn {
+        name: name("name", EntryName::parse(arguments.name.trim()))?,
+        kind,
+        text: prose("text", &arguments.text)?,
+        repos: lines("repos", arguments.repos, RepoName::parse)?,
+        paths: lines("paths", arguments.paths, Line::parse)?,
+        tags: names("tags", arguments.tags, Tag::parse)?
+            .into_iter()
+            .collect(),
+        links: lines("links", arguments.links, Line::parse)?,
+        confirmed_by: optional_commit("confirmed_by", arguments.confirmed_by)?,
+    }))
+}
+
+fn optional_commit(
+    field: &'static str,
+    raw: Option<String>,
+) -> Result<Option<CommitId>, CallProblem> {
+    raw.filter(|raw| !raw.trim().is_empty())
+        .map(|raw| {
+            CommitId::parse(raw.trim()).map_err(|problem| CallProblem::Commit { field, problem })
+        })
+        .transpose()
 }
 
 fn read<T: DeserializeOwned>(arguments: Map<String, Value>) -> Result<T, CallProblem> {
@@ -632,6 +751,10 @@ pub(crate) fn definitions() -> Vec<Tool> {
         file_thread_tool(),
         answer_question_tool(),
         reply_tool(),
+        recall_tool(),
+        learn_tool(),
+        confirm_entry_tool(),
+        retire_entry_tool(),
     ]
 }
 
@@ -692,6 +815,147 @@ fn suggest_tool() -> Tool {
                 "Lowercase words joined by hyphens that say what it touches.",
             ),
         ],
+    )
+}
+
+fn recall_tool() -> Tool {
+    let properties = Map::from_iter([
+        (
+            "query".to_owned(),
+            json!({
+                "type": "string",
+                "description": "What to look for: paths, repos, tags, or plain words."
+            }),
+        ),
+        (
+            "limit".to_owned(),
+            json!({
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "description": "Most entries to return (default 10)."
+            }),
+        ),
+    ]);
+    let schema = Map::from_iter([
+        ("type".to_owned(), json!("object")),
+        ("properties".to_owned(), Value::Object(properties)),
+        ("required".to_owned(), json!(["query"])),
+        ("additionalProperties".to_owned(), json!(false)),
+    ]);
+    Tool::new(
+        RECALL,
+        "Search the project brain for lasting knowledge: decisions, features, lessons and repos. \
+         Exact repo, tag and path matches rank first, then keywords and meaning. Does not end \
+         your work.",
+        Arc::new(schema),
+    )
+}
+
+fn learn_tool() -> Tool {
+    let strings = |description: &str| json!({"type": "array", "items": {"type": "string"}, "description": description});
+    let properties = Map::from_iter([
+        (
+            "name".to_owned(),
+            json!({
+                "type": "string",
+                "description": "Entry slug, such as `tokens-rotate-weekly`. Use an existing name \
+                                to update or fix it."
+            }),
+        ),
+        (
+            "kind".to_owned(),
+            json!({
+                "type": "string",
+                "enum": ["decision", "feature", "lesson", "repo"],
+                "description": "What kind of entry this is."
+            }),
+        ),
+        (
+            "text".to_owned(),
+            json!({
+                "type": "string",
+                "description": "One concise fact, decision, feature or lesson, at most 600 \
+                                characters. Split larger topics and link them with `[[name]]`."
+            }),
+        ),
+        (
+            "repos".to_owned(),
+            strings(
+                "Repos this entry covers. Builders and verifiers may leave it out to use the \
+                     item's repo.",
+            ),
+        ),
+        (
+            "paths".to_owned(),
+            strings(
+                "Paths in those repos this entry covers, used to flag it stale when they \
+                     change.",
+            ),
+        ),
+        (
+            "tags".to_owned(),
+            strings("Lowercase hyphenated tags for matching briefs and searches."),
+        ),
+        (
+            "links".to_owned(),
+            strings("Names of related brain entries."),
+        ),
+        (
+            "confirmed_by".to_owned(),
+            json!({
+                "type": "string",
+                "description": "40-character commit SHA confirming this entry. Builders and \
+                                verifiers may leave it out; designers pass HEAD of the repo they \
+                                read."
+            }),
+        ),
+    ]);
+    let schema = Map::from_iter([
+        ("type".to_owned(), json!("object")),
+        ("properties".to_owned(), Value::Object(properties)),
+        ("required".to_owned(), json!(["name", "kind", "text"])),
+        ("additionalProperties".to_owned(), json!(false)),
+    ]);
+    Tool::new(
+        LEARN,
+        "Add a new entry to the brain or update/fix an existing one (such as a stale entry your \
+         work touches). Keep each entry to one topic of at most 600 characters. Does not end your \
+         work.",
+        Arc::new(schema),
+    )
+}
+
+fn confirm_entry_tool() -> Tool {
+    tool(
+        CONFIRM_ENTRY,
+        "Confirm that an existing (often stale) brain entry is still true at the current commit, \
+         clearing its stale flag. Does not end your work.",
+        &[(
+            "name",
+            "The entry's slug name, as shown in your brief or `recall`.",
+        )],
+        &[(
+            "confirmed_by",
+            "40-character commit SHA confirming it. Builders and verifiers may leave it out.",
+        )],
+    )
+}
+
+fn retire_entry_tool() -> Tool {
+    tool(
+        RETIRE_ENTRY,
+        "Retire a brain entry that is no longer true so it stops appearing in briefs and \
+         searches. Does not end your work.",
+        &[(
+            "name",
+            "The entry's slug name, as shown in your brief or `recall`.",
+        )],
+        &[(
+            "confirmed_by",
+            "40-character commit SHA at which it stopped being true. Builders and verifiers may \
+             leave it out.",
+        )],
     )
 }
 
@@ -995,6 +1259,53 @@ mod tests {
     }
 
     #[test]
+    fn brain_tools_parse_and_validate_arguments() {
+        let AgentCall::Recall { query, limit } = parse(
+            "recall",
+            object(json!({"query": "token rotation", "limit": 200})),
+        )
+        .unwrap() else {
+            panic!("not a recall");
+        };
+        assert_eq!(query.as_str(), "token rotation");
+        assert_eq!(limit, 50);
+
+        let sha = "a".repeat(40);
+        let AgentCall::Learn(learn) = parse(
+            "learn",
+            object(json!({
+                "name": "tokens-rotate",
+                "kind": "lesson",
+                "text": "Tokens rotate weekly.",
+                "repos": ["plumage"],
+                "paths": ["crates/auth"],
+                "tags": ["auth"],
+                "links": ["clock-port"],
+                "confirmed_by": sha,
+            })),
+        )
+        .unwrap() else {
+            panic!("not a learn");
+        };
+        assert_eq!(learn.name.as_str(), "tokens-rotate");
+        assert_eq!(learn.confirmed_by.unwrap().as_str(), sha);
+        assert!(matches!(
+            parse(
+                "confirm_entry",
+                object(json!({"name": "tokens-rotate", "confirmed_by": "bad"}))
+            ),
+            Err(CallProblem::Commit {
+                field: "confirmed_by",
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse("retire_entry", object(json!({"name": "tokens-rotate"}))),
+            Ok(AgentCall::RetireEntry { name, confirmed_by: None }) if name.as_str() == "tokens-rotate"
+        ));
+    }
+
+    #[test]
     fn a_designer_records_an_answer_to_a_question() {
         let arguments = json!({"question": "fix-login-q1", "answer": "Keep the old login."});
         let AgentCall::AnswerQuestion { question, answer } =
@@ -1107,6 +1418,7 @@ mod tests {
                 | CallProblem::Text { .. }
                 | CallProblem::Choices(_)
                 | CallProblem::Phase(_)
+                | CallProblem::Commit { .. }
                 | CallProblem::NoDecision(_) => "other",
             };
             assert_eq!(named, problem);

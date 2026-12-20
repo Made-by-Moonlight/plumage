@@ -1,4 +1,4 @@
-use plumage_client_app::{BoardApiError, DesignApiError, ReplacedDraft};
+use plumage_client_app::{BoardApiError, BrainApiError, DesignApiError, ReplacedDraft};
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -111,10 +111,14 @@ pub fn into_design_error(status: Status) -> DesignApiError {
     let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
         return design_bad(WireError::UnknownReason(info.reason.clone()));
     };
+    design_reason(reason, info, &details)
+}
+
+fn design_reason(reason: ErrorReason, info: &ErrorInfo, details: &ErrorDetails) -> DesignApiError {
     let read = |made: Result<DesignApiError, WireError>| made.unwrap_or_else(design_bad);
     match reason {
         ErrorReason::Unspecified => design_bad(WireError::NoReason),
-        ErrorReason::InvalidField => DesignApiError::InvalidFields(violated_fields(&details)),
+        ErrorReason::InvalidField => DesignApiError::InvalidFields(violated_fields(details)),
         ErrorReason::ThreadNotFound => DesignApiError::ThreadNotFound,
         ErrorReason::ThreadClosed => {
             read(named(info, "by", wire::plume).map(|by| DesignApiError::ThreadClosed { by }))
@@ -192,7 +196,13 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired
         | ErrorReason::SplitRefused
-        | ErrorReason::NotVerified => design_bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::NotVerified
+        | ErrorReason::BrainUnavailable
+        | ErrorReason::BrainUnreachable
+        | ErrorReason::BrainEntryNotFound
+        | ErrorReason::BrainEntryTooLong
+        | ErrorReason::BrainNoRepo
+        | ErrorReason::BrainBrokenPage => design_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -219,9 +229,18 @@ pub fn into_api_error(status: Status) -> BoardApiError {
     let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
         return bad(WireError::UnknownReason(info.reason.clone()));
     };
+    board_reason(reason, info, &details, status.message())
+}
+
+fn board_reason(
+    reason: ErrorReason,
+    info: &ErrorInfo,
+    details: &ErrorDetails,
+    message: &str,
+) -> BoardApiError {
     match reason {
         ErrorReason::Unspecified => bad(WireError::NoReason),
-        ErrorReason::InvalidField => BoardApiError::InvalidFields(violated_fields(&details)),
+        ErrorReason::InvalidField => BoardApiError::InvalidFields(violated_fields(details)),
         ErrorReason::ItemNotFound => BoardApiError::NotFound,
         ErrorReason::ItemAlreadyExists => BoardApiError::AlreadyExists,
         ErrorReason::UnknownVerifiedItem => BoardApiError::UnknownVerifiedItem,
@@ -269,7 +288,7 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::ChecksOnVerification => BoardApiError::ChecksOnVerification,
         ErrorReason::NotSubmitted => BoardApiError::NotSubmitted,
         ErrorReason::ChecksDiffer => BoardApiError::ChecksDiffer,
-        ErrorReason::SplitRefused => BoardApiError::SplitRefused(status.message().to_owned()),
+        ErrorReason::SplitRefused => BoardApiError::SplitRefused(message.to_owned()),
         ErrorReason::NotClaimed => BoardApiError::NotClaimed,
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
         ErrorReason::Contended => BoardApiError::Contended,
@@ -303,7 +322,105 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::ReplacesOtherDecision
-        | ErrorReason::NotVerified => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::NotVerified
+        | ErrorReason::BrainUnavailable
+        | ErrorReason::BrainUnreachable
+        | ErrorReason::BrainEntryNotFound
+        | ErrorReason::BrainEntryTooLong
+        | ErrorReason::BrainNoRepo
+        | ErrorReason::BrainBrokenPage => bad(WireError::OtherReason(info.reason.clone())),
+    }
+}
+
+fn brain_bad(error: WireError) -> BrainApiError {
+    BrainApiError::BadResponse(Fault::new(error))
+}
+
+pub fn into_brain_error(status: Status) -> BrainApiError {
+    if status.code() == Code::Unimplemented {
+        return BrainApiError::Unimplemented;
+    }
+    let details = status.get_error_details();
+    let Some(info) = details.error_info() else {
+        return match transport(status) {
+            Answer::Unreachable(status) => BrainApiError::Unreachable(Fault::new(status)),
+            Answer::Bad(error) => brain_bad(error),
+        };
+    };
+    let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
+        return brain_bad(WireError::UnknownReason(info.reason.clone()));
+    };
+    match reason {
+        ErrorReason::Unspecified => brain_bad(WireError::NoReason),
+        ErrorReason::InvalidField => BrainApiError::InvalidFields(violated_fields(&details)),
+        ErrorReason::BrainUnavailable | ErrorReason::BoardUnavailable => {
+            BrainApiError::BrainUnavailable
+        }
+        ErrorReason::BrainUnreachable => BrainApiError::BrainUnreachable,
+        ErrorReason::BrainEntryNotFound => {
+            named(info, "entry", wire::entry_name).map_or_else(brain_bad, BrainApiError::NotFound)
+        }
+        ErrorReason::BrainBrokenPage => {
+            named(info, "entry", wire::entry_name).map_or_else(brain_bad, BrainApiError::BrokenPage)
+        }
+        ErrorReason::BrainNoRepo => BrainApiError::NoRepo,
+        ErrorReason::BrainEntryTooLong => {
+            let parsed = named(info, "length", wire::count)
+                .and_then(|length| Ok((length, named(info, "max", wire::count)?)));
+            parsed.map_or_else(brain_bad, |(length, max)| BrainApiError::TooLong {
+                length,
+                max,
+            })
+        }
+        ErrorReason::ItemNotFound
+        | ErrorReason::ItemAlreadyExists
+        | ErrorReason::UnknownVerifiedItem
+        | ErrorReason::VerifiesAVerification
+        | ErrorReason::MissingOutcome
+        | ErrorReason::UnknownLinkedItem
+        | ErrorReason::ClaimedByOther
+        | ErrorReason::ItemDone
+        | ErrorReason::OwnWork
+        | ErrorReason::NeedsPerson
+        | ErrorReason::QuestionNotFound
+        | ErrorReason::AlreadyAnswered
+        | ErrorReason::QuestionWithdrawn
+        | ErrorReason::ContextAlreadyWanted
+        | ErrorReason::QuestionOpen
+        | ErrorReason::MissingVerdict
+        | ErrorReason::VerdictOnWork
+        | ErrorReason::MissingCommit
+        | ErrorReason::WorkNotBuilt
+        | ErrorReason::OtherCommit
+        | ErrorReason::ChecksOnVerification
+        | ErrorReason::NotSubmitted
+        | ErrorReason::ChecksDiffer
+        | ErrorReason::NotClaimed
+        | ErrorReason::LeaseExpired
+        | ErrorReason::Contended
+        | ErrorReason::ItemWithdrawn
+        | ErrorReason::NeedsItself
+        | ErrorReason::OutcomeOnVerification
+        | ErrorReason::ItemHasHistory
+        | ErrorReason::ItemNeeded
+        | ErrorReason::TooLong
+        | ErrorReason::ThreadNotFound
+        | ErrorReason::ThreadClosed
+        | ErrorReason::DecisionNotFound
+        | ErrorReason::DraftNotFound
+        | ErrorReason::DraftSent
+        | ErrorReason::NothingToSend
+        | ErrorReason::NotFromAThread
+        | ErrorReason::ProposalNotFound
+        | ErrorReason::ProposalHandled
+        | ErrorReason::OnlyProposes
+        | ErrorReason::ReplyNotAwaited
+        | ErrorReason::DraftedTwice
+        | ErrorReason::NoRepo
+        | ErrorReason::BigPicture
+        | ErrorReason::NotVerified
+        | ErrorReason::ReplacesOtherDecision
+        | ErrorReason::SplitRefused => brain_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -311,12 +428,12 @@ pub fn into_api_error(status: Status) -> BoardApiError {
 mod tests {
     use std::collections::HashMap;
 
-    use plumage_client_app::{BoardApiError, DesignApiError, ReplacedDraft};
+    use plumage_client_app::{BoardApiError, BrainApiError, DesignApiError, ReplacedDraft};
     use plumage_protocol::errors::v1::ErrorReason;
     use tonic::{Code, Status};
     use tonic_types::{ErrorDetails, StatusExt};
 
-    use super::{into_api_error, into_design_error};
+    use super::{into_api_error, into_brain_error, into_design_error};
 
     fn with_reason(reason: &str, metadata: &[(&str, &str)]) -> Status {
         let metadata: HashMap<String, String> = metadata
@@ -642,6 +759,69 @@ mod tests {
         assert!(matches!(
             into_api_error(status),
             BoardApiError::InvalidFields(fields) if fields == ["plume"]
+        ));
+    }
+
+    #[test]
+    fn reads_every_brain_error_reason() {
+        let read = |reason: ErrorReason, metadata: &[(&str, &str)]| {
+            into_brain_error(with_reason(reason.as_str_name(), metadata))
+        };
+        assert!(matches!(
+            into_brain_error(Status::unimplemented("old server")),
+            BrainApiError::Unimplemented
+        ));
+        assert!(matches!(
+            into_brain_error(Status::unavailable("down")),
+            BrainApiError::Unreachable(_)
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainUnavailable, &[]),
+            BrainApiError::BrainUnavailable
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainUnreachable, &[]),
+            BrainApiError::BrainUnreachable
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainNoRepo, &[]),
+            BrainApiError::NoRepo
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainEntryNotFound, &[("entry", "tokens")]),
+            BrainApiError::NotFound(name) if name.as_str() == "tokens"
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainBrokenPage, &[("entry", "tokens")]),
+            BrainApiError::BrokenPage(name) if name.as_str() == "tokens"
+        ));
+        assert!(matches!(
+            read(
+                ErrorReason::BrainEntryTooLong,
+                &[("length", "601"), ("max", "600")]
+            ),
+            BrainApiError::TooLong {
+                length: 601,
+                max: 600
+            }
+        ));
+        let mut details = ErrorDetails::with_error_info(
+            ErrorReason::InvalidField.as_str_name(),
+            "plumage",
+            HashMap::new(),
+        );
+        details.add_bad_request_violation("name", "empty");
+        assert!(matches!(
+            into_brain_error(Status::with_error_details(
+                Code::InvalidArgument,
+                "bad",
+                details
+            )),
+            BrainApiError::InvalidFields(fields) if fields == ["name"]
+        ));
+        assert!(matches!(
+            read(ErrorReason::ItemDone, &[]),
+            BrainApiError::BadResponse(_)
         ));
     }
 }

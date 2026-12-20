@@ -129,6 +129,12 @@ impl EntryName {
 }
 
 impl ItemName {
+    /// A thread id and an item name share the same rules, so a thread can be named as an author's
+    /// item when a designer writes to the brain.
+    pub fn from_thread(thread: &ThreadId) -> Self {
+        Self(thread.0.clone())
+    }
+
     /// What the verification of a piece of work is called: `verify-x`, then `verify-x-2`. A name
     /// that would be too long loses the end of the work's own.
     pub fn for_verification(work: &Self, number: u32) -> Self {

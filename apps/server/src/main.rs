@@ -1,12 +1,18 @@
 mod repo_check;
 
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
+use plumage_backend_brain_embedder::Model2VecEmbedder;
+use plumage_backend_brain_folder::FolderBrain;
+use plumage_backend_brain_vectors::FolderVectors;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
-use plumage_server::{AnyStore, OpenStoreError, SystemClock, UnconfiguredTracker};
+use plumage_server::{
+    AnyStore, BrainServices, OpenStoreError, OptionalEmbedder, SystemClock, UnconfiguredTracker,
+};
 use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
 
@@ -40,6 +46,19 @@ struct Args {
         help = "A check given to new work in REPO that names no checks of its own; repeat for more"
     )]
     default_checks: Vec<RepoCheck>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Folder holding the brain's Markdown pages; beside the SQLite file if left out"
+    )]
+    brain: Option<PathBuf>,
+    #[arg(
+        long,
+        env = "PLUMAGE_MODEL_DIR",
+        value_name = "PATH",
+        help = "Folder holding the local embedding model; keyword search only when left out"
+    )]
+    model_dir: Option<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -103,15 +122,49 @@ fn serve(args: &Args) -> Result<(), ServeError> {
         for RepoCheck { repo, check } in &args.default_checks {
             default_checks.add(repo.clone(), check.clone());
         }
-        plumage_server::serve(
+        let brain_dir = args
+            .brain
+            .clone()
+            .unwrap_or_else(|| default_brain_dir(&args.database));
+        let vectors_file = brain_dir.with_extension("vectors");
+        let embedder = match &args.model_dir {
+            Some(dir) => match Model2VecEmbedder::load(dir) {
+                Ok(loaded) => OptionalEmbedder::Loaded(loaded),
+                Err(error) => {
+                    eprintln!(
+                        "plumage-server: embedding model not loaded ({error}); using keywords only"
+                    );
+                    OptionalEmbedder::Unavailable
+                }
+            },
+            None => OptionalEmbedder::Unavailable,
+        };
+        let brain = BrainServices {
+            store: FolderBrain::new(brain_dir),
+            embedder,
+            vectors: FolderVectors::new(vectors_file),
+        };
+        plumage_server::serve_with_brain(
             incoming,
             store,
             SystemClock,
             UnconfiguredTracker,
             limits,
             default_checks,
+            brain,
         )
         .await
         .map_err(ServeError::Transport)
     })
+}
+
+fn default_brain_dir(database: &str) -> PathBuf {
+    if let Some(rest) = database.strip_prefix("sqlite://") {
+        let path = rest.split('?').next().unwrap_or(rest);
+        let db = PathBuf::from(path);
+        if let Some(parent) = db.parent().filter(|p| !p.as_os_str().is_empty()) {
+            return parent.join("brain");
+        }
+    }
+    PathBuf::from("brain")
 }
