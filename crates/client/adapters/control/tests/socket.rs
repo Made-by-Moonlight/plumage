@@ -166,6 +166,10 @@ mod socket {
             ready(self.answer("pause".to_owned(), ()))
         }
 
+        fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer("pause_design".to_owned(), ()))
+        }
+
         fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
             ready(self.answer("resume".to_owned(), ()))
         }

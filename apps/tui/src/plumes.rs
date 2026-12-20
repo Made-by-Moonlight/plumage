@@ -324,8 +324,13 @@ async fn act(
                 loaded.map_or_else(|_unreachable| BTreeMap::new(), |view| given_back(&view));
             Ok(plumes_text(&status, &skipping, now()))
         }
-        PlumeCommand::Pause => {
+        PlumeCommand::Pause { design: false } => {
             roost.pause().await.map_err(refused)?;
+            Ok("paused; builds stop, designers go on answering\n".to_owned())
+        }
+        PlumeCommand::Pause { design: true } => {
+            roost.pause().await.map_err(refused)?;
+            roost.pause_design().await.map_err(refused)?;
             Ok("paused; nothing is running\n".to_owned())
         }
         PlumeCommand::Resume => {

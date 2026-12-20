@@ -299,10 +299,15 @@ pub trait RoostControl: Send + Sync {
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
 
-    /// Ends every session on this machine at once, and starts none until [`resume`](Self::resume).
-    /// Workspaces stay as they are, and so do claims, up to the server's limit. Returns once
-    /// nothing is running. It is fine if the roost was paused already.
+    /// Ends every build, check and verification on this machine at once, and starts none until
+    /// [`resume`](Self::resume). Designers go on answering in design threads. Workspaces stay as
+    /// they are, and so do claims, up to the server's limit. Returns once none of them is running.
+    /// It is fine if the roost was paused already.
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Ends the designers' sessions too, and starts none until [`resume`](Self::resume). Asked
+    /// after [`pause`](Self::pause) it stops everything on this machine.
+    fn pause_design(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Has every plume carry on. It is fine if the roost was not paused.
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;

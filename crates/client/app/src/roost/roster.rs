@@ -9,9 +9,11 @@ use super::trouble::Trouble;
 use crate::{ChosenIdentity, GitIdentity};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
-    PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, RoostControlError, RoostPorts,
+    PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, Role, RoostControlError, RoostPorts,
     RoostStatus, Tally, Toolchain, UnsavedWork, Workspaces as _, full_reason,
 };
+
+const DESIGNER: &str = "designer";
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
 
@@ -19,6 +21,7 @@ type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
 pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
+    design_paused: bool,
     pub toolchain: Toolchain,
     /// What plumes without an identity of their own commit with, in place of the machine's.
     pub identity: Option<GitIdentity>,
@@ -59,7 +62,7 @@ impl<P: RoostPorts> Roost<P> {
             let ledger = Ledger::new(Arc::clone(&ports), record);
             if ledger.record().removal.is_some() {
                 ledger.asks.leave();
-            } else if paused.is_some() {
+            } else if paused.is_some() && ledger.record().setup.role == Role::Builder {
                 ledger.asks.pause();
             }
             plumes.insert(name, Arc::new(ledger));
@@ -73,6 +76,7 @@ impl<P: RoostPorts> Roost<P> {
         let known = Arc::new(Mutex::new(Known {
             plumes,
             paused,
+            design_paused: false,
             toolchain,
             identity,
             machine,
@@ -107,7 +111,7 @@ impl<P: RoostPorts> Roost<P> {
         found.ok_or(RoostControlError::UnknownPlume)
     }
 
-    /// Adds a plume, paused if the roost is. It does nothing until the keeper returned is run. The
+    /// Adds a plume, paused if the roost is, or for a designer if design is. It does nothing until the keeper returned is run. The
     /// repo it brings is added first, unless the roost has it.
     pub fn add(
         &self,
@@ -124,7 +128,10 @@ impl<P: RoostPorts> Roost<P> {
             .harnesses()
             .look_for(harness, &known.toolchain)
             .map_err(RoostControlError::HarnessMissing)?;
-        let paused = known.paused.is_some();
+        let paused = match setup.role {
+            Role::Builder => known.paused.is_some(),
+            Role::Designer => known.design_paused,
+        };
         if let Some(here) = known.plumes.get(&setup.plume) {
             return Err(match here.record().removal {
                 Some(_) => RoostControlError::BeingRemoved,
@@ -151,6 +158,53 @@ impl<P: RoostPorts> Roost<P> {
             Arc::clone(&self.known),
             false,
         ))
+    }
+
+    /// Adds a designer plume unless the roost has one, on the harness of the first plume here or
+    /// else the first harness that can run. `None` if it has one, or no harness can run.
+    pub fn ensure_designer(&self) -> Result<Option<Keeper<P>>, RoostControlError> {
+        let setup = {
+            let known = self.known();
+            let designed = known.plumes.values().any(|ledger| {
+                let record = ledger.record();
+                record.setup.role == Role::Designer && record.removal.is_none()
+            });
+            if designed {
+                return Ok(None);
+            }
+            let harnesses = self.ports.harnesses();
+            let own = known
+                .plumes
+                .values()
+                .map(|ledger| ledger.record().setup.harness)
+                .find(|name| self.ports.definitions().iter().any(|one| one.name == *name));
+            let usable = |name: &str| {
+                let found = self.ports.definitions().iter().find(|one| one.name == name);
+                found.is_some_and(|one| harnesses.look_for(one, &known.toolchain).is_ok())
+            };
+            let defined = self.ports.definitions().iter().map(|one| one.name.clone());
+            let Some(harness) = own.into_iter().chain(defined).find(|name| usable(name)) else {
+                return Ok(None);
+            };
+            let plume = (1..=known.plumes.len() + 1)
+                .map(|number| match number {
+                    1 => DESIGNER.to_owned(),
+                    more => format!("{DESIGNER}-{more}"),
+                })
+                .flat_map(|name| PlumeName::parse(&name))
+                .find(|name| !known.plumes.contains_key(name));
+            let Some(plume) = plume else {
+                return Ok(None);
+            };
+            PlumeSetup {
+                plume,
+                harness,
+                model: None,
+                tags: Vec::new(),
+                role: Role::Designer,
+            }
+        };
+        self.add(&setup, None).map(Some)
     }
 
     pub fn status(&self) -> RoostStatus {
@@ -309,7 +363,8 @@ impl<P: RoostPorts> Roost<P> {
     }
 
     /// Writes down that the roost is paused before anything is stopped, so that a roost killed
-    /// meanwhile comes back paused. The keepers then end their sessions side by side.
+    /// meanwhile comes back paused. The keepers of builders then end their sessions side by side.
+    /// Designers go on answering in design threads.
     pub async fn pause(&self) -> Result<(), RoostControlError> {
         let ledgers: Vec<(PlumeName, Arc<Ledger<P>>)> = {
             let mut known = self.known();
@@ -318,16 +373,41 @@ impl<P: RoostPorts> Roost<P> {
                 self.set_paused(Some(now))?;
                 known.paused = Some(now);
             }
-            let plumes = known.plumes.iter();
-            plumes
+            known
+                .plumes
+                .iter()
+                .filter(|(_, ledger)| ledger.record().setup.role == Role::Builder)
                 .map(|(plume, ledger)| {
                     ledger.asks.pause();
                     (plume.clone(), Arc::clone(ledger))
                 })
                 .collect()
         };
+        Self::settle(&ledgers).await
+    }
+
+    /// Stops the designers too, until the roost resumes. Builders are not touched, so this is
+    /// asked after [`pause`](Self::pause) to stop everything.
+    pub async fn pause_design(&self) -> Result<(), RoostControlError> {
+        let ledgers: Vec<(PlumeName, Arc<Ledger<P>>)> = {
+            let mut known = self.known();
+            known.design_paused = true;
+            known
+                .plumes
+                .iter()
+                .filter(|(_, ledger)| ledger.record().setup.role == Role::Designer)
+                .map(|(plume, ledger)| {
+                    ledger.asks.pause();
+                    (plume.clone(), Arc::clone(ledger))
+                })
+                .collect()
+        };
+        Self::settle(&ledgers).await
+    }
+
+    async fn settle(ledgers: &[(PlumeName, Arc<Ledger<P>>)]) -> Result<(), RoostControlError> {
         let mut left = Vec::new();
-        for (plume, ledger) in &ledgers {
+        for (plume, ledger) in ledgers {
             match ledger.asks.rested().await {
                 Rest::Quiet => {}
                 Rest::Stuck(why) => left.push(format!("{plume}: {why}")),
@@ -347,6 +427,7 @@ impl<P: RoostPorts> Roost<P> {
             self.set_paused(None)?;
             known.paused = None;
         }
+        known.design_paused = false;
         for ledger in known.plumes.values().filter(|one| one.asks.paused()) {
             ledger.asks.resume();
         }

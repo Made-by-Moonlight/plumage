@@ -162,6 +162,13 @@ mod designer {
         .await;
     }
 
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Pause {
+        None,
+        Builds,
+        Design,
+    }
+
     struct World(FakeRoostPorts);
 
     impl World {
@@ -191,12 +198,15 @@ mod designer {
             Self(ports)
         }
 
-        fn run_for(&self, duration: Duration, paused: bool) -> Doing {
+        fn run_for(&self, duration: Duration, pause: Pause) -> Doing {
             let clock = self.0.clock.clone();
             let doing = clock.run(async {
                 let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
-                if paused {
+                if pause != Pause::None {
                     roost.pause().await.unwrap();
+                }
+                if pause == Pause::Design {
+                    roost.pause_design().await.unwrap();
                 }
                 let person = async {
                     clock.sleep(duration).await;
@@ -233,7 +243,7 @@ mod designer {
             .harnesses
             .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
 
-        let doing = world.run_for(HOUR, false);
+        let doing = world.run_for(HOUR, Pause::None);
 
         assert_eq!(doing, Doing::Idle);
         assert_eq!(world.0.harnesses.launches().len(), 1);
@@ -257,7 +267,7 @@ mod designer {
         let world = World::new();
         world.0.harnesses.every_agent(agent([WHOAMI]));
 
-        world.run_for(HOUR, false);
+        world.run_for(HOUR, Pause::None);
 
         assert_eq!(world.0.harnesses.launches().len(), 3);
         let thread = world.thread();
@@ -275,14 +285,14 @@ mod designer {
     }
 
     #[test]
-    fn a_paused_designer_starts_no_reply() {
+    fn a_designer_whose_design_is_paused_starts_no_reply() {
         let world = World::new();
         world
             .0
             .harnesses
             .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
 
-        let doing = world.run_for(HOUR, true);
+        let doing = world.run_for(HOUR, Pause::Design);
 
         assert!(
             matches!(doing, Doing::Paused { item: None, .. }),
@@ -290,6 +300,21 @@ mod designer {
         );
         assert_eq!(world.0.harnesses.launches().len(), 0);
         assert!(world.thread().awaited.is_some());
+    }
+
+    #[test]
+    fn a_designer_goes_on_replying_while_builds_are_paused() {
+        let world = World::new();
+        world
+            .0
+            .harnesses
+            .every_agent(agent([WHOAMI, FakeStep::Call(AgentCall::Reply(reply()))]));
+
+        let doing = world.run_for(HOUR, Pause::Builds);
+
+        assert_eq!(doing, Doing::Idle);
+        assert_eq!(world.0.harnesses.launches().len(), 1);
+        assert!(world.thread().awaited.is_none());
     }
 
     fn seat() -> Seat {
