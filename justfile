@@ -87,3 +87,10 @@ package-app:
 
 guarded-diff base="origin/main":
     cargo run --quiet --locked -p plumage-repo -- guarded-diff {{base}}
+
+new kind side name:
+    cargo run --quiet --locked -p plumage-repo -- new {{kind}} {{side}} {{name}}
+
+up:
+    cargo build --locked -p plumage-server -p plumage-worker
+    tools/dev/up.sh "$(tools/dev/target-dir.sh)/debug/plumage-server" "$(tools/dev/target-dir.sh)/debug/plumage-worker"

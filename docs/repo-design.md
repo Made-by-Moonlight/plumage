@@ -306,7 +306,7 @@ just gen                 # regenerate core_bridge (and anything else generated)
 just run   <app>         # run an app locally
 just up                  # server + worker + deps for end-to-end work
 just verify <app>        # drive the app, write evidence to target/verify/<app>/
-just new <kind> <name>   # app | adapter | port | crate | package, from templates
+just new <kind> <side> <name>   # adapter so far; the rest from templates later
 just ci                  # exactly what GitHub Actions runs
 ```
 
@@ -370,8 +370,8 @@ So prose is fixed and small, and enforced by `just check`:
 - Keeping every release reason as data. Only giving up is; the roost and
   `AgentSession` write the others in the item's progress log.
 - The atlas, brains and themes from the design canvas (#8).
-- `just new` templates and `just up`. Each lands when there is something real
-  to scaffold or start.
+- `just new` templates for `app`, `port`, `crate` and `package`. Only `just new
+  adapter <backend|client> <name>` exists so far.
 - A live board: clients poll every two seconds; server streaming comes later.
 - Branch protection on `main` requiring `ci` and code-owner review.
 

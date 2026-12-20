@@ -3,6 +3,7 @@ mod config;
 mod error;
 mod guarded;
 mod repo;
+mod scaffold;
 mod violation;
 
 use std::error::Error;
@@ -26,7 +27,7 @@ const CHECKS: &[(&str, Check)] = &[
     ("markdown", checks::markdown::run),
 ];
 
-const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown]\n       repo guarded-diff <base-ref>";
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown]\n       repo guarded-diff <base-ref>\n       repo new adapter <backend|client> <name>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,10 +35,23 @@ fn main() -> ExitCode {
         [command] if command == "check" => check(None),
         [command, only] if command == "check" => check(Some(only)),
         [command, base] if command == "guarded-diff" => guarded_diff(base),
+        [command, kind, side, name] if command == "new" && kind == "adapter" => {
+            new_adapter(side, name)
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
         }
+    }
+}
+
+fn new_adapter(side: &str, name: &str) -> ExitCode {
+    match Repo::load().and_then(|repo| scaffold::adapter(&repo, side, name)) {
+        Ok(dir) => {
+            println!("created {dir}; run `just check` to confirm it fits");
+            ExitCode::SUCCESS
+        }
+        Err(error) => report_error(&error),
     }
 }
 
@@ -89,7 +103,7 @@ fn guarded_diff(base: &str) -> ExitCode {
 }
 
 fn report_error(error: &RepoError) -> ExitCode {
-    eprintln!("repo check could not run: {error}");
+    eprintln!("repo could not run: {error}");
     let mut source = error.source();
     while let Some(cause) = source {
         eprintln!("  caused by: {cause}");
@@ -97,3 +111,6 @@ fn report_error(error: &RepoError) -> ExitCode {
     }
     ExitCode::from(2)
 }
+
+#[cfg(test)]
+mod tests;
