@@ -78,6 +78,8 @@ tonic-prost-build = "0.14.10"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "macros", "migrate"] }
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread"] }
 tempfile = "3.27.0"
+tokio-stream = { version = "0.1.19", default-features = false }
+tower = { version = "0.5.3", default-features = false }
 tonic-types = "0.14.10"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 insta = "1.49.0"

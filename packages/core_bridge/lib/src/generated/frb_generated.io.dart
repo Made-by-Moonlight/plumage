@@ -26,6 +26,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClientPtr;
 
   @protected
+  AnyhowException dco_decode_AnyhowException(dynamic raw);
+
+  @protected
   BoardClient
   dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     dynamic raw,
@@ -42,6 +45,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     dynamic raw,
   );
+
+  @protected
+  RustStreamSink<BoardPulse> dco_decode_StreamSink_board_pulse_Sse(dynamic raw);
 
   @protected
   String dco_decode_String(dynamic raw);
@@ -69,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BoardFailure dco_decode_board_failure(dynamic raw);
+
+  @protected
+  BoardPulse dco_decode_board_pulse(dynamic raw);
 
   @protected
   bool dco_decode_bool(dynamic raw);
@@ -425,6 +434,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WordingDto dco_decode_wording_dto(dynamic raw);
 
   @protected
+  AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
+
+  @protected
   BoardClient
   sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     SseDeserializer deserializer,
@@ -439,6 +451,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   BoardClient
   sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<BoardPulse> sse_decode_StreamSink_board_pulse_Sse(
     SseDeserializer deserializer,
   );
 
@@ -468,6 +485,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BoardFailure sse_decode_board_failure(SseDeserializer deserializer);
+
+  @protected
+  BoardPulse sse_decode_board_pulse(SseDeserializer deserializer);
 
   @protected
   bool sse_decode_bool(SseDeserializer deserializer);
@@ -868,6 +888,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WordingDto sse_decode_wording_dto(SseDeserializer deserializer);
 
   @protected
+  void sse_encode_AnyhowException(
+    AnyhowException self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void
   sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     BoardClient self,
@@ -885,6 +911,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void
   sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
     BoardClient self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_board_pulse_Sse(
+    RustStreamSink<BoardPulse> self,
     SseSerializer serializer,
   );
 
@@ -914,6 +946,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_board_failure(BoardFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_board_pulse(BoardPulse self, SseSerializer serializer);
 
   @protected
   void sse_encode_bool(bool self, SseSerializer serializer);

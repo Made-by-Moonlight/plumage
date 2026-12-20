@@ -342,8 +342,22 @@ pub enum BoardApiError {
     BadResponse(#[source] Fault),
 }
 
+/// What the server says about the board changing, for as long as the client listens.
+pub trait BoardChanges: Send {
+    /// Waits until the board, its questions or its design threads may have changed, or the server
+    /// went out of reach. `Ok` means read them again; the first one comes as soon as the server is
+    /// reached. `Err` means the connection was lost: ask again to wait for it to come back, which
+    /// the implementation does by itself, pausing between its attempts.
+    fn next(&mut self) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+}
+
 /// The board server. Implemented over gRPC in `client/adapters/api`.
 pub trait BoardApi: Send + Sync {
+    type Changes: BoardChanges + 'static;
+
+    /// Starts listening for changes. Nothing is sent to the server until the first `next`.
+    fn watch(&self) -> Self::Changes;
+
     fn snapshot(&self) -> impl Future<Output = Result<Snapshot, BoardApiError>> + Send;
 
     fn detail(

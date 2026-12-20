@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, BrainApi, BrainApiError, BrainAuthor,
+    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, BrainApi, BrainApiError, BrainAuthor,
     BrainBriefQuery, BrainSearch, BrainSearchHit, BrainWriteOutcome, BriefBrain, CheckReport,
     ClaimAction, Clock as _, DesignApiError, DesignerBrain, Draft, Edited, ItemChanges, Judgement,
     MatchedBrainEntry, ModelPrice, PriceChange, ProgressNote, Questions, Replies, Reply, RunReport,
@@ -108,6 +108,7 @@ struct State {
     given_up: Vec<(ItemName, PlumeName)>,
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
+    heard: VecDeque<Result<(), BoardApiError>>,
     calls: Vec<&'static str>,
     statuses: BTreeMap<ItemName, StatusSaid>,
     offline: bool,
@@ -1386,7 +1387,38 @@ impl Replies for FakeBoardApi {
     }
 }
 
+#[derive(Debug)]
+pub struct FakeChanges(FakeBoardApi);
+
+impl FakeBoardApi {
+    pub fn announce_change(&self) {
+        self.state().heard.push_back(Ok(()));
+    }
+
+    pub fn announce_lost_connection(&self) {
+        self.state()
+            .heard
+            .push_back(Err(BoardApiError::Unreachable(Fault::new(InjectedFault))));
+    }
+}
+
+impl BoardChanges for FakeChanges {
+    async fn next(&mut self) -> Result<(), BoardApiError> {
+        let heard = self.0.state().heard.pop_front();
+        match heard {
+            Some(heard) => heard,
+            None => std::future::pending().await,
+        }
+    }
+}
+
 impl BoardApi for FakeBoardApi {
+    type Changes = FakeChanges;
+
+    fn watch(&self) -> FakeChanges {
+        FakeChanges(self.clone())
+    }
+
     async fn snapshot(&self) -> Result<Snapshot, BoardApiError> {
         self.answering().await;
         self.snapshot_now()

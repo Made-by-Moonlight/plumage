@@ -8,9 +8,9 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use plumage_client_app::{
-    Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
-    ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot,
-    SplitMade, Splitting, StatusSaid, Submission,
+    Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport, ClaimAction, Draft,
+    Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport,
+    Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -21,6 +21,7 @@ use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use plumage_protocol::brain::v1::brain_service_client::BrainServiceClient;
 use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
+use tonic::Streaming;
 use tonic::codegen::http::Uri;
 use tonic::transport::{Channel, Endpoint};
 
@@ -32,6 +33,7 @@ pub use wire::WireError;
 
 const TO_CONNECT: Duration = Duration::from_secs(5);
 const TO_ANSWER: Duration = Duration::from_secs(10);
+const BEFORE_RECONNECTING: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 #[error("{url:?} is not a server address")]
@@ -89,7 +91,63 @@ fn hold(name: &ItemName, plume: &PlumeName) -> (String, String) {
     (name.to_string(), plume.to_string())
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("the server closed the stream of board changes")]
+struct StreamEnded;
+
+pub struct GrpcBoardChanges {
+    client: BoardServiceClient<Channel>,
+    stream: Option<Streaming<pb::WatchBoardResponse>>,
+    has_failed: bool,
+}
+
+impl GrpcBoardChanges {
+    async fn open(&mut self) -> Result<Streaming<pb::WatchBoardResponse>, BoardApiError> {
+        self.client
+            .watch_board(pb::WatchBoardRequest {})
+            .await
+            .map(tonic::Response::into_inner)
+            .map_err(status::into_api_error)
+    }
+
+    async fn heard(&mut self) -> Result<(), BoardApiError> {
+        let mut stream = match self.stream.take() {
+            Some(stream) => stream,
+            None => self.open().await?,
+        };
+        match stream.message().await {
+            Ok(Some(_)) => {
+                self.stream = Some(stream);
+                Ok(())
+            }
+            Ok(None) => Err(BoardApiError::Unreachable(Fault::new(StreamEnded))),
+            Err(error) => Err(status::into_api_error(error)),
+        }
+    }
+}
+
+impl BoardChanges for GrpcBoardChanges {
+    async fn next(&mut self) -> Result<(), BoardApiError> {
+        if self.has_failed {
+            tokio::time::sleep(BEFORE_RECONNECTING).await;
+        }
+        let heard = self.heard().await;
+        self.has_failed = heard.is_err();
+        heard
+    }
+}
+
 impl BoardApi for GrpcBoardApi {
+    type Changes = GrpcBoardChanges;
+
+    fn watch(&self) -> GrpcBoardChanges {
+        GrpcBoardChanges {
+            client: self.client.clone(),
+            stream: None,
+            has_failed: false,
+        }
+    }
+
     async fn snapshot(&self) -> Result<Snapshot, BoardApiError> {
         let response = self
             .client

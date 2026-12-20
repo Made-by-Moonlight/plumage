@@ -17,7 +17,7 @@ mod services;
 pub mod workspace_contract;
 mod workspaces;
 
-pub use board_api::{FakeBoardApi, PAUSE_LIMIT};
+pub use board_api::{FakeBoardApi, FakeChanges, PAUSE_LIMIT};
 pub use checks::{FakeCheck, FakeChecks};
 pub use clock::FakeClock;
 pub use design_api::FakeDesignApi;

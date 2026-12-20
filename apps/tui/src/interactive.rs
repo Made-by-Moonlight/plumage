@@ -1,18 +1,26 @@
 use std::io;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
 
 use plumage_client_api::GrpcBoardApi;
 use plumage_client_app::BoardActions;
 use plumage_client_app::BoardView;
+use plumage_client_app::{BoardApi, BoardApiError, BoardChanges};
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use tokio::runtime::Runtime;
 
 use crate::commands::report;
 use crate::view::{self, Screen, Status};
 
-const REFRESH: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(200);
+
+fn listen(runtime: &Runtime, api: &GrpcBoardApi) -> Receiver<Result<(), BoardApiError>> {
+    let (sender, receiver) = mpsc::channel();
+    let mut changes = api.watch();
+    runtime.spawn(async move { while sender.send(changes.next().await).is_ok() {} });
+    receiver
+}
 
 pub fn run(runtime: &Runtime, api: &GrpcBoardApi, server: &str) -> ExitCode {
     let mut terminal = ratatui::init();
@@ -36,9 +44,17 @@ fn event_loop(
     let actions = BoardActions { api };
     let mut board: Option<BoardView> = None;
     let mut status = Status::Loading;
-    let mut last_load: Option<Instant> = None;
+    let changes = listen(runtime, api);
+    let mut reload = false;
     loop {
-        if last_load.is_none_or(|at| at.elapsed() >= REFRESH) {
+        loop {
+            match changes.try_recv() {
+                Ok(Ok(())) => reload = true,
+                Ok(Err(error)) => status = Status::Failed(report(&error)),
+                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
+            }
+        }
+        if reload {
             match runtime.block_on(actions.load()) {
                 Ok(view) => {
                     board = Some(view);
@@ -46,7 +62,7 @@ fn event_loop(
                 }
                 Err(error) => status = Status::Failed(report(&error)),
             }
-            last_load = Some(Instant::now());
+            reload = false;
         }
         terminal.draw(|frame| {
             view::draw(
@@ -70,7 +86,7 @@ fn event_loop(
                 return Ok(());
             }
             if key.code == KeyCode::Char('r') {
-                last_load = None;
+                reload = true;
             }
         }
     }

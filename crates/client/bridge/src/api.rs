@@ -2,20 +2,21 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::frb_generated::StreamSink;
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
     AddProposedReposError, AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion,
-    AtlasActions, BoardActions, BoardView, Card, CardLinks, CardState, CloseThreadError, Clusters,
-    Column, ColumnKind, DecideQuestionError, DecisionGroup, DeleteItemsError, DesignActions,
-    DesignView, Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges,
-    ItemDetail, LineageGraph, ListPlumesError, ListQuestionsError, LoadBoardError,
-    LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError, LocalServices, Machine,
-    ModelPrice, NewThread, PlumeActivity, PlumeRow, PlumesActions, PlumesView, PriceChange,
-    ProposalAcceptance, ProposalActionError, QuestionsView, RecordDecisionError,
-    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
-    SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label, date_label, full_reason,
-    price_dollars, replaced_words, total_text,
+    AtlasActions, BoardActions, BoardApi, BoardChanges, BoardView, Card, CardLinks, CardState,
+    CloseThreadError, Clusters, Column, ColumnKind, DecideQuestionError, DecisionGroup,
+    DeleteItemsError, DesignActions, DesignView, Designing, DiscardDraftError, DraftWorkError,
+    EditDecisionError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError, ListQuestionsError,
+    LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError,
+    LocalServices, Machine, ModelPrice, NewThread, PlumeActivity, PlumeRow, PlumesActions,
+    PlumesView, PriceChange, ProposalAcceptance, ProposalActionError, QuestionsView,
+    RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
+    StartThreadError, SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label,
+    date_label, full_reason, price_dollars, replaced_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -252,7 +253,28 @@ fn runtime() -> Result<&'static Runtime, BoardFailure> {
     }
 }
 
+pub enum BoardPulse {
+    Changed,
+    Lost,
+}
+
 impl BoardClient {
+    pub fn watch(&self, pulses: StreamSink<BoardPulse>) -> Result<(), BoardFailure> {
+        let mut changes = self.api.watch();
+        runtime()?.spawn(async move {
+            loop {
+                let pulse = match changes.next().await {
+                    Ok(()) => BoardPulse::Changed,
+                    Err(_lost) => BoardPulse::Lost,
+                };
+                if pulses.add(pulse).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(())
+    }
+
     pub fn connect(server: &str) -> Result<BoardClient, BoardFailure> {
         let _inside_runtime = runtime()?.enter();
         GrpcBoardApi::new(server)

@@ -72,11 +72,11 @@ pub use plumage_client_domain::{
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
-    AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
-    DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice,
-    NewThread, PriceChange, PriceTextError, ProgressNote, ProposalAcceptance, Questions,
-    ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, SplitMade, Splitting,
-    StatusSaid, Submission, Threads, replaced_words,
+    AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, BoardChanges, CheckReport,
+    ClaimAction, DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement,
+    ModelPrice, NewThread, PriceChange, PriceTextError, ProgressNote, ProposalAcceptance,
+    Questions, ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, SplitMade,
+    Splitting, StatusSaid, Submission, Threads, replaced_words,
 };
 pub use reason::full_reason;
 pub use roost::{
