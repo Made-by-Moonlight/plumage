@@ -138,6 +138,16 @@ message Item {
   string verify_after_merge = 19;
   // True once a verification of `verify_after_merge` work has passed.
   bool after_merge_verified = 20;
+  // How hard the item is: light, standard or deep. Unspecified reads as standard.
+  ItemLevel level = 21;
+}
+
+enum ItemLevel {
+  // Taken as standard, as from clients or servers older than levels.
+  ITEM_LEVEL_UNSPECIFIED = 0;
+  ITEM_LEVEL_LIGHT = 1;
+  ITEM_LEVEL_STANDARD = 2;
+  ITEM_LEVEL_DEEP = 3;
 }
 
 // A plume gave an item back. It is not offered the item again until `until_ms`, or until the item is
@@ -456,6 +466,7 @@ enum ItemField {
   ITEM_FIELD_TAGS = 6;
   ITEM_FIELD_READS = 7;
   ITEM_FIELD_REPO = 8;
+  ITEM_FIELD_LEVEL = 9;
 }
 
 message FieldChange {
@@ -471,6 +482,8 @@ message AddItemRequest {
   repeated string tags = 4;
   Brief brief = 5;
   Links links = 6;
+  // Unspecified defaults to standard.
+  ItemLevel level = 7;
 }
 
 message AddItemResponse {
@@ -751,6 +764,8 @@ message EditItemRequest {
   // The person was told a plume holds the item and goes on: it is given back, unfinished, and
   // starts again as changed.
   bool give_back = 11;
+  // Unspecified leaves the level as it is.
+  ItemLevel level = 12;
 }
 
 message EditItemResponse {

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -82,6 +83,30 @@ pub fn git(folder: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+impl Drop for Bench {
+    fn drop(&mut self) {
+        unlock(self.folder.path());
+    }
+}
+
+fn unlock(path: &Path) {
+    let Ok(about) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if about.is_symlink() || !about.is_dir() {
+        return;
+    }
+    let mode = about.permissions().mode();
+    if fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700)).is_err() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            unlock(&entry.path());
+        }
+    }
 }
 
 impl Bench {

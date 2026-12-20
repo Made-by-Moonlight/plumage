@@ -50,6 +50,7 @@ mod board {
             name: name(raw),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             task,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: BTreeSet::new(),
             brief: brief(),
             links: Links::default(),
@@ -818,6 +819,28 @@ mod board {
             world.board().unwrap().as_slice(),
             [(_, ItemState::Open), (_, ItemState::Done(done))] if done.by == plume("snowy")
         ));
+    }
+
+    #[test]
+    fn a_second_plume_giving_up_flags_the_item_until_a_person_allows_it() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        let give_up = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.claim("x", "tawny").unwrap();
+        world.act("x", "tawny", give_up).unwrap();
+        assert!(!world.get("x").unwrap().needs_person);
+        world.claim("x", "snowy").unwrap();
+        world.act("x", "snowy", give_up).unwrap();
+        let flagged = world.get("x").unwrap();
+        assert!(flagged.needs_person);
+        assert_eq!(world.detail("x").progress.len(), 1);
+        assert!(matches!(
+            world.claim("x", "barn"),
+            Err(ClaimItemError::NeedsPerson)
+        ));
+        let allowed = world.allow("x").unwrap();
+        assert!(!allowed.needs_person && allowed.given_up_by.is_empty());
+        world.claim("x", "barn").unwrap();
     }
 
     #[test]
@@ -1894,6 +1917,7 @@ mod board {
                 ..Brief::default()
             },
             links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
         };
         block_on(add.run(new)).unwrap();
     }

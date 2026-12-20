@@ -12,6 +12,7 @@ const waitingCard = CardDto(
   name: 'greeting',
   subtitle: 'Paused on: Hello or hi?',
   kind: CardKind.work,
+  level: CardLevel.standard,
   status: CardStatus.waiting,
   when: 'tawny asked 3 min ago',
   tags: [],
@@ -30,6 +31,7 @@ const columns = [
         name: 'token-rotation',
         subtitle: 'Rotate plume tokens daily',
         kind: CardKind.work,
+        level: CardLevel.standard,
         status: CardStatus.inProgress,
         holder: 'ethan-tawny',
         when: 'renewed 20 s ago',
@@ -48,6 +50,7 @@ const columns = [
         name: 'verify-token-rotation',
         subtitle: 'Checks token-rotation',
         kind: CardKind.verification,
+        level: CardLevel.standard,
         status: CardStatus.open,
         when: 'added 2 min ago',
         tags: ['auth'],
@@ -438,6 +441,7 @@ const sampleItem = ItemDto(
   name: 'verify-token-rotation',
   title: 'Rotate plume tokens daily',
   kind: CardKind.work,
+  level: CardLevel.standard,
   state: 'unclaimed, added 2 min ago',
   canChange: true,
   canDelete: true,
@@ -451,6 +455,7 @@ const sampleItem = ItemDto(
     tags: 'auth',
     reads: 'design',
     repo: 'plumage',
+    level: CardLevel.standard,
     giveBack: false,
   ),
   repo: 'plumage',
@@ -505,6 +510,7 @@ class FakeBoardDesk implements BoardDesk {
         name: item.name,
         title: item.title,
         kind: item.kind,
+        level: item.level,
         state: 'unclaimed, withdrawn by kit 0 s ago',
         withdrawn: WithdrawnDto(by: 'kit', age: '0 s ago', reason: reason),
         canChange: false,
@@ -524,6 +530,26 @@ class FakeBoardDesk implements BoardDesk {
   @override
   Future<CurateFailure?> edit(String name, EditInput changes) {
     edits.add(changes);
+    if (changes.level case final level?) {
+      item = ItemDto(
+        name: item.name,
+        title: item.title,
+        kind: item.kind,
+        level: level,
+        state: item.state,
+        withdrawn: item.withdrawn,
+        canChange: item.canChange,
+        canDelete: item.canDelete,
+        heldBy: item.heldBy,
+        current: item.current,
+        sections: item.sections,
+        repo: item.repo,
+        reads: item.reads,
+        tags: item.tags,
+        foundBy: item.foundBy,
+        proposal: item.proposal,
+      );
+    }
     return did('edit $name');
   }
 

@@ -59,6 +59,7 @@ mod relay {
                 name: ItemName::parse(raw).unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 verifies: None,
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: Vec::new(),
                 brief: Brief {
                     outcome: Some(Outcome::parse("Tokens rotate.").unwrap()),

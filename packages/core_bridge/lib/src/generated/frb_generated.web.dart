@@ -76,6 +76,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  CardLevel dco_decode_box_autoadd_card_level(dynamic raw);
+
+  @protected
   DecisionDto dco_decode_box_autoadd_decision_dto(dynamic raw);
 
   @protected
@@ -113,6 +116,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardKind dco_decode_card_kind(dynamic raw);
+
+  @protected
+  CardLevel dco_decode_card_level(dynamic raw);
 
   @protected
   CardStatus dco_decode_card_status(dynamic raw);
@@ -298,6 +304,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
+
+  @protected
   DecisionDto? dco_decode_opt_box_autoadd_decision_dto(dynamic raw);
 
   @protected
@@ -466,6 +475,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  CardLevel sse_decode_box_autoadd_card_level(SseDeserializer deserializer);
+
+  @protected
   DecisionDto sse_decode_box_autoadd_decision_dto(SseDeserializer deserializer);
 
   @protected
@@ -507,6 +519,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardKind sse_decode_card_kind(SseDeserializer deserializer);
+
+  @protected
+  CardLevel sse_decode_card_level(SseDeserializer deserializer);
 
   @protected
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
@@ -712,6 +727,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  CardLevel? sse_decode_opt_box_autoadd_card_level(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DecisionDto? sse_decode_opt_box_autoadd_decision_dto(
     SseDeserializer deserializer,
   );
@@ -901,6 +921,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_card_level(
+    CardLevel self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_decision_dto(
     DecisionDto self,
     SseSerializer serializer,
@@ -971,6 +997,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_card_kind(CardKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_card_level(CardLevel self, SseSerializer serializer);
 
   @protected
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
@@ -1232,6 +1261,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_card_level(
+    CardLevel? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_decision_dto(

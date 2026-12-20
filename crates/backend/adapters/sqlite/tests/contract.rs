@@ -271,4 +271,25 @@ mod sqlite {
             Ok(())
         );
     }
+
+    #[tokio::test]
+    async fn items_stored_before_levels_read_as_standard() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(20, &pool)
+            .await
+            .unwrap();
+        sqlx::query(OLD_CLAIM).execute(&pool).await.unwrap();
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_items_from_before_levels(&store).await,
+            Ok(())
+        );
+    }
 }

@@ -273,6 +273,7 @@ mod tests {
             name: item(name),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
+            level: plumage_kernel::ItemLevel::Standard,
             verifies: None,
             tags: Vec::new(),
             added_at: UnixMillis::new(0),

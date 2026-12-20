@@ -199,6 +199,7 @@ mod designer {
                 name: ItemName::parse("work").unwrap(),
                 title: Title::parse("Some work").unwrap(),
                 verifies: None,
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: Vec::new(),
                 brief: Brief {
                     outcome: Some("It works.".parse().unwrap()),
@@ -685,6 +686,7 @@ mod designer {
             name: work.clone(),
             title: Title::parse("Fix the login").unwrap(),
             verifies: None,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: Vec::new(),
             brief: Brief {
                 outcome: Some("People log in.".parse().unwrap()),

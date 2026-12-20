@@ -130,6 +130,7 @@ impl BoardApi for GrpcBoardApi {
             tags: draft.tags.iter().map(ToString::to_string).collect(),
             brief: Some(wire::brief_request(&draft.brief)),
             links: Some(wire::links_request(&draft.links)),
+            level: wire::item_level(draft.level).into(),
         };
         let response = self
             .client

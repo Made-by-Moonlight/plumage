@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemName, Line, PlumeName, Question, Tag, Title, UnixMillis,
-    Verdict, Withdrawal,
+    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Tag, Title,
+    UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -53,6 +53,7 @@ pub struct Card {
     pub name: ItemName,
     pub title: Title,
     pub kind: ItemKind,
+    pub level: ItemLevel,
     pub verifies: Option<ItemName>,
     pub tags: Vec<Tag>,
     pub added_at: UnixMillis,
@@ -342,6 +343,7 @@ mod tests {
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
+            level: super::ItemLevel::Standard,
             verifies: None,
             tags: Vec::new(),
             added_at: UnixMillis::new(added_at),

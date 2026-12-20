@@ -71,6 +71,9 @@ fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
     let task = reader
         .optional("verifies", &request.verifies, ItemName::parse)
         .map_or(Task::Work, Task::Verify);
+    let level = reader
+        .one("level", wire::level(request.level))
+        .unwrap_or_default();
     let tags = reader.many("tags", &request.tags, Tag::parse);
     let brief = reader.brief(request.brief.as_ref());
     let links = reader.links(request.links.as_ref());
@@ -79,6 +82,7 @@ fn new_item(request: &pb::AddItemRequest) -> Result<NewItem, Status> {
             name,
             title,
             task,
+            level,
             tags,
             brief,
             links,

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use plumage_backend_domain::{Brief, DefaultChecks, Item, Links, NewItemError, Task};
-use plumage_kernel::{Fault, ItemName, Tag, Title};
+use plumage_kernel::{Fault, ItemLevel, ItemName, Tag, Title};
 
 use crate::{Clock, InsertError, ItemStore, ItemStoreError};
 
@@ -11,6 +11,7 @@ pub struct NewItem {
     pub name: ItemName,
     pub title: Title,
     pub task: Task,
+    pub level: ItemLevel,
     pub tags: BTreeSet<Tag>,
     pub brief: Brief,
     pub links: Links,
@@ -60,7 +61,8 @@ impl<S: ItemStore, C: Clock> AddItem<'_, S, C> {
         )
         .map_err(|refusal| match refusal {
             NewItemError::MissingOutcome => AddItemError::MissingOutcome,
-        })?;
+        })?
+        .at_level(new.level);
         if let Task::Verify(verified) = &item.task {
             let target = self.store.get(verified).await.map_err(unavailable)?;
             match target.map(|stored| stored.item.task) {

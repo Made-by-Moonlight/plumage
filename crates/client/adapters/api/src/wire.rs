@@ -12,10 +12,10 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Craft, Decision, DecisionId, FieldChange, IssueRef, IssueRefError, ItemCost,
-    ItemEdit, ItemField, ItemKind, ItemName, Line, Micros, NameError, Opening, Outcome, PlumeName,
-    PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason,
-    Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError, ThreadId, Title,
-    TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen, Withdrawal,
+    ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening, Outcome,
+    PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded,
+    ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError,
+    ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -83,6 +83,8 @@ pub enum WireError {
     Unimplemented,
     #[error("field {0} of an edit is not one this client knows")]
     UnknownField(i32),
+    #[error("item level {0} is not one this client knows")]
+    UnknownLevel(i32),
     #[error("plume role {0} is not one this client knows")]
     UnknownPlumeRole(i32),
     #[error("thread kind {0} is not one this client knows")]
@@ -116,6 +118,22 @@ fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
     }
 }
 
+fn level(raw: i32) -> Result<ItemLevel, WireError> {
+    match pb::ItemLevel::try_from(raw) {
+        Ok(pb::ItemLevel::Unspecified | pb::ItemLevel::Standard) => Ok(ItemLevel::Standard),
+        Ok(pb::ItemLevel::Light) => Ok(ItemLevel::Light),
+        Ok(pb::ItemLevel::Deep) => Ok(ItemLevel::Deep),
+        Err(_unknown) => Err(WireError::UnknownLevel(raw)),
+    }
+}
+
+pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
+    match level {
+        ItemLevel::Light => pb::ItemLevel::Light,
+        ItemLevel::Standard => pb::ItemLevel::Standard,
+        ItemLevel::Deep => pb::ItemLevel::Deep,
+    }
+}
 pub fn count(field: &'static str, raw: &str) -> Result<usize, WireError> {
     raw.parse()
         .map_err(|_bad: std::num::ParseIntError| WireError::BadCount {
@@ -292,6 +310,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
             Some(_) => ItemKind::Verification,
             None => ItemKind::Work,
         },
+        level: level(item.level)?,
         verifies,
         tags: item
             .tags
@@ -355,6 +374,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Tags) => Ok(ItemField::Tags),
         Ok(pb::ItemField::Reads) => Ok(ItemField::Reads),
         Ok(pb::ItemField::Repo) => Ok(ItemField::Repo),
+        Ok(pb::ItemField::Level) => Ok(ItemField::Level),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -433,6 +453,10 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         reads: changes.reads.as_deref().map(all_sent).map(entries),
         repo: changes.repo.as_ref().map(ToString::to_string),
         give_back: changes.give_back,
+        level: changes
+            .level
+            .map_or(pb::ItemLevel::Unspecified, item_level)
+            .into(),
     }
 }
 
@@ -877,6 +901,7 @@ mod tests {
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
+            level: pb::ItemLevel::Unspecified.into(),
         }
     }
 
@@ -1299,5 +1324,31 @@ mod tests {
             presence(&bad),
             Err(WireError::BadName { field: "tags", .. })
         ));
+    }
+
+    #[test]
+    fn reads_each_item_level_and_defaults_unspecified_to_standard() {
+        for (raw, expected) in [
+            (
+                pb::ItemLevel::Unspecified.into(),
+                plumage_kernel::ItemLevel::Standard,
+            ),
+            (
+                pb::ItemLevel::Light.into(),
+                plumage_kernel::ItemLevel::Light,
+            ),
+            (
+                pb::ItemLevel::Standard.into(),
+                plumage_kernel::ItemLevel::Standard,
+            ),
+            (pb::ItemLevel::Deep.into(), plumage_kernel::ItemLevel::Deep),
+        ] {
+            let mut sent = item(Some(pb::item::State::Open(pb::Open {})));
+            sent.level = raw;
+            assert_eq!(card(sent).unwrap().level, expected);
+        }
+        let mut bad = item(Some(pb::item::State::Open(pb::Open {})));
+        bad.level = 99;
+        assert!(matches!(card(bad), Err(WireError::UnknownLevel(99))));
     }
 }

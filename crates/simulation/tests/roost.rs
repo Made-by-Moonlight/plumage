@@ -192,6 +192,7 @@ mod roost {
                 name: name.parse().unwrap(),
                 title: Title::parse("Finish the draft").unwrap(),
                 verifies: None,
+                level: plumage_kernel::ItemLevel::Standard,
                 tags: tags.iter().map(|tag| tag.parse::<Tag>().unwrap()).collect(),
                 brief: Brief {
                     outcome: Some("The draft is finished.".parse().unwrap()),

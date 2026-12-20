@@ -12,9 +12,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, IssueRef, ItemCost, ItemName, Line, Micros, ModelName, Outcome, PlumeName,
-    PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling,
-    SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict, VerifyWhen,
+    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome,
+    PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
+    ReworkReason, Ruling, SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -100,6 +100,15 @@ pub fn item(item: &Item) -> pb::Item {
                 until_ms: at.plus(GIVING_UP_LASTS).get(),
             })
             .collect(),
+        level: item_level(item.level).into(),
+    }
+}
+
+fn item_level(level: ItemLevel) -> pb::ItemLevel {
+    match level {
+        ItemLevel::Light => pb::ItemLevel::Light,
+        ItemLevel::Standard => pb::ItemLevel::Standard,
+        ItemLevel::Deep => pb::ItemLevel::Deep,
     }
 }
 
@@ -129,6 +138,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Tags => pb::ItemField::Tags,
         ItemField::Reads => pb::ItemField::Reads,
         ItemField::Repo => pb::ItemField::Repo,
+        ItemField::Level => pb::ItemField::Level,
     }
 }
 
@@ -517,6 +527,23 @@ pub fn verdict(raw: i32) -> Result<Option<Verdict>, impl Display> {
     })
 }
 
+pub fn level(raw: i32) -> Result<ItemLevel, impl Display> {
+    pb::ItemLevel::try_from(raw).map(|level| match level {
+        pb::ItemLevel::Unspecified | pb::ItemLevel::Standard => ItemLevel::Standard,
+        pb::ItemLevel::Light => ItemLevel::Light,
+        pb::ItemLevel::Deep => ItemLevel::Deep,
+    })
+}
+
+pub fn edited_level(raw: i32) -> Result<Option<ItemLevel>, impl Display> {
+    pb::ItemLevel::try_from(raw).map(|level| match level {
+        pb::ItemLevel::Unspecified => None,
+        pb::ItemLevel::Light => Some(ItemLevel::Light),
+        pb::ItemLevel::Standard => Some(ItemLevel::Standard),
+        pb::ItemLevel::Deep => Some(ItemLevel::Deep),
+    })
+}
+
 pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {
     enum Unsaid {
         Reason,
@@ -653,6 +680,7 @@ impl Reader {
                 .repo
                 .as_deref()
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
+            level: self.one("level", edited_level(request.level)).flatten(),
             gives_back: request.give_back,
         }
     }

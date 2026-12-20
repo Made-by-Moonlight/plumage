@@ -927,14 +927,19 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
                 field: ItemField::Repo,
                 was: vec!["plumage".to_owned()],
             },
+            FieldChange {
+                field: ItemField::Level,
+                was: vec!["standard".to_owned()],
+            },
         ],
     })
 }
 
 async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let (epsilon, zeta) = (
-        item("epsilon", Task::Work, UnixMillis::new(1))?,
+        item("epsilon", Task::Work, UnixMillis::new(1))?.at_level(plumage_kernel::ItemLevel::Light),
         Item {
+            level: plumage_kernel::ItemLevel::Deep,
             links: Links {
                 needs: [name("epsilon")?].into(),
                 ..Links::default()
@@ -944,6 +949,8 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
     );
     must(store.insert(&epsilon).await, "inserts")?;
     must(store.insert(&zeta).await, "inserts")?;
+    read_back(store, &epsilon, "keeps light level").await?;
+    read_back(store, &zeta, "keeps deep level").await?;
     let reason = text(Remark::parse(
         "Its checks cannot run on this machine.\nSee #87.",
     ))?;
@@ -1222,4 +1229,17 @@ pub async fn asks_about_items_from_before_questions<S: ItemStore>(store: &S) -> 
         &detail,
     )?;
     asks_and_answers(store, held).await
+}
+
+pub async fn reads_items_from_before_levels<S: ItemStore>(store: &S) -> Result<(), Breach> {
+    let check = "reads items from before levels as standard";
+    let stored = must(store.get(&name("old-claim")?).await, check)?.ok_or(Breach {
+        check,
+        detail: "item missing".to_owned(),
+    })?;
+    ensure(
+        stored.item.level == plumage_kernel::ItemLevel::Standard,
+        check,
+        stored.item.level,
+    )
 }

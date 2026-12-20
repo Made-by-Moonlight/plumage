@@ -21,6 +21,7 @@ impl World {
             name: name(raw),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             verifies: None,
+            level: plumage_kernel::ItemLevel::Standard,
             tags: Vec::new(),
             brief: Brief {
                 outcome: Some("It works.".parse().unwrap()),

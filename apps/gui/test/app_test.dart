@@ -72,6 +72,7 @@ void main() {
       name: 'token-rotation',
       subtitle: 'Rotate plume tokens daily',
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.inProgress,
       holder: 'ethan-tawny',
       holderCraft: 'claude opus (high)',
@@ -133,6 +134,76 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Close'));
       await tester.pumpAndSettle();
       expect(find.text('Goal'), findsNothing);
+    });
+
+    testWidgets('shows who gave it up and why it needs a person', (
+      tester,
+    ) async {
+      final desk = FakeBoardDesk(
+        item: const ItemDto(
+          name: 'verify-token-rotation',
+          title: 'Rotate plume tokens daily',
+          kind: CardKind.work,
+          level: CardLevel.standard,
+          state: 'unclaimed, waits for a person to allow it',
+          canChange: true,
+          canDelete: false,
+          current: EditInput(repo: 'plumage', giveBack: false),
+          repo: 'plumage',
+          reads: [],
+          tags: ['auth'],
+          sections: [
+            SectionDto(
+              heading: 'Waiting',
+              rows: [
+                RowDto(
+                  label: 'needs a person',
+                  value:
+                      'snowy, wren each gave this item up, so no plume may '
+                      'take it until a person allows it.',
+                ),
+                RowDto(
+                  label: 'given back',
+                  value:
+                      'snowy is not offered it for 45 min more, unless it '
+                      'changes first',
+                ),
+                RowDto(
+                  label: '',
+                  value:
+                      'wren is not offered it for 30 min more, unless it '
+                      'changes first',
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(boardDesk: desk));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(find.text('Waiting'), findsOneWidget);
+      expect(find.text('needs a person'), findsOneWidget);
+      expect(
+        find.text(
+          'snowy, wren each gave this item up, so no plume may take it until '
+          'a person allows it.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('given back'), findsOneWidget);
+      expect(
+        find.text(
+          'snowy is not offered it for 45 min more, unless it changes first',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'wren is not offered it for 30 min more, unless it changes first',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('is withdrawn with a reason and says so', (tester) async {
@@ -222,6 +293,7 @@ void main() {
           name: 'verify-token-rotation',
           title: 'Rotate plume tokens daily',
           kind: CardKind.work,
+          level: CardLevel.standard,
           state: 'tawny, claimed 2 min ago',
           canChange: false,
           canDelete: false,
@@ -249,6 +321,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.edits.single.repo, 'ninox');
       expect(desk.edits.single.giveBack, isTrue);
+    });
+
+    testWidgets('shows and edits an item level from the sheet', (tester) async {
+      final desk = await openItem(tester);
+      expect(find.text('light'), findsOneWidget);
+      expect(find.text('standard'), findsOneWidget);
+      expect(find.text('deep'), findsOneWidget);
+      await tester.tap(find.text('deep'));
+      await tester.pumpAndSettle();
+      final sent = desk.edits.single;
+      expect(sent.level, CardLevel.deep);
+      expect(sent.giveBack, isFalse);
+      expect(find.text('Changed.'), findsOneWidget);
+    });
+
+    testWidgets('does not edit level while a plume holds the item', (
+      tester,
+    ) async {
+      final desk = FakeBoardDesk(
+        item: const ItemDto(
+          name: 'verify-token-rotation',
+          title: 'Rotate plume tokens daily',
+          kind: CardKind.work,
+          level: CardLevel.standard,
+          state: 'tawny, claimed 2 min ago',
+          canChange: false,
+          canDelete: false,
+          heldBy: 'tawny',
+          current: EditInput(repo: 'plumage', giveBack: false),
+          repo: 'plumage',
+          reads: ['design'],
+          tags: ['auth'],
+          sections: [],
+        ),
+      );
+      await tester.pumpWidget(app(boardDesk: desk));
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('deep'));
+      await tester.pumpAndSettle();
+      expect(desk.edits, isEmpty);
     });
 
     testWidgets('a refused delete offers to take what needs it along', (
@@ -288,6 +401,7 @@ void main() {
                     name: 'old-plan',
                     subtitle: 'Withdrawn: The plan changed.',
                     kind: CardKind.work,
+                    level: CardLevel.standard,
                     status: CardStatus.open,
                     when: 'withdrawn by kit 1 min ago',
                     tags: [],
@@ -305,6 +419,66 @@ void main() {
       expect(find.text('withdrawn'), findsOneWidget);
       expect(find.text('Withdrawn: The plan changed.'), findsOneWidget);
     });
+
+    testWidgets('a card shows non-standard levels on the board', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(
+          board: BoardDto(
+            waiting: boardWith(const []).waiting,
+            decisions: const [],
+            columns: [
+              const ColumnDto(
+                id: ColumnId.open,
+                heading: 'Open',
+                cards: [
+                  CardDto(
+                    name: 'quick-fix',
+                    subtitle: 'Small fix',
+                    kind: CardKind.work,
+                    level: CardLevel.light,
+                    status: CardStatus.open,
+                    when: 'added 1 min ago',
+                    tags: [],
+                    withdrawn: false,
+                    linkLines: [],
+                    chain: [],
+                  ),
+                  CardDto(
+                    name: 'normal-task',
+                    subtitle: 'Normal task',
+                    kind: CardKind.work,
+                    level: CardLevel.standard,
+                    status: CardStatus.open,
+                    when: 'added 1 min ago',
+                    tags: [],
+                    withdrawn: false,
+                    linkLines: [],
+                    chain: [],
+                  ),
+                  CardDto(
+                    name: 'hard-plan',
+                    subtitle: 'Think it through',
+                    kind: CardKind.work,
+                    level: CardLevel.deep,
+                    status: CardStatus.open,
+                    when: 'added 1 min ago',
+                    tags: [],
+                    withdrawn: false,
+                    linkLines: [],
+                    chain: [],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.text('light'), findsOneWidget);
+      expect(find.text('deep'), findsOneWidget);
+      expect(find.text('standard'), findsNothing);
+    });
   });
 
   group('links on the board', () {
@@ -312,6 +486,7 @@ void main() {
       name: 'port',
       subtitle: 'The forge port',
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.done,
       holder: 'wren',
       when: 'done 1 min ago',
@@ -324,6 +499,7 @@ void main() {
       name: 'adapter',
       subtitle: 'The forge adapter',
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.open,
       when: 'added 2 min ago',
       tags: [],
@@ -335,6 +511,7 @@ void main() {
       name: 'budget',
       subtitle: 'The CI budget',
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.open,
       when: 'added 1 min ago',
       tags: [],
@@ -347,6 +524,7 @@ void main() {
       name: 'alone',
       subtitle: 'Unrelated',
       kind: CardKind.work,
+      level: CardLevel.standard,
       status: CardStatus.open,
       when: 'added 3 min ago',
       tags: [],

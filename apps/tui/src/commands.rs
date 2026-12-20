@@ -141,6 +141,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
         name: args.name,
         title,
         verifies: args.verifies,
+        level: args.level.map(Into::into).unwrap_or_default(),
         tags: args.tags,
         brief: Brief {
             outcome: args.outcome,
@@ -396,6 +397,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::Tags => "tags",
         ItemField::Reads => "repos to read",
         ItemField::Repo => "repo",
+        ItemField::Level => "level",
     }
 }
 
@@ -413,6 +415,7 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         tags: replaced(args.tags, &args.clear, Listed::Tags),
         reads: replaced(args.reads, &args.clear, Listed::Reads),
         repo: args.repo,
+        level: args.level.map(Into::into),
         give_back: args.give_back,
     };
     (args.name, args.person, changes)

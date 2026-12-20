@@ -7,6 +7,7 @@ mod finishing;
 mod history;
 mod hold;
 mod item;
+mod links;
 mod question;
 pub mod thread;
 
@@ -27,6 +28,9 @@ pub use hold::FailedVerdict;
 pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
     PauseLimit, Task, Term,
+};
+pub use links::{
+    LinkError, MAX_SPLIT_DEPTH, MAX_SPLIT_WIDTH, check_links, flag_splits, split_depth, split_width,
 };
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};

@@ -393,6 +393,7 @@ impl FakeBoardApi {
                 Some(_) => ItemKind::Verification,
                 None => ItemKind::Work,
             },
+            level: draft.level,
             verifies: draft.verifies.clone(),
             tags: draft.tags.clone(),
             added_at: state.clock.now(),
@@ -576,6 +577,14 @@ impl FakeBoardApi {
                 ItemField::Repo,
                 was.iter().map(ToString::to_string).collect(),
                 vec![repo.to_string()],
+            );
+        }
+        if let Some(level) = changes.level {
+            let was = std::mem::replace(&mut item.card.level, level);
+            note(
+                ItemField::Level,
+                vec![was.as_str().to_owned()],
+                vec![level.as_str().to_owned()],
             );
         }
         if gives_back && !edited.is_empty() {

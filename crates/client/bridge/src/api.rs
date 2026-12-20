@@ -21,9 +21,9 @@ use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, CheckCommand, Decision, DecisionId, DraftItem, DraftLabels, ItemField, ItemKind,
-    ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
-    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, ThreadKind,
-    Title, Turn, UnixMillis,
+    ItemLevel, ItemName, Line, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId,
+    Recorded, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling,
+    ThreadId, ThreadKind, Title, Turn, UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -38,6 +38,13 @@ pub enum BoardFailure {
 pub enum CardKind {
     Work,
     Verification,
+}
+
+#[derive(Clone, Copy)]
+pub enum CardLevel {
+    Light,
+    Standard,
+    Deep,
 }
 
 pub enum AnswerProblem {
@@ -78,6 +85,7 @@ pub struct CardDto {
     pub name: String,
     pub subtitle: String,
     pub kind: CardKind,
+    pub level: CardLevel,
     pub status: CardStatus,
     pub holder: Option<String>,
     pub holder_craft: Option<String>,
@@ -526,6 +534,22 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
     }
 }
 
+fn card_level(level: ItemLevel) -> CardLevel {
+    match level {
+        ItemLevel::Light => CardLevel::Light,
+        ItemLevel::Standard => CardLevel::Standard,
+        ItemLevel::Deep => CardLevel::Deep,
+    }
+}
+
+fn item_level(level: CardLevel) -> ItemLevel {
+    match level {
+        CardLevel::Light => ItemLevel::Light,
+        CardLevel::Standard => ItemLevel::Standard,
+        CardLevel::Deep => ItemLevel::Deep,
+    }
+}
+
 fn card_dto(card: &Card, view: &BoardView) -> CardDto {
     let links = view.links.get(&card.name);
     CardDto {
@@ -535,6 +559,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             ItemKind::Work => CardKind::Work,
             ItemKind::Verification => CardKind::Verification,
         },
+        level: card_level(card.level),
         status: match card.state {
             CardState::Open => CardStatus::Open,
             CardState::Waiting(_) => CardStatus::Waiting,
@@ -1547,6 +1572,7 @@ pub struct EditInput {
     pub tags: Option<String>,
     pub reads: Option<String>,
     pub repo: Option<String>,
+    pub level: Option<CardLevel>,
     pub give_back: bool,
 }
 
@@ -1554,6 +1580,7 @@ pub struct ItemDto {
     pub name: String,
     pub title: String,
     pub kind: CardKind,
+    pub level: CardLevel,
     pub state: String,
     pub withdrawn: Option<WithdrawnDto>,
     pub can_change: bool,
@@ -1771,6 +1798,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .as_ref()
             .map(|raw| RepoName::parse(raw.trim()).map_err(|error| unreadable("the repo", &error)))
             .transpose()?,
+        level: input.level.map(item_level),
         give_back: input.give_back,
     })
 }
@@ -1815,7 +1843,10 @@ fn goal_and_scope(detail: &ItemDetail) -> [Option<SectionDto>; 3] {
         section(
             "Scope",
             [
-                vec![brief.repo.as_ref().map(|one| row("repo", one))],
+                vec![
+                    Some(row("level", card.level)),
+                    brief.repo.as_ref().map(|one| row("repo", one)),
+                ],
                 many(each_row("reads", &brief.reads)),
                 vec![
                     brief
@@ -1988,6 +2019,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Tags => "tags were",
         ItemField::Reads => "repos to read were",
         ItemField::Repo => "repo was",
+        ItemField::Level => "level was",
     }
 }
 
@@ -2031,12 +2063,27 @@ fn joined_lines<T: std::fmt::Display>(values: &[T]) -> String {
     all(values).join("\n")
 }
 
+fn waiting_section(detail: &ItemDetail) -> Option<SectionDto> {
+    section(
+        "Waiting",
+        [
+            vec![
+                detail
+                    .needs_person_reason()
+                    .map(|why| row("needs a person", why)),
+                detail.waits_for_repos().map(|why| row("why", why)),
+            ],
+            many(each_row("given back", &detail.given_back())),
+        ]
+        .concat(),
+    )
+}
+
 fn item_dto(detail: &ItemDetail) -> ItemDto {
     let card = &detail.card;
     let [goal, scope, done_when] = goal_and_scope(detail);
-    let waiting = detail.waits_for_repos();
     let sections = [
-        section("Waiting", vec![waiting.map(|why| row("why", why))]),
+        waiting_section(detail),
         goal,
         scope,
         done_when,
@@ -2056,6 +2103,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             ItemKind::Work => CardKind::Work,
             ItemKind::Verification => CardKind::Verification,
         },
+        level: card_level(card.level),
         state: format!("{}, {}", card.hands(), card.when(detail.now)),
         withdrawn: card.withdrawn.as_ref().map(|withdrawal| WithdrawnDto {
             by: withdrawal.by.to_string(),
@@ -2083,6 +2131,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
             tags: Some(all(&card.tags).join(" ")),
             reads: Some(all(&detail.brief.reads).join(" ")),
             repo: detail.brief.repo.as_ref().map(ToString::to_string),
+            level: Some(card_level(card.level)),
             give_back: false,
         },
         sections: sections.into_iter().flatten().collect(),
@@ -2476,4 +2525,156 @@ pub fn open_link(url: &str) -> Result<(), LinkFailure> {
 #[frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_client_app::{Brief, Card, CardState, GaveUp, ItemDetail, Links, ProgressEntry};
+    use plumage_kernel::{
+        Choices, ItemCost, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId,
+        Statement, Title, UnixMillis,
+    };
+
+    use super::item_dto;
+
+    fn bare() -> ItemDetail {
+        ItemDetail {
+            now: UnixMillis::new(120_000),
+            card: Card {
+                name: ItemName::parse("token-rotation").unwrap(),
+                title: Title::parse("Rotate plume tokens daily").unwrap(),
+                kind: ItemKind::Work,
+                verifies: None,
+                tags: Vec::new(),
+                added_at: UnixMillis::new(0),
+                state: CardState::Open,
+                needs_person: false,
+                to_explain: None,
+                withdrawn: None,
+                waits_on_withdrawn: Vec::new(),
+                needs: Vec::new(),
+                reworks: None,
+                decided_in: None,
+                decision: None,
+                claimed_before: false,
+                given_up: Vec::new(),
+                after_merge: None,
+                level: plumage_kernel::ItemLevel::Standard,
+            },
+            brief: Brief::default(),
+            links: Links::default(),
+            progress: Vec::new(),
+            result: None,
+            questions: Vec::new(),
+            decision: None,
+            edits: Vec::new(),
+            repos: Vec::new(),
+            sessions: Vec::new(),
+            cost: ItemCost::default(),
+            shared_design: Vec::new(),
+        }
+    }
+
+    fn waiting_rows(detail: &ItemDetail) -> Vec<(String, String)> {
+        let dto = item_dto(detail);
+        dto.sections
+            .into_iter()
+            .find(|section| section.heading == "Waiting")
+            .map(|section| {
+                section
+                    .rows
+                    .into_iter()
+                    .map(|row| (row.label, row.value))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn item_detail_lists_plumes_that_gave_up_and_needs_person_reason() {
+        assert_eq!(waiting_rows(&bare()), Vec::new());
+
+        let wren = PlumeName::parse("wren").unwrap();
+        let snowy = PlumeName::parse("snowy").unwrap();
+        let mut once = bare();
+        once.card.given_up = vec![GaveUp {
+            plume: wren.clone(),
+            until: UnixMillis::new(120_000 + 30 * 60_000),
+        }];
+        assert_eq!(
+            waiting_rows(&once),
+            vec![(
+                "given back".to_owned(),
+                "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+            )]
+        );
+
+        let mut flagged = bare();
+        flagged.card.needs_person = true;
+        flagged.card.given_up = vec![
+            GaveUp {
+                plume: snowy.clone(),
+                until: UnixMillis::new(120_000 + 45 * 60_000),
+            },
+            GaveUp {
+                plume: wren.clone(),
+                until: UnixMillis::new(120_000 + 30 * 60_000),
+            },
+        ];
+        flagged.progress = vec![ProgressEntry {
+            plume: snowy.clone(),
+            at: UnixMillis::new(100_000),
+            done: Prose::given_up_by_several(&[&snowy, &wren]),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        }];
+        assert_eq!(
+            waiting_rows(&flagged),
+            vec![
+                (
+                    "needs a person".to_owned(),
+                    "snowy, wren each gave this item up, so no plume may take it until a person \
+                     allows it."
+                        .to_owned(),
+                ),
+                (
+                    "given back".to_owned(),
+                    "snowy is not offered it for 45 min more, unless it changes first".to_owned(),
+                ),
+                (
+                    String::new(),
+                    "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+                ),
+            ]
+        );
+
+        let item = ItemName::parse("token-rotation").unwrap();
+        let question = Question {
+            id: QuestionId::of(&item, 1),
+            item,
+            opening: Opening {
+                by: wren,
+                at: UnixMillis::new(60_000),
+                statement: Statement {
+                    question: "Hello or hi?".parse().unwrap(),
+                    why_it_matters: "Every page starts with it.".parse().unwrap(),
+                    facts: "Both are used.".parse().unwrap(),
+                    choices: Choices::default(),
+                },
+            },
+            later: Vec::new(),
+        };
+        let mut asked = bare();
+        asked.card.state = CardState::Waiting(Box::new(question));
+        asked.card.needs_person = true;
+        assert_eq!(
+            waiting_rows(&asked),
+            vec![(
+                "needs a person".to_owned(),
+                "waits for an answer to token-rotation-q1: Hello or hi?".to_owned(),
+            )]
+        );
+    }
 }

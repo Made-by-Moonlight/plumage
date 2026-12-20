@@ -95,6 +95,21 @@ fn run_rows(run: &CheckRun) -> [Option<String>; 2] {
     }
 }
 
+fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
+    section(
+        "Scope",
+        [
+            row("level", Some(&card.level)),
+            row("repo", brief.repo.as_ref()),
+            rows("reads", &brief.reads),
+            row("base commit", brief.base_commit.as_ref()),
+            rows("tags", &card.tags),
+            rows("paths", &brief.paths),
+            rows("out of scope", &brief.out_of_scope),
+        ],
+    )
+}
+
 pub fn item_text(item: &ItemDetail) -> String {
     let ItemDetail {
         now,
@@ -127,17 +142,7 @@ pub fn item_text(item: &ItemDetail) -> String {
                 row("why", brief.why.as_ref()),
             ],
         ),
-        section(
-            "Scope",
-            [
-                row("repo", brief.repo.as_ref()),
-                rows("reads", &brief.reads),
-                row("base commit", brief.base_commit.as_ref()),
-                rows("tags", &card.tags),
-                rows("paths", &brief.paths),
-                rows("out of scope", &brief.out_of_scope),
-            ],
-        ),
+        scope_text(card, brief),
         section(
             "Done when",
             [
@@ -233,22 +238,9 @@ fn waiting_text(item: &ItemDetail) -> String {
         "Waiting",
         [
             row("why", waits.as_ref()),
-            rows("given back", &given_back(&item.card, item.now)),
+            rows("given back", &item.given_back()),
         ],
     )
-}
-
-fn given_back(card: &Card, now: UnixMillis) -> Vec<String> {
-    card.given_up
-        .iter()
-        .map(|gave_up| {
-            format!(
-                "{} is not offered it for {} more, unless it changes first",
-                gave_up.plume,
-                age_label(gave_up.until, now)
-            )
-        })
-        .collect()
 }
 
 fn withdrawn_text(card: &Card) -> String {
@@ -286,9 +278,9 @@ mod tests {
     use plumage_client_app::{RunCost, SharedDesign};
     use plumage_kernel::ItemCost;
     use plumage_kernel::{
-        CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, Micros,
-        PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage, UnixMillis,
-        VerifyWhen, Withdrawal,
+        CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName,
+        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage,
+        UnixMillis, VerifyWhen, Withdrawal,
     };
 
     use super::item_text;
@@ -306,6 +298,7 @@ mod tests {
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
+                level: ItemLevel::Standard,
                 verifies: None,
                 tags: Vec::new(),
                 added_at: UnixMillis::new(0),
@@ -424,8 +417,13 @@ mod tests {
                     field: ItemField::Tags,
                     was: Vec::new(),
                 },
+                FieldChange {
+                    field: ItemField::Level,
+                    was: vec!["standard".to_owned()],
+                },
             ],
         }];
+        item.card.level = ItemLevel::Deep;
         insta::assert_snapshot!(item_text(&item));
     }
 
@@ -442,6 +440,9 @@ mod tests {
 
         Waiting
           given back     wren is not offered it for 30 min more, unless it changes first
+
+        Scope
+          level          standard
         ");
     }
 
@@ -468,6 +469,7 @@ mod tests {
           why            it waits for a roost with every repo it needs; none asked for work lately in design (never); add a repo to a roost with `plumage repo add NAME REMOTE`
 
         Scope
+          level          standard
           repo           plumage
           reads          design
         ");

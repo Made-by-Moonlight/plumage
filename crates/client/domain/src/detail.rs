@@ -142,14 +142,67 @@ impl ItemDetail {
             each.join(" or ")
         ))
     }
+
+    pub fn given_back(&self) -> Vec<String> {
+        self.card
+            .given_up
+            .iter()
+            .map(|gave_up| {
+                format!(
+                    "{} is not offered it for {} more, unless it changes first",
+                    gave_up.plume,
+                    age_label(gave_up.until, self.now)
+                )
+            })
+            .collect()
+    }
+
+    pub fn needs_person_reason(&self) -> Option<String> {
+        if self.card.withdrawn.is_some() {
+            return None;
+        }
+        match &self.card.state {
+            CardState::Waiting(question) => Some(format!(
+                "waits for an answer to {}: {}",
+                question.id,
+                question.statement().question
+            )),
+            CardState::Open if self.card.needs_person => {
+                if let Some(entry) = self.progress.last().filter(|entry| is_reason_note(entry)) {
+                    return Some(entry.done.to_string());
+                }
+                if self.card.given_up.len() >= 2 {
+                    let givers: Vec<&PlumeName> = self
+                        .card
+                        .given_up
+                        .iter()
+                        .map(|gave_up| &gave_up.plume)
+                        .collect();
+                    return Some(Prose::given_up_by_several(&givers).to_string());
+                }
+                Some("No plume may take this item until a person allows it.".to_owned())
+            }
+            CardState::Open | CardState::Claimed { .. } | CardState::Done { .. } => None,
+        }
+    }
+}
+
+fn is_reason_note(entry: &ProgressEntry) -> bool {
+    entry.learned.is_none()
+        && entry.left.is_none()
+        && entry.branch.is_none()
+        && entry.commit.is_none()
 }
 
 #[cfg(test)]
 mod tests {
-    use plumage_kernel::{ItemKind, ItemName, PlumeName, RepoName, Title, UnixMillis};
+    use plumage_kernel::{
+        Choices, ItemKind, ItemName, Opening, PlumeName, Prose, Question, QuestionId, Remark,
+        RepoName, Statement, Title, UnixMillis, Withdrawal,
+    };
 
-    use super::{Brief, ItemDetail, Links, ROOST_SILENT, RepoWanted};
-    use crate::{Card, CardState};
+    use super::{Brief, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted};
+    use crate::{Card, CardState, GaveUp};
 
     const MINUTE: i64 = 60_000;
 
@@ -165,6 +218,7 @@ mod tests {
                 name: ItemName::parse("frame").unwrap(),
                 title: Title::parse("Frame the board").unwrap(),
                 kind: ItemKind::Work,
+                level: plumage_kernel::ItemLevel::Standard,
                 verifies: None,
                 tags: Vec::new(),
                 added_at: UnixMillis::new(0),
@@ -231,5 +285,113 @@ mod tests {
              (last 10 min ago) or docs (never); add a repo to a roost with `plumage repo add NAME \
              REMOTE`"
         );
+    }
+
+    #[test]
+    fn lists_who_gave_an_item_back_and_for_how_long() {
+        let mut open = detail(CardState::Open, &[]);
+        assert_eq!(open.given_back(), Vec::<String>::new());
+        open.card.given_up = vec![
+            GaveUp {
+                plume: PlumeName::parse("snowy").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 30 * MINUTE),
+            },
+            GaveUp {
+                plume: PlumeName::parse("tawny").unwrap(),
+                until: UnixMillis::new(60 * MINUTE + 15 * MINUTE),
+            },
+        ];
+        assert_eq!(
+            open.given_back(),
+            [
+                "snowy is not offered it for 30 min more, unless it changes first",
+                "tawny is not offered it for 15 min more, unless it changes first",
+            ]
+        );
+    }
+
+    #[test]
+    fn explains_why_an_item_needs_a_person() {
+        let snowy = PlumeName::parse("snowy").unwrap();
+        let tawny = PlumeName::parse("tawny").unwrap();
+        let open = detail(CardState::Open, &[]);
+        assert_eq!(open.needs_person_reason(), None);
+
+        let mut recorded = detail(CardState::Open, &[]);
+        recorded.card.needs_person = true;
+        recorded.progress = vec![ProgressEntry {
+            plume: snowy.clone(),
+            at: UnixMillis::new(55 * MINUTE),
+            done: Prose::given_up_by_several(&[&snowy, &tawny]),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        }];
+        assert_eq!(
+            recorded.needs_person_reason().as_deref(),
+            Some(
+                "snowy, tawny each gave this item up, so no plume may take it until a person \
+                 allows it."
+            )
+        );
+
+        let mut from_give_ups = detail(CardState::Open, &[]);
+        from_give_ups.card.needs_person = true;
+        from_give_ups.card.given_up = vec![
+            GaveUp {
+                plume: snowy.clone(),
+                until: UnixMillis::new(90 * MINUTE),
+            },
+            GaveUp {
+                plume: tawny.clone(),
+                until: UnixMillis::new(80 * MINUTE),
+            },
+        ];
+        assert_eq!(
+            from_give_ups.needs_person_reason().as_deref(),
+            Some(
+                "snowy, tawny each gave this item up, so no plume may take it until a person \
+                 allows it."
+            )
+        );
+
+        let mut bare_flag = detail(CardState::Open, &[]);
+        bare_flag.card.needs_person = true;
+        assert_eq!(
+            bare_flag.needs_person_reason().as_deref(),
+            Some("No plume may take this item until a person allows it.")
+        );
+
+        let item = ItemName::parse("frame").unwrap();
+        let question = Question {
+            id: QuestionId::of(&item, 1),
+            item,
+            opening: Opening {
+                by: tawny.clone(),
+                at: UnixMillis::new(50 * MINUTE),
+                statement: Statement {
+                    question: "Hello or hi?".parse().unwrap(),
+                    why_it_matters: "Every page starts with it.".parse().unwrap(),
+                    facts: "Both are used.".parse().unwrap(),
+                    choices: Choices::default(),
+                },
+            },
+            later: Vec::new(),
+        };
+        let mut waiting = detail(CardState::Waiting(Box::new(question)), &[]);
+        waiting.card.needs_person = true;
+        assert_eq!(
+            waiting.needs_person_reason().as_deref(),
+            Some("waits for an answer to frame-q1: Hello or hi?")
+        );
+
+        let mut withdrawn = recorded;
+        withdrawn.card.withdrawn = Some(Withdrawal {
+            by: snowy,
+            at: UnixMillis::new(59 * MINUTE),
+            reason: Remark::parse("Superseded.").unwrap(),
+        });
+        assert_eq!(withdrawn.needs_person_reason(), None);
     }
 }

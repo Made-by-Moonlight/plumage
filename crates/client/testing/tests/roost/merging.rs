@@ -231,6 +231,7 @@ fn after_merge_item(world: &World) {
             ..Brief::default()
         },
         links: Links::default(),
+        level: plumage_kernel::ItemLevel::Standard,
     };
     block_on(world.0.board.add(&draft)).unwrap();
     world

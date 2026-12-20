@@ -9,6 +9,9 @@ Withdrawn
   by             kit
   reason         Its checks cannot run on the roost.
 
+Scope
+  level          deep
+
 Links
   waits on       old-plan, which is withdrawn
 
@@ -17,3 +20,4 @@ Edits
     checks was   just test
                  just lint
     tags was     nothing
+    level was    standard
