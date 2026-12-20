@@ -4,6 +4,7 @@ mod command;
 mod disk;
 mod mirror;
 mod record;
+mod replay;
 mod snapshot;
 mod steps;
 #[cfg(test)]
@@ -22,8 +23,9 @@ use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
     Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
 
@@ -32,6 +34,7 @@ use command::Git;
 use disk::Lock;
 use mirror::{Mirror, format_of};
 use record::{Held, Record};
+use replay::Replay;
 use snapshot::{SaveMode, Snapshot, Taken};
 use steps::Steps;
 use trouble::{Trouble, at};
@@ -422,6 +425,13 @@ impl GitWorkspaces {
             let commit = StartFrom::Commit(need.commit.clone());
             self.start_of(&mirror, &commit, &default).await?;
         }
+        let start = match order.start {
+            StartFrom::Saved(_) => {
+                self.after_squashed_needs(&desk, &mirror, order, &default, start)
+                    .await?
+            }
+            StartFrom::DefaultBranch | StartFrom::Commit(_) => start,
+        };
         let mut record = self
             .keep_work(
                 &desk,
@@ -713,6 +723,81 @@ impl GitWorkspaces {
             files: mirror.changed_files(&tip, commit).await?,
             rules: mirror.text_at(commit, "tools/rules.toml").await?,
         })
+    }
+
+    async fn replay(&self, order: &ReplayOrder) -> Result<Replayed, Trouble> {
+        let desk = self.desk(&order.plume, &order.repo.name).await?;
+        let mirror = self.mirror(&order.repo.name).await?;
+        let default = mirror
+            .refresh(&order.repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        for commit in [&order.needed, &order.tip] {
+            if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+                return Err(Trouble::UnknownCommit(commit.clone()));
+            }
+        }
+        let commit = self
+            .replaying(
+                &desk,
+                &mirror,
+                &order.plume,
+                &default,
+                &order.needed,
+                &order.tip,
+            )
+            .await?;
+        self.tidy(&desk).await?;
+        Ok(Replayed { commit })
+    }
+
+    async fn replaying(
+        &self,
+        desk: &Desk,
+        mirror: &Mirror<'_>,
+        plume: &PlumeName,
+        default: &CommitId,
+        needed: &CommitId,
+        tip: &CommitId,
+    ) -> Result<CommitId, Trouble> {
+        Replay {
+            git: &self.git,
+            lock: &desk.lock,
+            scratch: &desk.scratch,
+        }
+        .onto(mirror, plume, default, needed, tip)
+        .await
+    }
+
+    async fn after_squashed_needs(
+        &self,
+        desk: &Desk,
+        mirror: &Mirror<'_>,
+        order: &WorkOrder,
+        default: &CommitId,
+        start: CommitId,
+    ) -> Result<CommitId, Trouble> {
+        let mut start = start;
+        for need in &order.needs {
+            let built_on = mirror.is_ancestor(&need.commit, &start).await?;
+            if !built_on
+                || mirror.is_ancestor(&need.commit, default).await?
+                || !mirror
+                    .already_has_the_changes_of(default, &need.commit)
+                    .await?
+            {
+                continue;
+            }
+            let replayed = self
+                .replaying(desk, mirror, &order.plume, default, &need.commit, &start)
+                .await;
+            match replayed {
+                Ok(commit) => start = commit,
+                Err(Trouble::Conflicted(_)) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(start)
     }
 
     async fn open_review(&self, order: &ReviewOrder) -> Result<Review, Trouble> {
@@ -1143,6 +1228,10 @@ impl Workspaces for GitWorkspaces {
         self.delete_branch(repo, item, merged)
             .await
             .map_err(trouble::deleting)
+    }
+
+    async fn replay_onto_default(&self, order: &ReplayOrder) -> Result<Replayed, ReplayError> {
+        self.replay(order).await.map_err(trouble::replaying)
     }
 
     async fn open_review(&self, order: &ReviewOrder) -> Result<Review, ReviewError> {

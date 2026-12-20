@@ -92,7 +92,8 @@ pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers,
     Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared, PublishError,
-    Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, RepoSource, ResumeError,
-    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
-    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
+    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
+    Workspaces,
 };

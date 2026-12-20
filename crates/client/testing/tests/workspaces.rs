@@ -3,8 +3,8 @@ mod workspaces {
     use futures_executor::block_on;
     use plumage_client_app::{
         CleanError, DeleteBranchError, DiscardError, Opening, Place, PrepareError, PublishError,
-        RemoteAddress, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, StartFrom,
-        UnsavedWork, WorkOrder, Workspaces,
+        RemoteAddress, ReplayError, ReplayOrder, RepoSource, ResumeError, ReviewError, ReviewOrder,
+        SaveError, StartFrom, UnsavedWork, WorkOrder, Workspaces,
     };
     use plumage_client_testing::{FakeWorkspaces, InjectedFault, workspace_contract};
     use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
@@ -71,6 +71,28 @@ mod workspaces {
                 assert!(matches!(block_on($call), Err($error)));
             )+
         };
+    }
+
+    #[test]
+    fn a_replay_can_fail_in_every_way() {
+        let fake = FakeWorkspaces::new();
+        let replay = ReplayOrder {
+            plume: plume(),
+            repo: repo(),
+            needed: commit(),
+            tip: commit(),
+        };
+        comes_back!(fake.fail_next_replay, fake.replay_onto_default(&replay), [
+            ReplayError::UnknownCommit(_) => ReplayError::UnknownCommit(commit()),
+            ReplayError::Unrelated { .. } =>
+                ReplayError::Unrelated { needed: commit(), tip: commit() },
+            ReplayError::Conflict(_) => ReplayError::Conflict(vec!["a".into()]),
+            ReplayError::RemoteUnreachable(_) =>
+                ReplayError::RemoteUnreachable("no route".to_owned()),
+            ReplayError::NoDefaultBranch => ReplayError::NoDefaultBranch,
+            ReplayError::Busy => ReplayError::Busy,
+            ReplayError::Unavailable(_) => ReplayError::Unavailable(fault()),
+        ]);
     }
 
     #[test]

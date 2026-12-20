@@ -10,6 +10,7 @@ mod needs;
 mod pulling;
 mod recovery;
 mod remote;
+mod replay;
 
 use plumage_client_testing::workspace_contract;
 

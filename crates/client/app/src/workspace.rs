@@ -204,6 +204,25 @@ pub struct Submitted {
     pub merge_open: bool,
 }
 
+/// An item's finished work to move onto the latest default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplayOrder {
+    pub plume: PlumeName,
+    pub repo: RepoSource,
+    /// The needed commit the item was built on. The default branch may hold a squashed or rebased
+    /// copy of it instead.
+    pub needed: CommitId,
+    /// The last commit of the item's work.
+    pub tip: CommitId,
+}
+
+/// The item's own commits, now on top of the default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replayed {
+    /// The new last commit. Nothing has verified it yet.
+    pub commit: CommitId,
+}
+
 /// A branch that is now on the remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Published {
@@ -350,6 +369,27 @@ pub enum PublishError {
     #[error("another operation is still using the workspace or repo")]
     Busy,
     #[error("the branch could not be published")]
+    Unavailable(#[source] Fault),
+}
+
+/// The item's own commits were not moved onto the default branch. Nothing was changed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayError {
+    #[error("the repo has no commit {0}")]
+    UnknownCommit(CommitId),
+    /// The work does not grow from the needed commit, so there is no fork point.
+    #[error("{tip} was not built on {needed}")]
+    Unrelated { needed: CommitId, tip: CommitId },
+    /// The rebase was aborted. The item has to be reworked on the default branch.
+    #[error("the work clashes with the default branch in {0:?}")]
+    Conflict(Vec<PathBuf>),
+    #[error("the remote could not be reached: {0}")]
+    RemoteUnreachable(String),
+    #[error("the remote has no default branch")]
+    NoDefaultBranch,
+    #[error("another operation is still using the workspace or repo")]
+    Busy,
+    #[error("the work could not be replayed")]
     Unavailable(#[source] Fault),
 }
 
@@ -583,6 +623,16 @@ pub trait Workspaces: Send + Sync {
         repo: &RepoSource,
         branch: &BranchName,
     ) -> impl Future<Output = Result<Published, PublishError>> + Send;
+
+    /// Moves only the item's own commits, those after the fork point of `needed` and `tip`, onto
+    /// the latest default branch, by rebasing them. Used when the default branch holds a squashed
+    /// or rebased copy of the needed work, so that the item does not clash with the copy. A clash
+    /// aborts the rebase and is [`ReplayError::Conflict`]. The new commit is on this machine only;
+    /// the item's branch and the workspace are not changed.
+    fn replay_onto_default(
+        &self,
+        order: &ReplayOrder,
+    ) -> impl Future<Output = Result<Replayed, ReplayError>> + Send;
 
     /// Deletes the item's branch from the remote, if it is still at the commit that was merged.
     /// Saved branches stay. A branch that is already gone is fine.
