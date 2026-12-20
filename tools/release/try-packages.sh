@@ -148,7 +148,7 @@ last_found "harnesses: codex$"
 step "Add the other"
 try_harness claude tawny
 last_found "harnesses: claude, codex$"
-until_it_works says "^coot .*codex is not logged in"
+until_it_works says "^coot .*\(claude\|codex\) is not logged in"
 
 if [[ $(uname) != Darwin ]]; then
   step "Run the top bar entry, which finds the roost and the server"
@@ -172,7 +172,7 @@ until_it_works "$plumage" plumes
 "$plumage" show try-it | grep "It was tried"
 test -s "$board/plumage.db"
 until_it_works last_found "harnesses: claude, codex, antigravity$"
-until_it_works says "^coot .*codex is not logged in"
+until_it_works says "^coot .*claude is not logged in"
 until_it_works says "^tawny .*claude is not logged in"
 if [[ -n ${CI:-} ]]; then
   surroundings
@@ -192,7 +192,7 @@ done
 brew uninstall "$tap/plumage-codex"
 until_it_works last_found -v codex
 "$plumage" retry coot
-until_it_works says "^coot .*finds no codex.*brew install made-by-moonlight/tap/plumage-codex"
+until_it_works says "^coot .*claude is not logged in"
 "$plumage" remove coot
 cat "$logs"/plumage-{server,roost}.log
 

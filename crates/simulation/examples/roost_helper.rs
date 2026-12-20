@@ -37,6 +37,7 @@ fn main() -> ExitCode {
         ["harness", pids] => harness(Path::new(pids), draft).map_err(fault),
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
         ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
+        ["chosen", pids, behaviour] => chosen(pids, behaviour),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
     };
@@ -55,6 +56,16 @@ fn relay() -> Result<(), Fault> {
     runtime.block_on(serving).map_err(fault)
 }
 
+fn chosen(pids: &str, behaviour: &str) -> Result<(), Fault> {
+    let wanted = fs::read_to_string(behaviour).map_err(fault)?;
+    let pids = Path::new(pids);
+    match wanted.trim() {
+        "careful" => harness(pids, be_careful).map_err(fault),
+        "uncommitted" => harness(pids, submit_uncommitted).map_err(fault),
+        _ => harness(pids, draft).map_err(fault),
+    }
+}
+
 fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
     let program = std::env::current_exe().map_err(fault)?;
     let options = Options {
@@ -63,14 +74,24 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         relay: program.clone(),
         packages: None,
         definitions: [
-            ("scripted", "harness"),
-            ("careful", "careful"),
-            ("uncommitted", "uncommitted"),
+            ("scripted", "chosen"),
+            ("careful", "chosen"),
+            ("uncommitted", "chosen"),
+            ("claude", "chosen"),
+            ("antigravity", "chosen"),
+            ("codex", "chosen"),
         ]
         .map(|(name, behaviour)| HarnessDefinition {
             name: name.to_owned(),
             command: program.to_string_lossy().into_owned(),
-            args: vec![behaviour.to_owned(), pids.to_owned()],
+            args: vec![
+                behaviour.to_owned(),
+                pids.to_owned(),
+                Path::new(home)
+                    .join("behaviour")
+                    .to_string_lossy()
+                    .into_owned(),
+            ],
             instructions: InstructionChannel::FirstPrompt,
             mode: None,
             mcp_tools: Vec::new(),
@@ -153,7 +174,10 @@ fn harness(pids: &Path, behave: Behaviour) -> io::Result<()> {
                     .pointer("/params/mcpServers/0")
                     .cloned()
                     .unwrap_or_default();
-                json!({ "sessionId": "one" })
+                json!({
+                    "sessionId": "one",
+                    "configOptions": [{ "id": "model", "category": "model" }]
+                })
             }
             Some("session/prompt") => {
                 let prompt = message.pointer("/params/prompt/0/text");

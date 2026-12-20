@@ -265,6 +265,7 @@ mod roost {
 
         async fn spawn_tagged(&self, plume: PlumeName, harness: &str, tags: &[&str]) {
             let remote = self.home.path().join("remote");
+            std::fs::write(self.home.path().join("data/behaviour"), harness).unwrap();
             let setup = PlumeSetup {
                 effort: None,
                 plume,

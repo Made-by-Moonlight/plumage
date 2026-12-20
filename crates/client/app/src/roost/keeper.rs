@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use plumage_kernel::{CommitId, ItemName, Prose, ReleaseReason, RepoName, ThreadId, UnixMillis};
+use plumage_client_domain::{chain_for, first_usable};
+use plumage_kernel::{
+    CommitId, Craft, ItemLevel, ItemName, Prose, ReleaseReason, RepoName, ThreadId, UnixMillis,
+};
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
@@ -14,10 +17,10 @@ use crate::agent::{Files, checks_failed, failed_checks, failing_checks};
 use crate::{
     ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
     BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
-    Doing, Duty, FilesKept, GiveBackError, HarnessMissing, HarnessSession, Harnesses, ItemChanges,
-    ItemDetail, Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, RunReport,
-    Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _,
-    full_reason,
+    Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
+    Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, RepoSource, Role,
+    RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing, StartSessionError, Tally,
+    Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -335,17 +338,54 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
-    /// A plume that could not start on an item takes none, so that another plume can.
+    /// A plume that could not start on an item takes none, so that another plume can. Every chain
+    /// names the same harnesses, so one that none can run is a machine that can run no item.
     fn missing_harness(&self) -> Option<HarnessMissing> {
         let PlumeRecord { setup, duty, .. } = self.ledger.record();
-        let mut definitions = self.ports.definitions().iter();
-        let harness = definitions.find(|known| known.name == setup.harness)?;
         match duty {
-            Duty::Free => {
+            Duty::Free if setup.role == Role::Designer => {
+                let mut definitions = self.ports.definitions().iter();
+                let harness = definitions.find(|known| known.name == setup.harness)?;
                 let toolchain = self.toolchain();
                 self.ports.harnesses().look_for(harness, &toolchain).err()
             }
+            Duty::Free => {
+                let toolchain = self.toolchain();
+                let chain = chain_for(ItemLevel::Standard);
+                if first_usable(&chain, |name| self.can_run(name, &toolchain)).is_some() {
+                    return None;
+                }
+                let first = chain.first()?;
+                let mut definitions = self.ports.definitions().iter();
+                let harness = definitions.find(|known| known.name == first.harness)?;
+                self.ports.harnesses().look_for(harness, &toolchain).err()
+            }
             Duty::Working { .. } | Duty::Submitted { .. } | Duty::Merging { .. } => None,
+        }
+    }
+
+    fn can_run(&self, name: &str, toolchain: &Toolchain) -> bool {
+        let mut definitions = self.ports.definitions().iter();
+        definitions
+            .find(|known| known.name == name)
+            .is_some_and(|one| self.ports.harnesses().look_for(one, toolchain).is_ok())
+    }
+
+    /// The harness and model of the first link in the level's chain that this machine can run.
+    fn first_usable_link(
+        &self,
+        level: ItemLevel,
+    ) -> Result<(HarnessDefinition, Option<String>), Trouble> {
+        let toolchain = self.toolchain();
+        let chain = chain_for(level);
+        let usable = first_usable(&chain, |name| self.can_run(name, &toolchain));
+        let mut definitions = self.ports.definitions().iter();
+        let chosen = usable
+            .and_then(|link| definitions.find(|known| known.name == link.harness))
+            .zip(usable);
+        match chosen {
+            Some((harness, link)) => Ok((harness.clone(), link.model.map(str::to_owned))),
+            None => Err(Trouble::harness(&NoUsableLink { level })),
         }
     }
 
@@ -641,12 +681,12 @@ impl<P: RoostPorts> Keeper<P> {
             conversation,
             ..
         } = self.ledger.record();
-        let mut definitions = self.ports.definitions().iter();
-        let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
-            let why = format!("this roost knows no harness called {}", setup.harness);
-            return self.give_up_on_plume(why);
-        };
-        let builds = self.read(&item).await?.card.verifies.is_none();
+        let detail = self.read(&item).await?;
+        let (harness, model) = self.first_usable_link(detail.card.level)?;
+        if let Ok(craft) = Craft::parse(&harness.name, model.as_deref(), setup.effort.as_deref()) {
+            self.ports.workspaces().use_craft(&setup.plume, &craft);
+        }
+        let builds = detail.card.verifies.is_none();
         let workspace = session.folder().to_owned();
         let admitted = self.ports.door().admit(session)?;
         let conversation = conversation.filter(|earlier| earlier.item == item);
@@ -656,7 +696,7 @@ impl<P: RoostPorts> Keeper<P> {
             workspace,
             mcp_servers: vec![admitted.mcp_server().clone()],
             instructions: String::new(),
-            model: setup.model,
+            model,
             mode: None,
             permissions: permissions(),
             resume: conversation.map(|earlier| earlier.session),
@@ -1026,7 +1066,12 @@ impl<P: RoostPorts> Keeper<P> {
     }
 }
 
-/// The session that ended by itself, if the checks of its work may need it again.
+#[derive(Debug, thiserror::Error)]
+#[error("no harness in the {level} chain is installed on this machine")]
+struct NoUsableLink {
+    level: ItemLevel,
+}
+
 fn opening_prompt(carried_on: bool, news: Option<&String>) -> &str {
     match news {
         _ if !carried_on => PROMPT,
@@ -1056,6 +1101,7 @@ pub(super) fn run_report<S: HarnessSession>(
     }
 }
 
+/// The session that ended by itself, if the checks of its work may need it again.
 fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
     match standing {
         Standing::Submitted { item, .. } => Some(Conversation {

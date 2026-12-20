@@ -38,24 +38,30 @@ impl Default for FakeRoostPorts {
             harnesses,
             forge: FakeForge::following(&workspaces),
             records: FakeRecords::new(),
-            definitions: vec![HarnessDefinition {
-                name: "fake".to_owned(),
-                command: "fake".to_owned(),
-                args: Vec::new(),
-                instructions: InstructionChannel::FirstPrompt,
-                mode: None,
-                mcp_tools: Vec::new(),
-                tested: true,
-                bundle: None,
-                install: "install fake".to_owned(),
-                login: "log in to fake".to_owned(),
-                build_env: Vec::new(),
-            }],
+            definitions: ["fake", "claude", "antigravity", "codex"]
+                .map(harness_named)
+                .to_vec(),
             pace: Pace::default(),
             clock,
             workspaces,
             door,
         }
+    }
+}
+
+fn harness_named(name: &str) -> HarnessDefinition {
+    HarnessDefinition {
+        name: name.to_owned(),
+        command: name.to_owned(),
+        args: Vec::new(),
+        instructions: InstructionChannel::FirstPrompt,
+        mode: None,
+        mcp_tools: Vec::new(),
+        tested: true,
+        bundle: None,
+        install: format!("install {name}"),
+        login: format!("log in to {name}"),
+        build_env: Vec::new(),
     }
 }
 
