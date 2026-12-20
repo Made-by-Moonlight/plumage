@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_domain::{Closed, Lease, Proposed, ReplyError, UnknownDecision, thread};
+use plumage_backend_domain::{
+    Closed, Lease, Proposed, ReplyError, TooLong, UnknownDecision, thread,
+};
 use plumage_kernel::{
     DecisionId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, PlumeRole, Prose,
     RepoName, Tag, Thread, ThreadId,
@@ -178,7 +180,8 @@ impl<S: ThreadStore, C: Clock> KeepReply<'_, S, C> {
                 | ReplyError::NameTaken(_)
                 | ReplyError::DraftedTwice(_)
                 | ReplyError::UnknownNeed(_)
-                | ReplyError::BigPicture(_) => KeepReplyError::NotAwaited,
+                | ReplyError::BigPicture(_)
+                | ReplyError::TooLong(_) => KeepReplyError::NotAwaited,
                 ReplyError::NotHeld => KeepReplyError::NotHeld,
                 ReplyError::HeldByOther { by } => KeepReplyError::HeldByOther { by },
             },
@@ -222,6 +225,12 @@ pub enum ReplyInThreadError {
     UnknownNeed(ItemName),
     #[error("the big-picture thread drafts no work; propose decisions and feature threads instead")]
     BigPicture,
+    /// A person reads a short reply; the detail is for when they ask for it.
+    #[error(
+        "the reply is over {max} characters; say it shorter, leave the detail out, and offer it if \
+         the person wants it"
+    )]
+    TooLong { max: usize },
     #[error("others kept writing in this thread; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -278,6 +287,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> ReplyInThread<'_, S, C> {
                 ReplyError::DraftedTwice(name) => ReplyInThreadError::DraftedTwice(name),
                 ReplyError::UnknownNeed(name) => ReplyInThreadError::UnknownNeed(name),
                 ReplyError::BigPicture(_) => ReplyInThreadError::BigPicture,
+                ReplyError::TooLong(TooLong { max }) => ReplyInThreadError::TooLong { max },
             },
             Failed::Contended => ReplyInThreadError::Contended,
             Failed::Unavailable(fault) => ReplyInThreadError::Unavailable(fault),

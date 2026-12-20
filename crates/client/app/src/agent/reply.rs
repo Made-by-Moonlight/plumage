@@ -35,6 +35,9 @@ pub enum WriteReplyError {
     /// Something in it has to change before it can be written.
     #[error("the reply was refused")]
     Refused(#[source] DesignApiError),
+    /// A person reads it at a glance, so it has to be said shorter, with the detail offered.
+    #[error("the reply is over {max} characters")]
+    TooLong { max: usize },
     /// Sending the same again may work.
     #[error("the reply was not written")]
     NotWritten(#[source] DesignApiError),
@@ -133,6 +136,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::NoChecks { .. }
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
+            | DesignApiError::TooLong { .. }
             | DesignApiError::ReplyNotAwaited { .. }
             | DesignApiError::Contended
             | DesignApiError::BoardUnavailable
@@ -210,6 +214,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::BigPicture
             | DesignApiError::ReplacesOtherDecision(_)
             | DesignApiError::InvalidFields(_) => Err(WriteReplyError::Refused(error)),
+            DesignApiError::TooLong { max } => Err(WriteReplyError::TooLong { max }),
             DesignApiError::Contended
             | DesignApiError::BoardUnavailable
             | DesignApiError::Unreachable(_)
@@ -266,6 +271,7 @@ fn answer_refused(error: BoardApiError) -> RecordAnswerError {
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Contended

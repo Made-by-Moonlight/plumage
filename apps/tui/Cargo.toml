@@ -17,6 +17,7 @@ plumage-client-api.workspace = true
 plumage-client-control.workspace = true
 clap.workspace = true
 ratatui.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
 thiserror.workspace = true
 tokio.workspace = true
 

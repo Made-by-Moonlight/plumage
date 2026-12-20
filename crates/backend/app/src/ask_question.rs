@@ -1,4 +1,6 @@
-use plumage_backend_domain::{Asking, HoldError, Item, Question, Settled, Stage, thread};
+use plumage_backend_domain::{
+    Asking, HoldError, Item, Question, Settled, Stage, TooLong, question_fits, thread,
+};
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
 
 use crate::ports::Recorded;
@@ -29,6 +31,12 @@ pub enum AskQuestionError {
     LeaseExpired,
     #[error("this item is done")]
     AlreadyDone,
+    /// A person reads a short question first, and asks for more context if they need it.
+    #[error(
+        "the question and why it matters are over {max} characters together; say it shorter, and \
+         give the detail if the person asks for more context"
+    )]
+    TooLong { max: usize },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the board is unavailable")]
@@ -44,6 +52,9 @@ pub enum AskQuestionError {
 /// did not hear the answer to its call gets the question it asked. An explanation goes on the
 /// question that is open; a plume that names the one it explains never asks a new one by mistake,
 /// as when a person answered meanwhile.
+///
+/// A person reads the question and why it matters first, so together they are short, unless the
+/// plume explains the question to a person who wanted more context.
 ///
 /// Every question is answered in a design thread: the one its item came from, which opens again if
 /// it was closed, or else one opened for the item and named after it, in the same write. A
@@ -81,6 +92,9 @@ impl<S: ItemStore + ThreadStore, C: Clock> AskQuestion<'_, S, C> {
                 }
                 still_open(question)?;
             }
+            let explaining = stored.item.to_explain.is_some();
+            question_fits(&asking.statement, explaining)
+                .map_err(|TooLong { max }| AskQuestionError::TooLong { max })?;
             let now = self.clock.now();
             let asked = stored.item.ask(plume, now, asking, detail.questions.len());
             let noted = match asked {

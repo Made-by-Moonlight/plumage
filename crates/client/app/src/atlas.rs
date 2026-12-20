@@ -98,6 +98,7 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
         | BoardApiError::QuestionOpen { .. } => Trouble::Misbehaved(None),
     }
 }
@@ -129,6 +130,7 @@ fn design_trouble(error: DesignApiError) -> Trouble {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::InvalidFields(_) => Trouble::Misbehaved(None),
     }
 }

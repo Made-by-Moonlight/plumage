@@ -358,6 +358,21 @@ mod designer {
             block_on(session.reply(reply())),
             Err(WriteReplyError::Refused(_))
         ));
+        board.fail_next_reply(DesignApiError::TooLong { max: 1_200 });
+        let AgentAnswer { failed: true, text } =
+            block_on(session.answer(AgentCall::Reply(reply())))
+        else {
+            panic!("a reply that is too long is refused");
+        };
+        assert!(
+            text.contains("over 1200 characters") && text.contains("offering more detail"),
+            "{text}"
+        );
+        board.fail_next_reply(DesignApiError::TooLong { max: 1_200 });
+        assert!(matches!(
+            block_on(session.reply(reply())),
+            Err(WriteReplyError::TooLong { max: 1_200 })
+        ));
         block_on(session.reply(reply())).unwrap();
         assert!(matches!(session.standing(), Standing::Replied { .. }));
         assert!(matches!(
@@ -381,6 +396,16 @@ mod designer {
         let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
         assert!(!failed);
         assert!(text.contains("file_thread") && text.contains("untitled"));
+        for asked_for in [
+            "one or two plain sentences",
+            "Markdown table",
+            "your pick and why, in one sentence",
+            "Leave out file paths, function names and API detail",
+            "over 1,200 characters",
+            "up to 4,000 characters",
+        ] {
+            assert!(text.contains(asked_for), "{asked_for} missing from {text}");
+        }
         let filing = ThreadFiling {
             title: Some(Title::parse("Token lives").unwrap()),
             tags: Some([Tag::parse("auth").unwrap()].into()),

@@ -2614,6 +2614,7 @@ dependencies = [
  "plumage-client-control",
  "plumage-client-testing",
  "plumage-kernel",
+ "pulldown-cmark",
  "ratatui",
  "thiserror 2.0.21",
  "tokio",

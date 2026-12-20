@@ -371,6 +371,13 @@ pub enum AskQuestionError {
     LeaseExpired,
     #[error("this item is done")]
     AlreadyDone,
+    /// A person reads the question and why it matters at a glance; detail waits until they want
+    /// more context.
+    #[error(
+        "the question and why it matters are over {max} characters together; say it shorter, \
+         and give the detail if the person asks for more context"
+    )]
+    TooLong { max: usize },
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -534,6 +541,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
+            | BoardApiError::TooLong { .. }
             | BoardApiError::QuestionOpen { .. } => LoadBoardError::ServerMisbehaved(None),
         })?;
         Ok(BoardView::arrange(snapshot.now, snapshot.cards))
@@ -576,6 +584,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
+            | BoardApiError::TooLong { .. }
             | BoardApiError::QuestionOpen { .. } => ShowItemError::ServerMisbehaved(None),
         })
     }
@@ -617,6 +626,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
+            | BoardApiError::TooLong { .. }
             | BoardApiError::QuestionOpen { .. } => AddItemError::ServerMisbehaved(None),
         })
     }
@@ -663,6 +673,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => ClaimItemError::ServerMisbehaved(None),
             })
     }
@@ -707,6 +718,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => AssignItemError::ServerMisbehaved(None),
             })
     }
@@ -756,6 +768,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => ActOnClaimError::ServerMisbehaved(None),
             })
     }
@@ -807,6 +820,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::QuestionOpen { .. } => SaveProgressError::ServerMisbehaved(None),
             })
     }
@@ -858,6 +872,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::ContextAlreadyWanted { .. } => {
                     SubmitItemError::ServerMisbehaved(None)
                 }
@@ -911,6 +926,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::ContextAlreadyWanted { .. } => {
                     JudgeItemError::ServerMisbehaved(None)
                 }
@@ -971,6 +987,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::ClaimedByOther { by } => AskQuestionError::ClaimedByOther { by },
                 BoardApiError::LeaseExpired => AskQuestionError::LeaseExpired,
                 BoardApiError::ItemDone => AskQuestionError::AlreadyDone,
+                BoardApiError::TooLong { max } => AskQuestionError::TooLong { max },
                 BoardApiError::QuestionNotFound => AskQuestionError::UnknownQuestion,
                 BoardApiError::AlreadyAnswered { by } => AskQuestionError::AlreadyAnswered { by },
                 BoardApiError::QuestionWithdrawn { by } => AskQuestionError::Withdrawn { by },
@@ -1057,6 +1074,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::LeaseExpired => AnswerQuestionError::ServerMisbehaved(None),
             })
     }
@@ -1113,6 +1131,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::LeaseExpired => RequestContextError::ServerMisbehaved(None),
             })
     }
@@ -1173,6 +1192,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::OutcomeOnVerification
                 | BoardApiError::HasHistory { .. }
                 | BoardApiError::NeededBy { .. }
+                | BoardApiError::TooLong { .. }
                 | BoardApiError::ChecksDiffer => WithdrawQuestionError::ServerMisbehaved(None),
             })
     }
@@ -1214,6 +1234,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
+            | BoardApiError::TooLong { .. }
             | BoardApiError::InvalidFields(_) => ListQuestionsError::ServerMisbehaved(None),
         })?;
         Ok(QuestionsView::arrange(questions.now, questions.asked))
@@ -1295,6 +1316,7 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::OutcomeOnVerification
             | BoardApiError::HasHistory { .. }
             | BoardApiError::NeededBy { .. }
+            | BoardApiError::TooLong { .. }
             | BoardApiError::QuestionOpen { .. } => AllowItemError::ServerMisbehaved(None),
         })
     }
@@ -1337,7 +1359,8 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::NeedsItself
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
-        | BoardApiError::NeededBy { .. } => WithdrawItemError::ServerMisbehaved(None),
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. } => WithdrawItemError::ServerMisbehaved(None),
     }
 }
 
@@ -1378,7 +1401,8 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::ContextAlreadyWanted { .. }
         | BoardApiError::QuestionOpen { .. }
         | BoardApiError::HasHistory { .. }
-        | BoardApiError::NeededBy { .. } => EditItemError::ServerMisbehaved(None),
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. } => EditItemError::ServerMisbehaved(None),
     }
 }
 
@@ -1393,6 +1417,7 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         BoardApiError::BoardUnavailable => DeleteItemsError::BoardUnavailable,
         BoardApiError::BadResponse(fault) => DeleteItemsError::ServerMisbehaved(Some(fault)),
         BoardApiError::AlreadyExists
+        | BoardApiError::TooLong { .. }
         | BoardApiError::UnknownVerifiedItem
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
@@ -1460,6 +1485,7 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
         | BoardApiError::InvalidFields(_) => ListPlumesError::ServerMisbehaved(None),
     }
 }
@@ -1501,7 +1527,8 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::NeedsItself
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
-        | BoardApiError::NeededBy { .. } => OfferAgainError::ServerMisbehaved(None),
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. } => OfferAgainError::ServerMisbehaved(None),
     }
 }
 
@@ -1542,6 +1569,7 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::OutcomeOnVerification
         | BoardApiError::HasHistory { .. }
         | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
         | BoardApiError::QuestionOpen { .. } => ReportChecksError::ServerMisbehaved(None),
     }
 }

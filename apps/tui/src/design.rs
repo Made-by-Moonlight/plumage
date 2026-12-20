@@ -11,6 +11,7 @@ use plumage_kernel::{
 
 use crate::commands::{named, print, say};
 use crate::detail::{row, rows};
+use crate::markdown::plain;
 use crate::questions::question_rows;
 use crate::{DesignCommand, DraftArgs, RulingArgs};
 
@@ -103,7 +104,7 @@ pub fn decision_text(decision: &Decision, now: UnixMillis) -> String {
     );
     let mut lines = vec![
         row("decided", Some(&latest.ruling.decided)),
-        row("why", Some(&latest.ruling.why)),
+        row("why", Some(&plain(latest.ruling.why.as_str()))),
         rows("considered", &latest.ruling.considered),
         row("answers", decision.answers.as_ref()),
     ];
@@ -125,8 +126,11 @@ fn draft_text(draft: &DraftItem) -> String {
     let lines = [
         row("title", Some(&draft.title.as_str())),
         row("decision", Some(&draft.decision)),
-        row("outcome", Some(&draft.outcome)),
-        row("why", draft.why.as_ref()),
+        row("outcome", Some(&plain(draft.outcome.as_str()))),
+        row(
+            "why",
+            draft.why.as_ref().map(|why| plain(why.as_str())).as_ref(),
+        ),
         row("repo", draft.repo.as_ref()),
         rows("tags", &draft.tags.iter().collect::<Vec<_>>()),
         rows("checks", &draft.checks),
@@ -174,9 +178,10 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
         age_label(now, proposal.at)
     );
     let ruling = proposal.ruling.iter();
-    let decided = ruling
-        .clone()
-        .map(|ruling| format!("    decide: {}\n    why: {}\n", ruling.decided, ruling.why));
+    let decided = ruling.clone().map(|ruling| {
+        let why = plain(ruling.why.as_str()).replace('\n', "\n         ");
+        format!("    decide: {}\n    why: {why}\n", ruling.decided)
+    });
     let considered = ruling
         .flat_map(|ruling| &ruling.considered)
         .map(|considered| format!("    considered: {considered}\n"));
@@ -225,9 +230,11 @@ fn message_text(message: &Message, now: UnixMillis) -> String {
     let ago = age_label(now, message.at);
     let role = if message.designer { ", designer" } else { "" };
     let mut text = format!("  {}{role} {ago} ago\n", message.by);
-    for line in message.text.as_str().lines() {
-        text.push_str("    ");
-        text.push_str(line);
+    for line in plain(message.text.as_str()).lines() {
+        if !line.is_empty() {
+            text.push_str("    ");
+            text.push_str(line);
+        }
         text.push('\n');
     }
     text
@@ -751,14 +758,26 @@ mod tests {
                 repo: Some("made-by-moonlight/plumage".parse().unwrap()),
                 started_by: ana(),
                 started_at: UnixMillis::new(0),
-                messages: vec![Message {
-                    by: ana(),
-                    at: UnixMillis::new(0),
-                    text: "How long should a token live?\nA day seems enough."
-                        .parse()
-                        .unwrap(),
-                    designer: false,
-                }],
+                messages: vec![
+                    Message {
+                        by: ana(),
+                        at: UnixMillis::new(0),
+                        text: "How long should a token live?\nA day seems enough."
+                            .parse()
+                            .unwrap(),
+                        designer: false,
+                    },
+                    Message {
+                        by: "owl".parse().unwrap(),
+                        at: UnixMillis::new(30_000),
+                        text:
+                            "I would take **a day**.\n\n| Life | Leads to |\n|---|---|\n| A day | \
+                           A leak lasts a day |\n| `never` | Leaks last |"
+                                .parse()
+                                .unwrap(),
+                        designer: true,
+                    },
+                ],
                 decisions: vec![first.edited(
                     &ana(),
                     UnixMillis::new(60_000),

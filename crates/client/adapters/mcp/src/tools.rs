@@ -434,15 +434,16 @@ pub(crate) fn definitions() -> Vec<Tool> {
              are saved and the item waits for the person. This ends your work: end your turn \
              afterwards.",
             &[
-                ("question", "What is to be decided, as one question."),
+                ("question", "What is to be decided, as one short question."),
                 (
                     "why_it_matters",
-                    "What hangs on it for the item: what the person would notice.",
+                    "One sentence: what hangs on it for the item, as the person would notice it. \
+                     With `question`, at most 400 characters, or 4,000 when you explain a question.",
                 ),
                 (
                     "facts",
-                    "What you found out, with the files or places to look at, and why that does not \
-                     settle it.",
+                    "What the person needs to choose, in plain words. Files, function names and API \
+                     detail only when you explain a question to a person who wanted more context.",
                 ),
             ],
             &[
@@ -541,8 +542,10 @@ fn reply_tool() -> Tool {
          work: end your turn afterwards.",
         &[(
             "text",
-            "Your answer: the ways it could go, what each leads to, and which you would take \
-             and why, naming the files you read.",
+            "Your answer in Markdown, read at a glance: one or two plain sentences on what you \
+             propose or what needs deciding, the options as a short list or a table, then your \
+             pick and why in a sentence. No file paths or function names unless asked. At most \
+             1,200 characters, or 4,000 when the person asked for more detail.",
         )],
         &[
             (

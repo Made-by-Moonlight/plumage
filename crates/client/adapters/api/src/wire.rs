@@ -72,6 +72,8 @@ pub enum WireError {
     UnknownPlumeRole(i32),
     #[error("thread kind {0} is not one this client knows")]
     UnknownThreadKind(i32),
+    #[error("`{field}` holds {raw:?}, which is not a count")]
+    BadCount { field: &'static str, raw: String },
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -93,6 +95,14 @@ fn verdict(raw: i32) -> Result<Option<Verdict>, WireError> {
 
 pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
     text(field, RepoName::parse)(raw)
+}
+
+pub fn count(field: &'static str, raw: &str) -> Result<usize, WireError> {
+    raw.parse()
+        .map_err(|_bad: std::num::ParseIntError| WireError::BadCount {
+            field,
+            raw: raw.to_owned(),
+        })
 }
 
 pub fn question_id(field: &'static str, raw: &str) -> Result<QuestionId, WireError> {

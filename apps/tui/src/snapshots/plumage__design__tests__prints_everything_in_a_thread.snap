@@ -1,6 +1,6 @@
 ---
 source: apps/tui/src/design.rs
-expression: "thread_text(&view, UnixMillis::new(120_000))"
+expression: "thread_text(&view, &design)"
 ---
 token-lives: Token lives
 open
@@ -12,6 +12,13 @@ Said
   ana 2 min ago
     How long should a token live?
     A day seems enough.
+  owl, designer 1 min ago
+    I would take a day.
+
+    Life   Leads to
+    ─────  ──────────────────
+    A day  A leak lasts a day
+    never  Leaks last
 
 Decisions
   token-lives-d1, ana decided 1 min ago

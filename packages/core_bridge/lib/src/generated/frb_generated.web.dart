@@ -187,6 +187,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LineageQuestionDto dco_decode_lineage_question_dto(dynamic raw);
 
   @protected
+  LinkFailure dco_decode_link_failure(dynamic raw);
+
+  @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
@@ -526,6 +529,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LineageQuestionDto sse_decode_lineage_question_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  LinkFailure sse_decode_link_failure(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
@@ -927,6 +933,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     LineageQuestionDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_link_failure(LinkFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);

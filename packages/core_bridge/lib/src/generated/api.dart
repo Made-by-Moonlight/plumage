@@ -11,6 +11,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
+Future<void> openLink({required String url}) =>
+    RustLib.instance.api.crateApiOpenLink(url: url);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
   Future<List<String>> acceptProposal({
@@ -990,6 +993,22 @@ class LineageQuestionDto {
           item == other.item &&
           asked == other.asked &&
           answeredBy == other.answeredBy;
+}
+
+class LinkFailure implements FrbException {
+  final String reason;
+
+  const LinkFailure({required this.reason});
+
+  @override
+  int get hashCode => reason.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LinkFailure &&
+          runtimeType == other.runtimeType &&
+          reason == other.reason;
 }
 
 class MessageDto {

@@ -2,6 +2,7 @@ use plumage_client_app::{AskedQuestion, QuestionsView, age_label};
 use plumage_kernel::{Question, Statement, Step, UnixMillis};
 
 use crate::detail::{row, rows};
+use crate::markdown::plain;
 
 fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
     let choices = statement.choices.as_slice().iter();
@@ -9,9 +10,9 @@ fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
         .map(|choice| format!("{}, which leads to: {}", choice.text, choice.leads_to))
         .collect();
     [
-        row("question", Some(&statement.question)),
-        row("matters", Some(&statement.why_it_matters)),
-        row("facts", Some(&statement.facts)),
+        row("question", Some(&plain(statement.question.as_str()))),
+        row("matters", Some(&plain(statement.why_it_matters.as_str()))),
+        row("facts", Some(&plain(statement.facts.as_str()))),
         rows("choices", &choices),
     ]
 }
@@ -28,15 +29,16 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
             }
             Step::MoreWanted(missing) => {
                 all.push(said("wanted more context"));
+                let missing = missing.as_ref().map(|missing| plain(missing.as_str()));
                 all.push(row("missing", missing.as_ref()));
             }
             Step::Answered(answer) => {
                 all.push(said("answered"));
-                all.push(row("answer", Some(answer)));
+                all.push(row("answer", Some(&plain(answer.as_str()))));
             }
             Step::Withdrawn(reason) => {
                 all.push(said("withdrew it"));
-                all.push(row("why", Some(reason)));
+                all.push(row("why", Some(&plain(reason.as_str()))));
             }
         }
     }

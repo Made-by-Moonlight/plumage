@@ -257,6 +257,19 @@ mod threads {
             block_on(reply.run(id, &plume(who), &text, proposed))
         }
 
+        fn reply_saying(
+            &self,
+            id: &ThreadId,
+            who: &str,
+            text: &str,
+        ) -> Result<Thread, ReplyInThreadError> {
+            let reply = ReplyInThread {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(reply.run(id, &plume(who), &Prose::parse(text).unwrap(), None))
+        }
+
         fn switch(&self, id: &ThreadId, on: bool) -> Result<Thread, SwitchDesignAgentError> {
             block_on(SwitchDesignAgent { store: &self.store }.run(id, on))
         }
@@ -1058,6 +1071,28 @@ mod threads {
             drafts,
             threads: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_designer_says_it_short_until_the_person_asks_for_detail() {
+        let world = World::new();
+        let thread = world.start("Tokens").unwrap();
+        world.switch(&thread.id, true).unwrap();
+        world.take("barn").unwrap().unwrap();
+        let long = "Rotate daily, because a leak then lasts a day. ".repeat(40);
+        assert!(matches!(
+            world.reply_saying(&thread.id, "barn", &long),
+            Err(ReplyInThreadError::TooLong { max: 1_200 })
+        ));
+        world
+            .reply_saying(&thread.id, "barn", "Rotate daily.")
+            .unwrap();
+        world.later();
+        world
+            .say(&thread.id, "Why daily? Give me more detail.")
+            .unwrap();
+        world.take("barn").unwrap().unwrap();
+        world.reply_saying(&thread.id, "barn", &long).unwrap();
     }
 
     #[test]

@@ -2144,6 +2144,37 @@ impl BoardClient {
     }
 }
 
+pub struct LinkFailure {
+    pub reason: String,
+}
+
+const OPENED_LINKS: [&str; 3] = ["https://", "http://", "mailto:"];
+
+pub fn open_link(url: &str) -> Result<(), LinkFailure> {
+    if !OPENED_LINKS.iter().any(|scheme| url.starts_with(scheme)) {
+        return Err(LinkFailure {
+            reason: "only web and mail links open".to_owned(),
+        });
+    }
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|mut child| {
+            std::thread::spawn(move || child.wait());
+        })
+        .map_err(|error| LinkFailure {
+            reason: format!("{program} could not be started: {error}"),
+        })
+}
+
 #[frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();

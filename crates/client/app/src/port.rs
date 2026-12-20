@@ -166,6 +166,12 @@ pub enum BoardApiError {
     ContextAlreadyWanted { by: PlumeName },
     #[error("{question} is still open")]
     QuestionOpen { question: QuestionId },
+    /// A person reads a question at a glance; the detail is for when they want more context.
+    #[error(
+        "the question and why it matters are over {max} characters together; say it shorter, \
+         and give the detail if the person asks for more context"
+    )]
+    TooLong { max: usize },
     #[error("a verification is submitted with a verdict: pass or fail")]
     MissingVerdict,
     #[error("only a verification has a verdict")]
@@ -465,6 +471,12 @@ pub enum DesignApiError {
     BigPicture,
     #[error("accepting it replaces drafts of other decisions: {}", replaced_words(.0))]
     ReplacesOtherDecision(Vec<ReplacedDraft>),
+    /// A person reads a reply at a glance; the detail is for when they ask for it.
+    #[error(
+        "the reply is over {max} characters; say it shorter, leave the detail out, and offer it \
+         if the person wants it"
+    )]
+    TooLong { max: usize },
     #[error("others kept changing this thread")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]

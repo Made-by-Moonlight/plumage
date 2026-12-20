@@ -48,6 +48,7 @@ fn load_threads_failed(error: DesignApiError) -> LoadThreadsError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::InvalidFields(_) => LoadThreadsError::ServerMisbehaved(None),
     }
 }
@@ -96,6 +97,7 @@ fn start_thread_failed(error: DesignApiError) -> StartThreadError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => StartThreadError::ServerMisbehaved(None),
     }
 }
@@ -146,6 +148,7 @@ fn say_in_thread_failed(error: DesignApiError) -> SayInThreadError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => SayInThreadError::ServerMisbehaved(None),
     }
 }
@@ -194,6 +197,7 @@ fn close_thread_failed(error: DesignApiError) -> CloseThreadError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => CloseThreadError::ServerMisbehaved(None),
     }
 }
@@ -246,6 +250,7 @@ fn record_decision_failed(error: DesignApiError) -> RecordDecisionError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => RecordDecisionError::ServerMisbehaved(None),
     }
 }
@@ -296,6 +301,7 @@ fn edit_decision_failed(error: DesignApiError) -> EditDecisionError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => EditDecisionError::ServerMisbehaved(None),
     }
 }
@@ -356,6 +362,7 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::QuestionWithdrawn { .. }
+        | DesignApiError::TooLong { .. }
         | DesignApiError::ReplacesOtherDecision(_) => DraftWorkError::ServerMisbehaved(None),
     }
 }
@@ -410,6 +417,7 @@ fn discard_draft_failed(error: DesignApiError) -> DiscardDraftError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => DiscardDraftError::ServerMisbehaved(None),
     }
 }
@@ -472,6 +480,7 @@ fn send_drafts_failed(error: DesignApiError) -> SendDraftsError {
         | DesignApiError::ProposalHandled { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::QuestionWithdrawn { .. } => SendDraftsError::ServerMisbehaved(None),
     }
 }
@@ -530,6 +539,7 @@ fn decide_question_failed(error: DesignApiError) -> DecideQuestionError {
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
         | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. }
         | DesignApiError::UnknownNeed(_) => DecideQuestionError::ServerMisbehaved(None),
     }
 }
@@ -580,9 +590,8 @@ fn switch_failed(error: DesignApiError) -> SwitchDesignAgentError {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
-        | DesignApiError::ReplacesOtherDecision(_) => {
-            SwitchDesignAgentError::ServerMisbehaved(None)
-        }
+        | DesignApiError::ReplacesOtherDecision(_)
+        | DesignApiError::TooLong { .. } => SwitchDesignAgentError::ServerMisbehaved(None),
     }
 }
 
@@ -650,7 +659,8 @@ fn proposal_failed(error: DesignApiError) -> ProposalActionError {
         | DesignApiError::QuestionWithdrawn { .. }
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
-        | DesignApiError::BigPicture => ProposalActionError::ServerMisbehaved(None),
+        | DesignApiError::BigPicture
+        | DesignApiError::TooLong { .. } => ProposalActionError::ServerMisbehaved(None),
     }
 }
 

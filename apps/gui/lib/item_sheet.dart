@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'design_screen.dart';
 import 'labels.dart';
+import 'markdown_text.dart';
 
 typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
@@ -438,6 +439,15 @@ class WithdrawnNote extends StatelessWidget {
   }
 }
 
+const proseLabels = {
+  'outcome',
+  'why',
+  'decided',
+  'considered',
+  'learned',
+  'left',
+};
+
 class ItemSection extends StatelessWidget {
   const ItemSection({super.key, required this.section});
 
@@ -474,10 +484,19 @@ class ItemSection extends StatelessWidget {
                     ),
                   ),
                   Expanded(
-                    child: SelectableText(
-                      row.value,
-                      style: TextStyle(color: colors.text2, fontSize: 13),
-                    ),
+                    child: proseLabels.contains(row.label.trim())
+                        ? MarkdownText(
+                            row.value,
+                            style: TextStyle(
+                              color: colors.text2,
+                              fontSize: 13,
+                              height: 1.4,
+                            ),
+                          )
+                        : SelectableText(
+                            row.value,
+                            style: TextStyle(color: colors.text2, fontSize: 13),
+                          ),
                   ),
                 ],
               ),
