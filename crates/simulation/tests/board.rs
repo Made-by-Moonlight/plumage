@@ -391,6 +391,7 @@ mod board {
                 out_of_scope: Vec::new(),
                 reads: std::collections::BTreeSet::new(),
                 needs: needs.iter().map(|need| item(need)).collect(),
+                issues: std::collections::BTreeSet::default(),
             };
             self.api.draft(id, &drafted).await.unwrap();
             decision
@@ -895,6 +896,13 @@ mod board {
                 reworks: Some(auth()),
                 decision: Some("docs/repo-design.md".parse().unwrap()),
                 decided_in: None,
+                issues: [
+                    "https://github.com/acme/widgets/issues/42",
+                    "https://gitlab.com/acme/tools/widgets/-/issues/7",
+                    "https://linear.app/acme/issue/ENG-123",
+                ]
+                .map(|raw| raw.parse().unwrap())
+                .into(),
             },
             ..draft("token-rotation", None)
         };
@@ -1352,6 +1360,7 @@ mod board {
             out_of_scope: Vec::new(),
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
+            issues: std::collections::BTreeSet::default(),
         };
         Reply {
             text: prose(text),
@@ -1415,6 +1424,7 @@ mod board {
             out_of_scope: Vec::new(),
             reads: BTreeSet::new(),
             needs: BTreeSet::new(),
+            issues: std::collections::BTreeSet::default(),
         };
         world.api.draft(&big.id, &rotate).await.map(|_| ())
     }
@@ -1977,6 +1987,7 @@ mod board {
             tags: Some([Tag::parse("auth").unwrap()].into()),
             repo: Some(Some(repo.clone())),
             reads: Some([RepoName::parse("design").unwrap()].into()),
+            issues: None,
         };
         let filed = world.api.file_thread(&started.id, &filing).await.unwrap();
         assert!(!filed.untitled);

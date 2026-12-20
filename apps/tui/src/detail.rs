@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
+    Card, CardState, CheckRun, ItemDetail, Links, ProgressEntry, WorkResult, age_label, total_text,
 };
 use plumage_kernel::{ItemEdit, UnixMillis};
 
@@ -111,11 +111,6 @@ pub fn item_text(item: &ItemDetail) -> String {
         cost: _,
         shared_design: _,
     } = item;
-    let withdrawn_needs: Vec<String> = card
-        .waits_on_withdrawn
-        .iter()
-        .map(|need| format!("{need}, which is withdrawn"))
-        .collect();
     [
         format!(
             "{}: {}\n{}\n",
@@ -147,18 +142,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Done when",
             [rows("checks", &brief.checks), rows("judge", &brief.judge)],
         ),
-        section(
-            "Links",
-            [
-                row("parent", links.parent.as_ref()),
-                rows("needs", &links.needs),
-                rows("waits on", &withdrawn_needs),
-                row("verifies", card.verifies.as_ref()),
-                row("reworks", links.reworks.as_ref()),
-                row("decision", links.decision.as_ref()),
-                row("decided in", links.decided_in.as_ref()),
-            ],
-        ),
+        links_text(card, links),
         decision
             .as_ref()
             .map(|decision| {
@@ -196,6 +180,27 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
     ]
     .concat()
+}
+
+fn links_text(card: &Card, links: &Links) -> String {
+    let withdrawn_needs: Vec<String> = card
+        .waits_on_withdrawn
+        .iter()
+        .map(|need| format!("{need}, which is withdrawn"))
+        .collect();
+    section(
+        "Links",
+        [
+            row("parent", links.parent.as_ref()),
+            rows("needs", &links.needs),
+            rows("waits on", &withdrawn_needs),
+            row("verifies", card.verifies.as_ref()),
+            row("reworks", links.reworks.as_ref()),
+            row("decision", links.decision.as_ref()),
+            row("decided in", links.decided_in.as_ref()),
+            rows("issues", &links.issues.iter().collect::<Vec<_>>()),
+        ],
+    )
 }
 
 fn cost_text(item: &ItemDetail) -> String {
@@ -497,6 +502,7 @@ mod tests {
             reworks: Some("old-rotation".parse().unwrap()),
             decision: Some("docs/repo-design.md".parse().unwrap()),
             decided_in: Some("token-lives-d1".parse().unwrap()),
+            issues: std::collections::BTreeSet::default(),
         };
         item.decision = Some(Decision {
             id: "token-lives-d1".parse().unwrap(),

@@ -40,6 +40,7 @@ fn draft(args: DraftArgs, title: Title) -> DraftItem {
         out_of_scope: args.out_of_scope,
         reads: args.reads.into_iter().collect(),
         needs: args.needs.into_iter().collect(),
+        issues: std::collections::BTreeSet::default(),
     }
 }
 
@@ -263,6 +264,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         kind,
         follows,
         opened_for,
+        issues: _,
     } = &view.thread;
     let state = match closed {
         Some(closing) => format!(
@@ -598,6 +600,7 @@ async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCom
                 tags: (no_tags || !tags.is_empty()).then(|| tags.into_iter().collect()),
                 repo: None,
                 reads: None,
+                issues: None,
             };
             if filing == ThreadFiling::default() {
                 eprintln!("plumage: say what to change: --title, --tag or --no-tags");
@@ -751,6 +754,7 @@ mod tests {
             out_of_scope: vec!["The login page".parse().unwrap()],
             reads: BTreeSet::from(["design".parse().unwrap()]),
             needs: BTreeSet::from(["clock-port".parse().unwrap()]),
+            issues: std::collections::BTreeSet::default(),
         }
     }
 
@@ -813,6 +817,7 @@ mod tests {
                 untitled: false,
                 kind: plumage_kernel::ThreadKind::Feature,
                 follows: std::collections::BTreeSet::new(),
+                issues: std::collections::BTreeSet::default(),
             },
             questions: Vec::<AskedQuestion>::new(),
         }

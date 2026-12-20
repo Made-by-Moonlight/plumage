@@ -8,7 +8,7 @@ use plumage_kernel::{
     Tag, Thread, ThreadId, ThreadKind, Title, UnixMillis,
 };
 
-use crate::row::{CorruptRow, bad_name, bad_text, joined, lines, optional};
+use crate::row::{CorruptRow, bad_name, bad_text, issue_lines, issues, joined, lines, optional};
 
 #[derive(Debug, sqlx::FromRow)]
 pub struct ThreadRow {
@@ -31,6 +31,7 @@ pub struct ThreadRow {
     kind: String,
     follows: String,
     opened_for: Option<String>,
+    issues: String,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -107,6 +108,7 @@ pub struct DraftRow {
     paths: String,
     out_of_scope: String,
     reads: String,
+    issues: String,
     needs: String,
     sent_by: Option<String>,
     sent_at: Option<i64>,
@@ -131,6 +133,7 @@ pub struct ThreadColumns<'a> {
     pub kind: &'static str,
     pub follows: String,
     pub opened_for: Option<&'a str>,
+    pub issues: String,
 }
 
 impl<'a> ThreadColumns<'a> {
@@ -160,6 +163,7 @@ impl<'a> ThreadColumns<'a> {
             },
             follows: decision_ids(&thread.follows),
             opened_for: thread.opened_for.as_ref().map(ItemName::as_str),
+            issues: issue_lines(&thread.issues),
         }
     }
 }
@@ -285,6 +289,7 @@ pub struct DraftColumns<'a> {
     pub paths: String,
     pub out_of_scope: String,
     pub reads: String,
+    pub issues: String,
     pub needs: String,
     pub sent_by: Option<&'a str>,
     pub sent_at: Option<i64>,
@@ -304,6 +309,7 @@ impl<'a> DraftColumns<'a> {
             paths: joined(draft.paths.iter().map(Line::as_str), "\n"),
             out_of_scope: joined(draft.out_of_scope.iter().map(Line::as_str), "\n"),
             reads: joined(draft.reads.iter().map(RepoName::as_str), "\n"),
+            issues: issue_lines(&draft.issues),
             needs: joined(draft.needs.iter().map(ItemName::as_str), " "),
             sent_by: sent.map(|sent| sent.by.as_str()),
             sent_at: sent.map(|sent| sent.at.get()),
@@ -403,6 +409,7 @@ impl DraftRow {
                 .map(ItemName::parse)
                 .collect::<Result<_, _>>()
                 .map_err(bad_name(row, "needs"))?,
+            issues: issues(row, "issues", &self.issues)?,
         };
         let sent = match (self.sent_by, self.sent_at) {
             (Some(by), Some(at)) => Some(SentItem {
@@ -640,6 +647,7 @@ impl ThreadRows {
                 untitled: thread.untitled,
                 kind: kind(&row, &thread.kind)?,
                 follows: followed(&row, &thread.follows)?,
+                issues: issues(&row, "issues", &thread.issues)?,
                 id,
             },
             revision: Revision(revision),

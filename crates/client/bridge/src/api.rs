@@ -808,6 +808,7 @@ impl BoardClient {
             ),
             repo: None,
             reads: None,
+            issues: Default::default(),
         };
         let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
         filed
@@ -954,6 +955,7 @@ impl BoardClient {
             needs: words(&draft.needs, "needs", ItemName::parse)?
                 .into_iter()
                 .collect(),
+            issues: Default::default(),
         };
         let drafted =
             design_runtime()?.block_on(DesignActions { api: &self.api }.draft(&id, &draft));

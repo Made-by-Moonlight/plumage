@@ -1,10 +1,11 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemEdit, ItemName,
-    Line, Outcome, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId, TokenUsage,
-    UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
+    ItemName, Line, Outcome, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
+    TokenUsage, UnixMillis,
 };
 
 use crate::{Card, CardState, age_label};
@@ -29,6 +30,7 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub issues: BTreeSet<IssueRef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

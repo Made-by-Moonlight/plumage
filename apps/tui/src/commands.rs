@@ -159,6 +159,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             reworks: args.reworks,
             decision: args.decision,
             decided_in: None,
+            issues: std::collections::BTreeSet::default(),
         },
     }
 }

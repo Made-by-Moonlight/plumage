@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_client_app::{
@@ -10,10 +11,10 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, FieldChange, ItemCost, ItemEdit, ItemField,
-    ItemKind, ItemName, Line, Micros, NameError, Opening, Outcome, PlumeName, PlumePresence,
-    PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
-    RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError, ThreadId, Title,
+    CommitIdError, Craft, Decision, DecisionId, FieldChange, IssueRef, IssueRefError, ItemCost,
+    ItemEdit, ItemField, ItemKind, ItemName, Line, Micros, NameError, Opening, Outcome, PlumeName,
+    PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason,
+    Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError, ThreadId, Title,
     TitleError, TokenUsage, Turn, UnixMillis, Verdict, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
@@ -48,6 +49,12 @@ pub enum WireError {
     MissingPrice,
     #[error("the response has no model price")]
     MissingModelPrice,
+    #[error("`{field}` holds an invalid issue link")]
+    BadIssue {
+        field: &'static str,
+        #[source]
+        source: IssueRefError,
+    },
     #[error("the response has no question")]
     MissingQuestion,
     #[error("question {question} has nobody asking it")]
@@ -471,6 +478,7 @@ fn links(links: &pb::Links) -> Result<Links, WireError> {
         reworks: given(&links.reworks, |raw| name("reworks", raw))?,
         decision: given(&links.decision, text("decision", Line::parse))?,
         decided_in: given(&links.decided_in, |raw| decision_id("decided_in", raw))?,
+        issues: issues("issues", &links.issues)?,
     })
 }
 
@@ -652,6 +660,12 @@ fn token_request(used: TokenUsage) -> pb::TokenUsage {
     }
 }
 
+pub fn issues(field: &'static str, raw: &[String]) -> Result<BTreeSet<IssueRef>, WireError> {
+    raw.iter()
+        .map(|one| IssueRef::parse(one).map_err(|source| WireError::BadIssue { field, source }))
+        .collect()
+}
+
 pub fn decision_id(field: &'static str, raw: &str) -> Result<DecisionId, WireError> {
     DecisionId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
@@ -788,6 +802,7 @@ pub fn links_request(links: &Links) -> pb::Links {
         reworks: sent(links.reworks.as_ref()),
         decision: sent(links.decision.as_ref()),
         decided_in: sent(links.decided_in.as_ref()),
+        issues: links.issues.iter().map(ToString::to_string).collect(),
     }
 }
 

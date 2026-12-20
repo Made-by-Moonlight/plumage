@@ -8,9 +8,9 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
-    AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, DraftLabels, ItemName, Line,
-    Outcome, PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId,
-    RepoName, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
+    AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, DraftLabels, IssueRef, ItemName,
+    Line, Outcome, PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose,
+    QuestionId, RepoName, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -62,6 +62,7 @@ fn draft_item(draft: &DraftItem) -> pb::DraftItem {
         out_of_scope: texts(&draft.out_of_scope),
         needs: texts(&draft.needs),
         reads: texts(&draft.reads),
+        issues: texts(&draft.issues),
     }
 }
 
@@ -72,6 +73,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         tags: texts(&thread.tags),
         repo: text(thread.repo.as_ref()),
         reads: texts(&thread.reads),
+        issues: texts(&thread.issues),
         started_by: thread.started_by.to_string(),
         started_at_ms: thread.started_at.get(),
         messages: thread
@@ -272,6 +274,7 @@ fn proposed_draft(
     let out_of_scope = reader.many("draft.out_of_scope", &raw.out_of_scope, Line::parse);
     let needs = reader.many("draft.needs", &raw.needs, ItemName::parse);
     let reads = reader.many("draft.reads", &raw.reads, RepoName::parse);
+    let issues = reader.many("draft.issues", &raw.issues, IssueRef::parse);
     Some(DraftItem {
         name: name?,
         title: title?,
@@ -285,6 +288,7 @@ fn proposed_draft(
         out_of_scope,
         reads,
         needs,
+        issues,
     })
 }
 
@@ -435,6 +439,10 @@ where
                 .reads
                 .as_ref()
                 .map(|reads| reader.many("reads", &reads.names, RepoName::parse)),
+            issues: request
+                .issues
+                .as_ref()
+                .map(|issues| reader.many("issues", &issues.names, IssueRef::parse)),
         };
         let Some(id) = id.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));

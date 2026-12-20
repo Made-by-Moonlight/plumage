@@ -493,6 +493,7 @@ mod tests {
             untitled: false,
             kind: ThreadKind::Feature,
             follows: [big.id.clone()].into(),
+            issues: std::collections::BTreeSet::new(),
         };
         let graph = graph.following(&[tokens]);
         let follows: Vec<(String, Vec<DecisionId>)> = graph

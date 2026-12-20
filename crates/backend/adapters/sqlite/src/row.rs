@@ -6,9 +6,9 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ItemName, Line, NameError,
-    Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title, TitleError, UnixMillis,
-    Verdict,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, IssueRef, IssueRefError,
+    ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag, TextError, Title,
+    TitleError, UnixMillis, Verdict,
 };
 use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
 
@@ -55,6 +55,7 @@ pub struct ItemRow {
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
+    issues: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -92,6 +93,13 @@ pub enum CorruptRow {
         column: &'static str,
         #[source]
         source: TryFromIntError,
+    },
+    #[error("stored item {row:?} has an invalid issue link in `{column}`")]
+    Issue {
+        row: String,
+        column: &'static str,
+        #[source]
+        source: IssueRefError,
     },
     #[error("stored item {row:?} has no `{column}`")]
     Missing { row: String, column: &'static str },
@@ -156,6 +164,7 @@ pub struct Columns<'a> {
     pub reworks: Option<&'a str>,
     pub decision: Option<&'a str>,
     pub decided_in: Option<String>,
+    pub issues: String,
     pub added_at: i64,
     pub state: &'static str,
     pub plume: Option<&'a str>,
@@ -212,6 +221,7 @@ impl<'a> Columns<'a> {
             reworks: links.reworks.as_ref().map(ItemName::as_str),
             decision: links.decision.as_ref().map(Line::as_str),
             decided_in: links.decided_in.as_ref().map(ToString::to_string),
+            issues: issue_lines(&links.issues),
             added_at: item.added_at.get(),
             state: "open",
             plume: None,
@@ -294,6 +304,28 @@ pub fn optional<T, E>(
     parse: impl Fn(&str) -> Result<T, E>,
 ) -> Result<Option<T>, E> {
     raw.map(parse).transpose()
+}
+
+pub fn issue_lines(issues: &BTreeSet<IssueRef>) -> String {
+    issues
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn issues(
+    row: &str,
+    column: &'static str,
+    raw: &str,
+) -> Result<BTreeSet<IssueRef>, CorruptRow> {
+    lines(raw, IssueRef::parse)
+        .map_err(|source| CorruptRow::Issue {
+            row: row.to_owned(),
+            column,
+            source,
+        })
+        .map(|found| found.into_iter().collect())
 }
 
 pub fn lines<T, E>(raw: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<Vec<T>, E> {
@@ -464,6 +496,7 @@ impl ItemRow {
                 .map_err(bad_text(row, "decision"))?,
             decided_in: optional(self.decided_in.as_deref(), DecisionId::parse)
                 .map_err(bad_name(row, "decided_in"))?,
+            issues: issues(row, "issues", &self.issues)?,
         })
     }
 

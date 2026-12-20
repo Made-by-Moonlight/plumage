@@ -17,7 +17,7 @@ use plumage_kernel::{
     ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
     TextError, Title, UnixMillis, Verdict,
 };
-use plumage_kernel::{Craft, FieldChange, ItemEdit, ItemField};
+use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("item store contract `{check}` broken: {detail}")]
@@ -101,7 +101,19 @@ fn links() -> Result<Links, Breach> {
             DecisionId::parse("tokens-d12"),
             "fixture ids are valid",
         )?),
+        issues: issue_refs()?,
     })
+}
+
+pub(crate) fn issue_refs() -> Result<BTreeSet<IssueRef>, Breach> {
+    [
+        "https://github.com/acme/widgets/issues/42",
+        "https://gitlab.com/acme/tools/widgets/-/issues/7",
+        "https://linear.app/acme/issue/ENG-123",
+    ]
+    .into_iter()
+    .map(|raw| must(IssueRef::parse(raw), "fixture issue links are valid"))
+    .collect()
 }
 
 fn entry(done: &str, at: i64) -> Result<ProgressEntry, Breach> {

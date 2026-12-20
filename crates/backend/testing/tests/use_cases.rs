@@ -557,6 +557,7 @@ mod board {
             reworks: Some(name("x")),
             decision: None,
             decided_in: None,
+            issues: std::collections::BTreeSet::default(),
         };
         let added = world.add_new(linked("y", links.clone())).unwrap();
         assert_eq!(added.links, links);

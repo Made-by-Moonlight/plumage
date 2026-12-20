@@ -271,6 +271,9 @@ message Links {
   // The decision of a design thread that this item carries out, such as `tokens-d1`. Only items sent
   // from a thread have one; AddItem leaves it empty.
   string decided_in = 5;
+  // Tracker issues the item is about, as GitHub, GitLab or Linear issue URLs. Stored and returned in
+  // their canonical form; a URL that is none of those is refused as an invalid field.
+  repeated string issues = 6;
 }
 
 // What was decided, why, and what else was considered.

@@ -312,6 +312,7 @@ pub fn big_picture(id: ThreadId, by: &PlumeName, at: UnixMillis) -> Thread {
         untitled: false,
         kind: ThreadKind::BigPicture,
         follows: BTreeSet::new(),
+        issues: BTreeSet::new(),
     }
 }
 
@@ -660,6 +661,7 @@ pub fn opened_for(id: ThreadId, item: &Item, by: &PlumeName, at: UnixMillis) -> 
         kind: ThreadKind::Feature,
         follows: BTreeSet::new(),
         opened_for: Some(item.name.clone()),
+        issues: item.links.issues.clone(),
     }
 }
 
@@ -844,6 +846,7 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         links: Links {
             needs: draft.needs.clone(),
             decided_in: Some(draft.decision.clone()),
+            issues: draft.issues.clone(),
             ..Links::default()
         },
         added_at: at,
@@ -981,6 +984,7 @@ mod tests {
             untitled: false,
             kind: plumage_kernel::ThreadKind::Feature,
             follows: std::collections::BTreeSet::new(),
+            issues: BTreeSet::new(),
         }
     }
 
@@ -1005,7 +1009,13 @@ mod tests {
             out_of_scope: Vec::new(),
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
+            issues: linked_issues(),
         }
+    }
+
+    fn linked_issues() -> BTreeSet<plumage_kernel::IssueRef> {
+        [plumage_kernel::IssueRef::parse("https://github.com/acme/widgets/issues/42").unwrap()]
+            .into()
     }
 
     #[test]
@@ -1166,6 +1176,7 @@ mod tests {
         let frame = &items[1];
         assert_eq!(frame.links.decided_in, Some(decision.id.clone()));
         assert_eq!(frame.links.needs, [name("rotate")].into());
+        assert_eq!(frame.links.issues, linked_issues());
         assert_eq!(frame.tags, two.tags);
         assert_eq!(frame.brief.repo, two.repo);
         assert_eq!(

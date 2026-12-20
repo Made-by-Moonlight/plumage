@@ -335,6 +335,7 @@ mod threads {
             out_of_scope: Vec::new(),
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
+            issues: std::collections::BTreeSet::default(),
         }
     }
 
@@ -695,6 +696,7 @@ mod threads {
             tags: Some([Tag::parse("models").unwrap()].into()),
             repo: Some(Some(RepoName::parse("plumage").unwrap())),
             reads: None,
+            issues: None,
         };
         let filed = block_on(file.run(&thread.id, &filing)).unwrap();
         assert!(!filed.untitled);

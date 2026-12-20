@@ -119,7 +119,7 @@ mod postgres {
         let cluster = Cluster::start();
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
-        assert_eq!(thread_store_contract::run(&store).await, Ok(()));
+        assert_eq!(Box::pin(thread_store_contract::run(&store)).await, Ok(()));
     }
 
     #[tokio::test]

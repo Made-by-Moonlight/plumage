@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    CheckCommand, CommitId, DecisionId, ItemName, Line, Outcome, Prose, RepoName,
+    CheckCommand, CommitId, DecisionId, IssueRef, ItemName, Line, Outcome, Prose, RepoName,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +24,7 @@ pub struct Links {
     pub reworks: Option<ItemName>,
     pub decision: Option<Line>,
     pub decided_in: Option<DecisionId>,
+    pub issues: BTreeSet<IssueRef>,
 }
 
 impl Links {
