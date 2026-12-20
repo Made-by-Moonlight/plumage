@@ -1,4 +1,4 @@
-use std::error::Error;
+use std::{error::Error, time::Duration};
 
 use crate::{
     AdmitError, CheckoutError, OpenSessionError, PrepareError, RunCheckError, SaveError,
@@ -31,6 +31,40 @@ impl Trouble {
 
     pub fn harness(error: &dyn Error) -> Self {
         Self::Harness(full_reason(error))
+    }
+
+    /// How long a usage limit says it lasts, from words like `Resets in 2h30m16s`.
+    pub fn resets_in(&self) -> Option<Duration> {
+        let Self::UsageLimit(said) = self else {
+            return None;
+        };
+        let lowered = said.to_lowercase();
+        let (_, after) = lowered.split_once("resets in ")?;
+        let span = after.split_whitespace().next()?;
+        let mut total = 0u64;
+        let mut digits = String::new();
+        for letter in span.trim_end_matches(['.', ',']).chars() {
+            if letter.is_ascii_digit() {
+                digits.push(letter);
+                continue;
+            }
+            let Ok(count) = digits.parse::<u64>() else {
+                return None;
+            };
+            digits.clear();
+            total += count
+                * match letter {
+                    'd' => 86_400,
+                    'h' => 3_600,
+                    'm' => 60,
+                    's' => 1,
+                    _ => return None,
+                };
+        }
+        if !digits.is_empty() || total == 0 {
+            return None;
+        }
+        Some(Duration::from_secs(total))
     }
 
     /// For a person, in one line.

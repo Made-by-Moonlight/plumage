@@ -420,6 +420,12 @@ mod sessions {
             Err(PromptError::UsageLimit(said)) if said.contains("resets at 5pm")
         ));
         assert!(matches!(
+            session
+                .prompt("fail Individual quota reached. Resets in 2h30m16s")
+                .await,
+            Err(PromptError::UsageLimit(said)) if said.contains("Resets in 2h30m16s")
+        ));
+        assert!(matches!(
             session.prompt("log-out").await,
             Err(PromptError::LoginRequired(needed)) if needed.harness == "fake"
         ));

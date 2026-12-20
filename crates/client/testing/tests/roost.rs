@@ -819,6 +819,23 @@ mod roost {
     }
 
     #[test]
+    fn antigravitys_quota_message_holds_the_plume_until_the_reset_and_it_goes_on_after() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit(
+                "Individual quota reached. Resets in 2h30m16s.".to_owned(),
+            ),
+            ..agent([WHOAMI])
+        });
+        let status = world.during(HOUR * 5, |_| {
+            assert_eq!(world.sessions(), 1);
+            world.0.harnesses.every_agent(builder());
+        });
+        assert_eq!(world.sessions(), 2);
+        world.has_finished("a", &status.doing);
+    }
+
+    #[test]
     fn a_login_that_is_missing_or_runs_out_never_counts_against_the_item() {
         for steps in [vec![], vec![WHOAMI]] {
             let world = World::with_item("a");

@@ -28,7 +28,8 @@ pub struct RpcError {
 
 impl RpcError {
     pub fn is_usage_limit(&self) -> bool {
-        self.message.to_lowercase().contains("usage limit")
+        let message = self.message.to_lowercase();
+        message.contains("usage limit") || message.contains("individual quota reached")
     }
 
     pub fn is_login_required(&self) -> bool {
