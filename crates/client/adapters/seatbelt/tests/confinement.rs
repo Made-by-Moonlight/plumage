@@ -5,20 +5,20 @@ mod confinement {
     use std::path::Path;
 
     use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
-    use plumage_client_bubblewrap::Bubblewrap;
+    use plumage_client_seatbelt::Seatbelt;
 
     struct Machine {
         home: tempfile::TempDir,
     }
 
-    fn available() -> Option<Bubblewrap> {
-        let bubblewrap = Bubblewrap::found().ok()?;
+    fn available() -> Option<Seatbelt> {
+        let seatbelt = Seatbelt::found().ok()?;
         let machine = Machine {
             home: tempfile::tempdir().ok()?,
         };
         let policy = policy(machine.home.path());
-        bubblewrap.confine(&policy).ok()?;
-        Some(bubblewrap)
+        seatbelt.confine(&policy).ok()?;
+        Some(seatbelt)
     }
 
     fn policy(workspace: &Path) -> SandboxPolicy {
@@ -30,9 +30,9 @@ mod confinement {
         }
     }
 
-    fn shell(bubblewrap: &Bubblewrap, policy: &SandboxPolicy, script: &str) -> bool {
+    fn shell(seatbelt: &Seatbelt, policy: &SandboxPolicy, script: &str) -> bool {
         let arguments: Vec<OsString> = vec!["-c".into(), script.into()];
-        bubblewrap
+        seatbelt
             .command(policy, "/bin/sh", &arguments)
             .expect("command")
             .status()
@@ -42,7 +42,7 @@ mod confinement {
 
     #[test]
     fn cannot_read_credentials_outside_the_workspace() {
-        let Some(bubblewrap) = available() else {
+        let Some(seatbelt) = available() else {
             return;
         };
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
@@ -52,7 +52,7 @@ mod confinement {
         let policy = policy(workspace.path());
 
         assert!(!shell(
-            &bubblewrap,
+            &seatbelt,
             &policy,
             &format!("cat {}", secret.display())
         ));
@@ -60,7 +60,7 @@ mod confinement {
 
     #[test]
     fn cannot_write_outside_the_workspace() {
-        let Some(bubblewrap) = available() else {
+        let Some(seatbelt) = available() else {
             return;
         };
         let outside = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).expect("outside");
@@ -69,7 +69,7 @@ mod confinement {
         let policy = policy(workspace.path());
 
         shell(
-            &bubblewrap,
+            &seatbelt,
             &policy,
             &format!("echo x > {}", target.display()),
         );
@@ -79,20 +79,20 @@ mod confinement {
 
     #[test]
     fn can_write_inside_the_workspace() {
-        let Some(bubblewrap) = available() else {
+        let Some(seatbelt) = available() else {
             return;
         };
         let workspace = tempfile::tempdir().expect("workspace");
         let policy = policy(workspace.path());
 
-        assert!(shell(&bubblewrap, &policy, "echo x > inside"));
+        assert!(shell(&seatbelt, &policy, "echo x > inside"));
 
         assert!(workspace.path().join("inside").exists());
     }
 
     #[test]
     fn can_write_build_output_and_read_login_and_tools() {
-        let Some(bubblewrap) = available() else {
+        let Some(seatbelt) = available() else {
             return;
         };
         let workspace = tempfile::tempdir().expect("workspace");
@@ -113,19 +113,19 @@ mod confinement {
             tools = tools.path().display(),
         );
 
-        assert!(shell(&bubblewrap, &policy, &script));
+        assert!(shell(&seatbelt, &policy, &script));
         assert!(output.path().join("built").exists());
     }
 
     #[test]
     fn relative_paths_are_a_limit_not_applied() {
-        let Ok(bubblewrap) = Bubblewrap::found() else {
+        let Ok(seatbelt) = Seatbelt::found() else {
             return;
         };
         let mut policy = policy(Path::new("/tmp"));
         policy.tools.push("relative".into());
 
-        let refused = bubblewrap.confine(&policy);
+        let refused = seatbelt.confine(&policy);
 
         assert!(matches!(
             refused,

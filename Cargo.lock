@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-bubblewrap"
-version = "0.7.8"
+version = "0.7.9"
 dependencies = [
  "plumage-client-app",
  "tempfile",
@@ -2487,6 +2487,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "plumage-client-seatbelt"
+version = "0.7.9"
+dependencies = [
+ "plumage-client-app",
+ "tempfile",
 ]
 
 [[package]]
