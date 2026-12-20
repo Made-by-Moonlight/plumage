@@ -390,8 +390,9 @@ enum DesignCommand {
         off: bool,
     },
     #[command(
-        about = "Take what a designer proposed: its decision is recorded under your name and its \
-                 drafts become ordinary drafts."
+        about = "Take what a designer proposed, in one step: its decision is recorded under your \
+                 name and its drafts go on the board, linked to it. If any cannot go, nothing is \
+                 taken and the designer is told why."
     )]
     Accept {
         #[arg(help = "As `plumage thread` prints it, such as token-lives-p1")]
@@ -407,6 +408,12 @@ enum DesignCommand {
         considered: Vec<Line>,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
+        #[arg(
+            long,
+            help = "Replace drafts of other decisions that have its drafts' names; without it, \
+                    accepting names them and stops"
+        )]
+        replace: bool,
     },
     #[command(about = "Put aside what a designer proposed.")]
     PutAside {
@@ -445,8 +452,9 @@ enum DesignCommand {
     #[command(about = "Take a draft that is not sent out of a design thread.")]
     Discard { thread: ThreadId, name: ItemName },
     #[command(
-        about = "Put every draft of a design thread on the board at once, each linked to its \
-                 decision; if one cannot go, none does."
+        about = "Put every draft you wrote by hand in a design thread on the board at once, each \
+                 linked to its decision; if one cannot go, none does. Accepting a proposal sends \
+                 its own drafts."
     )]
     Send {
         thread: ThreadId,

@@ -132,6 +132,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::DraftedTwice(_)
             | DesignApiError::NoChecks { .. }
             | DesignApiError::BigPicture
+            | DesignApiError::ReplacesOtherDecision(_)
             | DesignApiError::ReplyNotAwaited { .. }
             | DesignApiError::Contended
             | DesignApiError::BoardUnavailable
@@ -207,6 +208,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             | DesignApiError::DraftedTwice(_)
             | DesignApiError::NoChecks { .. }
             | DesignApiError::BigPicture
+            | DesignApiError::ReplacesOtherDecision(_)
             | DesignApiError::InvalidFields(_) => Err(WriteReplyError::Refused(error)),
             DesignApiError::Contended
             | DesignApiError::BoardUnavailable

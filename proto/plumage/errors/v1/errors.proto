@@ -101,4 +101,8 @@ enum ErrorReason {
   ERROR_REASON_NO_CHECKS = 46;
   // The big-picture thread drafts no work; start a feature thread that follows its decisions.
   ERROR_REASON_BIG_PICTURE = 47;
+  // Accepting the proposal would replace drafts not sent yet that carry out other decisions.
+  // ErrorInfo.metadata["items"] names them, separated by spaces, and metadata["decisions"] the
+  // decision of each, in the same order. Accept again with replace set to go on.
+  ERROR_REASON_REPLACES_OTHER_DECISION = 48;
 }

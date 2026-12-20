@@ -44,8 +44,11 @@ service DesignService {
   // For a designer plume that holds the reply: a message, with what it proposes. Nothing proposed
   // counts until a person accepts it. Safe to repeat.
   rpc Reply(ReplyRequest) returns (ReplyResponse);
-  // Records a proposal's decision under the person's name, worded as they edited it, and makes its
-  // drafts ordinary drafts. Safe to repeat.
+  // Records a proposal's decision under the person's name, worded as they edited it, and puts its
+  // drafts on the board as open work linked to it, in one step, all or none. If a draft cannot go,
+  // nothing is accepted and the reason is noted on the proposal for its designer to revise it.
+  // Drafts not sent yet that it would replace and that carry out another decision are named
+  // (ERROR_REASON_REPLACES_OTHER_DECISION) unless the request says to replace them. Safe to repeat.
   rpc AcceptProposal(AcceptProposalRequest) returns (AcceptProposalResponse);
   // Puts a proposal aside. Safe to repeat.
   rpc DiscardProposal(DiscardProposalRequest) returns (DiscardProposalResponse);
@@ -109,6 +112,11 @@ message Proposal {
   bool accepted = 8;
   // Feature threads to split out, started once a person accepts.
   repeated ProposedThread threads = 9;
+  // Empty unless the last try to accept it failed because its work could not go on the board.
+  string refused_by = 10;
+  int64 refused_at_ms = 11;
+  // Why its work could not go, for its designer to revise it.
+  string refusal = 12;
 }
 
 // A designer plume that asked for replies to write, once for each repo it asked in.
@@ -368,10 +376,29 @@ message AcceptProposalRequest {
   string by = 2;
   // The decision as the person worded it. Not set to take it as proposed.
   plumage.board.v1.Ruling ruling = 3;
+  // The person was told which drafts of other decisions it replaces, and goes on.
+  bool replace = 4;
+  // Proposed drafts as the person filed them before accepting. Labels naming no proposed draft
+  // change nothing.
+  repeated DraftLabels labels = 5;
+}
+
+// How a person files one proposed draft: these take the place of what the designer proposed, and
+// the item keeps them on the board.
+message DraftLabels {
+  // The proposed draft's name.
+  string name = 1;
+  // Left empty, the item gets the thread's tags.
+  repeated string tags = 2;
+  // Left empty, the item is in the thread's repo.
+  string repo = 3;
+  repeated string reads = 4;
 }
 
 message AcceptProposalResponse {
   Thread thread = 1;
+  // The items this put on the board; empty if an earlier accept already had.
+  repeated string items = 2;
 }
 
 message DiscardProposalRequest {

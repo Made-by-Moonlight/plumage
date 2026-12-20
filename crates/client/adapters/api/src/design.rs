@@ -1,15 +1,15 @@
 use std::collections::BTreeSet;
 
 use plumage_client_app::{
-    DecidedQuestion, DesignApi, DesignApiError, NewThread, Replies, Reply, SentDrafts, ThreadView,
-    Threads,
+    AcceptedProposal, DecidedQuestion, DesignApi, DesignApiError, NewThread, ProposalAcceptance,
+    Replies, Reply, SentDrafts, ThreadView, Threads,
 };
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
     AnswerText, Awaited, CheckCommand, Closing, Decision, DecisionId, DesignerSeen, DraftItem,
-    Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId,
-    ProposedThread, Prose, QuestionId, ReplyHold, RepoName, Ruling, SentItem, Stage, Tag, Thread,
-    ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
+    DraftLabels, Fault, Handled, ItemName, Line, Message, Outcome, PlumeName, Proposal, ProposalId,
+    ProposedThread, Prose, QuestionId, Refusal, ReplyHold, RepoName, Ruling, SentItem, Stage, Tag,
+    Thread, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
 };
 use plumage_protocol::design::v1 as pb;
 
@@ -114,7 +114,28 @@ fn proposal(sent: &pb::Proposal) -> Result<Proposal, WireError> {
             .map(proposed_thread)
             .collect::<Result<_, _>>()?,
         handled,
+        refused: refusal(sent)?,
     })
+}
+
+fn refusal(sent: &pb::Proposal) -> Result<Option<Refusal>, WireError> {
+    if sent.refused_by.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(Refusal {
+        by: plume("proposal.refused_by", &sent.refused_by)?,
+        at: UnixMillis::new(sent.refused_at_ms),
+        reason: text("proposal.refusal", Prose::parse)(&sent.refusal)?,
+    }))
+}
+
+fn labels(labels: &DraftLabels) -> pb::DraftLabels {
+    pb::DraftLabels {
+        name: labels.name.to_string(),
+        tags: labels.tags.iter().map(ToString::to_string).collect(),
+        repo: sent(labels.repo.as_ref()),
+        reads: labels.reads.iter().map(ToString::to_string).collect(),
+    }
 }
 
 fn follows(field: &'static str, sent: &[String]) -> Result<BTreeSet<DecisionId>, WireError> {
@@ -393,20 +414,25 @@ impl DesignApi for GrpcBoardApi {
     async fn accept_proposal(
         &self,
         id: &ProposalId,
-        by: &PlumeName,
-        edited: Option<&Ruling>,
-    ) -> Result<Thread, DesignApiError> {
+        acceptance: &ProposalAcceptance,
+    ) -> Result<AcceptedProposal, DesignApiError> {
         let response = self
             .design
             .clone()
             .accept_proposal(pb::AcceptProposalRequest {
                 id: id.to_string(),
-                by: by.to_string(),
-                ruling: edited.map(wire::ruling_request),
+                by: acceptance.by.to_string(),
+                ruling: acceptance.edited.as_ref().map(wire::ruling_request),
+                replace: acceptance.replace,
+                labels: acceptance.labels.iter().map(labels).collect(),
             })
             .await
-            .map_err(into_design_error)?;
-        thread(response.into_inner().thread.as_ref()).map_err(unreadable)
+            .map_err(into_design_error)?
+            .into_inner();
+        Ok(AcceptedProposal {
+            thread: thread(response.thread.as_ref()).map_err(unreadable)?,
+            items: each(&response.items, |raw| name("items", raw)).map_err(unreadable)?,
+        })
     }
 
     async fn discard_proposal(

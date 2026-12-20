@@ -172,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto dco_decode_item_dto(dynamic raw);
 
   @protected
+  LabelsInput dco_decode_labels_input(dynamic raw);
+
+  @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw);
 
   @protected
@@ -209,6 +212,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> dco_decode_list_entry_dto(dynamic raw);
+
+  @protected
+  List<LabelsInput> dco_decode_list_labels_input(dynamic raw);
 
   @protected
   List<LineageDecisionDto> dco_decode_list_lineage_decision_dto(dynamic raw);
@@ -503,6 +509,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
 
   @protected
+  LabelsInput sse_decode_labels_input(SseDeserializer deserializer);
+
+  @protected
   LineageDecisionDto sse_decode_lineage_decision_dto(
     SseDeserializer deserializer,
   );
@@ -544,6 +553,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> sse_decode_list_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  List<LabelsInput> sse_decode_list_labels_input(SseDeserializer deserializer);
 
   @protected
   List<LineageDecisionDto> sse_decode_list_lineage_decision_dto(
@@ -893,6 +905,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_labels_input(LabelsInput self, SseSerializer serializer);
+
+  @protected
   void sse_encode_lineage_decision_dto(
     LineageDecisionDto self,
     SseSerializer serializer,
@@ -951,6 +966,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_entry_dto(List<EntryDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_labels_input(
+    List<LabelsInput> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_lineage_decision_dto(

@@ -128,6 +128,7 @@ fn design_trouble(error: DesignApiError) -> Trouble {
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
         | DesignApiError::BigPicture
+        | DesignApiError::ReplacesOtherDecision(_)
         | DesignApiError::InvalidFields(_) => Trouble::Misbehaved(None),
     }
 }

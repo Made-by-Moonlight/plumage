@@ -7,13 +7,18 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `count`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `count`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
-  Future<void> acceptProposal({required String proposal, RulingInput? edited});
+  Future<List<String>> acceptProposal({
+    required String proposal,
+    RulingInput? edited,
+    required bool replace,
+    required List<LabelsInput> labels,
+  });
 
   Future<void> answer({required String questionId, required String text});
 
@@ -68,6 +73,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String thread,
     required RulingInput ruling,
   });
+
+  Future<void> renameThread({required String thread, required String title});
 
   Future<void> requestContext({
     required String questionId,
@@ -484,6 +491,8 @@ enum DesignProblem {
   boardUnavailable,
   serverMisbehaved,
   bigPicture,
+  noChecks,
+  replacesOtherDecision,
 }
 
 enum DesigningKind { off, ready, writing, waiting, nobodyAround }
@@ -500,6 +509,7 @@ class DraftDto {
   final List<String> paths;
   final List<String> outOfScope;
   final List<String> needs;
+  final List<String> reads;
 
   const DraftDto({
     required this.name,
@@ -513,6 +523,7 @@ class DraftDto {
     required this.paths,
     required this.outOfScope,
     required this.needs,
+    required this.reads,
   });
 
   @override
@@ -527,7 +538,8 @@ class DraftDto {
       checks.hashCode ^
       paths.hashCode ^
       outOfScope.hashCode ^
-      needs.hashCode;
+      needs.hashCode ^
+      reads.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -544,7 +556,8 @@ class DraftDto {
           checks == other.checks &&
           paths == other.paths &&
           outOfScope == other.outOfScope &&
-          needs == other.needs;
+          needs == other.needs &&
+          reads == other.reads;
 }
 
 class DraftInput {
@@ -613,6 +626,7 @@ class EditInput {
   final String? paths;
   final String? outOfScope;
   final String? tags;
+  final String? reads;
 
   const EditInput({
     this.outcome,
@@ -621,6 +635,7 @@ class EditInput {
     this.paths,
     this.outOfScope,
     this.tags,
+    this.reads,
   });
 
   @override
@@ -630,7 +645,8 @@ class EditInput {
       needs.hashCode ^
       paths.hashCode ^
       outOfScope.hashCode ^
-      tags.hashCode;
+      tags.hashCode ^
+      reads.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -642,7 +658,8 @@ class EditInput {
           needs == other.needs &&
           paths == other.paths &&
           outOfScope == other.outOfScope &&
-          tags == other.tags;
+          tags == other.tags &&
+          reads == other.reads;
 }
 
 class EntryDto {
@@ -744,6 +761,11 @@ class ItemDto {
   final bool canDelete;
   final EditInput current;
   final List<SectionDto> sections;
+  final String? repo;
+  final List<String> reads;
+  final List<String> tags;
+  final String? foundBy;
+  final String? proposal;
 
   const ItemDto({
     required this.name,
@@ -755,6 +777,11 @@ class ItemDto {
     required this.canDelete,
     required this.current,
     required this.sections,
+    this.repo,
+    required this.reads,
+    required this.tags,
+    this.foundBy,
+    this.proposal,
   });
 
   @override
@@ -767,7 +794,12 @@ class ItemDto {
       canChange.hashCode ^
       canDelete.hashCode ^
       current.hashCode ^
-      sections.hashCode;
+      sections.hashCode ^
+      repo.hashCode ^
+      reads.hashCode ^
+      tags.hashCode ^
+      foundBy.hashCode ^
+      proposal.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -782,7 +814,40 @@ class ItemDto {
           canChange == other.canChange &&
           canDelete == other.canDelete &&
           current == other.current &&
-          sections == other.sections;
+          sections == other.sections &&
+          repo == other.repo &&
+          reads == other.reads &&
+          tags == other.tags &&
+          foundBy == other.foundBy &&
+          proposal == other.proposal;
+}
+
+class LabelsInput {
+  final String name;
+  final List<String> tags;
+  final String repo;
+  final List<String> reads;
+
+  const LabelsInput({
+    required this.name,
+    required this.tags,
+    required this.repo,
+    required this.reads,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^ tags.hashCode ^ repo.hashCode ^ reads.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LabelsInput &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          tags == other.tags &&
+          repo == other.repo &&
+          reads == other.reads;
 }
 
 class LineageDecisionDto {
@@ -984,6 +1049,8 @@ class ProposalDto {
   final List<ProposedThreadDto> threads;
   final String? handledBy;
   final bool accepted;
+  final String? refusedBy;
+  final String? refusal;
 
   const ProposalDto({
     required this.id,
@@ -996,6 +1063,8 @@ class ProposalDto {
     required this.threads,
     this.handledBy,
     required this.accepted,
+    this.refusedBy,
+    this.refusal,
   });
 
   @override
@@ -1009,7 +1078,9 @@ class ProposalDto {
       drafts.hashCode ^
       threads.hashCode ^
       handledBy.hashCode ^
-      accepted.hashCode;
+      accepted.hashCode ^
+      refusedBy.hashCode ^
+      refusal.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1025,7 +1096,9 @@ class ProposalDto {
           drafts == other.drafts &&
           threads == other.threads &&
           handledBy == other.handledBy &&
-          accepted == other.accepted;
+          accepted == other.accepted &&
+          refusedBy == other.refusedBy &&
+          refusal == other.refusal;
 }
 
 class ProposedThreadDto {

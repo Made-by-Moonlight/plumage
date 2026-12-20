@@ -3,8 +3,8 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    AskedQuestion, Clock as _, DecidedQuestion, DesignApi, DesignApiError, NewThread, SentDrafts,
-    ThreadView, Threads,
+    AcceptedProposal, AskedQuestion, Clock as _, DecidedQuestion, DesignApi, DesignApiError,
+    NewThread, ProposalAcceptance, ReplacedDraft, SentDrafts, ThreadView, Threads,
 };
 use plumage_kernel::{
     AnswerText, Awaited, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled, ItemName,
@@ -119,6 +119,7 @@ impl FakeDesignApi {
                 .collect(),
             threads: Vec::new(),
             handled: None,
+            refused: None,
         });
         Ok(proposal)
     }
@@ -130,7 +131,7 @@ impl FakeDesignApi {
 
 #[derive(Clone, Copy)]
 enum Handling<'a> {
-    Accept(Option<&'a Ruling>),
+    Accept(&'a ProposalAcceptance),
     PutAside,
 }
 
@@ -405,7 +406,31 @@ impl FakeDesignApi {
             });
         }
         let mut splits = Vec::new();
-        if let Handling::Accept(edited) = handling {
+        if let Handling::Accept(acceptance) = handling {
+            let carries = |draft: &DraftItem| {
+                proposal
+                    .ruling
+                    .as_ref()
+                    .map_or_else(|| draft.decision.clone(), |_| thread.next_decision())
+            };
+            let replaced: Vec<ReplacedDraft> = thread
+                .drafts
+                .iter()
+                .filter(|old| {
+                    proposal
+                        .drafts
+                        .iter()
+                        .any(|new| new.name == old.name && carries(new) != old.decision)
+                })
+                .map(|old| ReplacedDraft {
+                    name: old.name.clone(),
+                    decision: old.decision.clone(),
+                })
+                .collect();
+            if !replaced.is_empty() && !acceptance.replace {
+                return Err(DesignApiError::ReplacesOtherDecision(replaced));
+            }
+            let edited = acceptance.edited.as_ref();
             let carried = proposal
                 .ruling
                 .as_ref()
@@ -423,10 +448,16 @@ impl FakeDesignApi {
             }
             for draft in &proposal.drafts {
                 let decision = carried.clone().unwrap_or(draft.decision.clone());
+                let filed = acceptance
+                    .labels
+                    .iter()
+                    .find_map(|labels| labels.on(draft))
+                    .unwrap_or_else(|| draft.clone());
                 thread.drafts.retain(|kept| kept.name != draft.name);
-                thread.drafts.push(DraftItem {
-                    decision,
-                    ..draft.clone()
+                thread.sent.push(SentItem {
+                    draft: DraftItem { decision, ..filed },
+                    by: by.clone(),
+                    at,
                 });
             }
         }
@@ -538,10 +569,18 @@ impl DesignApi for FakeDesignApi {
     fn accept_proposal(
         &self,
         id: &ProposalId,
-        by: &PlumeName,
-        edited: Option<&Ruling>,
-    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
-        std::future::ready(self.handle_now(id, by, Handling::Accept(edited)))
+        acceptance: &ProposalAcceptance,
+    ) -> impl Future<Output = Result<AcceptedProposal, DesignApiError>> + Send {
+        let accepted = self
+            .handle_now(id, &acceptance.by, Handling::Accept(acceptance))
+            .map(|thread| AcceptedProposal {
+                items: thread
+                    .proposal(id)
+                    .map(|proposal| proposal.drafts.iter().map(|d| d.name.clone()).collect())
+                    .unwrap_or_default(),
+                thread,
+            });
+        std::future::ready(accepted)
     }
 
     fn discard_proposal(
