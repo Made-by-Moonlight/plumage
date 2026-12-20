@@ -7,7 +7,7 @@ use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
     Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
     ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork,
-    SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    SharedCopy, StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -20,6 +20,7 @@ type Files = BTreeMap<String, String>;
 struct Commit {
     parents: Vec<CommitId>,
     files: Files,
+    submitted: bool,
 }
 
 #[derive(Debug, Default)]
@@ -27,6 +28,7 @@ struct Repo {
     remote: BTreeMap<String, CommitId>,
     fetched: HashSet<CommitId>,
     saved: BTreeMap<BranchName, CommitId>,
+    submitted: HashSet<CommitId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +55,7 @@ struct Desk {
     merging: Option<CommitId>,
     files: Files,
     leftovers: Vec<Leftovers>,
+    submitted: Option<CommitId>,
 }
 
 #[derive(Debug)]
@@ -73,6 +76,7 @@ struct World {
     prepare_failures: VecDeque<PrepareError>,
     resume_failures: VecDeque<ResumeError>,
     save_failures: VecDeque<SaveError>,
+    submit_failures: VecDeque<SaveError>,
     publish_failures: VecDeque<PublishError>,
     delete_failures: VecDeque<DeleteBranchError>,
     review_failures: VecDeque<ReviewError>,
@@ -162,27 +166,55 @@ impl World {
                 || repo
                     .saved
                     .values()
+                    .chain(repo.submitted.iter())
                     .any(|tip| self.history(tip).contains(commit))
         })
     }
 
-    fn save(&mut self, place: &Place) -> Saved {
-        self.copy_work(place).unwrap_or_default()
+    fn knows_for_save(&self, repo: &RepoName, commit: &CommitId) -> bool {
+        self.repos.get(repo).is_some_and(|repo| {
+            repo.fetched.contains(commit)
+                || repo
+                    .saved
+                    .values()
+                    .any(|tip| self.history(tip).contains(commit))
+        })
     }
 
-    fn copy_work(&mut self, place: &Place) -> Option<Saved> {
+    fn matches_submitted(&self, desk: &Desk) -> Option<CommitId> {
+        let submitted = desk.submitted.as_ref()?;
+        if desk.merging.is_some() {
+            return None;
+        }
+        if self.files(submitted) != desk.files {
+            return None;
+        }
+        self.history(submitted)
+            .contains(&desk.head)
+            .then(|| submitted.clone())
+    }
+
+    fn save(&mut self, place: &Place, as_unfinished: bool) -> Saved {
+        self.copy_work(place, as_unfinished).unwrap_or_default()
+    }
+
+    fn copy_work(&mut self, place: &Place, as_unfinished: bool) -> Option<Saved> {
         let desk = self.desks.get(&path_of(&place.plume, &place.repo))?;
         let Use::Work(item) = desk.used_for.clone() else {
             return None;
         };
+        let matched = self.matches_submitted(desk);
         let (start, head, files) = (desk.start.clone(), desk.head.clone(), desk.files.clone());
         let merge_open = desk.merging.is_some();
-        let tip = if files == self.files(&head) {
+        let tip = if let Some(submitted) = matched {
+            submitted
+        } else if files == self.files(&head) {
             head
         } else {
             self.add(Commit {
                 parents: vec![head],
                 files,
+                submitted: false,
             })?
         };
         let short: String = tip.as_str().chars().skip(28).collect();
@@ -190,9 +222,12 @@ impl World {
         let Ok(branch) = BranchName::parse(&name) else {
             return None;
         };
-        let known = self.knows(&place.repo, &tip);
+        let known = if as_unfinished {
+            self.knows_for_save(&place.repo, &tip)
+        } else {
+            self.knows(&place.repo, &tip)
+        };
         let repo = self.repos.entry(place.repo.clone()).or_default();
-        repo.fetched.insert(tip.clone());
         if tip == start || (known && !repo.saved.contains_key(&branch)) {
             return Some(Saved {
                 commit: Some(tip),
@@ -217,8 +252,43 @@ impl World {
         })
     }
 
+    fn submit_work(&mut self, place: &Place) -> Option<Submitted> {
+        let path = path_of(&place.plume, &place.repo);
+        let desk = self.desks.get(&path)?;
+        if !matches!(desk.used_for, Use::Work(_)) {
+            return None;
+        }
+        if desk.merging.is_some() {
+            return Some(Submitted {
+                commit: None,
+                merge_open: true,
+            });
+        }
+        let (head, files) = (desk.head.clone(), desk.files.clone());
+        let tip = if files == self.files(&head) {
+            head
+        } else {
+            self.add(Commit {
+                parents: vec![head],
+                files,
+                submitted: true,
+            })?
+        };
+        let repo = self.repos.entry(place.repo.clone()).or_default();
+        if !repo.fetched.contains(&tip) {
+            repo.submitted.insert(tip.clone());
+        }
+        if let Some(desk) = self.desks.get_mut(&path) {
+            desk.submitted = Some(tip.clone());
+        }
+        Some(Submitted {
+            commit: Some(tip),
+            merge_open: false,
+        })
+    }
+
     fn vacate(&mut self, place: &Place, next: Option<&ItemName>) -> Vec<Leftovers> {
-        let saved = self.save(place).leftovers;
+        let saved = self.save(place, false).leftovers;
         let mut leftovers = match self.desks.remove(&path_of(&place.plume, &place.repo)) {
             Some(desk) if desk.used_for.item().is_none_or(|was| Some(was) == next) => {
                 desk.leftovers
@@ -282,6 +352,7 @@ impl World {
                 .add(Commit {
                     parents: vec![state.head.clone(), theirs.clone()],
                     files: state.files.clone(),
+                    submitted: false,
                 })
                 .ok_or_else(|| PrepareError::Unavailable(Fault::new(InjectedFault)))?;
         } else {
@@ -352,6 +423,10 @@ impl FakeWorkspaces {
         self.world().save_failures.push_back(error);
     }
 
+    pub fn fail_next_save_submitted(&self, error: SaveError) {
+        self.world().submit_failures.push_back(error);
+    }
+
     pub fn fail_next_publish(&self, error: PublishError) {
         self.world().publish_failures.push_back(error);
     }
@@ -387,7 +462,17 @@ impl FakeWorkspaces {
     pub fn has_copy(&self, repo: &RepoName) -> bool {
         let world = self.world();
         let known = world.repos.get(repo);
-        known.is_some_and(|repo| !repo.fetched.is_empty() || !repo.saved.is_empty())
+        known.is_some_and(|repo| {
+            !repo.fetched.is_empty() || !repo.saved.is_empty() || !repo.submitted.is_empty()
+        })
+    }
+
+    pub fn saved_branches(&self, repo: &RepoName) -> Vec<BranchName> {
+        self.world()
+            .repos
+            .get(repo)
+            .map(|known| known.saved.keys().cloned().collect())
+            .unwrap_or_default()
     }
 
     pub fn saved_file(&self, repo: &RepoName, branch: &BranchName, file: &str) -> Option<String> {
@@ -436,6 +521,7 @@ impl FakeWorkspaces {
                 merging: None,
                 files,
                 leftovers,
+                submitted: None,
             },
         );
         Ok(path)
@@ -516,6 +602,7 @@ impl FakeWorkspaces {
                 merging,
                 files,
                 leftovers: leftovers.clone(),
+                submitted: None,
             },
         );
         Ok(Prepared {
@@ -553,7 +640,16 @@ impl FakeWorkspaces {
         world.calls.push("save");
         match world.save_failures.pop_front() {
             Some(error) => Err(error),
-            None => Ok(world.save(place)),
+            None => Ok(world.save(place, true)),
+        }
+    }
+
+    fn save_submitted_now(&self, place: &Place) -> Result<Submitted, SaveError> {
+        let mut world = self.world();
+        world.calls.push("save_submitted");
+        match world.submit_failures.pop_front() {
+            Some(error) => Err(error),
+            None => Ok(world.submit_work(place).unwrap_or_default()),
         }
     }
 
@@ -646,6 +742,7 @@ impl FakeWorkspaces {
                 merging: None,
                 files,
                 leftovers: leftovers.clone(),
+                submitted: None,
             },
         );
         Ok(Review { path, leftovers })
@@ -731,14 +828,21 @@ impl FakeWorkspaces {
 }
 
 impl FakeWorkspaces {
-    fn pack_up_now(&self, place: &Place) -> Result<Vec<Leftovers>, SaveError> {
+    fn pack_up_now(
+        &self,
+        place: &Place,
+        holding: Option<&ItemName>,
+    ) -> Result<Vec<Leftovers>, SaveError> {
         let mut world = self.world();
         world.calls.push("pack_up");
         if let Some(error) = world.pack_failures.pop_front() {
             return Err(error);
         }
-        let saved = world.save(place).leftovers;
-        let Some(desk) = world.desks.get_mut(&path_of(&place.plume, &place.repo)) else {
+        let path = path_of(&place.plume, &place.repo);
+        let as_unfinished = holding.is_some()
+            && world.desks.get(&path).and_then(|desk| desk.used_for.item()) == holding;
+        let saved = world.save(place, as_unfinished).leftovers;
+        let Some(desk) = world.desks.get_mut(&path) else {
             return Ok(Vec::new());
         };
         desk.leftovers.extend(saved);
@@ -781,11 +885,16 @@ impl FakeWorkspaces {
         let Some(known) = world.repos.get_mut(repo) else {
             return Ok(SharedCopy::Deleted);
         };
-        if !known.saved.is_empty() {
+        let has_unpushed_submitted = known
+            .submitted
+            .iter()
+            .any(|commit| !known.fetched.contains(commit));
+        if !known.saved.is_empty() || has_unpushed_submitted {
             let place = PathBuf::from(format!("/mirrors/{repo}"));
             return Ok(SharedCopy::HoldsSavedWork(place));
         }
         known.fetched.clear();
+        known.submitted.clear();
         Ok(SharedCopy::Deleted)
     }
 }
@@ -825,6 +934,13 @@ impl Workspaces for FakeWorkspaces {
 
     fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send {
         ready(self.save_now(place))
+    }
+
+    fn save_submitted(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
+        ready(self.save_submitted_now(place))
     }
 
     fn publish(
@@ -895,8 +1011,9 @@ impl Workspaces for FakeWorkspaces {
     fn pack_up(
         &self,
         place: &Place,
+        holding: Option<&ItemName>,
     ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send {
-        ready(self.pack_up_now(place))
+        ready(self.pack_up_now(place, holding))
     }
 
     fn discard(
@@ -939,13 +1056,18 @@ impl Hands for FakeWorkspaces {
             return world.add(Commit {
                 parents: Vec::new(),
                 files,
+                submitted: false,
             });
         }
         let desk = world.desks.get_mut(workspace)?;
         let mut parents = vec![desk.head.clone()];
         parents.extend(desk.merging.take());
         let files = desk.files.clone();
-        let commit = world.add(Commit { parents, files })?;
+        let commit = world.add(Commit {
+            parents,
+            files,
+            submitted: false,
+        })?;
         world.desks.get_mut(workspace)?.head = commit.clone();
         Some(commit)
     }
@@ -968,6 +1090,7 @@ impl Hands for FakeWorkspaces {
         let commit = world.add(Commit {
             parents: tip.into_iter().collect(),
             files,
+            submitted: false,
         })?;
         world
             .repos

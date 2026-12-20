@@ -53,11 +53,22 @@ impl<P: RoostPorts> Keeper<P> {
     async fn part(&self) -> Result<(), Trouble> {
         let record = self.ledger.record();
         let places = self.places();
+        let holding = match &record.duty {
+            Duty::Free => None,
+            Duty::Working { item, repo, .. } => Some((item, repo)),
+            Duty::Submitted { item, repo } => match self.keep_hold(item).await {
+                Ok(Hold::Done) => None,
+                Ok(Hold::Ours | Hold::Lost) | Err(_) => Some((item, repo)),
+            },
+        };
         let chosen = record.removal.map(|removal| removal.unsaved);
         let mut lost = None;
         let mut packed = Some(Vec::new());
         for place in &places {
-            match self.ports.workspaces().pack_up(place).await {
+            let unfinished = holding
+                .filter(|(_, repo)| **repo == place.repo)
+                .map(|(item, _)| item);
+            match self.ports.workspaces().pack_up(place, unfinished).await {
                 Ok(leftovers) => {
                     if let Some(all) = packed.as_mut() {
                         all.extend(leftovers);

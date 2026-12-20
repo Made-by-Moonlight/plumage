@@ -192,6 +192,16 @@ pub struct Saved {
     pub merge_open: bool,
 }
 
+/// The work in a workspace, captured as a commit to submit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Submitted {
+    /// Everything that was checked out, uncommitted files included, as one commit. `None` if the
+    /// workspace holds no item, holds a review, or has an open merge.
+    pub commit: Option<CommitId>,
+    /// A merge, rebase, cherry-pick or revert is not finished, so the files may hold conflicts.
+    pub merge_open: bool,
+}
+
 /// A branch that is now on the remote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Published {
@@ -337,7 +347,7 @@ pub enum SharedCopy {
     Deleted,
     /// It stays, because another plume's workspace needs it.
     InUse,
-    /// It stays, because saved branches exist only there.
+    /// It stays, because saved or submitted work exists only there.
     HoldsSavedWork(PathBuf),
 }
 
@@ -422,6 +432,14 @@ pub trait Workspaces: Send + Sync {
     /// without the remote, and while a session runs: it takes what is there at that moment.
     fn save(&self, place: &Place) -> impl Future<Output = Result<Saved, SaveError>> + Send;
 
+    /// Captures the work in the workspace as a commit to submit and leaves the workspace as it is.
+    /// Uncommitted files are committed as submitted work and kept for the item's result rather
+    /// than on a `plumage-saved` branch. Works without the remote.
+    fn save_submitted(
+        &self,
+        place: &Place,
+    ) -> impl Future<Output = Result<Submitted, SaveError>> + Send;
+
     /// Puts the commits on the item's branch on the remote. Uncommitted changes are not included.
     fn publish(
         &self,
@@ -489,13 +507,17 @@ pub trait Workspaces: Send + Sync {
         place: &Place,
     ) -> impl Future<Output = Result<(), CheckoutError>> + Send;
 
-    /// Saves whatever the workspace holds, as [`prepare`](Self::prepare) does, and has it let go of
-    /// its item, so that it can be deleted. Works without the remote. Returns everything an item
-    /// left here, whether it was reported before or not, and the same again until
-    /// [`discard`](Self::discard) is called. A review is not saved.
+    /// Saves whatever unfinished work the workspace holds, as [`prepare`](Self::prepare) does,
+    /// and has it let go of its item, so that it can be deleted. If `holding` names the item in
+    /// the workspace, its work is still unfinished and saved on a branch even if it was already
+    /// submitted for checks; otherwise work that was already submitted is not saved as unfinished.
+    /// Works without the remote. Returns everything an item left here, whether it was reported
+    /// before or not, and the same again until [`discard`](Self::discard) is called. A review is
+    /// not saved.
     fn pack_up(
         &self,
         place: &Place,
+        holding: Option<&ItemName>,
     ) -> impl Future<Output = Result<Vec<Leftovers>, SaveError>> + Send;
 
     /// The identity this machine's own git settings give, if they give one.

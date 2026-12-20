@@ -12,6 +12,7 @@ const REMOTE_BRANCHES: &str = "refs/remotes/origin";
 const DEFAULT_BRANCH: &str = "refs/plumage/default";
 const INCOMING: &str = "refs/plumage/incoming";
 const PUBLISHED: &str = "refs/plumage/published";
+const SUBMITTED: &str = "refs/plumage/submitted";
 const SHA1_LENGTH: usize = 40;
 
 #[derive(Debug)]
@@ -73,7 +74,18 @@ impl<'a> Mirror<'a> {
             return Ok(false);
         }
         let saved = self.call(&["for-each-ref", "--count=1", "refs/heads"]);
-        Ok(!self.git.run(saved).await?.output.is_empty())
+        if !self.git.run(saved).await?.output.is_empty() {
+            return Ok(true);
+        }
+        let submitted = self.call(&[
+            "rev-list",
+            "--max-count=1",
+            &format!("--glob={SUBMITTED}/*"),
+            "--not",
+            "--remotes",
+            "--tags",
+        ]);
+        Ok(!self.git.run(submitted).await?.output.is_empty())
     }
 
     pub async fn discard(self) -> Result<(), Trouble> {
@@ -257,10 +269,53 @@ impl<'a> Mirror<'a> {
         Ok(!missing.output.is_empty())
     }
 
+    pub async fn is_unsaved(&self, commit: &CommitId) -> Result<bool, Trouble> {
+        let incoming = format!("--exclude={INCOMING}/*");
+        let submitted = format!("--exclude={SUBMITTED}/*");
+        let missing = self
+            .git
+            .run(self.call(&[
+                "rev-list",
+                "--max-count=1",
+                commit.as_str(),
+                "--not",
+                &incoming,
+                &submitted,
+                "--all",
+            ]))
+            .await?;
+        Ok(!missing.output.is_empty())
+    }
+
+    pub async fn is_on_remote(&self, commit: &CommitId) -> Result<bool, Trouble> {
+        let published = format!("--glob={PUBLISHED}/*");
+        let missing = self
+            .git
+            .run(self.call(&[
+                "rev-list",
+                "--max-count=1",
+                commit.as_str(),
+                "--not",
+                "--remotes",
+                "--tags",
+                &published,
+            ]))
+            .await?;
+        Ok(missing.output.is_empty())
+    }
+
     pub async fn keep(&self, branch: &BranchName, commit: &CommitId) -> Result<(), Trouble> {
         let name = format!("refs/heads/{branch}");
         self.git
             .run(self.call(&["update-ref", "--create-reflog", &name, commit.as_str(), ""]))
+            .await
+            .map(|_updated| ())
+    }
+
+    pub async fn keep_submitted(&self, commit: &CommitId) -> Result<(), Trouble> {
+        let name = format!("{SUBMITTED}/{commit}");
+        self.git
+            .run(self.call(&["update-ref", &name, commit.as_str()]))
             .await
             .map(|_updated| ())
     }

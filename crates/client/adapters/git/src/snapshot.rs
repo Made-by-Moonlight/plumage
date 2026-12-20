@@ -3,7 +3,7 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{Leftovers, SavedKind, SavedWork};
+use plumage_client_app::{Leftovers, SavedKind, SavedWork, Submitted};
 use plumage_kernel::{BranchName, CommitId, PlumeName};
 
 use crate::command::Git;
@@ -28,12 +28,19 @@ pub struct Snapshot<'a> {
     pub keep_in: &'a Path,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SaveMode {
+    Unfinished,
+    Vacate,
+}
+
 #[derive(Debug, Default)]
 pub struct Taken {
     pub work: Option<CommitId>,
     pub leftovers: Option<Leftovers>,
     pub hidden: Vec<PathBuf>,
     pub merge_open: bool,
+    pub matched_submitted: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,7 +109,54 @@ fn index_lines<'e>(entries: impl Iterator<Item = (&'e Vec<u8>, &'e Entry)>) -> V
 }
 
 impl<'a> Snapshot<'a> {
-    pub async fn take(&self) -> Result<Taken, Trouble> {
+    pub async fn submit(&self) -> Result<Submitted, Trouble> {
+        let tree = self.tree.to_owned();
+        let (found, repos) = disk::aside(self.lock, move || {
+            Ok((
+                Found::read(&tree.join(".git"))?,
+                disk::folders_holding_repos(&tree)?,
+            ))
+        })
+        .await?;
+        let view = View::open(
+            self.git,
+            self.lock,
+            self.tree,
+            self.scratch,
+            self.mirror,
+            &self.held.start,
+        )
+        .await?;
+
+        let head = found
+            .head
+            .clone()
+            .unwrap_or_else(|| self.held.start.clone());
+        if view.commit(&head).await?.is_none() {
+            return Err(Trouble::Damaged(format!("{head} is not a commit")));
+        }
+        let indexed = self.indexed(&view, &head).await?;
+        let merge_open = !found.unfinished.is_empty() || self.has_conflicts(&view).await?;
+        if merge_open {
+            return Ok(Submitted {
+                commit: None,
+                merge_open: true,
+            });
+        }
+        let files = self.files(&view, &indexed, &repos).await?;
+        let commit = self.submitted_work(&view, &head, &files.tree).await?;
+        view.offer(&commit).await?;
+        self.mirror.receive(&view.dir, self.plume).await?;
+        if !self.mirror.is_on_remote(&commit).await? {
+            self.mirror.keep_submitted(&commit).await?;
+        }
+        Ok(Submitted {
+            commit: Some(commit),
+            merge_open: false,
+        })
+    }
+
+    pub async fn take(&self, mode: SaveMode) -> Result<Taken, Trouble> {
         let tree = self.tree.to_owned();
         let (found, repos) = disk::aside(self.lock, move || {
             Ok((
@@ -133,9 +187,16 @@ impl<'a> Snapshot<'a> {
         let staged = self.staged(&view, &indexed).await?;
         let files = self.files(&view, &indexed, &repos).await?;
         let hidden = self.hidden(&view).await?;
-        let work = self
-            .work(&view, &head, &staged, &files.tree, merge_open)
+        let matched = self
+            .matches_submitted(&view, &head, &files.tree, merge_open)
             .await?;
+        let work = match &matched {
+            Some(commit) => commit.clone(),
+            None => {
+                self.work(&view, &head, &staged, &files.tree, merge_open)
+                    .await?
+            }
+        };
 
         let mut wanted = vec![(work.clone(), SavedKind::Work)];
         wanted.extend(self.others(&view, found).await?);
@@ -146,7 +207,7 @@ impl<'a> Snapshot<'a> {
 
         let mut saved = Vec::new();
         for (commit, kind) in wanted {
-            if let Some(branch) = self.keep(&commit).await? {
+            if let Some(branch) = self.keep(&commit, mode).await? {
                 saved.push(SavedWork {
                     branch,
                     commit,
@@ -159,6 +220,7 @@ impl<'a> Snapshot<'a> {
         } else {
             None
         };
+        let matched_submitted = matched.is_some() && saved.is_empty() && kept.is_none();
         let leftovers = (!saved.is_empty() || kept.is_some()).then(|| Leftovers {
             item: self.held.item.clone(),
             saved,
@@ -170,6 +232,7 @@ impl<'a> Snapshot<'a> {
             leftovers,
             hidden,
             merge_open,
+            matched_submitted,
         })
     }
 
@@ -314,6 +377,65 @@ impl<'a> Snapshot<'a> {
         Ok(paths(&self.git.run(list).await?.output))
     }
 
+    async fn submitted_work(
+        &self,
+        view: &View<'a>,
+        head: &CommitId,
+        files: &str,
+    ) -> Result<CommitId, Trouble> {
+        let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
+        let about = self.git.run(about).await?;
+        let text = about.text();
+        let Some((tree, seconds)) = text.split_once(' ') else {
+            return Err(about.strange());
+        };
+        if files == tree {
+            return Ok(head.clone());
+        }
+        let date = format!("@{seconds} +0000");
+        let item = &self.held.item;
+        let plume = self.plume;
+        let message =
+            format!("Submitted work on {item}\n\nCommitted from the workspace of {plume}.");
+        let commit = view
+            .call(&["commit-tree", files, "-p", head.as_str(), "-m", &message])
+            .dated(&date);
+        commit_in(self.git.run(commit).await?)
+    }
+
+    async fn matches_submitted(
+        &self,
+        view: &View<'a>,
+        head: &CommitId,
+        files: &str,
+        merge_open: bool,
+    ) -> Result<Option<CommitId>, Trouble> {
+        let Some(submitted) = &self.held.submitted else {
+            return Ok(None);
+        };
+        if merge_open {
+            return Ok(None);
+        }
+        let tree_spec = format!("{submitted}^{{tree}}");
+        let tree = self
+            .git
+            .ask(view.call(&["rev-parse", "--verify", "--quiet", &tree_spec]))
+            .await?;
+        if !tree.success || tree.text() != files {
+            return Ok(None);
+        }
+        let ancestor = self
+            .git
+            .ask(view.call(&[
+                "merge-base",
+                "--is-ancestor",
+                head.as_str(),
+                submitted.as_str(),
+            ]))
+            .await?;
+        Ok(ancestor.success.then(|| submitted.clone()))
+    }
+
     async fn work(
         &self,
         view: &View<'a>,
@@ -384,7 +506,7 @@ impl<'a> Snapshot<'a> {
         Ok(others)
     }
 
-    async fn keep(&self, commit: &CommitId) -> Result<Option<BranchName>, Trouble> {
+    async fn keep(&self, commit: &CommitId, mode: SaveMode) -> Result<Option<BranchName>, Trouble> {
         if *commit == self.held.start {
             return Ok(None);
         }
@@ -396,7 +518,11 @@ impl<'a> Snapshot<'a> {
         if there.as_ref() == Some(commit) {
             return Ok(Some(branch));
         }
-        if !self.mirror.is_only_here(commit).await? {
+        let needs_branch = match mode {
+            SaveMode::Unfinished => self.mirror.is_unsaved(commit).await?,
+            SaveMode::Vacate => self.mirror.is_only_here(commit).await?,
+        };
+        if !needs_branch {
             return Ok(None);
         }
         self.mirror.keep(&branch, commit).await?;

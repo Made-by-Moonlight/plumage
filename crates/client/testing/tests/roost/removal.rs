@@ -66,10 +66,37 @@ fn an_idle_plume_goes_without_asking_the_server_and_takes_the_copy_along() {
         assert_eq!(doing(roost), Doing::Idle);
         world.0.board.go_offline(true);
         let asked = world.0.clock.now();
-        remove(roost).await;
+        let notes = remove(roost).await;
         assert_eq!(world.0.clock.now(), asked);
+        assert!(
+            !notes.iter().any(|note| note.contains("work left on")),
+            "{notes:?}"
+        );
+        assert_eq!(
+            world.0.workspaces.saved_branches(&repo()),
+            Vec::<BranchName>::new()
+        );
         assert!(world.is_gone());
         assert_eq!(roost.status().plumes, []);
+    });
+
+    let world = World::with_item("a");
+    world.knows("snowy");
+    world.0.harnesses.next_agent(builder());
+    world.while_running(async |roost| {
+        world.wait(HOUR + SECOND).await;
+        let finished_by = match world.item("a").card.state {
+            CardState::Done { plume, .. } => plume,
+            other @ (CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. }) => {
+                panic!("expected done, got {other:?}")
+            }
+        };
+        let notes = notes(roost.remove(&finished_by, KEEP).await.unwrap());
+        assert_eq!(notes, Vec::<String>::new());
+        assert_eq!(
+            world.0.workspaces.saved_branches(&repo()),
+            Vec::<BranchName>::new()
+        );
     });
 
     let world = World::new();
@@ -139,6 +166,28 @@ fn work_that_is_submitted_or_being_checked_goes_back_too() {
         assert_eq!(world.item("a").result.unwrap().checked, None);
         assert_eq!(world.0.board.reports(), 0);
     }
+
+    let world = World::new();
+    world.add_checked("a", &["just test"]);
+    world
+        .0
+        .checks
+        .on("just test", FakeCheck::Takes(MINUTE * 10));
+    world.0.harnesses.next_agent(builder());
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        assert!(matches!(doing(roost), Doing::Checking { .. }));
+        world.0.board.finish(&name("a"));
+        let notes = remove(roost).await;
+        assert!(
+            !notes.iter().any(|note| note.contains("work left on")),
+            "{notes:?}"
+        );
+        assert_eq!(
+            world.0.workspaces.saved_branches(&repo()),
+            Vec::<BranchName>::new()
+        );
+    });
 }
 
 #[test]

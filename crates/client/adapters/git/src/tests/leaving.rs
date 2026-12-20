@@ -18,7 +18,7 @@ use crate::steps::Steps;
 const SOON: Duration = Duration::from_mins(1);
 
 async fn pack_up(workspaces: &GitWorkspaces, bench: &Bench) -> Vec<Leftovers> {
-    Workspaces::pack_up(workspaces, &bench.place())
+    Workspaces::pack_up(workspaces, &bench.place(), None)
         .await
         .unwrap()
 }
@@ -238,7 +238,7 @@ async fn links_out_of_the_workspace_are_never_followed() {
         }
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         symlink(&outside, &link).unwrap();
-        let unsaved = Workspaces::pack_up(&bench.workspaces, &bench.place()).await;
+        let unsaved = Workspaces::pack_up(&bench.workspaces, &bench.place(), None).await;
         assert!(matches!(unsaved, Err(SaveError::Damaged(_))), "{unsaved:?}");
         let place = bench.place();
         let refused = Workspaces::discard(&bench.workspaces, &place, UnsavedWork::Delete).await;
@@ -254,7 +254,7 @@ async fn work_that_cannot_be_read_is_deleted_only_if_a_person_says_so() {
         let path = bench.folder_of_tawny();
         fs::write(path.join(broken), "nonsense").unwrap();
         let place = bench.place();
-        let unsaved = Workspaces::pack_up(&bench.workspaces, &place).await;
+        let unsaved = Workspaces::pack_up(&bench.workspaces, &place, None).await;
         assert!(
             matches!(
                 unsaved,

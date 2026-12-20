@@ -82,6 +82,9 @@ pub async fn run<W: Workspaces, H: Hands>(
         .needed_work_that_clashes_is_left_for_the_agent()
         .await?;
     scene.saving_leaves_the_workspace_alone().await?;
+    scene
+        .submitted_work_is_kept_without_a_saved_branch()
+        .await?;
     scene.publishing_never_overwrites().await?;
     scene.merged_branches_are_deleted().await?;
     scene.a_start_must_exist().await?;
@@ -377,7 +380,16 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
     async fn is_merge_open(&self, expected: bool) -> Result<(), Breach> {
         let check = "saving tells whether a merge is still open";
         let saved = must(self.workspaces.save(&self.place()).await, check)?;
-        ensure(saved.merge_open == expected, check, &saved)
+        ensure(saved.merge_open == expected, check, &saved)?;
+        let submitted = must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "submitting tells whether a merge is still open",
+        )?;
+        ensure(
+            submitted.merge_open == expected && submitted.commit.is_none() == expected,
+            "submitting refuses an open merge",
+            &submitted,
+        )
     }
 
     async fn saving_leaves_the_workspace_alone(&self) -> Result<(), Breach> {
@@ -419,6 +431,56 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "a published saved branch is on the remote",
             &published,
         )
+    }
+
+    async fn submitted_work_is_kept_without_a_saved_branch(&self) -> Result<(), Breach> {
+        let held = self.prepare("submitted", StartFrom::DefaultBranch).await?;
+        self.hands.write(&held.path, "draft", "finished");
+        let first = must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "uncommitted work can be submitted",
+        )?;
+        let commit = first.commit.clone().ok_or_else(no_commit)?;
+        ensure(
+            !first.merge_open
+                && self.hands.read(&held.path, "draft").as_deref() == Some("finished"),
+            "submitting leaves the workspace as it is",
+            &first,
+        )?;
+        let again = must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "submitting twice gives the same commit",
+        )?;
+        ensure(again == first, "submitting twice is idempotent", &again)?;
+        let review = must(
+            self.review(&self.other, &commit).await,
+            "a submitted commit can be reviewed",
+        )?;
+        ensure(
+            self.hands.read(&review.path, "draft").as_deref() == Some("finished"),
+            "the review holds the submitted files",
+            &review,
+        )?;
+        let next = self
+            .prepare("after-submit", StartFrom::DefaultBranch)
+            .await?;
+        ensure(
+            next.leftovers.is_empty(),
+            "submitted work leaves no unfinished leftovers",
+            &next,
+        )?;
+        let held = self
+            .prepare("edited-after", StartFrom::DefaultBranch)
+            .await?;
+        self.hands.write(&held.path, "draft", "one");
+        must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "work can be submitted",
+        )?;
+        self.hands.write(&held.path, "late", "two");
+        let next = self.prepare("between", StartFrom::DefaultBranch).await?;
+        work_of(&next.leftovers)?;
+        Ok(())
     }
 
     async fn publishing_never_overwrites(&self) -> Result<(), Breach> {
@@ -816,8 +878,8 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         self.workspaces.discard(&self.place(), unsaved).await
     }
 
-    async fn pack_up(&self) -> Result<Vec<Leftovers>, Breach> {
-        let packed = self.workspaces.pack_up(&self.place()).await;
+    async fn pack_up(&self, holding: Option<&ItemName>) -> Result<Vec<Leftovers>, Breach> {
+        let packed = self.workspaces.pack_up(&self.place(), holding).await;
         must(packed, "a workspace is packed up")
     }
 
@@ -832,11 +894,11 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "work that was not saved is not deleted",
             &refused,
         )?;
-        let packed = self.pack_up().await?;
+        let packed = self.pack_up(Some(&held_item)).await?;
         let its_own = packed.iter().filter(|left| left.item == held_item);
         let (branch, commit) = work_of(&its_own.cloned().collect::<Vec<_>>())?;
         ensure(
-            self.pack_up().await? == packed,
+            self.pack_up(Some(&held_item)).await? == packed,
             "packing up twice gives the same answer",
             &packed,
         )?;
@@ -851,7 +913,7 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             )?;
         }
         ensure(
-            self.hands.read(&held.path, "readme").is_none() && self.pack_up().await?.is_empty(),
+            self.hands.read(&held.path, "readme").is_none() && self.pack_up(None).await?.is_empty(),
             "nothing is left of a discarded workspace",
             &held,
         )?;
@@ -861,11 +923,47 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
             "a review is opened in the plume's folder",
         )?;
         self.hands.write(&review.path, "scribble", "x");
-        let packed = self.pack_up().await?;
+        let packed = self.pack_up(None).await?;
         ensure(packed.is_empty(), "a review is not saved", &packed)?;
         must(
             self.discard(UnsavedWork::Keep).await,
             "a review is thrown away",
+        )?;
+
+        let done = self
+            .prepare("finished-item", StartFrom::DefaultBranch)
+            .await?;
+        self.hands.write(&done.path, "draft", "submitted");
+        must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "finished work is submitted",
+        )?;
+        let packed = self.pack_up(None).await?;
+        ensure(
+            packed.is_empty(),
+            "packing up finished submitted work reports no leftovers",
+            &packed,
+        )?;
+        must(
+            self.discard(UnsavedWork::Keep).await,
+            "a workspace with only submitted work can be discarded",
+        )?;
+
+        let mid_check = self
+            .prepare("still-checking", StartFrom::DefaultBranch)
+            .await?;
+        let mid_item = item("still-checking")?;
+        self.hands
+            .write(&mid_check.path, "draft", "awaiting checks");
+        must(
+            self.workspaces.save_submitted(&self.place()).await,
+            "work awaiting checks is submitted",
+        )?;
+        let packed = self.pack_up(Some(&mid_item)).await?;
+        work_of(&packed)?;
+        must(
+            self.discard(UnsavedWork::Keep).await,
+            "a packed-up workspace awaiting checks can be discarded",
         )?;
 
         let fresh = self.prepare("leaving", StartFrom::Saved(branch)).await?;
