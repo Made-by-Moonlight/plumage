@@ -33,6 +33,9 @@ pub(super) enum Rest {
     Gone,
 }
 
+/// How long a plume may go without a status before its next tool result reminds it.
+const STALE_STATUS_AFTER: Duration = Duration::from_mins(10);
+
 pub(super) type Session<P> = AgentSession<<P as RoostPorts>::Board, <P as RoostPorts>::Workspaces>;
 
 enum Found<P: RoostPorts> {
@@ -610,7 +613,9 @@ impl<P: RoostPorts> Keeper<P> {
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let opened = AgentSession::open(board, workspaces, seat).await;
         let trouble = match opened {
-            Ok(session) => return Ok(session),
+            Ok(session) => {
+                return Ok(session.reminding_after(self.ports.clock().clone(), STALE_STATUS_AFTER));
+            }
             Err(error) => Trouble::from(error),
         };
         if matches!(trouble, Trouble::Remote(_)) {

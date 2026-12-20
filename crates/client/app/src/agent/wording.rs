@@ -137,6 +137,30 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 | AgentCall::Release { .. } => AgentAnswer::failed(ONLY_REPLY),
             };
         }
+        let answer = self.answer_item_call(call).await;
+        self.reminded(answer)
+    }
+
+    fn reminded(&mut self, mut answer: AgentAnswer) -> AgentAnswer {
+        if !matches!(self.standing(), crate::Standing::Working { .. }) {
+            return answer;
+        }
+        if let Some(age) = self
+            .watch
+            .as_mut()
+            .and_then(super::session::StatusWatch::stale_for)
+        {
+            answer.text = format!(
+                "{}\n\nReminder: your last status is {} min old. Call `status` with your phase \
+                 and one line now, and again each time you start something new.",
+                answer.text,
+                age.as_secs() / 60
+            );
+        }
+        answer
+    }
+
+    async fn answer_item_call(&mut self, call: AgentCall) -> AgentAnswer {
         match call {
             AgentCall::Reply(_)
             | AgentCall::FileThread(_)

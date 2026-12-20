@@ -53,7 +53,7 @@ pub trait RoostPorts: Send + Sync + 'static {
     type Records: PlumeRecords;
     type Forge: Forge;
     type Door: AgentDoor<Self::Board, Self::Workspaces>;
-    type Clock: Clock;
+    type Clock: Clock + Clone + 'static;
 
     fn board(&self) -> &Self::Board;
     fn workspaces(&self) -> &Self::Workspaces;
