@@ -21,7 +21,7 @@ use plumage_client_app::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, GitIdentity, Leftovers, Opening,
     Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RepoSource,
     ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SharedCopy,
-    StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -30,7 +30,7 @@ use command::Git;
 use disk::Lock;
 use mirror::{Mirror, format_of};
 use record::{Held, Record};
-use snapshot::{Snapshot, Taken};
+use snapshot::{SaveMode, Snapshot, Taken};
 use steps::Steps;
 use trouble::{Trouble, at};
 use untrusted::{Found, View};
@@ -175,6 +175,7 @@ impl GitWorkspaces {
         mirror: &Mirror<'_>,
         plume: &PlumeName,
         held: &Held,
+        mode: SaveMode,
     ) -> Result<Taken, Trouble> {
         if !disk::exists(&desk.tree)? {
             return Ok(Taken::default());
@@ -193,7 +194,7 @@ impl GitWorkspaces {
             scratch: &desk.scratch,
             keep_in: &desk.kept,
         }
-        .take()
+        .take(mode)
         .await
     }
 
@@ -243,13 +244,14 @@ impl GitWorkspaces {
         mirror: &Mirror<'_>,
         plume: &PlumeName,
         next: Option<&ItemName>,
+        mode: SaveMode,
     ) -> Result<Record, Trouble> {
         let mut record = Self::load(desk)?;
         if let Some(held) = record.held.take() {
             let taken = if record.disposable {
                 Taken::default()
             } else {
-                self.gather(desk, mirror, plume, &held)
+                self.gather(desk, mirror, plume, &held, mode)
                     .await
                     .map_err(|why| Trouble::NotSaved(Box::new(why)))?
             };
@@ -264,7 +266,11 @@ impl GitWorkspaces {
             });
             record.moving_to.clone_from(&left.kept);
             record.leftovers.push(left);
-            record.hidden = taken.hidden;
+            record.hidden = if mode == SaveMode::Vacate && taken.matched_submitted {
+                Vec::new()
+            } else {
+                taken.hidden
+            };
         }
         self.git.steps.next().await;
         record.store(&desk.record)?;
@@ -382,7 +388,9 @@ impl GitWorkspaces {
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
         let plume = &opening.plume;
-        let mut record = self.keep_work(&desk, &mirror, plume, None).await?;
+        let mut record = self
+            .keep_work(&desk, &mirror, plume, None, SaveMode::Vacate)
+            .await?;
         self.check_out(&desk, mirror, plume, &default, Purpose::Idle, &mut record)
             .await?;
         self.finish(&desk, record, None).await?;
@@ -403,7 +411,13 @@ impl GitWorkspaces {
             self.start_of(&mirror, &commit, &default).await?;
         }
         let mut record = self
-            .keep_work(&desk, &mirror, &order.plume, Some(&order.item))
+            .keep_work(
+                &desk,
+                &mirror,
+                &order.plume,
+                Some(&order.item),
+                SaveMode::Vacate,
+            )
             .await?;
 
         let branch = BranchName::for_item(&order.item);
@@ -431,6 +445,7 @@ impl GitWorkspaces {
         let held = Held {
             item: order.item.clone(),
             start: commit.clone(),
+            submitted: None,
         };
         let leftovers = self.finish(&desk, record, Some(held)).await?;
         Ok(Prepared {
@@ -482,7 +497,9 @@ impl GitWorkspaces {
         };
         disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
         let mirror = self.mirror(&place.repo).await?;
-        let taken = self.gather(&desk, &mirror, &place.plume, &held).await?;
+        let taken = self
+            .gather(&desk, &mirror, &place.plume, &held, SaveMode::Unfinished)
+            .await?;
         self.tidy(&desk).await?;
         Ok(Saved {
             commit: taken.work,
@@ -492,6 +509,45 @@ impl GitWorkspaces {
                 ..leftovers
             }),
         })
+    }
+
+    async fn save_submitted(&self, place: &Place) -> Result<Submitted, Trouble> {
+        let desk = self.desk(&place.plume, &place.repo).await?;
+        let mut record = Record::load(&desk.record)?.unwrap_or_default();
+        let Some(held) = record.held.clone().filter(|_| !record.disposable) else {
+            self.tidy(&desk).await?;
+            return Ok(Submitted::default());
+        };
+        disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
+        if !disk::exists(&desk.tree)? {
+            self.tidy(&desk).await?;
+            return Ok(Submitted::default());
+        }
+        if !disk::is_folder(&desk.tree)? {
+            return Err(Trouble::Damaged("the workspace is not a folder".to_owned()));
+        }
+        let mirror = self.mirror(&place.repo).await?;
+        mirror.create(format_of(&held.start)).await?;
+        let submitted = Snapshot {
+            git: &self.git,
+            lock: &desk.lock,
+            mirror: &mirror,
+            plume: &place.plume,
+            held: &held,
+            tree: &desk.tree,
+            scratch: &desk.scratch,
+            keep_in: &desk.kept,
+        }
+        .submit()
+        .await?;
+        if let Some(commit) = &submitted.commit
+            && let Some(held) = record.held.as_mut()
+        {
+            held.submitted = Some(commit.clone());
+            record.store(&desk.record)?;
+        }
+        self.tidy(&desk).await?;
+        Ok(submitted)
     }
 
     async fn publish(
@@ -576,7 +632,13 @@ impl GitWorkspaces {
             return Err(Trouble::UnknownCommit(commit.clone()));
         }
         let mut record = self
-            .keep_work(&desk, &mirror, &order.plume, Some(&order.item))
+            .keep_work(
+                &desk,
+                &mirror,
+                &order.plume,
+                Some(&order.item),
+                SaveMode::Vacate,
+            )
             .await?;
         let hidden = record.hidden.clone();
         self.note_dropped(&desk, &mut record, &hidden).await?;
@@ -590,6 +652,7 @@ impl GitWorkspaces {
         let held = Held {
             item: order.item.clone(),
             start: commit.clone(),
+            submitted: None,
         };
         let leftovers = self.finish(&desk, record, Some(held)).await?;
         Ok(Review {
@@ -620,15 +683,24 @@ impl GitWorkspaces {
         Ok(true)
     }
 
-    async fn pack_up(&self, place: &Place) -> Result<Vec<Leftovers>, Trouble> {
+    async fn pack_up(
+        &self,
+        place: &Place,
+        holding: Option<&ItemName>,
+    ) -> Result<Vec<Leftovers>, Trouble> {
         if !self.has_folder(place)? {
             return Ok(Vec::new());
         }
         let desk = self.ready_desk(&place.plume, &place.repo).await?;
         let item = Self::load(&desk)?.held.map(|held| held.item);
+        let mode = if holding.is_some() && holding == item.as_ref() {
+            SaveMode::Unfinished
+        } else {
+            SaveMode::Vacate
+        };
         let mirror = self.mirror(&place.repo).await?;
         let mut record = self
-            .keep_work(&desk, &mirror, &place.plume, item.as_ref())
+            .keep_work(&desk, &mirror, &place.plume, item.as_ref(), mode)
             .await?;
         drop(mirror);
         if record
@@ -889,6 +961,10 @@ impl Workspaces for GitWorkspaces {
         self.save(place).await.map_err(trouble::saving)
     }
 
+    async fn save_submitted(&self, place: &Place) -> Result<Submitted, SaveError> {
+        self.save_submitted(place).await.map_err(trouble::saving)
+    }
+
     async fn publish(
         &self,
         plume: &PlumeName,
@@ -951,8 +1027,12 @@ impl Workspaces for GitWorkspaces {
         self.close_reads(place).await.map_err(trouble::checking_out)
     }
 
-    async fn pack_up(&self, place: &Place) -> Result<Vec<Leftovers>, SaveError> {
-        self.pack_up(place).await.map_err(trouble::saving)
+    async fn pack_up(
+        &self,
+        place: &Place,
+        holding: Option<&ItemName>,
+    ) -> Result<Vec<Leftovers>, SaveError> {
+        self.pack_up(place, holding).await.map_err(trouble::saving)
     }
 
     async fn discard(&self, place: &Place, unsaved: UnsavedWork) -> Result<(), DiscardError> {

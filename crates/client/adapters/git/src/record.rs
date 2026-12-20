@@ -11,6 +11,7 @@ use crate::trouble::{Broken, Trouble};
 pub struct Held {
     pub item: ItemName,
     pub start: CommitId,
+    pub submitted: Option<CommitId>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,6 +38,8 @@ struct Stored {
 struct StoredHeld {
     item: String,
     start: String,
+    #[serde(default)]
+    submitted: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,6 +89,11 @@ impl Record {
             Some(held) => Some(Held {
                 item: item(&held.item, path)?,
                 start: commit(&held.start, path)?,
+                submitted: held
+                    .submitted
+                    .as_deref()
+                    .map(|raw| commit(raw, path))
+                    .transpose()?,
             }),
             None => None,
         };
@@ -108,6 +116,7 @@ impl Record {
             held: self.held.as_ref().map(|held| StoredHeld {
                 item: held.item.to_string(),
                 start: held.start.to_string(),
+                submitted: held.submitted.as_ref().map(ToString::to_string),
             }),
             leftovers: self.leftovers.iter().map(to_stored).collect(),
             hidden: self.hidden.iter().map(|path| text(path)).collect(),
@@ -210,7 +219,8 @@ mod tests {
         let record = Record {
             held: Some(Held {
                 item: item.clone(),
-                start: commit,
+                start: commit.clone(),
+                submitted: Some(commit),
             }),
             leftovers: vec![Leftovers {
                 item,

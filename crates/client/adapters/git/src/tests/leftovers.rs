@@ -1,7 +1,10 @@
 use std::fs;
 use std::path::Path;
 
-use plumage_client_app::{PrepareError, SaveError, SavedKind, StartFrom, Workspaces};
+use plumage_client_app::{
+    CheckoutOrder, PrepareError, SaveError, SavedKind, SharedCopy, StartFrom, UnsavedWork,
+    Workspaces,
+};
 use plumage_client_testing::workspace_contract::Hands;
 
 use super::bench::{Bench, git, item, of_kind, only, raw_git, status};
@@ -351,4 +354,152 @@ async fn every_kind_of_open_merge_is_told_until_it_is_over() {
     assert!(is_open().await, "a stash that clashed");
     git(&path, &["add", "readme"]);
     assert!(!is_open().await);
+}
+
+#[tokio::test]
+async fn submitted_uncommitted_work_is_named_as_submitted_and_not_saved_on_a_saved_branch() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "readme", "staged");
+    git(&path, &["add", "readme"]);
+    bench.write(&path, "readme", "final");
+    bench.write(&path, "new_file", "from codex");
+    bench.write(&path, "build/output", "cache");
+
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+        .await
+        .unwrap();
+    assert!(!submitted.merge_open);
+    let commit = submitted.commit.unwrap();
+
+    let message = git(
+        &bench.mirror(),
+        &["log", "-1", "--format=%B", commit.as_str()],
+    );
+    assert!(message.starts_with("Submitted work on first"), "{message}");
+    assert!(!message.contains("Unfinished work"), "{message}");
+    assert!(!message.contains("Staged work"), "{message}");
+    assert_eq!(
+        git(&bench.mirror(), &["show", &format!("{commit}:readme")]),
+        "final"
+    );
+    assert_eq!(
+        git(&bench.mirror(), &["show", &format!("{commit}:new_file")]),
+        "from codex"
+    );
+    assert_eq!(
+        git(
+            &bench.mirror(),
+            &["log", "-1", "--format=%an <%ae>", commit.as_str()],
+        ),
+        "Roost <roost@example.com>"
+    );
+    assert_eq!(git(&bench.mirror(), &["branch"]), "");
+
+    let checkout = Workspaces::open_checkout(
+        &bench.workspaces,
+        &CheckoutOrder {
+            plume: super::bench::plume("tawny"),
+            repo: bench.repo(),
+            commit: commit.clone(),
+            keep_ignored: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(bench.read(&checkout, "readme").as_deref(), Some("final"));
+    assert_eq!(
+        bench.read(&checkout, "new_file").as_deref(),
+        Some("from codex")
+    );
+    assert_eq!(bench.read(&checkout, "build/output"), None);
+
+    let review = bench.review("snowy", &commit).await;
+    assert_eq!(bench.read(&review.path, "readme").as_deref(), Some("final"));
+
+    let packed = Workspaces::pack_up(&bench.workspaces, &bench.place(), None)
+        .await
+        .unwrap();
+    assert!(packed.is_empty(), "{packed:?}");
+    assert_eq!(git(&bench.mirror(), &["branch"]), "");
+
+    Workspaces::discard(&bench.workspaces, &bench.place(), UnsavedWork::Keep)
+        .await
+        .unwrap();
+    let snowy = plumage_client_app::Place {
+        plume: super::bench::plume("snowy"),
+        repo: bench.repo().name,
+    };
+    Workspaces::discard(&bench.workspaces, &snowy, UnsavedWork::Keep)
+        .await
+        .unwrap();
+    assert_eq!(
+        Workspaces::discard_copy(&bench.workspaces, &bench.repo().name)
+            .await
+            .unwrap(),
+        SharedCopy::HoldsSavedWork(bench.mirror())
+    );
+    git(
+        &bench.mirror(),
+        &[
+            "push",
+            "-q",
+            bench.remote().to_str().unwrap(),
+            &format!("{commit}:refs/heads/landed"),
+        ],
+    );
+    bench.prepare("after-land").await;
+    Workspaces::pack_up(&bench.workspaces, &bench.place(), None)
+        .await
+        .unwrap();
+    Workspaces::discard(&bench.workspaces, &bench.place(), UnsavedWork::Keep)
+        .await
+        .unwrap();
+    assert_eq!(
+        Workspaces::discard_copy(&bench.workspaces, &bench.repo().name)
+            .await
+            .unwrap(),
+        SharedCopy::Deleted
+    );
+}
+
+#[tokio::test]
+async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinished() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "draft", "one");
+    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+        .await
+        .unwrap()
+        .commit
+        .unwrap();
+    assert_eq!(git(&bench.mirror(), &["branch"]), "");
+
+    let held = item("first");
+    let packed = Workspaces::pack_up(&bench.workspaces, &bench.place(), Some(&held))
+        .await
+        .unwrap();
+    let work = of_kind(only(&packed), &SavedKind::Work);
+    assert_eq!(work.commit, commit);
+    assert!(
+        work.branch
+            .as_str()
+            .starts_with("plumage-saved/first/tawny-")
+    );
+
+    let bench = Bench::new();
+    let path = bench.prepare("second").await.path;
+    bench.write(&path, "draft", "submitted");
+    Workspaces::save_submitted(&bench.workspaces, &bench.place())
+        .await
+        .unwrap();
+    bench.write(&path, "late", "after submit");
+    let packed = Workspaces::pack_up(&bench.workspaces, &bench.place(), None)
+        .await
+        .unwrap();
+    let work = of_kind(only(&packed), &SavedKind::Work);
+    assert_eq!(
+        bench.saved_file(work, "late").as_deref(),
+        Some("after submit")
+    );
 }

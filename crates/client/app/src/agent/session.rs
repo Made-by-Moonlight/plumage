@@ -1027,14 +1027,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     }
 
     async fn hand_in(&mut self, item: ItemName, summary: Prose) -> Result<(), SubmitWorkError> {
-        let saved = self.workspaces.save(&self.place()).await;
-        let saved = saved.map_err(SubmitWorkError::FilesNotSaved)?;
-        if saved.merge_open {
+        let captured = self.workspaces.save_submitted(&self.place()).await;
+        let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
+        if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
         }
         let submission = Submission {
             summary: summary.clone(),
-            final_commit: saved.commit,
+            final_commit: captured.commit,
         };
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)
@@ -1054,9 +1054,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 SubmitItemError::NotFound
                 | SubmitItemError::NotClaimed
                 | SubmitItemError::ClaimedByOther { .. }
-                | SubmitItemError::LeaseExpired
-                | SubmitItemError::AlreadyDone,
+                | SubmitItemError::LeaseExpired,
             ) => {
+                if let Ok(saved) = self.workspaces.save(&self.place()).await
+                    && let Some(leftovers) = saved.leftovers
+                    && !self.unrecorded.contains(&leftovers)
+                {
+                    self.unrecorded.push(leftovers);
+                }
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(SubmitWorkError::ClaimLost)
+            }
+            Err(SubmitItemError::AlreadyDone) => {
                 self.stage = Stage::Over(Standing::ClaimLost { item });
                 Err(SubmitWorkError::ClaimLost)
             }

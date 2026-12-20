@@ -1276,7 +1276,9 @@ mod agent_session {
                 SubmitItemError::ServerUnreachable(_)
             ))
         ));
-        world.files.fail_next_save(SaveError::InUse(vec![7]));
+        world
+            .files
+            .fail_next_save_submitted(SaveError::InUse(vec![7]));
         assert!(matches!(
             block_on(session.submit(prose("x"), None)),
             Err(SubmitWorkError::FilesNotSaved(SaveError::InUse(_)))

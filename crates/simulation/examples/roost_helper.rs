@@ -35,6 +35,7 @@ fn main() -> ExitCode {
         ["linger", pid_file] => linger(Path::new(pid_file)).map_err(fault),
         ["harness", pids] => harness(Path::new(pids), draft).map_err(fault),
         ["careful", pids] => harness(Path::new(pids), be_careful).map_err(fault),
+        ["uncommitted", pids] => harness(Path::new(pids), submit_uncommitted).map_err(fault),
         ["roost", server, home, pids] => roost(server, home, pids),
         unknown => Err(fault(io::Error::other(format!("{unknown:?}")))),
     };
@@ -60,21 +61,25 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         home: PathBuf::from(home),
         relay: program.clone(),
         packages: None,
-        definitions: [("scripted", "harness"), ("careful", "careful")]
-            .map(|(name, behaviour)| HarnessDefinition {
-                name: name.to_owned(),
-                command: program.to_string_lossy().into_owned(),
-                args: vec![behaviour.to_owned(), pids.to_owned()],
-                instructions: InstructionChannel::FirstPrompt,
-                mode: None,
-                mcp_tools: Vec::new(),
-                tested: true,
-                bundle: None,
-                install: "install fake".to_owned(),
-                login: "log in to fake".to_owned(),
-                build_env: Vec::new(),
-            })
-            .to_vec(),
+        definitions: [
+            ("scripted", "harness"),
+            ("careful", "careful"),
+            ("uncommitted", "uncommitted"),
+        ]
+        .map(|(name, behaviour)| HarnessDefinition {
+            name: name.to_owned(),
+            command: program.to_string_lossy().into_owned(),
+            args: vec![behaviour.to_owned(), pids.to_owned()],
+            instructions: InstructionChannel::FirstPrompt,
+            mode: None,
+            mcp_tools: Vec::new(),
+            tested: true,
+            bundle: None,
+            install: "install fake".to_owned(),
+            login: "log in to fake".to_owned(),
+            build_env: Vec::new(),
+        })
+        .to_vec(),
         pace: Pace::default(),
     };
     let runtime = tokio::runtime::Runtime::new().map_err(fault)?;
@@ -217,6 +222,28 @@ fn draft(tools: &Value, pids: &Path, _prompt: &str) -> io::Result<()> {
     fs::write(pids.join("harness"), std::process::id().to_string())?;
     sleep(LINGER);
     Ok(())
+}
+
+fn submit_uncommitted(tools: &Value, _pids: &Path, _prompt: &str) -> io::Result<()> {
+    let mut plumage = Tools::start(tools)?;
+    let told = plumage.call("whoami", &json!({}))?;
+    if told.contains(", a verifier.") {
+        let verdict = match fs::read_to_string("draft") {
+            Ok(text) if text == "from codex\n" => {
+                json!({ "summary": "Matches.", "verdict": "pass" })
+            }
+            Ok(_) | Err(_) => json!({ "summary": "Missing.", "verdict": "fail" }),
+        };
+        plumage.call("submit", &verdict)?;
+    } else {
+        fs::write("draft", "from codex\n")?;
+        fs::write("cache.ignored", "ignored\n")?;
+        plumage.call(
+            "submit",
+            &json!({ "summary": "Finished without git commit." }),
+        )?;
+    }
+    plumage.process.kill()
 }
 
 fn git(args: &[&str]) -> io::Result<()> {

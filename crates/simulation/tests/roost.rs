@@ -887,4 +887,44 @@ mod roost {
         roost.signal("-TERM");
         assert!(roost.wait().success());
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn submitted_uncommitted_work_is_named_as_submitted_and_not_left_behind_on_removal() {
+        let check = "test ! -e cache.ignored && grep -qx 'from codex' draft";
+        let world = World::with(PauseLimit::default(), &[check]).await;
+        let roost = world.start().await;
+        world.spawn(tawny(), "uncommitted").await;
+
+        until("the item is done", async || {
+            matches!(
+                world.item().await.card.state,
+                CardState::Done { plume, .. } if plume == tawny()
+            )
+        })
+        .await;
+
+        let commit = world.item().await.result.unwrap().final_commit.unwrap();
+        let message = git(
+            &world.mirror(),
+            &["log", "-1", "--format=%B", commit.as_str()],
+        );
+        assert!(message.starts_with("Submitted work on draft"), "{message}");
+        assert!(!message.contains("Unfinished work"), "{message}");
+        assert_eq!(git(&world.mirror(), &["branch"]), "");
+
+        let removed = world.socket.remove(&tawny(), UnsavedWork::Keep).await;
+        let Ok(Removed::Gone { notes }) = removed else {
+            panic!("{removed:?}");
+        };
+        assert!(
+            !notes.iter().any(|note| note.contains("work left on")),
+            "{notes:?}"
+        );
+        assert_eq!(git(&world.mirror(), &["branch"]), "");
+
+        world.spawn("snowy".parse().unwrap(), "uncommitted").await;
+        world.until_judged("verify-draft", Verdict::Pass).await;
+        roost.signal("-TERM");
+        assert!(roost.wait().success());
+    }
 }

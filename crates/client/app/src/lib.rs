@@ -75,5 +75,5 @@ pub use workspace::{
     CheckoutError, CheckoutOrder, DeleteBranchError, DiscardError, Leftovers, Needed, Opening,
     Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder, RemoteAddress,
     RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, UnsavedWork, WorkOrder, Workspaces,
+    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, UnsavedWork, WorkOrder, Workspaces,
 };

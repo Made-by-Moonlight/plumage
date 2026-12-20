@@ -120,7 +120,12 @@ mod workspaces {
             SaveError::Busy => SaveError::Busy,
             SaveError::Unavailable(_) => SaveError::Unavailable(fault()),
         ]);
-        comes_back!(fake.fail_next_pack_up, fake.pack_up(&place()), [
+        comes_back!(fake.fail_next_save_submitted, fake.save_submitted(&place()), [
+            SaveError::InUse(_) => SaveError::InUse(vec![7]),
+            SaveError::Busy => SaveError::Busy,
+            SaveError::Unavailable(_) => SaveError::Unavailable(fault()),
+        ]);
+        comes_back!(fake.fail_next_pack_up, fake.pack_up(&place(), None), [
             SaveError::Damaged(_) => SaveError::Damaged("index".to_owned()),
         ]);
         comes_back!(fake.fail_next_discard, fake.discard(&place(), UnsavedWork::Keep), [
