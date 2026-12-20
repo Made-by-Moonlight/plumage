@@ -6,11 +6,13 @@ mod harnesses {
     use futures_executor::block_on;
     use plumage_client_app::{
         GitIdentity, HarnessDefinition, HarnessSession, Harnesses, InstructionChannel,
-        KnownProcess, PermissionPolicy, PromptError, SaveRecordError, SessionLaunch, SessionMarker,
-        SessionWitness, StartSessionError, StopSessionError, Toolchain, TurnEnd,
+        KnownProcess, Limit, PermissionPolicy, PromptError, SandboxError, SaveRecordError,
+        SessionLaunch, SessionMarker, SessionWitness, StartSessionError, StopSessionError,
+        Toolchain, TurnEnd,
     };
     use plumage_client_testing::{
-        FakeEnding, FakeHarnesses, FakeTurn, InjectedFault, harness_contract, login_needed,
+        FakeEnding, FakeHarnesses, FakeSandbox, FakeTurn, InjectedFault, harness_contract,
+        login_needed,
     };
     use plumage_kernel::{Fault, UnixMillis};
 
@@ -121,5 +123,37 @@ mod harnesses {
     fn a_session_nobody_could_find_again_is_not_started() {
         let started = block_on(FakeHarnesses::new().start(&launch(), Arc::new(FullDisk)));
         assert!(matches!(started, Err(StartSessionError::NotRecorded(_))));
+    }
+
+    #[test]
+    fn a_limit_that_cannot_be_applied_stops_the_start() {
+        let sandbox = FakeSandbox::new();
+        let harnesses = FakeHarnesses::new();
+        harnesses.confined_by(&sandbox);
+        sandbox.fail_next(SandboxError::LimitNotApplied {
+            limit: Limit::Workspace,
+            reason: "no bubblewrap".to_owned(),
+        });
+        let refused = block_on(harnesses.start(&launch(), Arc::new(())));
+        assert!(matches!(
+            refused,
+            Err(StartSessionError::LimitNotApplied(
+                SandboxError::LimitNotApplied {
+                    limit: Limit::Workspace,
+                    ..
+                }
+            ))
+        ));
+        sandbox.fail_next(SandboxError::Unsupported);
+        let unsupported = block_on(harnesses.start(&launch(), Arc::new(())));
+        assert!(matches!(
+            unsupported,
+            Err(StartSessionError::LimitNotApplied(
+                SandboxError::Unsupported
+            ))
+        ));
+        assert_eq!(harnesses.running(), 0);
+        assert!(block_on(harnesses.start(&launch(), Arc::new(()))).is_ok());
+        assert_eq!(sandbox.confined()[0].workspace, PathBuf::from("/workspace"));
     }
 }
