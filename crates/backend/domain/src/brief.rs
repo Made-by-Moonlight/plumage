@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
     CheckCommand, CommitId, DecisionId, IssueRef, ItemName, Line, Outcome, Prose, RepoName,
+    VerifyWhen,
 };
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub struct Brief {
     pub checks: Vec<CheckCommand>,
     pub judge: Vec<Line>,
     pub reads: BTreeSet<RepoName>,
+    pub verify: VerifyWhen,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -41,7 +41,9 @@ pub use design::{
     SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
     add_proposed_repos,
 };
-pub use forge::{CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError};
+pub use forge::{
+    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
+};
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
     InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
@@ -80,9 +82,9 @@ pub use roost::{
 };
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
-    CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers, Needed,
-    Opening, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
-    ReadingOrder, RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers,
+    Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared, PublishError,
+    Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, RepoSource, ResumeError,
+    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
+    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };

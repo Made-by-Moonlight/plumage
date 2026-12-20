@@ -922,7 +922,7 @@ mod board_actions {
         let mut placed = Vec::new();
         for error in every_api_error() {
             api.fail_next(error);
-            match block_on(actions.report_checks(&name("x"), &tawny(), None, &[])) {
+            match block_on(actions.report_checks(&name("x"), &tawny(), None, &[], None)) {
                 Err(ReportChecksError::NotFound) => placed.push("not found"),
                 Err(ReportChecksError::ClaimedByOther { .. }) => placed.push("held"),
                 Err(ReportChecksError::AlreadyDone) => placed.push("done"),

@@ -259,6 +259,7 @@ impl BoardApi for GrpcBoardApi {
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
     ) -> Result<CheckReport, BoardApiError> {
         let (name, plume) = hold(name, plume);
         let response = self
@@ -269,6 +270,7 @@ impl BoardApi for GrpcBoardApi {
                 plume,
                 commit: wire::sent(commit),
                 checks: runs.iter().map(wire::check_run_request).collect(),
+                merged_commit: wire::sent(merged_commit),
             })
             .await
             .map_err(status::into_api_error)?;

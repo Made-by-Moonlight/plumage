@@ -86,13 +86,21 @@ pub enum Duty {
         item: ItemName,
         repo: RepoName,
     },
+    /// A verifier of this plume passed the work, and its pull request has to be merged. Nothing is
+    /// held, and no session runs. It is written down before the merge, so that a roost that
+    /// stops meanwhile merges it once, whichever side of the merge it stopped on.
+    Merging {
+        /// The verification that passed.
+        item: ItemName,
+        repo: RepoName,
+    },
 }
 
 impl Duty {
     /// The item the plume holds, and the repo it is in.
     pub fn holding(&self) -> Option<(&ItemName, &RepoName)> {
         match self {
-            Self::Free => None,
+            Self::Free | Self::Merging { .. } => None,
             Self::Working { item, repo, .. } | Self::Submitted { item, repo } => Some((item, repo)),
         }
     }

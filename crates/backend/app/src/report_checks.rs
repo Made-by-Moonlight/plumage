@@ -43,9 +43,11 @@ pub enum ReportChecksError {
 
 /// Records how the checks of submitted work went, for exactly the commit that was submitted.
 ///
-/// If all passed, the work is closed and its verification opened in the same step. If any failed,
-/// the plume keeps the item and may submit again. The first report on a submission stands: saying
-/// it again, after an answer that got lost, returns the same answer and changes nothing.
+/// If all passed, the work is closed and its verification opened in the same step. For work
+/// verified after merge, `merged_commit` names the exact commit the merge put on the default
+/// branch, and the verification opens on it. If any failed, the plume keeps the item and may
+/// submit again. The first report on a submission stands: saying it again, after an answer that
+/// got lost, returns the same answer and changes nothing.
 pub struct ReportChecks<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -58,6 +60,7 @@ impl<S: ItemStore, C: Clock> ReportChecks<'_, S, C> {
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &CheckRuns,
+        merged_commit: Option<&CommitId>,
     ) -> Result<CheckReport, ReportChecksError> {
         for _ in 0..MAX_ATTEMPTS {
             let all = self.store.list().await.map_err(unavailable)?;
@@ -88,7 +91,12 @@ impl<S: ItemStore, C: Clock> ReportChecks<'_, S, C> {
             }
             let mut changes = Vec::new();
             if tested.passed {
-                let verification = backlog.verification_for(&tested.item, commit);
+                let verified = if tested.item.brief.verify.after_merge() {
+                    merged_commit.or(commit)
+                } else {
+                    commit
+                };
+                let verification = backlog.verification_for(&tested.item, verified);
                 report.verification = Some(verification.name.clone());
                 let revision = find(&all, &verification.name).map(|stored| stored.revision);
                 changes.push(Change::to(verification, revision));

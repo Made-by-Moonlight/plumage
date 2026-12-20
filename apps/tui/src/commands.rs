@@ -8,7 +8,7 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     AnswerText, CommitId, ItemEdit, ItemField, ItemName, PlumeName, Prose, QuestionId, Remark,
-    Ruling, Title,
+    Ruling, Title, VerifyWhen,
 };
 
 use crate::detail::item_text;
@@ -152,6 +152,11 @@ fn draft(args: AddArgs, title: Title) -> Draft {
             checks: args.checks,
             judge: args.judge,
             reads: args.reads,
+            verify: args
+                .verify_after_merge
+                .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
+                    reason,
+                }),
         },
         links: Links {
             parent: args.parent,

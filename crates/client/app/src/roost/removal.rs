@@ -54,7 +54,7 @@ impl<P: RoostPorts> Keeper<P> {
         let record = self.ledger.record();
         let places = self.places();
         let holding = match &record.duty {
-            Duty::Free => None,
+            Duty::Free | Duty::Merging { .. } => None,
             Duty::Working { item, repo, .. } => Some((item, repo)),
             Duty::Submitted { item, repo } => match self.keep_hold(item).await {
                 Ok(Hold::Done) => None,
@@ -186,7 +186,7 @@ impl<P: RoostPorts> Keeper<P> {
     async fn held_items(&self) -> Result<BTreeSet<ItemName>, Trouble> {
         let record = self.ledger.record();
         let written_down = match record.duty {
-            Duty::Free => None,
+            Duty::Free | Duty::Merging { .. } => None,
             Duty::Working { item, .. } | Duty::Submitted { item, .. } => Some(item),
         };
         if written_down.is_none() && !self.may_hold {

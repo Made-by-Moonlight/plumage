@@ -1,13 +1,13 @@
 use std::future::pending;
 use std::sync::Arc;
 
-use plumage_kernel::{ItemName, ReleaseReason};
+use plumage_kernel::{CommitId, ItemName, ReleaseReason};
 
 use super::keeper::{Hold, Keeper, Rest};
 use super::ledger::Scribe;
+use super::pulling::Ready;
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
-use crate::agent::failing_checks;
 use crate::{
     CheckOrder, CheckReport, CheckRun, CheckRunner as _, CheckoutOrder, Clock as _, Doing, Duty,
     ItemDetail, Place, ReportChecksError, RoostPorts, Workspaces as _, full_reason,
@@ -27,6 +27,17 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) async fn check(&mut self, item: &ItemDetail) -> Result<Rest, Trouble> {
         let ledger = Arc::clone(&self.ledger);
         let name = &item.card.name;
+        let submitted = item
+            .result
+            .as_ref()
+            .and_then(|result| result.final_commit.as_ref());
+        if let Some((_, runs)) = self
+            .awaiting
+            .take_if(|(commit, _)| Some(&*commit) == submitted)
+        {
+            return self.report_or_wait(item, runs).await;
+        }
+        self.awaiting = None;
         ledger.show(Doing::AwaitingCheck { item: name.clone() });
         let checking = race(self.until_settled(name), self.run_checks(item));
         let ran = ledger.asks.unless_halted(checking).await;
@@ -42,8 +53,46 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Some(First::Right(runs)) => runs?,
         };
+        self.report_or_wait(item, runs).await
+    }
+
+    /// Reports the results of the checks, once the pull request of work that passed them can be
+    /// verified. While it cannot yet, nothing is reported, so no verification opens.
+    pub(super) async fn report_or_wait(
+        &mut self,
+        item: &ItemDetail,
+        runs: Vec<CheckRun>,
+    ) -> Result<Rest, Trouble> {
+        let ledger = Arc::clone(&self.ledger);
+        let name = &item.card.name;
         ledger.show(Doing::AwaitingCheck { item: name.clone() });
-        let passed = match self.report(item, &runs).await? {
+        let mut merged_commit = None;
+        if runs.iter().all(|run| run.passed) {
+            let commit = item
+                .result
+                .as_ref()
+                .and_then(|result| result.final_commit.clone());
+            let ready = match &commit {
+                Some(commit) => self.pull_request_ready(item, commit).await?,
+                None => Ready::Yes(None),
+            };
+            match ready {
+                Ready::Yes(landed) => merged_commit = landed,
+                Ready::Waiting => {
+                    if let Some(commit) = commit {
+                        self.awaiting = Some((commit, runs));
+                    }
+                    self.clean_up().await?;
+                    return Ok(Rest::For(self.ports.pace().pull_poll));
+                }
+                Ready::Blocked(facts) => {
+                    self.clean_up().await?;
+                    return self.send_back(item, &facts).await;
+                }
+            }
+        }
+        self.awaiting = None;
+        let passed = match self.report(item, &runs, merged_commit.as_ref()).await? {
             Said::Halted => return Ok(Rest::No),
             Said::Changed => false,
             Said::Report(report) => {
@@ -84,7 +133,9 @@ impl<P: RoostPorts> Keeper<P> {
             Duty::Submitted { item, .. } if order == Order::Run => {
                 self.until_settled(&item).await;
             }
-            Duty::Submitted { .. } | Duty::Working { .. } | Duty::Free => pending().await,
+            Duty::Submitted { .. } | Duty::Working { .. } | Duty::Merging { .. } | Duty::Free => {
+                pending::<()>().await;
+            }
         }
     }
 
@@ -133,7 +184,12 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Reports the results, which are kept for as long as the server cannot be reached.
-    async fn report(&mut self, item: &ItemDetail, runs: &[CheckRun]) -> Result<Said, Trouble> {
+    async fn report(
+        &mut self,
+        item: &ItemDetail,
+        runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
+    ) -> Result<Said, Trouble> {
         let ledger = Arc::clone(&self.ledger);
         let plume = ledger.record().setup.plume;
         let name = &item.card.name;
@@ -141,12 +197,17 @@ impl<P: RoostPorts> Keeper<P> {
         let commit = submitted.and_then(|result| result.final_commit.as_ref());
         loop {
             let reporting = async {
-                let reported = self.board().report_checks(name, &plume, commit, runs).await;
+                let reported = self
+                    .board()
+                    .report_checks(name, &plume, commit, runs, merged_commit)
+                    .await;
                 match reported {
                     Err(ReportChecksError::LeaseExpired) => match self.keep_hold(name).await? {
                         Hold::Ours => {
                             let board = self.board();
-                            Ok(board.report_checks(name, &plume, commit, runs).await)
+                            Ok(board
+                                .report_checks(name, &plume, commit, runs, merged_commit)
+                                .await)
                         }
                         Hold::Done | Hold::Lost => Ok(reported),
                     },
@@ -218,11 +279,11 @@ impl<P: RoostPorts> Keeper<P> {
         &mut self,
         item: &ItemDetail,
         tries: u32,
+        left: &str,
     ) -> Result<Rest, Trouble> {
         let ledger = Arc::clone(&self.ledger);
         let because = format!("its checks failed {tries} times");
-        let left = failing_checks(item);
-        let parting = self.part_with(item, &because, Some(&left), ReleaseReason::GaveUp);
+        let parting = self.part_with(item, &because, Some(left), ReleaseReason::GaveUp);
         let Some(parted) = ledger.asks.unless_halted(parting).await else {
             return Ok(Rest::No);
         };

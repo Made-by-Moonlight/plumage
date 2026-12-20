@@ -6,8 +6,8 @@ use plumage_client_app::{
     RunReport,
 };
 use plumage_client_domain::{
-    AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, Pausing,
-    ProgressEntry, RepoWanted, RunCost, SharedDesign, WorkResult,
+    AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
+    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -15,7 +15,7 @@ use plumage_kernel::{
     ItemEdit, ItemField, ItemKind, ItemName, Line, Micros, NameError, Opening, Outcome, PlumeName,
     PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason,
     Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError, ThreadId, Title,
-    TitleError, TokenUsage, Turn, UnixMillis, Verdict, Withdrawal,
+    TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -316,6 +316,14 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
+        after_merge: given(
+            &item.verify_after_merge,
+            text("verify_after_merge", Line::parse),
+        )?
+        .map(|reason| AfterMerge {
+            reason,
+            verified: item.after_merge_verified,
+        }),
         given_up: item
             .given_up
             .iter()
@@ -468,6 +476,13 @@ fn brief(brief: &pb::Brief) -> Result<Brief, WireError> {
         checks: each(&brief.checks, text("checks", CheckCommand::parse))?,
         judge: each(&brief.judge, text("judge", Line::parse))?,
         reads: each(&brief.reads, text("reads", RepoName::parse))?,
+        verify: given(
+            &brief.verify_after_merge,
+            text("verify_after_merge", Line::parse),
+        )?
+        .map_or(VerifyWhen::BeforeMerge, |reason| VerifyWhen::AfterMerge {
+            reason,
+        }),
     })
 }
 
@@ -792,6 +807,7 @@ pub fn brief_request(brief: &Brief) -> pb::Brief {
         checks: all_sent(&brief.checks),
         judge: all_sent(&brief.judge),
         reads: all_sent(&brief.reads),
+        verify_after_merge: sent(brief.verify.reason()),
     }
 }
 
@@ -858,6 +874,8 @@ mod tests {
             decided_in: String::new(),
             decision: String::new(),
             claimed_before: false,
+            verify_after_merge: String::new(),
+            after_merge_verified: false,
             given_up: Vec::new(),
         }
     }

@@ -8,8 +8,8 @@ use plumage_client_app::{
     Questions, Replies, Reply, RunReport, Snapshot, Submission,
 };
 use plumage_client_domain::{
-    AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
-    RepoWanted, WorkResult,
+    AfterMerge, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing,
+    ProgressEntry, RepoWanted, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
@@ -98,6 +98,7 @@ struct State {
     submissions: usize,
     submitters: HashMap<ItemName, PlumeName>,
     reports: usize,
+    merged_commits: HashMap<ItemName, CommitId>,
     lost_replies: usize,
     lost_questions: usize,
     given_up: Vec<(ItemName, PlumeName)>,
@@ -230,6 +231,10 @@ impl FakeBoardApi {
 
     pub fn reports(&self) -> usize {
         self.state().reports
+    }
+
+    pub fn merged_commit(&self, item: &ItemName) -> Option<CommitId> {
+        self.state().merged_commits.get(item).cloned()
     }
 
     pub fn lose_next_report(&self) {
@@ -402,6 +407,15 @@ impl FakeBoardApi {
             decision: None,
             claimed_before: false,
             given_up: Vec::new(),
+            after_merge: draft
+                .brief
+                .verify
+                .reason()
+                .cloned()
+                .map(|reason| AfterMerge {
+                    reason,
+                    verified: false,
+                }),
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
@@ -776,6 +790,7 @@ impl FakeBoardApi {
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
     ) -> Result<CheckReport, BoardApiError> {
         let mut state = self.state();
         state.called("report_checks")?;
@@ -826,6 +841,9 @@ impl FakeBoardApi {
             }
         }
         let report = reported(item, passed);
+        if passed && let Some(merged) = merged_commit {
+            state.merged_commits.insert(name.clone(), merged.clone());
+        }
         state.reports += 1;
         if state.lost_replies > 0 {
             state.lost_replies -= 1;
@@ -1370,9 +1388,10 @@ impl BoardApi for FakeBoardApi {
         plume: &PlumeName,
         commit: Option<&CommitId>,
         runs: &[CheckRun],
+        merged_commit: Option<&CommitId>,
     ) -> Result<CheckReport, BoardApiError> {
         self.answering().await;
-        self.report_checks_now(name, plume, commit, runs)
+        self.report_checks_now(name, plume, commit, runs, merged_commit)
     }
 
     async fn ask(

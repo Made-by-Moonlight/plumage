@@ -13,6 +13,8 @@ pub struct PullRequestSummary {
     #[serde(default)]
     pub merged_at: Option<String>,
     #[serde(default)]
+    pub merge_commit_sha: Option<String>,
+    #[serde(default)]
     pub mergeable: Option<bool>,
     #[serde(default)]
     pub mergeable_state: Option<String>,
@@ -62,11 +64,22 @@ impl PullRequestSummary {
             raw: self.head.sha,
             source,
         })?;
+        let merge_commit = if merged {
+            self.merge_commit_sha
+                .filter(|raw| !raw.trim().is_empty())
+                .map(|raw| {
+                    CommitId::parse(&raw).map_err(|source| GithubFault::BadCommitId { raw, source })
+                })
+                .transpose()?
+        } else {
+            None
+        };
         Ok(PullRequest {
             number: self.number,
             branch,
             head,
             merged,
+            merge_commit,
         })
     }
 }
@@ -103,6 +116,24 @@ pub struct CheckRun {
     pub status: String,
     #[serde(default)]
     pub conclusion: Option<String>,
+    #[serde(default)]
+    pub check_suite: Option<CheckSuite>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CheckSuite {
+    pub id: u64,
+}
+
+impl CheckRun {
+    pub fn failed(&self) -> bool {
+        self.status.eq_ignore_ascii_case("completed")
+            && self.conclusion.as_deref().is_some_and(|conclusion| {
+                !(conclusion.eq_ignore_ascii_case("success")
+                    || conclusion.eq_ignore_ascii_case("neutral")
+                    || conclusion.eq_ignore_ascii_case("skipped"))
+            })
+    }
 }
 
 #[derive(Debug, Deserialize)]

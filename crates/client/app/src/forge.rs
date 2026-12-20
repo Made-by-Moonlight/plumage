@@ -12,6 +12,8 @@ pub struct PullRequest {
     /// The commit the branch is at.
     pub head: CommitId,
     pub merged: bool,
+    /// The commit the merge put on the default branch, once the pull request is merged.
+    pub merge_commit: Option<CommitId>,
 }
 
 /// What the forge's checks say about one exact commit.
@@ -32,6 +34,15 @@ pub enum OpenPullRequestError {
     ForgeUnreachable(String),
     #[error("the pull request could not be opened")]
     Unavailable(#[source] Fault),
+}
+
+/// How a pull request is merged. Never with a merge commit, so the default branch stays linear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MergeMethod {
+    /// Puts the verified commits on the default branch as they are.
+    Rebase,
+    /// Folds them into one commit. Only for a repo that refuses rebase.
+    Squash,
 }
 
 /// The checks of a commit could not be read.
@@ -55,7 +66,7 @@ pub enum MergeError {
     AlreadyMerged,
     #[error("the branch conflicts with the default branch")]
     Conflict,
-    /// The repo does not allow merge commits, or the pull request may not be merged yet.
+    /// The repo does not allow this merge method, or the pull request may not be merged yet.
     #[error("the forge does not allow this merge")]
     MethodNotAllowed,
     #[error("the forge could not be reached: {0}")]
@@ -83,13 +94,20 @@ pub trait Forge: Send + Sync {
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send;
 
-    /// Merges the pull request with a merge commit, never squashed or rebased, so the commits
-    /// that were verified stay in the default branch's history. Only if the branch is still at
-    /// `head`. Returns the merge commit.
+    /// Runs the failed checks of exactly this commit again, for a failure that may be a flake.
+    fn rerun_failed(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<(), ReadCiError>> + Send;
+
+    /// Merges the pull request by `method`, never with a merge commit. Only if the branch is
+    /// still at `head`. Returns the commit the default branch is now at.
     fn merge(
         &self,
         repo: &RepoSource,
         number: u64,
         head: &CommitId,
+        method: MergeMethod,
     ) -> impl Future<Output = Result<CommitId, MergeError>> + Send;
 }

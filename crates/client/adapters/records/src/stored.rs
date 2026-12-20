@@ -144,6 +144,10 @@ enum StoredDuty {
         #[serde(default)]
         repo: Option<String>,
     },
+    Merging {
+        item: String,
+        repo: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -218,6 +222,10 @@ impl StoredDuty {
                 item: item.to_string(),
                 repo: Some(repo.to_string()),
             },
+            Duty::Merging { item, repo } => Self::Merging {
+                item: item.to_string(),
+                repo: repo.to_string(),
+            },
         }
     }
 
@@ -257,6 +265,10 @@ impl StoredDuty {
             Self::Submitted { item, repo } => Duty::Submitted {
                 item: parse("item", &item)?,
                 repo: repo_of(repo)?,
+            },
+            Self::Merging { item, repo } => Duty::Merging {
+                item: parse("item", &item)?,
+                repo: parse("duty.repo", &repo)?,
             },
         })
     }

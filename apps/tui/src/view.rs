@@ -202,6 +202,7 @@ mod tests {
     fn card(name: &str, kind: ItemKind, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            after_merge: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind,

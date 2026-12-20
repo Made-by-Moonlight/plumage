@@ -3,7 +3,8 @@ use std::time::Duration;
 use plumage_client_app::{GitIdentity, HarnessDefinition, InstructionChannel, Pace, RoostPorts};
 
 use crate::{
-    FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeHarnesses, FakeRecords, FakeWorkspaces,
+    FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeForge, FakeHarnesses, FakeRecords,
+    FakeWorkspaces,
 };
 
 pub const LEASE: Duration = Duration::from_secs(60);
@@ -16,6 +17,7 @@ pub struct FakeRoostPorts {
     pub door: FakeDoor,
     pub harnesses: FakeHarnesses,
     pub checks: FakeChecks,
+    pub forge: FakeForge,
     pub records: FakeRecords,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -34,6 +36,7 @@ impl Default for FakeRoostPorts {
             board: FakeBoardApi::leasing(&clock, LEASE),
             checks: FakeChecks::looking_at(&clock, &workspaces, &harnesses),
             harnesses,
+            forge: FakeForge::following(&workspaces),
             records: FakeRecords::new(),
             definitions: vec![HarnessDefinition {
                 name: "fake".to_owned(),
@@ -62,6 +65,7 @@ impl RoostPorts for FakeRoostPorts {
     type Harnesses = FakeHarnesses;
     type Checks = FakeChecks;
     type Records = FakeRecords;
+    type Forge = FakeForge;
     type Door = FakeDoor;
     type Clock = FakeClock;
 
@@ -79,6 +83,10 @@ impl RoostPorts for FakeRoostPorts {
 
     fn checks(&self) -> &FakeChecks {
         &self.checks
+    }
+
+    fn forge(&self) -> &FakeForge {
+        &self.forge
     }
 
     fn records(&self) -> &FakeRecords {

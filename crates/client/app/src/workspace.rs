@@ -300,6 +300,36 @@ pub enum ResumeError {
     Unavailable(#[source] Fault),
 }
 
+/// Whether a commit can be merged into the latest default branch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mergeability {
+    Clean,
+    /// The files git cannot merge by itself.
+    Conflicts(Vec<PathBuf>),
+}
+
+/// What a commit changes against the latest default branch, and what the repo itself says needs a
+/// person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes {
+    pub files: Vec<PathBuf>,
+    /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
+    pub rules: Option<String>,
+}
+
+/// Whether a commit merges, or what it changes, could not be found out.
+#[derive(Debug, thiserror::Error)]
+pub enum MergeabilityError {
+    #[error("the repo has no commit {0}")]
+    UnknownCommit(CommitId),
+    #[error("the remote could not be reached: {0}")]
+    RemoteUnreachable(String),
+    #[error("another operation is still using the repo")]
+    Busy,
+    #[error("the merge could not be tried")]
+    Unavailable(#[source] Fault),
+}
+
 /// A branch was not put on the remote.
 #[derive(Debug, thiserror::Error)]
 pub enum PublishError {
@@ -517,6 +547,34 @@ pub trait Workspaces: Send + Sync {
         plume: &PlumeName,
         repo: &RepoSource,
         item: &ItemName,
+    ) -> impl Future<Output = Result<Published, PublishError>> + Send;
+
+    /// Whether the commit merges into the latest default branch, found out in this machine's own
+    /// copy of the repo without touching any workspace. The commit must be in that copy, which
+    /// [`publish`](Self::publish) makes sure of.
+    fn mergeability(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Mergeability, MergeabilityError>> + Send;
+
+    /// The files the commit changes against the latest default branch, and the repo's own rules
+    /// at that commit, found out in this machine's own copy of the repo like
+    /// [`mergeability`](Self::mergeability).
+    fn changes(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
+
+    /// Puts exactly the commit that [`save`](Self::save) made of the item's work on the remote, as
+    /// the item's branch, uncommitted files included. An earlier such commit of the same branch is
+    /// replaced, anything else on the remote branch is [`PublishError::RemoteMoved`].
+    fn publish_work(
+        &self,
+        repo: &RepoSource,
+        item: &ItemName,
+        commit: &CommitId,
     ) -> impl Future<Output = Result<Published, PublishError>> + Send;
 
     /// Puts a saved branch on the remote, so another machine can continue from it.

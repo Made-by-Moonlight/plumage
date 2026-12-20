@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use plumage_client_app::{HarnessDefinition, InstructionChannel, Pace};
 use plumage_client_mcp::Relay;
+use plumage_client_testing::FakeForge;
 use plumage_kernel::Fault;
 use plumage_roost::{Options, run};
 use serde_json::{Value, json};
@@ -88,7 +89,9 @@ fn roost(server: &str, home: &str, pids: &str) -> Result<(), Fault> {
         let stop = async {
             asked.recv().await;
         };
-        run(options, stop).await.map_err(fault)
+        run(options, FakeForge::agreeing(), stop)
+            .await
+            .map_err(fault)
     })
 }
 

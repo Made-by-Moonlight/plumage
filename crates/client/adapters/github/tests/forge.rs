@@ -5,8 +5,8 @@ mod forge {
     use std::time::Duration;
 
     use plumage_client_app::{
-        CiState, Forge, MergeError, OpenPullRequestError, PullRequest, ReadCiError, RemoteAddress,
-        RepoSource,
+        CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
+        RemoteAddress, RepoSource,
     };
     use plumage_client_github::GithubForge;
     use plumage_kernel::{BranchName, CommitId, RepoName};
@@ -182,6 +182,7 @@ mod forge {
                 branch: branch(),
                 head: commit("a"),
                 merged: false,
+                merge_commit: None,
             }
         );
         assert_eq!(
@@ -225,9 +226,39 @@ mod forge {
                 branch: branch(),
                 head: commit("a"),
                 merged: true,
+                merge_commit: None,
             }
         );
         assert_eq!(fake.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn find_or_open_reads_merge_commit_only_for_merged_pull_requests() {
+        let open = format!(
+            r#"[{{"number":17,"state":"open","merged_at":null,"merge_commit_sha":"{}","head":{{"ref":"plumage/token-rotation","sha":"{}"}}}}]"#,
+            sha("e"),
+            sha("a")
+        );
+        let merged = format!(
+            r#"[{{"number":12,"state":"closed","merged_at":"2026-12-19T22:00:00Z","merge_commit_sha":"{}","head":{{"ref":"plumage/token-rotation","sha":"{}"}}}}]"#,
+            sha("f"),
+            sha("a")
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&open), RecordedReply::ok(&merged)]);
+
+        let first = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap();
+        let second = fake
+            .forge
+            .find_or_open(&repo(), &branch(), "Token rotation")
+            .await
+            .unwrap();
+
+        assert_eq!(first.merge_commit, None);
+        assert_eq!(second.merge_commit, Some(commit("f")));
     }
 
     #[tokio::test]
@@ -532,6 +563,75 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn rerun_failed_requests_each_failed_check_suite_once() {
+        let runs = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"success","check_suite":{"id":78}},{"status":"completed","conclusion":"timed_out","check_suite":{"id":79}}]}]"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok("{}"),
+            RecordedReply::ok("{}"),
+        ]);
+
+        gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
+
+        let calls = gh.calls();
+        assert_eq!(calls.len(), 3);
+        for (call, suite) in calls[1..].iter().zip([77, 79]) {
+            assert_eq!(
+                call,
+                &vec![
+                    "api".to_owned(),
+                    "--hostname".to_owned(),
+                    "github.com".to_owned(),
+                    "-X".to_owned(),
+                    "POST".to_owned(),
+                    format!("repos/plumage-dev/plumage/check-suites/{suite}/rerequest"),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rerun_failed_maps_unknown_unreachable_and_unavailable_errors() {
+        let no_commit_422 = format!(
+            r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,
+            sha("c")
+        );
+        let unknown = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            &no_commit_422,
+            "gh: No commit found (HTTP 422)\n",
+        )]);
+        assert!(matches!(
+            unknown.forge.rerun_failed(&repo(), &commit("c")).await,
+            Err(ReadCiError::UnknownCommit(id)) if id == commit("c")
+        ));
+
+        let offline = FakeGh::replaying(&[RecordedReply::err(
+            1,
+            "",
+            "error connecting to api.github.com\n",
+        )]);
+        assert!(matches!(
+            offline.forge.rerun_failed(&repo(), &commit("a")).await,
+            Err(ReadCiError::ForgeUnreachable(_))
+        ));
+
+        let runs = r#"[{"total_count":1,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}}]}]"#;
+        let refused = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::err(
+                1,
+                r#"{"message":"Resource not accessible by integration","status":"403"}"#,
+                "gh: Resource not accessible by integration (HTTP 403)\n",
+            ),
+        ]);
+        assert!(matches!(
+            refused.forge.rerun_failed(&repo(), &commit("a")).await,
+            Err(ReadCiError::Unavailable(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn ci_at_maps_unknown_commit_unreachable_and_unavailable_errors() {
         let no_commit_422 = format!(
             r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,
@@ -589,14 +689,18 @@ mod forge {
     }
 
     #[tokio::test]
-    async fn merge_always_requests_merge_commit_with_expected_head_sha() {
+    async fn merge_requests_the_given_method_with_expected_head_sha() {
         let merged_reply = format!(
             r#"{{"sha":"{}","merged":true,"message":"Pull Request successfully merged"}}"#,
             sha("f")
         );
         let fake = FakeGh::replaying(&[RecordedReply::ok(&merged_reply)]);
 
-        let landed = fake.forge.merge(&repo(), 42, &commit("a")).await.unwrap();
+        let landed = fake
+            .forge
+            .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+            .await
+            .unwrap();
 
         assert_eq!(landed, commit("f"));
         assert_eq!(
@@ -609,11 +713,27 @@ mod forge {
                 "PUT",
                 "repos/plumage-dev/plumage/pulls/42/merge",
                 "-f",
-                "merge_method=merge",
+                "merge_method=rebase",
                 "-f",
                 &format!("sha={}", sha("a")),
             ]]
         );
+    }
+
+    #[tokio::test]
+    async fn a_squash_is_requested_as_a_squash() {
+        let merged_reply = format!(
+            r#"{{"sha":"{}","merged":true,"message":"Pull Request successfully merged"}}"#,
+            sha("f")
+        );
+        let fake = FakeGh::replaying(&[RecordedReply::ok(&merged_reply)]);
+
+        fake.forge
+            .merge(&repo(), 42, &commit("a"), MergeMethod::Squash)
+            .await
+            .unwrap();
+
+        assert!(fake.calls()[0].contains(&"merge_method=squash".to_owned()));
     }
 
     #[tokio::test]
@@ -631,7 +751,7 @@ mod forge {
 
         let error = fake
             .forge
-            .merge(&repo(), 42, &commit("a"))
+            .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
             .await
             .unwrap_err();
 
@@ -649,7 +769,10 @@ mod forge {
             "gh: Pull Request is already merged (HTTP 405)\n",
         )]);
         assert!(matches!(
-            direct_405.forge.merge(&repo(), 42, &commit("a")).await,
+            direct_405
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::AlreadyMerged)
         ));
 
@@ -665,7 +788,7 @@ mod forge {
         assert!(matches!(
             via_not_mergeable
                 .forge
-                .merge(&repo(), 42, &commit("a"))
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
                 .await,
             Err(MergeError::AlreadyMerged)
         ));
@@ -679,7 +802,10 @@ mod forge {
             RecordedReply::ok(&merged_pr),
         ]);
         assert!(matches!(
-            via_409.forge.merge(&repo(), 42, &commit("a")).await,
+            via_409
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::AlreadyMerged)
         ));
     }
@@ -697,7 +823,9 @@ mod forge {
         ]);
 
         assert!(matches!(
-            fake.forge.merge(&repo(), 42, &commit("a")).await,
+            fake.forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Conflict)
         ));
 
@@ -711,7 +839,10 @@ mod forge {
         ]);
 
         assert!(matches!(
-            conflict_409.forge.merge(&repo(), 42, &commit("a")).await,
+            conflict_409
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Conflict)
         ));
     }
@@ -726,7 +857,7 @@ mod forge {
         assert!(matches!(
             merge_commits_disabled
                 .forge
-                .merge(&repo(), 42, &commit("a"))
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
                 .await,
             Err(MergeError::MethodNotAllowed)
         ));
@@ -741,7 +872,10 @@ mod forge {
             RecordedReply::ok(&blocked_pr),
         ]);
         assert!(matches!(
-            blocked.forge.merge(&repo(), 42, &commit("a")).await,
+            blocked
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::MethodNotAllowed)
         ));
 
@@ -756,7 +890,10 @@ mod forge {
             RecordedReply::ok(&closed_unmerged_pr),
         ]);
         assert!(matches!(
-            closed.forge.merge(&repo(), 42, &commit("a")).await,
+            closed
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::MethodNotAllowed)
         ));
 
@@ -766,7 +903,10 @@ mod forge {
             "gh: Required status check \"ci\" is expected. (HTTP 405)\n",
         )]);
         assert!(matches!(
-            required_checks.forge.merge(&repo(), 42, &commit("a")).await,
+            required_checks
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::MethodNotAllowed)
         ));
 
@@ -776,7 +916,10 @@ mod forge {
             "gh: Pull request must be merged via merge queue (HTTP 422)\n",
         )]);
         assert!(matches!(
-            merge_queue.forge.merge(&repo(), 42, &commit("a")).await,
+            merge_queue
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::MethodNotAllowed)
         ));
     }
@@ -789,7 +932,10 @@ mod forge {
             "Put \"https://api.github.com/repos/plumage-dev/plumage/pulls/42/merge\": dial tcp: lookup api.github.com: no such host\n",
         )]);
         assert!(matches!(
-            network_error.forge.merge(&repo(), 42, &commit("a")).await,
+            network_error
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::ForgeUnreachable(_))
         ));
 
@@ -801,14 +947,17 @@ mod forge {
         assert!(matches!(
             too_many_requests
                 .forge
-                .merge(&repo(), 42, &commit("a"))
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
                 .await,
             Err(MergeError::ForgeUnreachable(_))
         ));
 
         let timed_out = FakeGh::sleeping();
         assert!(matches!(
-            timed_out.forge.merge(&repo(), 42, &commit("a")).await,
+            timed_out
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::ForgeUnreachable(_))
         ));
 
@@ -816,7 +965,10 @@ mod forge {
             r#"{"sha":"","merged":false,"message":"Not merged"}"#,
         )]);
         assert!(matches!(
-            not_confirmed.forge.merge(&repo(), 42, &commit("a")).await,
+            not_confirmed
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Unavailable(_))
         ));
 
@@ -826,7 +978,10 @@ mod forge {
             "gh: Not Found (HTTP 404)\n",
         )]);
         assert!(matches!(
-            not_found.forge.merge(&repo(), 42, &commit("a")).await,
+            not_found
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Unavailable(_))
         ));
 
@@ -836,13 +991,18 @@ mod forge {
             "To get started with GitHub CLI, please run:  gh auth login\n",
         )]);
         assert!(matches!(
-            unauthenticated.forge.merge(&repo(), 42, &commit("a")).await,
+            unauthenticated
+                .forge
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Unavailable(_))
         ));
 
         let missing_gh = GithubForge::with_program("/nowhere/gh");
         assert!(matches!(
-            missing_gh.merge(&repo(), 42, &commit("a")).await,
+            missing_gh
+                .merge(&repo(), 42, &commit("a"), MergeMethod::Rebase)
+                .await,
             Err(MergeError::Unavailable(_))
         ));
     }

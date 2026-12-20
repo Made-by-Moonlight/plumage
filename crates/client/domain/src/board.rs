@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
@@ -42,6 +43,12 @@ pub struct GaveUp {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AfterMerge {
+    pub reason: Line,
+    pub verified: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub name: ItemName,
     pub title: Title,
@@ -60,6 +67,7 @@ pub struct Card {
     pub decision: Option<Line>,
     pub claimed_before: bool,
     pub given_up: Vec<GaveUp>,
+    pub after_merge: Option<AfterMerge>,
 }
 
 impl Card {
@@ -123,10 +131,19 @@ impl Card {
         if let Some(question) = &self.to_explain {
             return format!("To explain first: {}", in_one_line(question));
         }
+        if let Some(reason) = self.merged_and_verifying() {
+            return format!("Merged, verifying: {}", one_line(reason.as_str()));
+        }
         match &self.verifies {
             Some(work) => format!("Checks {work}"),
             None => self.title.as_str().to_owned(),
         }
+    }
+
+    pub fn merged_and_verifying(&self) -> Option<&Line> {
+        let after = self.after_merge.as_ref()?;
+        let done = matches!(self.state, CardState::Done { .. });
+        (done && !after.verified).then_some(&after.reason)
     }
 
     pub fn when(&self, now: UnixMillis) -> String {
@@ -151,6 +168,9 @@ impl Card {
             } => format!("paused {} ago", age_label(now, *since)),
             CardState::Claimed { renewed_at, .. } => {
                 format!("renewed {} ago", age_label(now, *renewed_at))
+            }
+            CardState::Done { at, .. } if self.merged_and_verifying().is_some() => {
+                format!("merged {} ago", age_label(now, *at))
             }
             CardState::Done { at, verdict, .. } => {
                 let how = match verdict {
@@ -209,7 +229,25 @@ pub struct BoardView {
 const RECENT: Duration = Duration::from_hours(24);
 
 impl BoardView {
-    pub fn arrange(now: UnixMillis, cards: Vec<Card>) -> Self {
+    pub fn arrange(now: UnixMillis, mut cards: Vec<Card>) -> Self {
+        let passed: BTreeSet<ItemName> = cards
+            .iter()
+            .filter(|card| {
+                matches!(
+                    card.state,
+                    CardState::Done {
+                        verdict: Some(Verdict::Pass),
+                        ..
+                    }
+                )
+            })
+            .filter_map(|card| card.verifies.clone())
+            .collect();
+        for card in &mut cards {
+            if let Some(after) = &mut card.after_merge {
+                after.verified |= passed.contains(&card.name);
+            }
+        }
         let links = links_of(&cards);
         let mut waiting = Vec::new();
         let mut in_progress = Vec::new();
@@ -291,13 +329,16 @@ mod tests {
 
     use plumage_kernel::{Remark, Withdrawal};
 
-    use super::{BoardView, Card, CardState, ColumnKind};
+    use plumage_kernel::Line;
+
+    use super::{AfterMerge, BoardView, Card, CardState, ColumnKind};
 
     const HOUR: i64 = 3_600_000;
 
     fn card(name: &str, added_at: i64, state: CardState) -> Card {
         Card {
             given_up: Vec::new(),
+            after_merge: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
@@ -571,5 +612,63 @@ mod tests {
         let mut waiting = card("x-rework-4", 0, CardState::Open);
         waiting.needs_person = true;
         assert_eq!(waiting.when(now), "waits for a person to allow it");
+    }
+
+    fn merged_work() -> Card {
+        let done = CardState::Done {
+            plume: tawny(),
+            at: UnixMillis::new(0),
+            verdict: None,
+            craft: None,
+        };
+        Card {
+            after_merge: Some(AfterMerge {
+                reason: Line::parse("the install trial runs on main").unwrap(),
+                verified: false,
+            }),
+            ..card("pack", 0, done)
+        }
+    }
+
+    #[test]
+    fn work_merged_before_its_verification_shows_as_merged_and_verifying() {
+        let merged = merged_work();
+        assert_eq!(
+            merged.subtitle(),
+            "Merged, verifying: the install trial runs on main"
+        );
+        assert_eq!(merged.when(UnixMillis::new(HOUR)), "merged 1 h ago");
+    }
+
+    #[test]
+    fn merged_work_is_verifying_until_a_verification_of_it_passes() {
+        let now = UnixMillis::new(HOUR);
+        let verification = |verdict| Card {
+            kind: ItemKind::Verification,
+            verifies: Some(ItemName::parse("pack").unwrap()),
+            ..card(
+                "verify-pack-1",
+                0,
+                CardState::Done {
+                    plume: tawny(),
+                    at: UnixMillis::new(0),
+                    verdict,
+                    craft: None,
+                },
+            )
+        };
+        let shown = |verdict| {
+            let board = BoardView::arrange(now, vec![merged_work(), verification(verdict)]);
+            let work = board.columns[2]
+                .cards
+                .iter()
+                .find(|card| card.name.as_str() == "pack")
+                .unwrap()
+                .clone();
+            work.merged_and_verifying().is_some()
+        };
+        assert!(shown(Some(Verdict::Fail)));
+        assert!(shown(None));
+        assert!(!shown(Some(Verdict::Pass)));
     }
 }

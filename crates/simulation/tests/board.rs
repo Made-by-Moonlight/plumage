@@ -26,10 +26,10 @@ mod board {
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
-        DraftLabels, ItemField, ItemName, Micros, Outcome, PlumeName, PlumePresence, PlumeRole,
-        ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
-        Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind,
-        Title, TokenUsage, UnixMillis, Verdict,
+        DraftLabels, ItemField, ItemName, Line, Micros, Outcome, PlumeName, PlumePresence,
+        PlumeRole, ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
+        RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId,
+        ThreadKind, Title, TokenUsage, UnixMillis, Verdict, VerifyWhen,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -456,7 +456,7 @@ mod board {
         ) -> Result<CheckReport, BoardApiError> {
             let plume = PlumeName::parse(plume).unwrap();
             self.api
-                .report_checks(&item(name), &plume, commit.as_ref(), runs)
+                .report_checks(&item(name), &plume, commit.as_ref(), runs, None)
                 .await
         }
 
@@ -2506,5 +2506,154 @@ mod board {
             actions.show(&item("first")).await,
             Err(ShowItemError::NotFound)
         ));
+    }
+
+    async fn build_after_merge(
+        world: &World,
+        work: &ItemName,
+        plume: &str,
+        branch: &CommitId,
+        landed: &CommitId,
+    ) -> ItemName {
+        let by = PlumeName::parse(plume).unwrap();
+        world.claim(work.as_str(), plume).await.unwrap();
+        world
+            .submit(work.as_str(), plume, Some(branch.clone()))
+            .await
+            .unwrap();
+        let runs = [run("just check", true), run("just test", true)];
+        world
+            .api
+            .report_checks(work, &by, Some(branch), &runs, Some(landed))
+            .await
+            .unwrap()
+            .verification
+            .unwrap()
+    }
+
+    async fn judge_commit(
+        world: &World,
+        verification: &ItemName,
+        plume: &str,
+        verdict: Verdict,
+        on: &CommitId,
+    ) -> Result<Option<ItemName>, BoardApiError> {
+        let by = PlumeName::parse(plume).unwrap();
+        let judgement = Judgement {
+            verdict,
+            reasons: prose("Checked on main."),
+            commit: Some(on.clone()),
+        };
+        world.api.judge(verification, &by, &judgement).await
+    }
+
+    async fn add_after_merge(world: &World, raw: &str, reason: &Line) {
+        let draft = Draft {
+            name: item(raw),
+            title: Title::parse("Package the release").unwrap(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some("The package installs from main.".parse().unwrap()),
+                repo: Some("plumage".parse().unwrap()),
+                verify: VerifyWhen::AfterMerge {
+                    reason: reason.clone(),
+                },
+                ..Brief::default()
+            },
+            links: Links::default(),
+        };
+        world.api.add(&draft).await.unwrap();
+    }
+
+    async fn done_card(
+        actions: &BoardActions<'_, GrpcBoardApi>,
+        name: &ItemName,
+    ) -> plumage_client_domain::Card {
+        let board = actions.load().await.unwrap();
+        board.columns[2]
+            .cards
+            .iter()
+            .find(|card| &card.name == name)
+            .unwrap()
+            .clone()
+    }
+
+    #[tokio::test]
+    async fn after_merge_work_verifies_on_the_merged_commit_and_shows_verifying_until_passed() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        let reason = Line::parse("the install trial runs on main").unwrap();
+        add_after_merge(&world, "pack", &reason).await;
+
+        let (branch_commit, main_commit) = (commit("a1"), commit("f1"));
+        let verification =
+            build_after_merge(&world, &item("pack"), "tawny", &branch_commit, &main_commit).await;
+        assert_eq!(
+            actions.show(&verification).await.unwrap().brief.base_commit,
+            Some(main_commit.clone())
+        );
+        let shown = actions.show(&item("pack")).await.unwrap();
+        assert_eq!(shown.card.merged_and_verifying(), Some(&reason));
+        let pack_card = done_card(&actions, &item("pack")).await;
+        assert_eq!(
+            pack_card.subtitle(),
+            "Merged, verifying: the install trial runs on main"
+        );
+
+        world.claim(verification.as_str(), "snowy").await.unwrap();
+        assert!(matches!(
+            judge_commit(
+                &world,
+                &verification,
+                "snowy",
+                Verdict::Fail,
+                &branch_commit
+            )
+            .await,
+            Err(BoardApiError::OtherCommit)
+        ));
+        let rework = judge_commit(&world, &verification, "snowy", Verdict::Fail, &main_commit)
+            .await
+            .unwrap()
+            .unwrap();
+        let shown_rework = actions.show(&rework).await.unwrap();
+        assert_eq!(shown_rework.brief.base_commit, Some(main_commit));
+        assert_eq!(
+            shown_rework.brief.verify,
+            VerifyWhen::AfterMerge {
+                reason: reason.clone()
+            }
+        );
+        let still = actions.show(&item("pack")).await.unwrap();
+        assert_eq!(still.card.merged_and_verifying(), Some(&reason));
+
+        let (rework_branch, rework_main) = (commit("b1"), commit("e1"));
+        let rework_verify =
+            build_after_merge(&world, &rework, "barn", &rework_branch, &rework_main).await;
+        assert_eq!(
+            actions
+                .show(&rework_verify)
+                .await
+                .unwrap()
+                .brief
+                .base_commit,
+            Some(rework_main.clone())
+        );
+        let verifying = actions.show(&rework).await.unwrap();
+        assert_eq!(verifying.card.merged_and_verifying(), Some(&reason));
+
+        world.claim(rework_verify.as_str(), "snowy").await.unwrap();
+        assert_eq!(
+            judge_commit(&world, &rework_verify, "snowy", Verdict::Pass, &rework_main)
+                .await
+                .unwrap(),
+            None
+        );
+        let finished = actions.show(&rework).await.unwrap();
+        assert_eq!(finished.card.merged_and_verifying(), None);
+        let rework_card = done_card(&actions, &rework).await;
+        assert_eq!(rework_card.merged_and_verifying(), None);
+        assert_eq!(rework_card.subtitle(), "Rework: Package the release");
     }
 }

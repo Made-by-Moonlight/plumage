@@ -22,7 +22,7 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
-        ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict,
+        ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict, VerifyWhen,
     };
 
     const LEASE: Lease = Lease {
@@ -225,7 +225,7 @@ mod board {
                 output: None,
             });
             let runs = CheckRuns::new(runs.collect()).unwrap();
-            block_on(report.run(&name(raw), &plume(who), Some(&commit(digit)), &runs))
+            block_on(report.run(&name(raw), &plume(who), Some(&commit(digit)), &runs, None))
         }
 
         fn build(&self, raw: &str, who: &str) -> ItemName {
@@ -1871,5 +1871,117 @@ mod board {
             world.questions(),
             Err(ListQuestionsError::Unavailable(_))
         ));
+    }
+
+    fn add_after_merge(world: &World, raw: &str, reason: &Line) {
+        let defaults = DefaultChecks::default();
+        let add = AddItem {
+            store: &world.store,
+            clock: &world.clock,
+            default_checks: &defaults,
+        };
+        let new = NewItem {
+            name: name(raw),
+            title: Title::parse("Package the release").unwrap(),
+            task: Task::Work,
+            tags: BTreeSet::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("The package installs on main.").unwrap()),
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                verify: VerifyWhen::AfterMerge {
+                    reason: reason.clone(),
+                },
+                ..Brief::default()
+            },
+            links: Links::default(),
+        };
+        block_on(add.run(new)).unwrap();
+    }
+
+    #[test]
+    fn after_merge_work_opens_verification_on_the_merged_commit_and_tracks_passing() {
+        let world = World::new();
+        let reason = Line::parse("the install trial runs on main").unwrap();
+        add_after_merge(&world, "pack", &reason);
+        let get = |raw: &ItemName| {
+            block_on(
+                GetItem {
+                    store: &world.store,
+                    clock: &world.clock,
+                }
+                .run(raw),
+            )
+            .unwrap()
+        };
+        let report_merged = |raw: &ItemName, who: &str, branch: &str, main: &str| {
+            let report = ReportChecks {
+                store: &world.store,
+                clock: &world.clock,
+            };
+            block_on(report.run(
+                raw,
+                &plume(who),
+                Some(&commit(branch)),
+                &CheckRuns::default(),
+                Some(&commit(main)),
+            ))
+            .unwrap()
+        };
+
+        world.claim("pack", "tawny").unwrap();
+        world.submit("pack", "tawny", "a").unwrap();
+        let verification = report_merged(&name("pack"), "tawny", "a", "f")
+            .verification
+            .unwrap();
+        assert_eq!(
+            get(&verification).detail.item.brief.base_commit,
+            Some(commit("f"))
+        );
+        assert!(!get(&name("pack")).verified);
+        assert_eq!(
+            report_merged(&name("pack"), "tawny", "a", "f").verification,
+            Some(verification.clone())
+        );
+
+        world.claim(verification.as_str(), "snowy").unwrap();
+        let rework = world
+            .judge(verification.as_str(), "snowy", Verdict::Fail)
+            .unwrap()
+            .unwrap();
+        let rework_view = get(&rework);
+        assert_eq!(rework_view.detail.item.brief.base_commit, Some(commit("f")));
+        assert_eq!(
+            rework_view.detail.item.brief.verify,
+            VerifyWhen::AfterMerge { reason }
+        );
+        let board = block_on(
+            ListBoard {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        assert!(!board.verified.contains(&name("pack")));
+
+        world.claim(rework.as_str(), "barn").unwrap();
+        world.submit(rework.as_str(), "barn", "b").unwrap();
+        let second_verify = report_merged(&rework, "barn", "b", "e")
+            .verification
+            .unwrap();
+        world.claim(second_verify.as_str(), "snowy").unwrap();
+        world
+            .judge(second_verify.as_str(), "snowy", Verdict::Pass)
+            .unwrap();
+        assert!(get(&rework).verified);
+        let board = block_on(
+            ListBoard {
+                store: &world.store,
+                clock: &world.clock,
+            }
+            .run(),
+        )
+        .unwrap();
+        assert!(board.verified.contains(&rework));
     }
 }

@@ -249,6 +249,7 @@ struct Tested {
     plume: PlumeName,
     commit: Option<CommitId>,
     runs: CheckRuns,
+    merged_commit: Option<CommitId>,
 }
 
 fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
@@ -257,12 +258,14 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
     let commit = reader.optional("commit", &request.commit, CommitId::parse);
     let runs = reader.check_runs(&request.checks);
+    let merged_commit = reader.optional("merged_commit", &request.merged_commit, CommitId::parse);
     match (item, plume, runs) {
         (Some(item), Some(plume), Some(runs)) if reader.violations.is_empty() => Ok(Tested {
             item,
             plume,
             commit,
             runs,
+            merged_commit,
         }),
         _ => Err(status::invalid(&reader.violations)),
     }
@@ -309,7 +312,13 @@ where
             items: board
                 .items
                 .iter()
-                .map(|item| wire::waiting(item, board.waits_on_withdrawn.get(&item.name)))
+                .map(|item| {
+                    wire::waiting(
+                        item,
+                        board.waits_on_withdrawn.get(&item.name),
+                        board.verified.contains(&item.name),
+                    )
+                })
                 .collect(),
         }))
     }
@@ -501,12 +510,19 @@ where
             plume,
             commit,
             runs,
+            merged_commit,
         } = tested(request.get_ref())?;
         let report = ReportChecks {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&item, &plume, commit.as_ref(), &runs)
+        .run(
+            &item,
+            &plume,
+            commit.as_ref(),
+            &runs,
+            merged_commit.as_ref(),
+        )
         .await
         .map_err(|error| status::report_checks(&error))?;
         Ok(Response::new(pb::ReportChecksResponse {
