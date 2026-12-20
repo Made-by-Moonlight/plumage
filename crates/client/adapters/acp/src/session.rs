@@ -16,7 +16,8 @@ use tokio::time::{sleep, timeout};
 
 use crate::connection::{Answer, Connection, TurnRefused, read_messages, write_messages};
 use crate::leash::{
-    IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, with_identity, with_toolchain,
+    IncompleteChild, LaunchError, Leash, TIME_TO_DRAIN, Tail, remove_scratch_of, with_identity,
+    with_toolchain,
 };
 use crate::lookup::{Program, Programs, is_program};
 use crate::permission::Gatekeeper;
@@ -317,10 +318,14 @@ impl Harnesses for AcpHarnesses {
     async fn end_traced(&self, trace: &SessionTrace) -> Result<(), StopSessionError> {
         let (trace, grace) = (trace.clone(), self.limits.before_kill);
         let ended = tokio::task::spawn_blocking(move || {
-            ProcessTree::traced(&trace)
+            let ended = ProcessTree::traced(&trace)
                 .map_err(|blind| StopSessionError::CannotLook(Fault::new(blind)))?
                 .end(grace)
-                .map_err(|Survivors(pids)| StopSessionError::StillRunning(pids))
+                .map_err(|Survivors(pids)| StopSessionError::StillRunning(pids));
+            if ended.is_ok() {
+                remove_scratch_of(&trace.marker);
+            }
+            ended
         });
         match ended.await {
             Ok(ended) => ended,
