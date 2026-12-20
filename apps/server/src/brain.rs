@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use plumage_backend_app::{
     Author, Brain, BrainStore, BrainStoreError, BriefBrain, Cached, Clock, DesignerBrain, Edit,
-    Embedder, EmbedderError, Freshness, ItemStore, Kept, Overlap, SearchBrain, ThreadStore,
-    VectorCache, VectorCacheError, WriteBrain, Written,
+    Embedder, EmbedderError, Freshness, ItemStore, Kept, Overlap, Ranking, SearchBrain,
+    ThreadStore, VectorCache, VectorCacheError, WriteBrain, Written,
 };
 use plumage_backend_brain_embedder::Model2VecEmbedder;
-use plumage_backend_domain::{BriefQuery, Entry, EntryDraft, EntryKind, Field, Match, settle};
+use plumage_backend_domain::{
+    BriefQuery, ENTRY_LIMIT, Entry, EntryDraft, EntryKind, Field, Match, settle,
+};
 use plumage_kernel::{
     BrainEntry, CommitId, EntryName, Fault, FeatureItem, FeatureItemState, FeatureSummary,
     ItemName, Line, PlumeName, Prose, RepoName, Tag, ThreadDecision, ThreadKind,
@@ -319,6 +321,28 @@ fn parse_base(base: Option<&pb::BrainEntry>, reader: &mut Reader) -> Option<Entr
     })
 }
 
+fn listing(brain: Brain, now_ms: i64) -> pb::ListBrainResponse {
+    let mut entries = Vec::new();
+    let mut broken = Vec::new();
+    for kept in brain.entries {
+        match kept.entry {
+            Ok(held) if held.retired => {}
+            Ok(held) => entries.push(brain_entry(&held.into_brain_entry(kept.name))),
+            Err(problem) => broken.push(pb::BrokenPage {
+                name: kept.name.to_string(),
+                problem: problem.to_string(),
+            }),
+        }
+    }
+    pb::ListBrainResponse {
+        entries,
+        broken,
+        freshness: Some(freshness(brain.freshness)),
+        now_ms,
+        entry_limit: u32::try_from(ENTRY_LIMIT).unwrap_or(u32::MAX),
+    }
+}
+
 #[tonic::async_trait]
 impl<S, C, B, E, V> BrainService for BrainHandler<S, C, B, E, V>
 where
@@ -328,6 +352,18 @@ where
     E: Embedder + 'static,
     V: VectorCache + 'static,
 {
+    async fn list_brain(
+        &self,
+        _request: Request<pb::ListBrainRequest>,
+    ) -> Result<Response<pb::ListBrainResponse>, Status> {
+        let brain = self
+            .brain
+            .brain()
+            .await
+            .map_err(|error| status::list_brain(&error))?;
+        Ok(Response::new(listing(brain, self.clock.now().get())))
+    }
+
     async fn search_brain(
         &self,
         request: Request<pb::SearchBrainRequest>,
@@ -359,6 +395,7 @@ where
                 })
                 .collect(),
             freshness: Some(freshness(found.freshness)),
+            by_meaning: found.ranking == Ranking::Blended,
         }))
     }
 

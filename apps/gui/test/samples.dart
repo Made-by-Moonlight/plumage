@@ -1,7 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
+import 'package:plumage_gui/brain_desk.dart';
 import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
@@ -174,6 +177,7 @@ PlumageApp app({
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
+  BrainDesk? brainDesk,
   PlumageColors colors = PlumageColors.night,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
@@ -196,6 +200,7 @@ PlumageApp app({
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
+    brainDesk: brainDesk ?? FakeBrainDesk(),
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -950,5 +955,285 @@ class FakePricesDesk implements PricesDesk {
       kept,
     ];
     return (price: kept, failure: null);
+  }
+}
+
+BrainEntryDto brainEntry(
+  String name, {
+  BrainKind kind = BrainKind.lesson,
+  String text = 'Something worth knowing.',
+  List<String> repos = const ['plumage'],
+  List<String> paths = const [],
+  List<String> tags = const ['roost'],
+  List<String> links = const [],
+  bool stale = false,
+  String? flag,
+}) => BrainEntryDto(
+  name: name,
+  title: '${name[0].toUpperCase()}${name.substring(1).replaceAll('-', ' ')}',
+  kind: kind,
+  text: text,
+  size: text.length,
+  repos: repos,
+  paths: paths,
+  tags: tags,
+  links: [
+    for (final link in links)
+      BrainLinkDto(
+        name: link,
+        title: '${link[0].toUpperCase()}${link.substring(1)}',
+        held: true,
+      ),
+  ],
+  confirmedAt: '0d5e4ee',
+  stale: stale,
+  flag: flag,
+);
+
+BrainDto brainOf(
+  List<BrainEntryDto> entries, {
+  List<BrokenPageDto> broken = const [],
+  bool changed = true,
+}) {
+  int count(bool Function(BrainEntryDto) test) => entries.where(test).length;
+  final stale = count((one) => one.stale);
+  final flagged = count((one) => one.flag != null) + broken.length;
+  int kinds(BrainKind kind) => count((one) => one.kind == kind);
+  return BrainDto(
+    entries: entries,
+    broken: broken,
+    counts: [
+      BrainCountDto(
+        filter: BrainFilterChoice.all,
+        count: entries.length + broken.length,
+      ),
+      BrainCountDto(
+        filter: BrainFilterChoice.decisions,
+        count: kinds(BrainKind.decision),
+      ),
+      BrainCountDto(
+        filter: BrainFilterChoice.features,
+        count: kinds(BrainKind.feature),
+      ),
+      BrainCountDto(
+        filter: BrainFilterChoice.lessons,
+        count: kinds(BrainKind.lesson),
+      ),
+      BrainCountDto(
+        filter: BrainFilterChoice.repos,
+        count: kinds(BrainKind.repo),
+      ),
+      BrainCountDto(filter: BrainFilterChoice.stale, count: stale),
+      BrainCountDto(filter: BrainFilterChoice.flagged, count: flagged),
+    ],
+    repos: kinds(BrainKind.repo),
+    stale: stale,
+    flagged: flagged,
+    freshness: 'synced 2 min ago',
+    limit: 600,
+    changed: changed,
+  );
+}
+
+final sampleBrain = brainOf(
+  [
+    brainEntry(
+      'ci-identity',
+      text: 'The roost refuses to work without a git identity.',
+      paths: ['crates/simulation/tests/roost.rs'],
+      links: ['identity', 'try-every-pr'],
+    ),
+    brainEntry(
+      'identity',
+      kind: BrainKind.decision,
+      text: 'Roosts commit as the machine git identity.',
+      links: ['ci-identity'],
+    ),
+    brainEntry(
+      'try-every-pr',
+      kind: BrainKind.decision,
+      text: 'The install trial runs on every PR.',
+      repos: ['plumage', 'homebrew-tap'],
+      links: ['ci-identity'],
+    ),
+    brainEntry(
+      'linear',
+      kind: BrainKind.decision,
+      text: 'Main stays linear.',
+      paths: ['crates/backend/app/src/merging.rs'],
+      stale: true,
+    ),
+    brainEntry(
+      'atlas',
+      kind: BrainKind.feature,
+      text: 'Clusters, focus and lineage views.',
+    ),
+    brainEntry(
+      'pg-tls',
+      text: 'Postgres over TLS uses rustls.',
+      flag: 'over the limit: 812 of 600',
+    ),
+    brainEntry(
+      'plumage',
+      kind: BrainKind.repo,
+      text: 'The server, roost, CLI, TUI and desktop app.',
+      repos: ['plumage'],
+    ),
+  ],
+  broken: [
+    const BrokenPageDto(
+      name: 'hand-edited',
+      title: 'Hand edited',
+      problem: 'the front matter is never closed',
+    ),
+  ],
+);
+
+GraphDto graphOf(
+  List<BrainEntryDto> entries, {
+  GraphScope scope = GraphScope.everything,
+  String? focus,
+}) {
+  final nodes = [
+    for (final entry in entries)
+      if (scope != GraphScope.neighbourhood ||
+          focus == null ||
+          entry.name == focus ||
+          entry.links.any((link) => link.name == focus) ||
+          entries
+              .firstWhere((one) => one.name == focus)
+              .links
+              .any((link) => link.name == entry.name))
+        entry,
+  ];
+  final index = {for (final (at, node) in nodes.indexed) node.name: at};
+  return GraphDto(
+    nodes: [
+      for (final node in nodes)
+        GraphNodeDto(
+          name: node.name,
+          title: node.title,
+          kind: node.kind,
+          radius: node.kind == BrainKind.repo
+              ? 12
+              : 6 + node.links.length * 1.3,
+          links: node.links.length,
+          group: scope == GraphScope.clusters ? 0 : null,
+        ),
+    ],
+    edges: [
+      for (final node in nodes)
+        for (final link in node.links)
+          if (index.containsKey(link.name) &&
+              index[node.name]! < index[link.name]!)
+            GraphEdgeDto(
+              from: index[node.name]!,
+              to: index[link.name]!,
+              shared: false,
+            ),
+    ],
+    groups: scope == GraphScope.clusters ? ['plumage'] : const [],
+    width: 600,
+    height: 560,
+    positions: Float32List.fromList([
+      for (final (at, _) in nodes.indexed) ...[
+        60.0 + (at % 10) * 50,
+        60.0 + (at ~/ 10) * 50,
+      ],
+    ]),
+  );
+}
+
+class FakeBrainDesk implements BrainDesk {
+  FakeBrainDesk({BrainDto? brain, this.failure, this.settleAfter = 3})
+    : brain = brain ?? sampleBrain;
+
+  BrainDto brain;
+  BrainFailure? failure;
+  int settleAfter;
+  final List<String> calls = [];
+  final List<String> searches = [];
+  final List<({int index, double x, double y})> pins = [];
+  final List<({GraphScope scope, GraphClusterBy by, String? focus, int hops})>
+  graphs = [];
+  int steps = 0;
+  GraphDto? built;
+
+  @override
+  Future<BrainResult> load() async {
+    calls.add('load');
+    final problem = failure;
+    return problem == null
+        ? (brain: brain, failure: null)
+        : (brain: null, failure: problem);
+  }
+
+  @override
+  Future<ListResult> list(BrainFilterChoice filter, String query) async {
+    calls.add('list ${filter.name} $query');
+    if (query.isNotEmpty) {
+      searches.add(query);
+    }
+    bool passes(BrainEntryDto entry) => switch (filter) {
+      BrainFilterChoice.all => true,
+      BrainFilterChoice.decisions => entry.kind == BrainKind.decision,
+      BrainFilterChoice.features => entry.kind == BrainKind.feature,
+      BrainFilterChoice.lessons => entry.kind == BrainKind.lesson,
+      BrainFilterChoice.repos => entry.kind == BrainKind.repo,
+      BrainFilterChoice.stale => entry.stale,
+      BrainFilterChoice.flagged => entry.flag != null,
+    };
+    final words = query.toLowerCase();
+    final rows = [
+      for (final entry in brain.entries)
+        if (passes(entry) &&
+            (words.isEmpty ||
+                entry.title.toLowerCase().contains(words) ||
+                entry.text.toLowerCase().contains(words)))
+          BrainRowDto(
+            name: entry.name,
+            how: words.isEmpty ? null : RowHow.related,
+            broken: false,
+          ),
+      if (words.isEmpty &&
+          (filter == BrainFilterChoice.all ||
+              filter == BrainFilterChoice.flagged))
+        for (final page in brain.broken)
+          BrainRowDto(name: page.name, how: null, broken: true),
+    ];
+    return (list: BrainListDto(rows: rows, byMeaning: false), failure: null);
+  }
+
+  @override
+  Future<GraphDto> graph(
+    GraphScope scope,
+    GraphClusterBy by,
+    String? focus,
+    int hops,
+  ) async {
+    graphs.add((scope: scope, by: by, focus: focus, hops: hops));
+    steps = 0;
+    return built = graphOf(brain.entries, scope: scope, focus: focus);
+  }
+
+  @override
+  Future<GraphFrameDto> step() async {
+    steps++;
+    final at = built?.positions ?? Float32List(0);
+    return GraphFrameDto(positions: at, settled: steps >= settleAfter);
+  }
+
+  @override
+  Future<void> pin(int index, double x, double y) async {
+    pins.add((index: index, x: x, y: y));
+  }
+
+  @override
+  Future<void> release() async => calls.add('release');
+
+  @override
+  Future<void> reheat() async {
+    calls.add('reheat');
+    steps = 0;
   }
 }

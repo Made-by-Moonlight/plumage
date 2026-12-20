@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/brain.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -69,7 +70,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1983941500;
+  int get rustContentHash => 90375641;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -106,6 +107,39 @@ abstract class RustLibApi extends BaseApi {
 
   Future<LineageDto> crateApiBoardClientAtlasLineage({
     required BoardClient that,
+  });
+
+  Future<BrainDto> crateApiBoardClientBrain({required BoardClient that});
+
+  Future<GraphDto> crateApiBoardClientBrainGraph({
+    required BoardClient that,
+    required GraphScope scope,
+    required GraphClusterBy by,
+    String? focus,
+    required int hops,
+  });
+
+  Future<void> crateApiBoardClientBrainGraphPin({
+    required BoardClient that,
+    required int index,
+    required double x,
+    required double y,
+  });
+
+  Future<void> crateApiBoardClientBrainGraphReheat({required BoardClient that});
+
+  Future<void> crateApiBoardClientBrainGraphRelease({
+    required BoardClient that,
+  });
+
+  Future<GraphFrameDto> crateApiBoardClientBrainGraphStep({
+    required BoardClient that,
+  });
+
+  Future<BrainListDto> crateApiBoardClientBrainList({
+    required BoardClient that,
+    required BrainFilterChoice filter,
+    required String query,
   });
 
   Future<void> crateApiBoardClientCloseThread({
@@ -456,6 +490,271 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<BrainDto> crateApiBoardClientBrain({required BoardClient that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_brain_dto,
+          decodeErrorData: sse_decode_brain_failure,
+        ),
+        constMeta: kCrateApiBoardClientBrainConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainConstMeta =>
+      const TaskConstMeta(debugName: "BoardClient_brain", argNames: ["that"]);
+
+  @override
+  Future<GraphDto> crateApiBoardClientBrainGraph({
+    required BoardClient that,
+    required GraphScope scope,
+    required GraphClusterBy by,
+    String? focus,
+    required int hops,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_graph_scope(scope, serializer);
+          sse_encode_graph_cluster_by(by, serializer);
+          sse_encode_opt_String(focus, serializer);
+          sse_encode_u_32(hops, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 7,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_graph_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientBrainGraphConstMeta,
+        argValues: [that, scope, by, focus, hops],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainGraphConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_graph",
+        argNames: ["that", "scope", "by", "focus", "hops"],
+      );
+
+  @override
+  Future<void> crateApiBoardClientBrainGraphPin({
+    required BoardClient that,
+    required int index,
+    required double x,
+    required double y,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_u_32(index, serializer);
+          sse_encode_f_32(x, serializer);
+          sse_encode_f_32(y, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientBrainGraphPinConstMeta,
+        argValues: [that, index, x, y],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainGraphPinConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_graph_pin",
+        argNames: ["that", "index", "x", "y"],
+      );
+
+  @override
+  Future<void> crateApiBoardClientBrainGraphReheat({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientBrainGraphReheatConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainGraphReheatConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_graph_reheat",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<void> crateApiBoardClientBrainGraphRelease({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientBrainGraphReleaseConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainGraphReleaseConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_graph_release",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<GraphFrameDto> crateApiBoardClientBrainGraphStep({
+    required BoardClient that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_graph_frame_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiBoardClientBrainGraphStepConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainGraphStepConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_graph_step",
+        argNames: ["that"],
+      );
+
+  @override
+  Future<BrainListDto> crateApiBoardClientBrainList({
+    required BoardClient that,
+    required BrainFilterChoice filter,
+    required String query,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_brain_filter_choice(filter, serializer);
+          sse_encode_String(query, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_brain_list_dto,
+          decodeErrorData: sse_decode_brain_failure,
+        ),
+        constMeta: kCrateApiBoardClientBrainListConstMeta,
+        argValues: [that, filter, query],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientBrainListConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_brain_list",
+        argNames: ["that", "filter", "query"],
+      );
+
+  @override
   Future<void> crateApiBoardClientCloseThread({
     required BoardClient that,
     required String thread,
@@ -474,7 +773,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 13,
             port: port_,
           );
         },
@@ -505,7 +804,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 14,
             port: port_,
           );
         },
@@ -547,7 +846,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 15,
             port: port_,
           );
         },
@@ -585,7 +884,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 16,
             port: port_,
           );
         },
@@ -619,7 +918,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 17,
             port: port_,
           );
         },
@@ -656,7 +955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 11,
+            funcId: 18,
             port: port_,
           );
         },
@@ -694,7 +993,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 19,
             port: port_,
           );
         },
@@ -734,7 +1033,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 20,
             port: port_,
           );
         },
@@ -774,7 +1073,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 21,
             port: port_,
           );
         },
@@ -814,7 +1113,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 22,
             port: port_,
           );
         },
@@ -854,7 +1153,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 16,
+            funcId: 23,
             port: port_,
           );
         },
@@ -892,7 +1191,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 24,
             port: port_,
           );
         },
@@ -925,7 +1224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 18,
+            funcId: 25,
             port: port_,
           );
         },
@@ -958,7 +1257,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 26,
             port: port_,
           );
         },
@@ -992,7 +1291,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1025,7 +1324,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1058,7 +1357,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1098,7 +1397,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1138,7 +1437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1178,7 +1477,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1218,7 +1517,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1255,7 +1554,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1291,7 +1590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1329,7 +1628,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1363,7 +1662,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1405,7 +1704,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1445,7 +1744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1482,7 +1781,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 33,
+              funcId: 40,
               port: port_,
             );
           },
@@ -1523,7 +1822,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1553,7 +1852,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1581,7 +1880,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 43,
             port: port_,
           );
         },
@@ -1802,6 +2101,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RowHow dco_decode_box_autoadd_row_how(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_row_how(raw);
+  }
+
+  @protected
   RulingInput dco_decode_box_autoadd_ruling_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_ruling_input(raw);
@@ -1814,9 +2119,146 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_withdrawn_dto(raw);
+  }
+
+  @protected
+  BrainCountDto dco_decode_brain_count_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return BrainCountDto(
+      filter: dco_decode_brain_filter_choice(arr[0]),
+      count: dco_decode_u_32(arr[1]),
+    );
+  }
+
+  @protected
+  BrainDto dco_decode_brain_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return BrainDto(
+      entries: dco_decode_list_brain_entry_dto(arr[0]),
+      broken: dco_decode_list_broken_page_dto(arr[1]),
+      counts: dco_decode_list_brain_count_dto(arr[2]),
+      repos: dco_decode_u_32(arr[3]),
+      stale: dco_decode_u_32(arr[4]),
+      flagged: dco_decode_u_32(arr[5]),
+      freshness: dco_decode_String(arr[6]),
+      limit: dco_decode_u_32(arr[7]),
+      changed: dco_decode_bool(arr[8]),
+    );
+  }
+
+  @protected
+  BrainEntryDto dco_decode_brain_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 12)
+      throw Exception('unexpected arr length: expect 12 but see ${arr.length}');
+    return BrainEntryDto(
+      name: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      kind: dco_decode_brain_kind(arr[2]),
+      text: dco_decode_String(arr[3]),
+      size: dco_decode_u_32(arr[4]),
+      repos: dco_decode_list_String(arr[5]),
+      paths: dco_decode_list_String(arr[6]),
+      tags: dco_decode_list_String(arr[7]),
+      links: dco_decode_list_brain_link_dto(arr[8]),
+      confirmedAt: dco_decode_String(arr[9]),
+      stale: dco_decode_bool(arr[10]),
+      flag: dco_decode_opt_String(arr[11]),
+    );
+  }
+
+  @protected
+  BrainFailure dco_decode_brain_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return BrainFailure(problem: dco_decode_brain_problem(arr[0]));
+  }
+
+  @protected
+  BrainFilterChoice dco_decode_brain_filter_choice(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return BrainFilterChoice.values[raw as int];
+  }
+
+  @protected
+  BrainKind dco_decode_brain_kind(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return BrainKind.values[raw as int];
+  }
+
+  @protected
+  BrainLinkDto dco_decode_brain_link_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return BrainLinkDto(
+      name: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      held: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  BrainListDto dco_decode_brain_list_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return BrainListDto(
+      rows: dco_decode_list_brain_row_dto(arr[0]),
+      byMeaning: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
+  BrainProblem dco_decode_brain_problem(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return BrainProblem.values[raw as int];
+  }
+
+  @protected
+  BrainRowDto dco_decode_brain_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return BrainRowDto(
+      name: dco_decode_String(arr[0]),
+      how: dco_decode_opt_box_autoadd_row_how(arr[1]),
+      broken: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  BrokenPageDto dco_decode_broken_page_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return BrokenPageDto(
+      name: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      problem: dco_decode_String(arr[2]),
+    );
   }
 
   @protected
@@ -2070,6 +2512,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double dco_decode_f_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as double;
+  }
+
+  @protected
   FilingInput dco_decode_filing_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2092,6 +2540,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       neighbours: dco_decode_list_neighbour_dto(arr[1]),
       links: dco_decode_list_area_link_dto(arr[2]),
     );
+  }
+
+  @protected
+  GraphClusterBy dco_decode_graph_cluster_by(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return GraphClusterBy.values[raw as int];
+  }
+
+  @protected
+  GraphDto dco_decode_graph_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return GraphDto(
+      nodes: dco_decode_list_graph_node_dto(arr[0]),
+      edges: dco_decode_list_graph_edge_dto(arr[1]),
+      groups: dco_decode_list_String(arr[2]),
+      width: dco_decode_f_32(arr[3]),
+      height: dco_decode_f_32(arr[4]),
+      positions: dco_decode_list_prim_f_32_strict(arr[5]),
+    );
+  }
+
+  @protected
+  GraphEdgeDto dco_decode_graph_edge_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return GraphEdgeDto(
+      from: dco_decode_u_32(arr[0]),
+      to: dco_decode_u_32(arr[1]),
+      shared: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
+  GraphFrameDto dco_decode_graph_frame_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return GraphFrameDto(
+      positions: dco_decode_list_prim_f_32_strict(arr[0]),
+      settled: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
+  GraphNodeDto dco_decode_graph_node_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return GraphNodeDto(
+      name: dco_decode_String(arr[0]),
+      title: dco_decode_String(arr[1]),
+      kind: dco_decode_brain_kind(arr[2]),
+      radius: dco_decode_f_32(arr[3]),
+      links: dco_decode_u_32(arr[4]),
+      group: dco_decode_opt_box_autoadd_u_32(arr[5]),
+    );
+  }
+
+  @protected
+  GraphScope dco_decode_graph_scope(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return GraphScope.values[raw as int];
   }
 
   @protected
@@ -2230,6 +2747,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<BrainCountDto> dco_decode_list_brain_count_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_brain_count_dto).toList();
+  }
+
+  @protected
+  List<BrainEntryDto> dco_decode_list_brain_entry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_brain_entry_dto).toList();
+  }
+
+  @protected
+  List<BrainLinkDto> dco_decode_list_brain_link_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_brain_link_dto).toList();
+  }
+
+  @protected
+  List<BrainRowDto> dco_decode_list_brain_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_brain_row_dto).toList();
+  }
+
+  @protected
+  List<BrokenPageDto> dco_decode_list_broken_page_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_broken_page_dto).toList();
+  }
+
+  @protected
   List<CardDto> dco_decode_list_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_card_dto).toList();
@@ -2269,6 +2816,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<EntryDto> dco_decode_list_entry_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_entry_dto).toList();
+  }
+
+  @protected
+  List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_graph_edge_dto).toList();
+  }
+
+  @protected
+  List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_graph_node_dto).toList();
   }
 
   @protected
@@ -2317,6 +2876,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<PriceDto> dco_decode_list_price_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_price_dto).toList();
+  }
+
+  @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as Float32List;
   }
 
   @protected
@@ -2460,6 +3025,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_row_how(raw);
+  }
+
+  @protected
   RulingInput? dco_decode_opt_box_autoadd_ruling_input(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_ruling_input(raw);
@@ -2469,6 +3040,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_statement_dto(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
   }
 
   @protected
@@ -2683,6 +3260,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       label: dco_decode_String(arr[0]),
       value: dco_decode_String(arr[1]),
     );
+  }
+
+  @protected
+  RowHow dco_decode_row_how(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return RowHow.values[raw as int];
   }
 
   @protected
@@ -3083,6 +3666,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RowHow sse_decode_box_autoadd_row_how(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_row_how(deserializer));
+  }
+
+  @protected
   RulingInput sse_decode_box_autoadd_ruling_input(
     SseDeserializer deserializer,
   ) {
@@ -3099,11 +3688,150 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_32(deserializer));
+  }
+
+  @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_withdrawn_dto(deserializer));
+  }
+
+  @protected
+  BrainCountDto sse_decode_brain_count_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_filter = sse_decode_brain_filter_choice(deserializer);
+    var var_count = sse_decode_u_32(deserializer);
+    return BrainCountDto(filter: var_filter, count: var_count);
+  }
+
+  @protected
+  BrainDto sse_decode_brain_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_entries = sse_decode_list_brain_entry_dto(deserializer);
+    var var_broken = sse_decode_list_broken_page_dto(deserializer);
+    var var_counts = sse_decode_list_brain_count_dto(deserializer);
+    var var_repos = sse_decode_u_32(deserializer);
+    var var_stale = sse_decode_u_32(deserializer);
+    var var_flagged = sse_decode_u_32(deserializer);
+    var var_freshness = sse_decode_String(deserializer);
+    var var_limit = sse_decode_u_32(deserializer);
+    var var_changed = sse_decode_bool(deserializer);
+    return BrainDto(
+      entries: var_entries,
+      broken: var_broken,
+      counts: var_counts,
+      repos: var_repos,
+      stale: var_stale,
+      flagged: var_flagged,
+      freshness: var_freshness,
+      limit: var_limit,
+      changed: var_changed,
+    );
+  }
+
+  @protected
+  BrainEntryDto sse_decode_brain_entry_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_kind = sse_decode_brain_kind(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    var var_size = sse_decode_u_32(deserializer);
+    var var_repos = sse_decode_list_String(deserializer);
+    var var_paths = sse_decode_list_String(deserializer);
+    var var_tags = sse_decode_list_String(deserializer);
+    var var_links = sse_decode_list_brain_link_dto(deserializer);
+    var var_confirmedAt = sse_decode_String(deserializer);
+    var var_stale = sse_decode_bool(deserializer);
+    var var_flag = sse_decode_opt_String(deserializer);
+    return BrainEntryDto(
+      name: var_name,
+      title: var_title,
+      kind: var_kind,
+      text: var_text,
+      size: var_size,
+      repos: var_repos,
+      paths: var_paths,
+      tags: var_tags,
+      links: var_links,
+      confirmedAt: var_confirmedAt,
+      stale: var_stale,
+      flag: var_flag,
+    );
+  }
+
+  @protected
+  BrainFailure sse_decode_brain_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_problem = sse_decode_brain_problem(deserializer);
+    return BrainFailure(problem: var_problem);
+  }
+
+  @protected
+  BrainFilterChoice sse_decode_brain_filter_choice(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return BrainFilterChoice.values[inner];
+  }
+
+  @protected
+  BrainKind sse_decode_brain_kind(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return BrainKind.values[inner];
+  }
+
+  @protected
+  BrainLinkDto sse_decode_brain_link_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_held = sse_decode_bool(deserializer);
+    return BrainLinkDto(name: var_name, title: var_title, held: var_held);
+  }
+
+  @protected
+  BrainListDto sse_decode_brain_list_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_rows = sse_decode_list_brain_row_dto(deserializer);
+    var var_byMeaning = sse_decode_bool(deserializer);
+    return BrainListDto(rows: var_rows, byMeaning: var_byMeaning);
+  }
+
+  @protected
+  BrainProblem sse_decode_brain_problem(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return BrainProblem.values[inner];
+  }
+
+  @protected
+  BrainRowDto sse_decode_brain_row_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_how = sse_decode_opt_box_autoadd_row_how(deserializer);
+    var var_broken = sse_decode_bool(deserializer);
+    return BrainRowDto(name: var_name, how: var_how, broken: var_broken);
+  }
+
+  @protected
+  BrokenPageDto sse_decode_broken_page_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_problem = sse_decode_String(deserializer);
+    return BrokenPageDto(
+      name: var_name,
+      title: var_title,
+      problem: var_problem,
+    );
   }
 
   @protected
@@ -3390,6 +4118,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  double sse_decode_f_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getFloat32();
+  }
+
+  @protected
   FilingInput sse_decode_filing_input(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_title = sse_decode_String(deserializer);
@@ -3408,6 +4142,75 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       neighbours: var_neighbours,
       links: var_links,
     );
+  }
+
+  @protected
+  GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return GraphClusterBy.values[inner];
+  }
+
+  @protected
+  GraphDto sse_decode_graph_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_nodes = sse_decode_list_graph_node_dto(deserializer);
+    var var_edges = sse_decode_list_graph_edge_dto(deserializer);
+    var var_groups = sse_decode_list_String(deserializer);
+    var var_width = sse_decode_f_32(deserializer);
+    var var_height = sse_decode_f_32(deserializer);
+    var var_positions = sse_decode_list_prim_f_32_strict(deserializer);
+    return GraphDto(
+      nodes: var_nodes,
+      edges: var_edges,
+      groups: var_groups,
+      width: var_width,
+      height: var_height,
+      positions: var_positions,
+    );
+  }
+
+  @protected
+  GraphEdgeDto sse_decode_graph_edge_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_from = sse_decode_u_32(deserializer);
+    var var_to = sse_decode_u_32(deserializer);
+    var var_shared = sse_decode_bool(deserializer);
+    return GraphEdgeDto(from: var_from, to: var_to, shared: var_shared);
+  }
+
+  @protected
+  GraphFrameDto sse_decode_graph_frame_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_positions = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_settled = sse_decode_bool(deserializer);
+    return GraphFrameDto(positions: var_positions, settled: var_settled);
+  }
+
+  @protected
+  GraphNodeDto sse_decode_graph_node_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
+    var var_kind = sse_decode_brain_kind(deserializer);
+    var var_radius = sse_decode_f_32(deserializer);
+    var var_links = sse_decode_u_32(deserializer);
+    var var_group = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return GraphNodeDto(
+      name: var_name,
+      title: var_title,
+      kind: var_kind,
+      radius: var_radius,
+      links: var_links,
+      group: var_group,
+    );
+  }
+
+  @protected
+  GraphScope sse_decode_graph_scope(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return GraphScope.values[inner];
   }
 
   @protected
@@ -3592,6 +4395,76 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<BrainCountDto> sse_decode_list_brain_count_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BrainCountDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_brain_count_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BrainEntryDto> sse_decode_list_brain_entry_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BrainEntryDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_brain_entry_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BrainLinkDto> sse_decode_list_brain_link_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BrainLinkDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_brain_link_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BrainRowDto> sse_decode_list_brain_row_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BrainRowDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_brain_row_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BrokenPageDto> sse_decode_list_broken_page_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BrokenPageDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_broken_page_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -3673,6 +4546,34 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <EntryDto>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_entry_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <GraphEdgeDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_graph_edge_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<GraphNodeDto> sse_decode_list_graph_node_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <GraphNodeDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_graph_node_dto(deserializer));
     }
     return ans_;
   }
@@ -3783,6 +4684,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_price_dto(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getFloat32List(len_);
   }
 
   @protected
@@ -4040,6 +4948,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_row_how(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   RulingInput? sse_decode_opt_box_autoadd_ruling_input(
     SseDeserializer deserializer,
   ) {
@@ -4060,6 +4979,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_statement_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_32(deserializer));
     } else {
       return null;
     }
@@ -4302,6 +5232,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_label = sse_decode_String(deserializer);
     var var_value = sse_decode_String(deserializer);
     return RowDto(label: var_label, value: var_value);
+  }
+
+  @protected
+  RowHow sse_decode_row_how(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return RowHow.values[inner];
   }
 
   @protected
@@ -4716,6 +5653,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_row_how(RowHow self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_row_how(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_ruling_input(
     RulingInput self,
     SseSerializer serializer,
@@ -4734,12 +5677,123 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_withdrawn_dto(
     WithdrawnDto self,
     SseSerializer serializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_withdrawn_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_count_dto(
+    BrainCountDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_brain_filter_choice(self.filter, serializer);
+    sse_encode_u_32(self.count, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_dto(BrainDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_brain_entry_dto(self.entries, serializer);
+    sse_encode_list_broken_page_dto(self.broken, serializer);
+    sse_encode_list_brain_count_dto(self.counts, serializer);
+    sse_encode_u_32(self.repos, serializer);
+    sse_encode_u_32(self.stale, serializer);
+    sse_encode_u_32(self.flagged, serializer);
+    sse_encode_String(self.freshness, serializer);
+    sse_encode_u_32(self.limit, serializer);
+    sse_encode_bool(self.changed, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_entry_dto(
+    BrainEntryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_brain_kind(self.kind, serializer);
+    sse_encode_String(self.text, serializer);
+    sse_encode_u_32(self.size, serializer);
+    sse_encode_list_String(self.repos, serializer);
+    sse_encode_list_String(self.paths, serializer);
+    sse_encode_list_String(self.tags, serializer);
+    sse_encode_list_brain_link_dto(self.links, serializer);
+    sse_encode_String(self.confirmedAt, serializer);
+    sse_encode_bool(self.stale, serializer);
+    sse_encode_opt_String(self.flag, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_failure(BrainFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_brain_problem(self.problem, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_filter_choice(
+    BrainFilterChoice self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_kind(BrainKind self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_link_dto(BrainLinkDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_bool(self.held, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_list_dto(BrainListDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_brain_row_dto(self.rows, serializer);
+    sse_encode_bool(self.byMeaning, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_problem(BrainProblem self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_brain_row_dto(BrainRowDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_opt_box_autoadd_row_how(self.how, serializer);
+    sse_encode_bool(self.broken, serializer);
+  }
+
+  @protected
+  void sse_encode_broken_page_dto(
+    BrokenPageDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_String(self.problem, serializer);
   }
 
   @protected
@@ -4931,6 +5985,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_f_32(double self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putFloat32(self);
+  }
+
+  @protected
   void sse_encode_filing_input(FilingInput self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.title, serializer);
@@ -4943,6 +6003,61 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_area_dto(self.area, serializer);
     sse_encode_list_neighbour_dto(self.neighbours, serializer);
     sse_encode_list_area_link_dto(self.links, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_cluster_by(
+    GraphClusterBy self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_dto(GraphDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_graph_node_dto(self.nodes, serializer);
+    sse_encode_list_graph_edge_dto(self.edges, serializer);
+    sse_encode_list_String(self.groups, serializer);
+    sse_encode_f_32(self.width, serializer);
+    sse_encode_f_32(self.height, serializer);
+    sse_encode_list_prim_f_32_strict(self.positions, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_edge_dto(GraphEdgeDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_32(self.from, serializer);
+    sse_encode_u_32(self.to, serializer);
+    sse_encode_bool(self.shared, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_frame_dto(
+    GraphFrameDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_list_prim_f_32_strict(self.positions, serializer);
+    sse_encode_bool(self.settled, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_node_dto(GraphNodeDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.name, serializer);
+    sse_encode_String(self.title, serializer);
+    sse_encode_brain_kind(self.kind, serializer);
+    sse_encode_f_32(self.radius, serializer);
+    sse_encode_u_32(self.links, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.group, serializer);
+  }
+
+  @protected
+  void sse_encode_graph_scope(GraphScope self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -5069,6 +6184,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_brain_count_dto(
+    List<BrainCountDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_brain_count_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_brain_entry_dto(
+    List<BrainEntryDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_brain_entry_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_brain_link_dto(
+    List<BrainLinkDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_brain_link_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_brain_row_dto(
+    List<BrainRowDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_brain_row_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_broken_page_dto(
+    List<BrokenPageDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_broken_page_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_i_32(self.length, serializer);
@@ -5146,6 +6321,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_entry_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_graph_edge_dto(
+    List<GraphEdgeDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_graph_edge_dto(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_graph_node_dto(
+    List<GraphNodeDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_graph_node_dto(item, serializer);
     }
   }
 
@@ -5243,6 +6442,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_price_dto(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putFloat32List(self);
   }
 
   @protected
@@ -5482,6 +6691,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_row_how(
+    RowHow? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_row_how(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_ruling_input(
     RulingInput? self,
     SseSerializer serializer,
@@ -5504,6 +6726,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_statement_dto(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_32(self, serializer);
     }
   }
 
@@ -5692,6 +6924,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_row_how(RowHow self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_ruling_input(RulingInput self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.decided, serializer);
@@ -5873,6 +7111,51 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<LineageDto> atlasLineage() =>
       RustLib.instance.api.crateApiBoardClientAtlasLineage(that: this);
+
+  Future<BrainDto> brain() =>
+      RustLib.instance.api.crateApiBoardClientBrain(that: this);
+
+  Future<GraphDto> brainGraph({
+    required GraphScope scope,
+    required GraphClusterBy by,
+    String? focus,
+    required int hops,
+  }) => RustLib.instance.api.crateApiBoardClientBrainGraph(
+    that: this,
+    scope: scope,
+    by: by,
+    focus: focus,
+    hops: hops,
+  );
+
+  Future<void> brainGraphPin({
+    required int index,
+    required double x,
+    required double y,
+  }) => RustLib.instance.api.crateApiBoardClientBrainGraphPin(
+    that: this,
+    index: index,
+    x: x,
+    y: y,
+  );
+
+  Future<void> brainGraphReheat() =>
+      RustLib.instance.api.crateApiBoardClientBrainGraphReheat(that: this);
+
+  Future<void> brainGraphRelease() =>
+      RustLib.instance.api.crateApiBoardClientBrainGraphRelease(that: this);
+
+  Future<GraphFrameDto> brainGraphStep() =>
+      RustLib.instance.api.crateApiBoardClientBrainGraphStep(that: this);
+
+  Future<BrainListDto> brainList({
+    required BrainFilterChoice filter,
+    required String query,
+  }) => RustLib.instance.api.crateApiBoardClientBrainList(
+    that: this,
+    filter: filter,
+    query: query,
+  );
 
   Future<void> closeThread({required String thread, required bool reopen}) =>
       RustLib.instance.api.crateApiBoardClientCloseThread(

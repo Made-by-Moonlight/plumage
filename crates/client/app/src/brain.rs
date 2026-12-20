@@ -1,5 +1,6 @@
 use std::future::Future;
 
+use plumage_client_domain::{BrainView, Found, How, Match};
 use plumage_kernel::{
     BrainEntry, BrainFreshness, BrainOverlap, CommitId, EntryDraft, EntryName, Fault,
     FeatureSummary, ItemName, Line, PlumeName, RepoName, Tag, ThreadDecision,
@@ -58,6 +59,9 @@ pub struct BrainSearchHit {
 pub struct BrainSearch {
     pub hits: Vec<BrainSearchHit>,
     pub freshness: BrainFreshness,
+    /// False when only keywords and exact matches ranked the hits, because the embedding model
+    /// could not be used.
+    pub by_meaning: bool,
 }
 
 /// Everything a designer gets from the brain and across design threads.
@@ -118,6 +122,9 @@ pub enum BrainApiError {
 
 /// The brain service on the server. Implemented over gRPC in `client/adapters/api`.
 pub trait BrainApi: Send + Sync {
+    /// Every page of the server's local copy of the brain, with the pages that will not read.
+    fn list_brain(&self) -> impl Future<Output = Result<BrainView, BrainApiError>> + Send;
+
     fn search_brain(
         &self,
         query: &str,
@@ -155,4 +162,98 @@ pub trait BrainApi: Send + Sync {
         commit: &CommitId,
         author: &BrainAuthor,
     ) -> impl Future<Output = Result<BrainWriteOutcome, BrainApiError>> + Send;
+}
+
+/// The most entries a search on the brain screen brings back.
+pub const MOST_FOUND: usize = 200;
+
+/// Loading the brain failed.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadBrainError {
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("this server keeps no brain")]
+    NoBrain,
+    #[error("the server cannot reach its brain")]
+    BrainUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Searching the brain failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SearchEntriesError {
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("this server keeps no brain")]
+    NoBrain,
+    #[error("the server cannot reach its brain")]
+    BrainUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// What a person does with the brain: read it and search it.
+pub struct BrainActions<'a, A> {
+    pub api: &'a A,
+}
+
+impl<A: BrainApi> BrainActions<'_, A> {
+    pub async fn load(&self) -> Result<BrainView, LoadBrainError> {
+        self.api.list_brain().await.map_err(|error| match error {
+            BrainApiError::Unreachable(fault) => LoadBrainError::ServerUnreachable(fault),
+            BrainApiError::Unimplemented => LoadBrainError::NoBrain,
+            BrainApiError::BrainUnavailable => LoadBrainError::BrainUnavailable,
+            BrainApiError::BadResponse(fault) => LoadBrainError::ServerMisbehaved(Some(fault)),
+            BrainApiError::TooLong { .. }
+            | BrainApiError::NoRepo
+            | BrainApiError::NotFound(_)
+            | BrainApiError::BrokenPage(_)
+            | BrainApiError::InvalidFields(_)
+            | BrainApiError::BrainUnreachable => LoadBrainError::ServerMisbehaved(None),
+        })
+    }
+
+    /// What the words find, or `None` for words that are blank, which find nothing in particular.
+    pub async fn search(&self, query: &str) -> Result<Option<Found>, SearchEntriesError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(None);
+        }
+        let found =
+            self.api
+                .search_brain(query, MOST_FOUND)
+                .await
+                .map_err(|error| match error {
+                    BrainApiError::Unreachable(fault) => {
+                        SearchEntriesError::ServerUnreachable(fault)
+                    }
+                    BrainApiError::Unimplemented => SearchEntriesError::NoBrain,
+                    BrainApiError::BrainUnavailable => SearchEntriesError::BrainUnavailable,
+                    BrainApiError::BadResponse(fault) => {
+                        SearchEntriesError::ServerMisbehaved(Some(fault))
+                    }
+                    BrainApiError::TooLong { .. }
+                    | BrainApiError::NoRepo
+                    | BrainApiError::NotFound(_)
+                    | BrainApiError::BrokenPage(_)
+                    | BrainApiError::InvalidFields(_)
+                    | BrainApiError::BrainUnreachable => SearchEntriesError::ServerMisbehaved(None),
+                })?;
+        Ok(Some(Found {
+            matches: found
+                .hits
+                .into_iter()
+                .map(|hit| Match {
+                    name: hit.entry.name,
+                    how: if hit.exact {
+                        How::NamesTheSearch
+                    } else {
+                        How::Related
+                    },
+                })
+                .collect(),
+            by_meaning: found.by_meaning,
+        }))
+    }
 }
