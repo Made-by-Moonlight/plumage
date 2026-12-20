@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
-    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder,
-    ReadingOrder, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
-    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
+    ReadOrder, ReadingOrder, RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName, PlumeName, RepoName};
 
@@ -78,6 +78,7 @@ struct World {
     resume_failures: VecDeque<ResumeError>,
     save_failures: VecDeque<SaveError>,
     submit_failures: VecDeque<SaveError>,
+    reach_failures: VecDeque<ReachError>,
     publish_failures: VecDeque<PublishError>,
     delete_failures: VecDeque<DeleteBranchError>,
     review_failures: VecDeque<ReviewError>,
@@ -431,6 +432,24 @@ impl FakeWorkspaces {
         self.world().submit_failures.push_back(error);
     }
 
+    pub fn merge_default(&self, workspace: &Path, repo: &RepoName) -> Option<CommitId> {
+        let mut world = self.world();
+        let default = world.repos.get(repo)?.remote.get(DEFAULT_BRANCH)?.clone();
+        let desk = world.desks.get_mut(workspace)?;
+        let (head, files) = (desk.head.clone(), desk.files.clone());
+        let commit = world.add(Commit {
+            parents: vec![head, default],
+            files,
+            submitted: false,
+        })?;
+        world.desks.get_mut(workspace)?.head = commit.clone();
+        Some(commit)
+    }
+
+    pub fn fail_next_reach(&self, error: ReachError) {
+        self.world().reach_failures.push_back(error);
+    }
+
     pub fn fail_next_publish(&self, error: PublishError) {
         self.world().publish_failures.push_back(error);
     }
@@ -667,6 +686,54 @@ impl FakeWorkspaces {
             Some(error) => Err(error),
             None => Ok(world.submit_work(place).unwrap_or_default()),
         }
+    }
+
+    fn reach_now(&self, place: &Place) -> Result<Reach, ReachError> {
+        let mut world = self.world();
+        world.calls.push("reach");
+        if let Some(error) = world.reach_failures.pop_front() {
+            return Err(error);
+        }
+        let held = world.desks.get(&path_of(&place.plume, &place.repo));
+        let Some(desk) = held.filter(|desk| matches!(desk.used_for, Use::Work(_))) else {
+            return Ok(Reach::default());
+        };
+        let default = world
+            .repos
+            .get(&place.repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let Some(default) = default else {
+            return Ok(Reach::default());
+        };
+        let there = world.history(&default);
+        let common: Vec<CommitId> = world
+            .history(&desk.head)
+            .into_iter()
+            .filter(|commit| there.contains(commit))
+            .collect();
+        let base = common
+            .iter()
+            .find(|commit| {
+                common
+                    .iter()
+                    .all(|other| other == *commit || !world.history(other).contains(commit))
+            })
+            .map(|commit| world.files(commit))
+            .unwrap_or_default();
+        let differing = |now: &Files| -> Vec<String> {
+            let names: BTreeSet<&String> = base.keys().chain(now.keys()).collect();
+            names
+                .into_iter()
+                .filter(|name| base.get(*name) != now.get(*name))
+                .cloned()
+                .collect()
+        };
+        Ok(Reach {
+            own: differing(&desk.files),
+            main: differing(&world.files(&default)),
+            default: Some(default),
+        })
     }
 
     fn publish_now(
@@ -990,6 +1057,14 @@ impl Workspaces for FakeWorkspaces {
         place: &Place,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
         ready(self.save_submitted_now(place))
+    }
+
+    fn reach(
+        &self,
+        place: &Place,
+        _fresh: Option<&RemoteAddress>,
+    ) -> impl Future<Output = Result<Reach, ReachError>> + Send {
+        ready(self.reach_now(place))
     }
 
     fn publish(

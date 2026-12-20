@@ -85,6 +85,7 @@ pub async fn run<W: Workspaces, H: Hands>(
     scene
         .submitted_work_is_kept_without_a_saved_branch()
         .await?;
+    scene.reach_names_what_each_side_changed().await?;
     scene.publishing_never_overwrites().await?;
     scene.merged_branches_are_deleted().await?;
     scene.a_start_must_exist().await?;
@@ -481,6 +482,72 @@ impl<W: Workspaces, H: Hands> Scene<'_, W, H> {
         let next = self.prepare("between", StartFrom::DefaultBranch).await?;
         work_of(&next.leftovers)?;
         Ok(())
+    }
+
+    async fn reach_names_what_each_side_changed(&self) -> Result<(), Breach> {
+        let held = self.prepare("reaching", StartFrom::DefaultBranch).await?;
+        let clean = must(
+            self.workspaces.reach(&self.place(), None).await,
+            "a clean workspace has a reach",
+        )?;
+        ensure(
+            clean.own.is_empty() && clean.main.is_empty(),
+            "a clean workspace changes nothing",
+            &clean,
+        )?;
+        self.hands.write(&held.path, "reach-mine", "1");
+        self.hands.write(&held.path, "reach-shared", "mine");
+        self.land("reach-shared", "theirs")?;
+        let tip = self.land("reach-theirs", "2")?;
+        let stale = must(
+            self.workspaces.reach(&self.place(), None).await,
+            "uncommitted changes have a reach",
+        )?;
+        ensure(
+            stale.own == ["reach-mine", "reach-shared"],
+            "uncommitted files count as changed",
+            &stale,
+        )?;
+        let fresh = must(
+            self.workspaces
+                .reach(&self.place(), Some(&self.repo.remote))
+                .await,
+            "a reach can ask the remote first",
+        )?;
+        ensure(
+            fresh.own == ["reach-mine", "reach-shared"]
+                && fresh.main.contains(&"reach-theirs".to_owned())
+                && fresh.contested() == ["reach-shared"],
+            "the reach names what each side changed and where they meet",
+            &fresh,
+        )?;
+        ensure(
+            fresh.default.as_ref() == Some(&tip),
+            "the reach names the default branch's tip",
+            &fresh,
+        )?;
+        ensure(
+            self.hands.read(&held.path, "reach-mine").as_deref() == Some("1"),
+            "reading the reach leaves the workspace alone",
+            &fresh,
+        )?;
+        let idle = must(
+            self.workspaces
+                .reach(
+                    &Place {
+                        plume: self.other.clone(),
+                        repo: self.repo.name.clone(),
+                    },
+                    None,
+                )
+                .await,
+            "a plume without work has a reach",
+        )?;
+        ensure(
+            idle.own.is_empty() && idle.main.is_empty(),
+            "a plume without work changes nothing",
+            &idle,
+        )
     }
 
     async fn publishing_never_overwrites(&self) -> Result<(), Breach> {

@@ -15,7 +15,9 @@ use super::session::{
     SubmitWorkError, Whoami, WhoamiError, WithdrawError,
 };
 use crate::check::last_of;
-use crate::{BoardApi, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, Workspaces};
+use crate::{
+    BoardApi, Crossing, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, Workspaces,
+};
 
 const MOST_NOTES: usize = 20;
 const MOST_LEFTOVER_LINES: usize = 100;
@@ -228,6 +230,22 @@ fn submission_refused(error: &SubmitWorkError) -> String {
              revert is still open in your folder. Run `git status`. Either resolve the conflicts \
              and commit, or abort it. Then run the item's checks and call `submit` again."
             .to_owned(),
+        SubmitWorkError::MainMoved { files, default } => format!(
+            "Not submitted, because the default branch changed {} of the files you changed since \
+             you started: {}. Merging your work there would conflict. Run `git fetch origin`, \
+             then `git merge {default}` on your branch, resolve the conflicts keeping both sides' \
+             intent, run the item's checks again, and call `submit` again.",
+            files.len(),
+            files.join(", ")
+        ),
+        SubmitWorkError::NotReached(why) => format!(
+            "{} Make the same call again. If it fails three times in a row, call `release` and \
+             say why.",
+            because(
+                "Not submitted, because it could not be read whether the default branch has moved on",
+                why
+            )
+        ),
         SubmitWorkError::VerdictMissing => "Not submitted, because you are the verifier and gave \
              no verdict. Call `submit` again with `verdict` set to `pass` or `fail`, and your \
              reason for each point in `summary`."
@@ -932,6 +950,7 @@ fn brief(assignment: &Assignment) -> String {
         ),
     };
     text.push_str(&reads_text(&assignment.reads));
+    text.push_str(&crossings_text(&assignment.crossings));
     if assignment.decision.is_some() {
         let verifying = matches!(assignment.job, Job::Verify { .. }) && to_explain.is_none();
         text.push_str(if verifying {
@@ -990,6 +1009,20 @@ fn brief(assignment: &Assignment) -> String {
     text.push_str("\n\n");
     text.push_str(&content.0);
     text
+}
+
+fn crossings_text(crossings: &[Crossing]) -> String {
+    if crossings.is_empty() {
+        return String::new();
+    }
+    let others: Vec<String> = crossings.iter().map(Crossing::words).collect();
+    format!(
+        "\n\nOther plumes work on files you may change too: {}. Touch those files only as far as \
+         your outcome needs, and do not reformat or move code in them. Whoever of you submits later \
+         must merge the latest default branch into their work first, and `submit` says if that is \
+         still to do.",
+        others.join("; ")
+    )
 }
 
 fn build_steps(

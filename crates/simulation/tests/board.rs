@@ -678,6 +678,7 @@ mod board {
             (ReleaseReason::AskedQuestion, Some("a".to_owned())),
             (ReleaseReason::PausedTooLong, Some("a".to_owned())),
             (ReleaseReason::PlumeRemoved, Some("a".to_owned())),
+            (ReleaseReason::Overlapping, None),
         ] {
             let world = World::start();
             world.add_here("a").await;

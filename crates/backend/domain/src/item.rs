@@ -779,11 +779,13 @@ mod tests {
     #[test]
     fn giving_up_is_remembered_for_each_plume() {
         let mut item = work();
-        for who in ["tawny", "snowy", "tawny"] {
+        for (who, reason) in [
+            ("tawny", ReleaseReason::GaveUp),
+            ("snowy", ReleaseReason::Overlapping),
+            ("tawny", ReleaseReason::GaveUp),
+        ] {
             let claimed = item.claim(&plume(who), at(10), LEASE, &NOBODY).unwrap();
-            item = claimed
-                .release(&plume(who), at(20), ReleaseReason::GaveUp)
-                .unwrap();
+            item = claimed.release(&plume(who), at(20), reason).unwrap();
         }
 
         assert_eq!(item.state, ItemState::Open);

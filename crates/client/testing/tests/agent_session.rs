@@ -4,11 +4,12 @@ mod agent_session {
     use plumage_client_app::{
         ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AskPersonError, AskQuestionError,
         AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, CheckoutError,
-        ClaimAction, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError,
-        LoadBoardError, OpenSessionError, PrepareError, ProgressNote, RemoteAddress, RepoSource,
-        ResumeError, ReviewError, SaveError, SaveHandoffError, SaveProgressError, Seat,
-        ShowItemError, Standing, Submission, SubmitItemError, SubmitWorkError, Whoami, WhoamiError,
-        WithdrawError, WithdrawQuestionError, WorkspaceProblem,
+        ClaimAction, Crossing, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job,
+        JudgeItemError, LoadBoardError, OpenSessionError, Overlap, PrepareError, ProgressNote,
+        ReachError, RemoteAddress, RepoSource, ResumeError, ReviewError, SaveError,
+        SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing, Submission,
+        SubmitItemError, SubmitWorkError, Weight, Whoami, WhoamiError, WithdrawError,
+        WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -657,6 +658,149 @@ mod agent_session {
             Err(SubmitWorkError::ClaimLost)
         ));
         assert_over(&mut session);
+    }
+
+    fn add_touching(world: &World, raw: &str, paths: &[&str]) {
+        let mut draft = world.draft(raw, None, Links::default());
+        draft.brief.paths = paths.iter().map(|path| path.parse().unwrap()).collect();
+        block_on(world.board.add(&draft)).unwrap();
+    }
+
+    #[test]
+    fn work_is_not_submitted_while_the_default_branch_changed_what_it_changed() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "readme", "mine");
+        world.files.write(session.folder(), "feature", "done");
+        world.land("readme", "theirs");
+        let tip = world.land("elsewhere", "x");
+
+        let answer = say(&mut session, submitting("Done.", None));
+        assert!(
+            answer.failed
+                && answer.text.contains("readme")
+                && !answer.text.contains("feature")
+                && answer.text.contains(&format!("git merge {tip}")),
+            "{}",
+            answer.text
+        );
+        assert!(matches!(
+            block_on(session.submit(prose("Done."), None)),
+            Err(SubmitWorkError::MainMoved { files, default })
+                if files == ["readme"] && default == tip
+        ));
+        assert_eq!(world.board.submissions(), 0);
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+
+        world
+            .files
+            .merge_default(session.folder(), &world.repo)
+            .unwrap();
+        block_on(session.submit(prose("Done."), None)).unwrap();
+        assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn work_is_submitted_when_the_default_branch_moved_on_other_files() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "feature", "done");
+        world.land("elsewhere", "x");
+
+        block_on(session.submit(prose("Done."), None)).unwrap();
+    }
+
+    #[test]
+    fn work_is_not_submitted_when_it_cannot_be_told_whether_the_default_branch_moved() {
+        for error in [
+            ReachError::Busy,
+            ReachError::Damaged("its index".to_owned()),
+            ReachError::RemoteUnreachable("no route".to_owned()),
+            ReachError::Unavailable(Fault::new(InjectedFault)),
+        ] {
+            let world = World::with_item("a");
+            let mut session = world.working("tawny");
+            world.files.fail_next_reach(error);
+            assert!(matches!(
+                block_on(session.submit(prose("Done."), None)),
+                Err(SubmitWorkError::NotReached(_))
+            ));
+            world.files.fail_next_reach(ReachError::Busy);
+
+            let answer = say(&mut session, submitting("Done.", None));
+            assert!(
+                answer.failed && answer.text.contains("Make the same call again"),
+                "{}",
+                answer.text
+            );
+            assert!(matches!(
+                block_on(session.submit(prose("Done."), None)),
+                Ok(())
+            ));
+        }
+    }
+
+    #[test]
+    fn a_plume_hears_which_files_other_plumes_items_change() {
+        let world = World::new();
+        add_touching(&world, "a", &["crates/app/src/keeper.rs", "docs/a.md"]);
+        add_touching(
+            &world,
+            "b",
+            &["crates/app/src/keeper.rs", "docs/b.md", "docs/c.md"],
+        );
+        let mut first = world.open("tawny");
+        let alone = assigned(&mut first);
+        assert_eq!(alone.crossings, Vec::new());
+        assert!(
+            !say(&mut first, AgentCall::Whoami)
+                .text
+                .contains("Other plumes")
+        );
+
+        let mut second = world.open("snowy");
+        let beside = assigned(&mut second);
+        assert_eq!(beside.item.card.name, name("b"));
+        assert_eq!(
+            beside.crossings,
+            [Crossing {
+                item: name("a"),
+                plume: plume("tawny"),
+                overlap: Overlap {
+                    files: vec!["crates/app/src/keeper.rs".to_owned()],
+                    weight: Weight::Light,
+                },
+            }]
+        );
+        let told = say(&mut second, AgentCall::Whoami).text;
+        assert!(
+            told.contains("Other plumes work on files you may change too: a (tawny holds it) changes crates/app/src/keeper.rs"),
+            "{told}"
+        );
+
+        let again = say(&mut first, AgentCall::Whoami).text;
+        assert!(
+            again.contains("b (snowy holds it) changes crates/app/src/keeper.rs"),
+            "{again}"
+        );
+    }
+
+    #[test]
+    fn what_another_plume_has_changed_counts_beyond_what_its_item_names() {
+        let world = World::new();
+        world.land("notes.md", "base");
+        world.add("a", None, Links::default());
+        add_touching(&world, "b", &["notes.md", "docs/b.md"]);
+        let mut first = world.open("tawny");
+        assigned(&mut first);
+        world.files.write(first.folder(), "notes.md", "mine");
+        let mut second = world.open("snowy");
+
+        let beside = assigned(&mut second);
+
+        assert_eq!(beside.item.card.name, name("b"));
+        assert_eq!(beside.crossings.len(), 1);
+        assert_eq!(beside.crossings[0].overlap.files, ["notes.md"]);
     }
 
     #[test]

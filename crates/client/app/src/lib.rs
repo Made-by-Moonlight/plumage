@@ -5,6 +5,7 @@ mod agent;
 mod atlas;
 mod board;
 mod check;
+mod crossing;
 mod design;
 mod forge;
 mod harness;
@@ -32,6 +33,7 @@ pub use board::{
     WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
+pub use crossing::{Crossing, crossings};
 pub use design::{
     AddProposedReposError, CloseThreadError, DecideQuestionError, DesignActions, DiscardDraftError,
     DraftWorkError, EditDecisionError, LoadThreadsError, ProposalActionError, RecordDecisionError,
@@ -52,9 +54,9 @@ pub use machine::{
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardState, CheckRun, Checked,
     Column, ColumnKind, DESIGNER_AROUND, DecisionNode, DesignView, Designing, FOCUS_REACH, Focus,
-    GaveUp, ItemDetail, LineageGraph, Links, Neighbour, PLUME_PRESENT, Pausing, ProgressEntry,
-    QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
-    VerificationNode, WorkNode, WorkResult, age_label,
+    Footprint, GaveUp, ItemDetail, LineageGraph, Links, Neighbour, Overlap, PLUME_PRESENT, Pausing,
+    ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, ThreadView,
+    VerificationNode, Weight, WorkNode, WorkResult, age_label, overlap,
 };
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
@@ -73,8 +75,8 @@ pub use roost::{
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use workspace::{
     CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers, Needed,
-    Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder, ReadingOrder,
-    RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
-    Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    Opening, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder,
+    ReadingOrder, RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };

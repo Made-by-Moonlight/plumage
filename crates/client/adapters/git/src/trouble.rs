@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CheckoutError, CleanError, DeleteBranchError, DiscardError, PrepareError, PublishError,
-    ResumeError, ReviewError, SaveError,
+    ReachError, ResumeError, ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -182,6 +182,24 @@ pub fn reviewing(trouble: Trouble) -> ReviewError {
         | Trouble::UnknownBranch(_)
         | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => ReviewError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn reaching(trouble: Trouble) -> ReachError {
+    match trouble {
+        Trouble::Busy => ReachError::Busy,
+        Trouble::Damaged(what) => ReachError::Damaged(what),
+        Trouble::Remote(reason) => ReachError::RemoteUnreachable(reason),
+        Trouble::NotSaved(why) => reaching(*why),
+        Trouble::Broken(broken) => ReachError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::NoDefaultBranch
+        | Trouble::UnknownCommit(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotPackedUp
+        | Trouble::NotHeld(_)) => ReachError::Unavailable(unexpected(&other)),
     }
 }
 

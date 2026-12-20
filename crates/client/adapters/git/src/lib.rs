@@ -20,9 +20,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, GitIdentity,
-    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, ReadOrder,
-    ReadingOrder, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError,
-    Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
+    Leftovers, Opening, Place, PrepareError, Prepared, PublishError, Published, Reach, ReachError,
+    ReadOrder, ReadingOrder, RemoteAddress, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
+    WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, ItemName, PlumeName, RepoName};
 
@@ -553,6 +554,39 @@ impl GitWorkspaces {
         Ok(submitted)
     }
 
+    async fn reach(&self, place: &Place, fresh: Option<&RemoteAddress>) -> Result<Reach, Trouble> {
+        if !disk::exists(&self.folder_of(&place.plume, &place.repo))? {
+            return Ok(Reach::default());
+        }
+        let desk = self.desk(&place.plume, &place.repo).await?;
+        let record = Record::load(&desk.record)?.unwrap_or_default();
+        let Some(held) = record.held.filter(|_| !record.disposable) else {
+            self.tidy(&desk).await?;
+            return Ok(Reach::default());
+        };
+        disk::wait_for_git_in(&desk.tree, self.git.limits.running_git).await?;
+        let mirror = self.mirror(&place.repo).await?;
+        mirror.create(format_of(&held.start)).await?;
+        if let Some(remote) = fresh {
+            mirror.refresh(remote).await?;
+        }
+        let default = mirror.default_tip().await?;
+        let reach = Snapshot {
+            git: &self.git,
+            lock: &desk.lock,
+            mirror: &mirror,
+            plume: &place.plume,
+            held: &held,
+            tree: &desk.tree,
+            scratch: &desk.scratch,
+            keep_in: &desk.kept,
+        }
+        .reach(default.as_ref())
+        .await;
+        self.tidy(&desk).await?;
+        reach
+    }
+
     async fn publish(
         &self,
         plume: &PlumeName,
@@ -977,6 +1011,14 @@ impl Workspaces for GitWorkspaces {
 
     async fn save_submitted(&self, place: &Place) -> Result<Submitted, SaveError> {
         self.save_submitted(place).await.map_err(trouble::saving)
+    }
+
+    async fn reach(
+        &self,
+        place: &Place,
+        fresh: Option<&RemoteAddress>,
+    ) -> Result<Reach, ReachError> {
+        self.reach(place, fresh).await.map_err(trouble::reaching)
     }
 
     async fn publish(

@@ -3,6 +3,7 @@ mod roost {
     mod checks;
     mod cleaning;
     mod identity;
+    mod overlap;
     mod pause;
     mod removal;
     mod repos;

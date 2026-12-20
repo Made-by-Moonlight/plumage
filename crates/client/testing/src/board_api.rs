@@ -14,8 +14,8 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, Decision, Fault, FieldChange, ItemEdit, ItemField,
     ItemKind, ItemName, Message, Opening, PlumeName, PlumePresence, PlumeRole, Proposal, Prose,
-    Question, QuestionId, ReleaseReason, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread,
-    ThreadFiling, ThreadId, UnixMillis, Verdict, Withdrawal,
+    Question, QuestionId, Remark, ReplyHold, RepoName, Settled, Stage, Step, Thread, ThreadFiling,
+    ThreadId, UnixMillis, Verdict, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -703,7 +703,7 @@ impl FakeBoardApi {
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
         })?;
-        if action == ClaimAction::Release(ReleaseReason::GaveUp) {
+        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up()) {
             self.state().given_up.push((name.clone(), plume.clone()));
         }
         Ok(card)
