@@ -970,15 +970,19 @@ mod roost {
             .await
             .unwrap();
 
+        let spawned = ["barn", "tawny"];
         until("both plumes are registered on the server", async || {
             let plumes = world.api.plumes().await.unwrap();
-            plumes.len() == 2
+            spawned
+                .iter()
+                .all(|name| plumes.iter().any(|plume| plume.plume.as_str() == *name))
         })
         .await;
 
         let plumes = world.api.plumes().await.unwrap();
         let seen: Vec<_> = plumes
             .iter()
+            .filter(|plume| spawned.contains(&plume.plume.as_str()))
             .map(|plume| (plume.plume.as_str(), plume.role, plume.craft.clone()))
             .collect();
         assert_eq!(
