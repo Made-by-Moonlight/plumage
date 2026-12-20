@@ -10,6 +10,7 @@ mod design;
 mod forge;
 mod harness;
 mod machine;
+mod plumes;
 mod port;
 mod reason;
 mod roost;
@@ -59,6 +60,7 @@ pub use plumage_client_domain::{
     ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ThreadView, VerificationNode,
     Weight, WorkNode, WorkResult, age_label, dollars, overlap, tokens_label, total_text,
 };
+pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
     DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread,

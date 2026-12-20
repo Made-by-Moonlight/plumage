@@ -1559,6 +1559,7 @@ dependencies = [
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
+ "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -2623,6 +2624,7 @@ version = "0.7.8"
 dependencies = [
  "clap",
  "insta",
+ "jiff",
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",
@@ -2647,6 +2649,7 @@ name = "plumage_client_bridge"
 version = "0.7.8"
 dependencies = [
  "flutter_rust_bridge",
+ "jiff",
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",

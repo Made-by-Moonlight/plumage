@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1030664849;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1609968322;
 
 // Section: executor
 
@@ -1024,6 +1024,55 @@ fn wire__crate__api__BoardClient_open_big_picture_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::BoardClient::open_big_picture(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_plumes_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_plumes",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::BoardFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::plumes(&*api_that_guard)?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2572,6 +2621,18 @@ impl SseDecode for Vec<crate::api::PlumeCraftDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::PlumeRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::PlumeRowDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2866,6 +2927,20 @@ impl SseDecode for Option<Vec<crate::api::PlumeCraftDto>> {
     }
 }
 
+impl SseDecode for crate::api::PlumeActivityDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::PlumeActivityDto::Working,
+            1 => crate::api::PlumeActivityDto::Replying,
+            2 => crate::api::PlumeActivityDto::Idle,
+            3 => crate::api::PlumeActivityDto::Attention,
+            _ => unreachable!("Invalid variant for PlumeActivityDto: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::PlumeCraftDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2874,6 +2949,36 @@ impl SseDecode for crate::api::PlumeCraftDto {
         return crate::api::PlumeCraftDto {
             plume: var_plume,
             craft: var_craft,
+        };
+    }
+}
+
+impl SseDecode for crate::api::PlumeRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_plume = <String>::sse_decode(deserializer);
+        let mut var_activity = <crate::api::PlumeActivityDto>::sse_decode(deserializer);
+        let mut var_doing = <String>::sse_decode(deserializer);
+        let mut var_runningOn = <Option<String>>::sse_decode(deserializer);
+        let mut var_today = <Option<String>>::sse_decode(deserializer);
+        return crate::api::PlumeRowDto {
+            plume: var_plume,
+            activity: var_activity,
+            doing: var_doing,
+            running_on: var_runningOn,
+            today: var_today,
+        };
+    }
+}
+
+impl SseDecode for crate::api::PlumesDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_paused = <Option<String>>::sse_decode(deserializer);
+        let mut var_plumes = <Vec<crate::api::PlumeRowDto>>::sse_decode(deserializer);
+        return crate::api::PlumesDto {
+            paused: var_paused,
+            plumes: var_plumes,
         };
     }
 }
@@ -3279,24 +3384,25 @@ fn pde_ffi_dispatcher_primary_impl(
         19 => {
             wire__crate__api__BoardClient_open_big_picture_impl(port, ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__BoardClient_switch_design_agent_impl(
+        20 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__BoardClient_switch_design_agent_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        30 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4082,6 +4188,26 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::NeighbourDto> for crate::api:
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlumeActivityDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Working => 0.into_dart(),
+            Self::Replying => 1.into_dart(),
+            Self::Idle => 2.into_dart(),
+            Self::Attention => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PlumeActivityDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlumeActivityDto>
+    for crate::api::PlumeActivityDto
+{
+    fn into_into_dart(self) -> crate::api::PlumeActivityDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::PlumeCraftDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4094,6 +4220,41 @@ impl flutter_rust_bridge::IntoDart for crate::api::PlumeCraftDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PlumeCraftDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::PlumeCraftDto> for crate::api::PlumeCraftDto {
     fn into_into_dart(self) -> crate::api::PlumeCraftDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlumeRowDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.plume.into_into_dart().into_dart(),
+            self.activity.into_into_dart().into_dart(),
+            self.doing.into_into_dart().into_dart(),
+            self.running_on.into_into_dart().into_dart(),
+            self.today.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PlumeRowDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlumeRowDto> for crate::api::PlumeRowDto {
+    fn into_into_dart(self) -> crate::api::PlumeRowDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::PlumesDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.paused.into_into_dart().into_dart(),
+            self.plumes.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::PlumesDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::PlumesDto> for crate::api::PlumesDto {
+    fn into_into_dart(self) -> crate::api::PlumesDto {
         self
     }
 }
@@ -5168,6 +5329,16 @@ impl SseEncode for Vec<crate::api::PlumeCraftDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::PlumeRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::PlumeRowDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<u8> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5416,11 +5587,48 @@ impl SseEncode for Option<Vec<crate::api::PlumeCraftDto>> {
     }
 }
 
+impl SseEncode for crate::api::PlumeActivityDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::PlumeActivityDto::Working => 0,
+                crate::api::PlumeActivityDto::Replying => 1,
+                crate::api::PlumeActivityDto::Idle => 2,
+                crate::api::PlumeActivityDto::Attention => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
 impl SseEncode for crate::api::PlumeCraftDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.plume, serializer);
         <String>::sse_encode(self.craft, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PlumeRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.plume, serializer);
+        <crate::api::PlumeActivityDto>::sse_encode(self.activity, serializer);
+        <String>::sse_encode(self.doing, serializer);
+        <Option<String>>::sse_encode(self.running_on, serializer);
+        <Option<String>>::sse_encode(self.today, serializer);
+    }
+}
+
+impl SseEncode for crate::api::PlumesDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Option<String>>::sse_encode(self.paused, serializer);
+        <Vec<crate::api::PlumeRowDto>>::sse_encode(self.plumes, serializer);
     }
 }
 

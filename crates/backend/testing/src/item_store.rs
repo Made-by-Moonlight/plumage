@@ -468,6 +468,43 @@ impl UsageStore for InMemoryItemStore {
         ready(found)
     }
 
+    fn usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> {
+        let found = self.threads_now().map(|_| {
+            let runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut recent: Vec<SessionUsage> = runs
+                .iter()
+                .filter(|run| run.started_at >= since)
+                .cloned()
+                .collect();
+            recent.sort_by_key(|run| run.started_at);
+            recent
+        });
+        ready(found)
+    }
+
+    fn design_usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> {
+        let found = self.threads_now().map(|_| {
+            let runs = self
+                .design_usages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut recent: Vec<DesignUsage> = runs
+                .iter()
+                .filter(|run| run.started_at >= since)
+                .cloned()
+                .collect();
+            recent.sort_by_key(|run| run.started_at);
+            recent
+        });
+        ready(found)
+    }
+
     fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> {
         let found = self.threads_now().map(|_| {
             let prices = self.prices.lock().unwrap_or_else(PoisonError::into_inner);

@@ -1795,4 +1795,85 @@ void main() {
       },
     );
   });
+
+  group('plumes', () {
+    const samplePlumes = PlumesDto(
+      plumes: [
+        PlumeRowDto(
+          plume: 'wren',
+          activity: PlumeActivityDto.working,
+          doing: 'working on token-rotation',
+          runningOn: 'claude',
+          today: '\$3.40 + 1 not reported',
+        ),
+        PlumeRowDto(
+          plume: 'finch',
+          activity: PlumeActivityDto.idle,
+          doing: 'idle',
+          runningOn: 'codex',
+          today: '\$0.00',
+        ),
+        PlumeRowDto(
+          plume: 'heron',
+          activity: PlumeActivityDto.replying,
+          doing: 'replying in design thread big-picture',
+          runningOn: 'claude',
+          today: '2 not reported',
+        ),
+        PlumeRowDto(
+          plume: 'kite',
+          activity: PlumeActivityDto.attention,
+          doing: 'faulty, needs you',
+        ),
+      ],
+    );
+
+    for (final width in [800.0, 1440.0]) {
+      testWidgets('renders the Today column at ${width.toInt()} px', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(width, 700);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(app(plumes: samplePlumes));
+        await tester.tap(rail(Section.plumes));
+        await tester.pump();
+
+        expect(find.text('Plume'), findsOneWidget);
+        expect(find.text('Doing'), findsOneWidget);
+        expect(find.text('Running on now'), findsOneWidget);
+        expect(find.text('Today'), findsOneWidget);
+        expect(find.text('wren'), findsOneWidget);
+        expect(find.text('\$3.40 + 1 not reported'), findsOneWidget);
+        expect(find.text('finch'), findsOneWidget);
+        expect(find.text('\$0.00'), findsOneWidget);
+        expect(find.text('heron'), findsOneWidget);
+        expect(find.text('2 not reported'), findsOneWidget);
+        expect(find.text('kite'), findsOneWidget);
+        expect(find.text('—'), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('shows paused notice, empty state, and server failures', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        app(
+          plumes: const PlumesDto(paused: 'Paused since 2 h ago', plumes: []),
+          plumesFailure: BoardFailure.serverUnreachable,
+        ),
+      );
+      await tester.tap(rail(Section.plumes));
+      await tester.pump();
+
+      expect(
+        find.text(failureMessage(BoardFailure.serverUnreachable)),
+        findsOneWidget,
+      );
+      expect(find.text('Paused since 2 h ago'), findsOneWidget);
+      expect(find.text('No plumes yet.'), findsOneWidget);
+    });
+  });
 }

@@ -15,7 +15,9 @@ pub use brevity::{
     DETAILED, SHORT_QUESTION, SHORT_REPLY, TooLong, asks_for_detail, question_fits, reply_fits,
 };
 pub use brief::{Brief, DefaultChecks, Links};
-pub use cost::{DesignUsage, ModelPrice, SessionUsage, design_cost, item_cost};
+pub use cost::{
+    DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, item_cost, plume_costs,
+};
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{

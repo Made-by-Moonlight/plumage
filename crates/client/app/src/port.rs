@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, ThreadView};
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo,
+    DraftLabels, Fault, ItemCost, ItemName, PlumeName, PlumePresence, ProposalId, ProposedRepo,
     ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
     Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage, UnixMillis, Verdict,
 };
@@ -367,6 +368,14 @@ pub trait BoardApi: Send + Sync {
 
     /// Every plume that asked for work, builders and designers alike, ordered by name.
     fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, BoardApiError>> + Send;
+
+    /// What each plume spent since `since` (typically local midnight on the person's machine),
+    /// from the runs of its sessions that started at or after it. A plume with no run since then
+    /// is not in it.
+    fn plume_costs(
+        &self,
+        since: UnixMillis,
+    ) -> impl Future<Output = Result<BTreeMap<PlumeName, ItemCost>, BoardApiError>> + Send;
 
     /// Has every item the plume gave back offered to it again, and names them. Safe to repeat.
     fn offer_again(

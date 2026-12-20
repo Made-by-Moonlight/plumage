@@ -3,16 +3,17 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
-    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumes,
-    ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks, ReportDesignUsage,
-    ReportUsage, RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, UsageStore,
-    WithdrawItem, WithdrawQuestion,
+    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
+    ListPlumes, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks,
+    ReportDesignUsage, ReportUsage, RequestContext, SaveProgress, Submission, SubmitItem,
+    ThreadStore, UsageStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, ItemName, PlumeName, Prose, QuestionId, Remark, Tag, Title,
+    UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -396,6 +397,23 @@ where
         .map_err(|error| status::list_plumes(&error))?;
         Ok(Response::new(pb::ListPlumesResponse {
             plumes: plumes.iter().map(wire::presence).collect(),
+        }))
+    }
+
+    async fn list_plume_costs(
+        &self,
+        request: Request<pb::ListPlumeCostsRequest>,
+    ) -> Result<Response<pb::ListPlumeCostsResponse>, Status> {
+        let since = request.into_inner().since_ms.map(UnixMillis::new);
+        let costs = ListPlumeCosts {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(since)
+        .await
+        .map_err(|error| status::list_plume_costs(&error))?;
+        Ok(Response::new(pb::ListPlumeCostsResponse {
+            plumes: costs.iter().map(wire::plume_cost).collect(),
         }))
     }
 

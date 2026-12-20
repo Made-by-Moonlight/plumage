@@ -228,6 +228,41 @@ impl UsageStore for SqliteItemStore {
             .map_err(corrupt)
     }
 
+    async fn usages_since(&self, since: UnixMillis) -> Result<Vec<SessionUsage>, ItemStoreError> {
+        let rows: Vec<UsageRow> = sqlx::query_as(
+            "SELECT item, plume, session, started_at, harness, model, input_tokens, output_tokens, \
+             cache_read_tokens, cache_write_tokens FROM item_usage WHERE started_at >= ?1 \
+             ORDER BY started_at, plume, session",
+        )
+        .bind(since.get())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(UsageRow::into_usage)
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
+
+    async fn design_usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> Result<Vec<DesignUsage>, ItemStoreError> {
+        let rows: Vec<DesignRow> = sqlx::query_as(
+            "SELECT thread, plume, session, started_at, harness, model, input_tokens, \
+             output_tokens, cache_read_tokens, cache_write_tokens FROM design_usage \
+             WHERE started_at >= ?1 ORDER BY started_at, plume, session",
+        )
+        .bind(since.get())
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        rows.into_iter()
+            .map(DesignRow::into_usage)
+            .collect::<Result<_, _>>()
+            .map_err(corrupt)
+    }
+
     async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
         let rows: Vec<PriceRow> = sqlx::query_as(
             "SELECT model, input_micros, output_micros, cache_read_micros, cache_write_micros, set_at \

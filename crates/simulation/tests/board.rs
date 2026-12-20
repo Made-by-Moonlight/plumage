@@ -170,6 +170,18 @@ mod board {
         ) -> Result<Vec<DesignUsage>, ItemStoreError> {
             self.store.design_usages(thread).await
         }
+        async fn usages_since(
+            &self,
+            since: UnixMillis,
+        ) -> Result<Vec<SessionUsage>, ItemStoreError> {
+            self.store.usages_since(since).await
+        }
+        async fn design_usages_since(
+            &self,
+            since: UnixMillis,
+        ) -> Result<Vec<DesignUsage>, ItemStoreError> {
+            self.store.design_usages_since(since).await
+        }
         async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
             self.store.prices().await
         }
@@ -581,6 +593,56 @@ mod board {
         assert_eq!(shown.cost.not_reported, 1);
         assert_eq!(shown.sessions[1].cost, SessionCost::NotReported);
         assert_eq!(shown.sessions[1].tokens, None);
+    }
+
+    #[tokio::test]
+    async fn each_plume_shows_what_it_spent_today_and_what_reported_nothing() {
+        let world = World::start();
+        world.add("token-rotation", None).await.unwrap();
+        world.store.set_price(ModelPrice {
+            model: "claude-sonnet-5-5".to_owned(),
+            input: Micros(2_000_000),
+            output: Micros(10_000_000),
+            cache_read: None,
+            cache_write: None,
+            set_at: UnixMillis::new(1),
+        });
+        let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
+            session: session.to_owned(),
+            started_at: UnixMillis::new(started),
+            harness: "claude".to_owned(),
+            model: Some("claude-sonnet-5-5".to_owned()),
+            tokens,
+        };
+        let used = TokenUsage {
+            input: 1_000_000,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+        };
+        let tawny = PlumeName::parse("tawny").unwrap();
+        let snowy = PlumeName::parse("snowy").unwrap();
+        let name = item("token-rotation");
+        let local_midnight = UnixMillis::new(-18_000_000);
+        let reports = [
+            (&tawny, run("s1", 1, Some(used))),
+            (&tawny, run("s2", 2, None)),
+            (&snowy, run("s3", -10_000_000, Some(used))),
+            (&snowy, run("yesterday", -18_000_001, Some(used))),
+        ];
+        for (plume, report) in &reports {
+            world.api.report_usage(&name, plume, report).await.unwrap();
+        }
+
+        let costs = BoardActions { api: &world.api }
+            .plume_costs(local_midnight)
+            .await
+            .unwrap();
+
+        assert_eq!(costs[&tawny].priced, Micros(2_000_000));
+        assert_eq!(costs[&tawny].not_reported, 1);
+        assert_eq!(costs[&snowy].priced, Micros(2_000_000));
+        assert_eq!(costs[&snowy].not_reported, 0);
     }
 
     #[tokio::test]

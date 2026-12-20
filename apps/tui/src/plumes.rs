@@ -8,11 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Doing, GitIdentity, IdentityError, NO_IDENTITY, PlumeSetup,
     RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
+    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason, total_text,
 };
 
 use crate::watching::Following;
-use plumage_kernel::{PlumeName, UnixMillis};
+use plumage_kernel::{ItemCost, PlumeName, UnixMillis};
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
@@ -21,6 +21,25 @@ fn now() -> UnixMillis {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
     UnixMillis::new(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn day_start_utc(now: UnixMillis) -> UnixMillis {
+    const MILLIS_PER_DAY: i64 = 86_400_000;
+    UnixMillis::new(now.get().div_euclid(MILLIS_PER_DAY) * MILLIS_PER_DAY)
+}
+
+fn local_midnight_in(now: UnixMillis, tz: jiff::tz::TimeZone) -> UnixMillis {
+    let Ok(instant) = jiff::Timestamp::from_millisecond(now.get()) else {
+        return day_start_utc(now);
+    };
+    match jiff::ZonedDateTime::new(instant, tz).start_of_day() {
+        Ok(start) => UnixMillis::new(start.timestamp().as_millisecond()),
+        Err(_unrepresentable) => day_start_utc(now),
+    }
+}
+
+fn local_midnight(now: UnixMillis) -> UnixMillis {
+    local_midnight_in(now, jiff::tz::TimeZone::system())
 }
 
 fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
@@ -38,6 +57,7 @@ fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
 fn plumes_text(
     roost: &RoostStatus,
     given_back: &BTreeMap<PlumeName, usize>,
+    today: Option<&BTreeMap<PlumeName, ItemCost>>,
     now: UnixMillis,
 ) -> String {
     let paused = roost.paused.map(|since| {
@@ -83,6 +103,10 @@ fn plumes_text(
             Some(chosen) => format!("    commits as: {}", chosen.words()),
             None => "    commits as: nobody yet; `plumage identity` says how to set one".to_owned(),
         });
+        if let Some(today) = today {
+            let spent = today.get(&plume.plume).copied().unwrap_or_default();
+            lines.push(format!("    today: {}", total_text(&spent)));
+        }
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
     }
@@ -327,7 +351,13 @@ async fn act(
             let loaded = BoardActions { api: board }.load().await;
             let skipping =
                 loaded.map_or_else(|_unreachable| BTreeMap::new(), |view| given_back(&view));
-            Ok(plumes_text(&status, &skipping, now()))
+            let current = now();
+            let since = local_midnight(current);
+            let costs = BoardActions { api: board }.plume_costs(since).await;
+            Ok(match costs {
+                Ok(costs) => plumes_text(&status, &skipping, Some(&costs), current),
+                Err(_unreachable) => plumes_text(&status, &skipping, None, current),
+            })
         }
         PlumeCommand::Watch { name, .. } => {
             let transcript = roost.watch(&name).await.map_err(refused)?;
@@ -441,12 +471,13 @@ mod tests {
         BoardView, Card, CardState, ChosenIdentity, Doing, GaveUp, GitIdentity, IdentitySource,
         PlumeStatus, RemoteAddress, Removed, RepoSource, RoostStatus, Toolchain,
     };
-    use plumage_kernel::{ItemKind, ItemName, RepoName, Title, UnixMillis};
+    use plumage_kernel::{ItemCost, ItemKind, ItemName, Micros, RepoName, Title, UnixMillis};
 
     use std::collections::BTreeMap;
 
     use super::{
-        given_back, identity_text, plumes_text, reachable_from_anywhere, removed_text, repos_text,
+        given_back, identity_text, local_midnight_in, plumes_text, reachable_from_anywhere,
+        removed_text, repos_text,
     };
 
     fn chosen(name: &str, email: &str, source: IdentitySource) -> ChosenIdentity {
@@ -551,6 +582,7 @@ mod tests {
         insta::assert_snapshot!(plumes_text(
             &running,
             &BTreeMap::new(),
+            None,
             UnixMillis::new(1_000)
         ));
         let empty = RoostStatus {
@@ -561,7 +593,7 @@ mod tests {
             identity: None,
             repos: Vec::new(),
         };
-        insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), UnixMillis::new(0)), @r"
+        insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), None, UnixMillis::new(0)), @r"
         no harness is here
         no plumes here yet; add one with `plumage spawn`
         no repos here yet; add one with `plumage repo add NAME REMOTE`
@@ -616,7 +648,7 @@ mod tests {
             identity: None,
             repos: repos(),
         };
-        insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), now), @r"
+        insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), None, now), @r"
         kite           claude       -                idle, nothing on the board is for it
             commits as: nobody yet; `plumage identity` says how to set one
         wren           claude       -                idle, skipping 2 items it gave back
@@ -687,17 +719,83 @@ mod tests {
             ),
         ];
         let later = UnixMillis::new(7_200_000);
-        insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), None, later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         snowy          claude       -                paused
             commits as: nobody yet; `plumage identity` says how to set one
         tawny          claude       plumage          paused, keeping token-rotation; its claim could not be looked after: the server could not be reached
             commits as: nobody yet; `plumage identity` says how to set one
         ");
-        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), None, later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         no plumes here yet; add one with `plumage spawn`
         ");
+    }
+
+    #[test]
+    fn shows_what_each_plume_spent_today_and_what_reported_nothing() {
+        let plume = |name: &str| PlumeStatus {
+            plume: name.parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: None,
+            doing: Doing::Idle,
+            identity: None,
+            notices: Vec::new(),
+        };
+        let roost = RoostStatus {
+            paused: None,
+            plumes: vec![plume("finch"), plume("snowy"), plume("wren")],
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            identity: None,
+            repos: repos(),
+        };
+        let today = BTreeMap::from([
+            (
+                "finch".parse().unwrap(),
+                ItemCost {
+                    priced: Micros(1_050_000),
+                    unpriced: 0,
+                    not_reported: 0,
+                },
+            ),
+            (
+                "wren".parse().unwrap(),
+                ItemCost {
+                    priced: Micros(3_400_000),
+                    unpriced: 0,
+                    not_reported: 2,
+                },
+            ),
+        ]);
+        let now = UnixMillis::new(0);
+        let shown = plumes_text(&roost, &BTreeMap::new(), Some(&today), now);
+        assert!(shown.contains("finch"));
+        assert!(shown.contains("    today: $1.05\n"));
+        assert!(shown.contains("    today: $0.00\n"));
+        assert!(shown.contains("    today: $3.40 + 2 not reported\n"));
+        let unknown = plumes_text(&roost, &BTreeMap::new(), None, now);
+        assert!(!unknown.contains("today"));
+    }
+
+    #[test]
+    fn local_midnight_follows_the_machines_time_zone() {
+        let utc_instant = UnixMillis::new(1_735_693_200_000);
+        let west = jiff::tz::TimeZone::fixed(jiff::tz::offset(-5));
+        let east = jiff::tz::TimeZone::fixed(jiff::tz::offset(9));
+        let utc = jiff::tz::TimeZone::UTC;
+        assert_eq!(
+            local_midnight_in(utc_instant, west),
+            UnixMillis::new(1_735_621_200_000)
+        );
+        assert_eq!(
+            local_midnight_in(utc_instant, east),
+            UnixMillis::new(1_735_657_200_000)
+        );
+        assert_eq!(
+            local_midnight_in(utc_instant, utc),
+            UnixMillis::new(1_735_689_600_000)
+        );
     }
 
     #[test]

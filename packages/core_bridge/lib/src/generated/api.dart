@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `person`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
+// These functions are ignored because they are not marked as `pub`: `ago`, `all`, `area_dto`, `atlas_failed`, `atlas_runtime`, `bad_text`, `board_dto`, `by_whom`, `card_dto`, `changes_in`, `claim_section`, `close_thread_refused`, `clusters_dto`, `column_dto`, `cost_section`, `count`, `counted`, `curate_refused`, `curate_runtime`, `day_start_utc`, `decide_question_refused`, `decision_dto`, `decision_group_dto`, `decision_section`, `design_dto`, `design_runtime`, `discard_draft_refused`, `draft_dto`, `draft_work_refused`, `each_row`, `edit_decision_refused`, `edits_section`, `field_label`, `field`, `focus_dto`, `given`, `goal_and_scope`, `item_dto`, `item_name`, `joined_lines`, `labels_in`, `lineage_dto`, `lines`, `link_dto`, `links_section`, `listed`, `local_midnight`, `local`, `machine`, `many`, `name_in`, `named_words`, `naming`, `not_answered`, `now_millis`, `person`, `plume_row_dto`, `plumes_dto`, `progress_section`, `proposal_dto`, `proposal_refused`, `question_dto`, `question_id_in`, `questions_dto`, `questions_section`, `record_decision_refused`, `refused_answer`, `refused_request`, `refused`, `result_section`, `roost_socket`, `row`, `ruling_in`, `runtime`, `say_in_thread_refused`, `section`, `send_drafts_refused`, `settled`, `start_thread_refused`, `statement_dto`, `status_of`, `switch_refused`, `text_in`, `text_problem`, `thread_dto`, `thread_id`, `turn_dto`, `unreadable`, `wording_dto`, `words`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Local`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`
 
@@ -69,6 +69,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<BoardDto> load();
 
   Future<String> openBigPicture();
+
+  Future<PlumesDto> plumes();
 
   Future<QuestionsDto> questions();
 
@@ -1110,6 +1112,8 @@ class NeighbourDto {
           steps == other.steps;
 }
 
+enum PlumeActivityDto { working, replying, idle, attention }
+
 class PlumeCraftDto {
   final String plume;
   final String craft;
@@ -1126,6 +1130,59 @@ class PlumeCraftDto {
           runtimeType == other.runtimeType &&
           plume == other.plume &&
           craft == other.craft;
+}
+
+class PlumeRowDto {
+  final String plume;
+  final PlumeActivityDto activity;
+  final String doing;
+  final String? runningOn;
+  final String? today;
+
+  const PlumeRowDto({
+    required this.plume,
+    required this.activity,
+    required this.doing,
+    this.runningOn,
+    this.today,
+  });
+
+  @override
+  int get hashCode =>
+      plume.hashCode ^
+      activity.hashCode ^
+      doing.hashCode ^
+      runningOn.hashCode ^
+      today.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlumeRowDto &&
+          runtimeType == other.runtimeType &&
+          plume == other.plume &&
+          activity == other.activity &&
+          doing == other.doing &&
+          runningOn == other.runningOn &&
+          today == other.today;
+}
+
+class PlumesDto {
+  final String? paused;
+  final List<PlumeRowDto> plumes;
+
+  const PlumesDto({this.paused, required this.plumes});
+
+  @override
+  int get hashCode => paused.hashCode ^ plumes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PlumesDto &&
+          runtimeType == other.runtimeType &&
+          paused == other.paused &&
+          plumes == other.plumes;
 }
 
 class ProposalDto {

@@ -33,6 +33,8 @@ class _HomePageState extends State<HomePage> {
   BoardFailure? designFailure;
   ClustersDto? clusters;
   BoardFailure? atlasFailure;
+  PlumesDto? plumes;
+  BoardFailure? plumesFailure;
   ServerHere serverHere = ServerHere.unknown;
   bool isStarting = false;
   String? startFailure;
@@ -59,6 +61,7 @@ class _HomePageState extends State<HomePage> {
           boardFailure = connectFailure;
           designFailure = connectFailure;
           atlasFailure = connectFailure;
+          plumesFailure = connectFailure;
         });
       }
       return;
@@ -76,6 +79,7 @@ class _HomePageState extends State<HomePage> {
         loadBoard(current),
         loadDesign(current),
         loadAtlas(current),
+        loadPlumes(current),
       ]);
     }
   }
@@ -158,6 +162,22 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> loadPlumes(BoardClient current) async {
+    try {
+      final loaded = await current.plumes();
+      if (mounted) {
+        setState(() {
+          plumes = loaded;
+          plumesFailure = null;
+        });
+      }
+    } on BoardFailure catch (failure) {
+      if (mounted) {
+        setState(() => plumesFailure = failure);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AppShell(
@@ -168,6 +188,8 @@ class _HomePageState extends State<HomePage> {
       designFailure: designFailure,
       clusters: clusters,
       atlasFailure: atlasFailure,
+      plumes: plumes,
+      plumesFailure: plumesFailure,
       desk: ClientDesk(client: () => client, reload: load),
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),

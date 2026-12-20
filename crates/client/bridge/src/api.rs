@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
@@ -8,12 +9,12 @@ use plumage_client_app::{
     AtlasActions, BoardActions, BoardView, Card, CardLinks, CardState, CloseThreadError, Clusters,
     Column, ColumnKind, DecideQuestionError, DecisionGroup, DeleteItemsError, DesignActions,
     DesignView, Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges,
-    ItemDetail, LineageGraph, ListQuestionsError, LoadBoardError, LoadClustersError,
-    LoadFocusError, LoadLineageError, LoadThreadsError, LocalServices, Machine, NewThread,
-    ProposalAcceptance, ProposalActionError, QuestionsView, RecordDecisionError,
-    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
-    SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label, full_reason, replaced_words,
-    total_text,
+    ItemDetail, LineageGraph, ListPlumesError, ListQuestionsError, LoadBoardError,
+    LoadClustersError, LoadFocusError, LoadLineageError, LoadThreadsError, LocalServices, Machine,
+    NewThread, PlumeActivity, PlumeRow, PlumesActions, PlumesView, ProposalAcceptance,
+    ProposalActionError, QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError,
+    SendDraftsError, ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView,
+    add_proposed_repos, age_label, full_reason, replaced_words, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -182,7 +183,14 @@ struct Local {
 #[frb(opaque)]
 pub struct BoardClient {
     api: GrpcBoardApi,
+    roost: Option<RoostSocket>,
     local: Option<Local>,
+}
+
+fn roost_socket() -> Option<RoostSocket> {
+    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let home = variable("PLUMAGE_HOME").or_else(|| default_home(variable))?;
+    Some(RoostSocket::of(&home))
 }
 
 fn local(server: &str) -> Option<Local> {
@@ -195,15 +203,36 @@ fn local(server: &str) -> Option<Local> {
             return None;
         }
     };
-    let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let home = variable("PLUMAGE_HOME").or_else(|| default_home(variable))?;
+    let roost = roost_socket()?;
     Some(Local {
-        roost: RoostSocket::of(&home),
+        roost,
         services: LocalServices {
             manager,
             server_is_here: is_on_this_machine(server),
         },
     })
+}
+
+fn now_millis() -> UnixMillis {
+    let since = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    UnixMillis::new(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn day_start_utc(now: UnixMillis) -> UnixMillis {
+    const MILLIS_PER_DAY: i64 = 86_400_000;
+    UnixMillis::new(now.get().div_euclid(MILLIS_PER_DAY) * MILLIS_PER_DAY)
+}
+
+fn local_midnight(now: UnixMillis) -> UnixMillis {
+    let Ok(instant) = jiff::Timestamp::from_millisecond(now.get()) else {
+        return day_start_utc(now);
+    };
+    match jiff::ZonedDateTime::new(instant, jiff::tz::TimeZone::system()).start_of_day() {
+        Ok(start) => UnixMillis::new(start.timestamp().as_millisecond()),
+        Err(_unrepresentable) => day_start_utc(now),
+    }
 }
 
 fn runtime() -> Result<&'static Runtime, BoardFailure> {
@@ -220,6 +249,7 @@ impl BoardClient {
         GrpcBoardApi::new(server)
             .map(|api| BoardClient {
                 api,
+                roost: roost_socket(),
                 local: local(server),
             })
             .map_err(|_bad_url| BoardFailure::BadServerUrl)
@@ -2269,6 +2299,69 @@ impl BoardClient {
                 })
             })?;
         Ok(lineage_dto(&graph))
+    }
+}
+
+pub enum PlumeActivityDto {
+    Working,
+    Replying,
+    Idle,
+    Attention,
+}
+
+pub struct PlumeRowDto {
+    pub plume: String,
+    pub activity: PlumeActivityDto,
+    pub doing: String,
+    pub running_on: Option<String>,
+    pub today: Option<String>,
+}
+
+pub struct PlumesDto {
+    pub paused: Option<String>,
+    pub plumes: Vec<PlumeRowDto>,
+}
+
+fn plume_row_dto(row: &PlumeRow) -> PlumeRowDto {
+    PlumeRowDto {
+        plume: row.plume.to_string(),
+        activity: match row.activity {
+            PlumeActivity::Working => PlumeActivityDto::Working,
+            PlumeActivity::Replying => PlumeActivityDto::Replying,
+            PlumeActivity::Idle => PlumeActivityDto::Idle,
+            PlumeActivity::Attention => PlumeActivityDto::Attention,
+        },
+        doing: row.doing.clone(),
+        running_on: row.running_on.clone(),
+        today: row.today.as_ref().map(total_text),
+    }
+}
+
+fn plumes_dto(view: &PlumesView) -> PlumesDto {
+    PlumesDto {
+        paused: view
+            .paused_since
+            .map(|since| format!("Paused since {} ago", age_label(view.now, since))),
+        plumes: view.plumes.iter().map(plume_row_dto).collect(),
+    }
+}
+
+impl BoardClient {
+    pub fn plumes(&self) -> Result<PlumesDto, BoardFailure> {
+        let now = now_millis();
+        let since = local_midnight(now);
+        let actions = PlumesActions {
+            board: &self.api,
+            roost: self.roost.as_ref(),
+        };
+        let view = runtime()?
+            .block_on(actions.load(since, now))
+            .map_err(|error| match error {
+                ListPlumesError::ServerUnreachable(_) => BoardFailure::ServerUnreachable,
+                ListPlumesError::BoardUnavailable => BoardFailure::BoardUnavailable,
+                ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
+            })?;
+        Ok(plumes_dto(&view))
     }
 }
 

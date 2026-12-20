@@ -163,6 +163,23 @@ impl UsageStore for AnyStore {
         }
     }
 
+    async fn usages_since(&self, since: UnixMillis) -> Result<Vec<SessionUsage>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.usages_since(since).await,
+            AnyStore::Postgres(store) => store.usages_since(since).await,
+        }
+    }
+
+    async fn design_usages_since(
+        &self,
+        since: UnixMillis,
+    ) -> Result<Vec<DesignUsage>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.design_usages_since(since).await,
+            AnyStore::Postgres(store) => store.design_usages_since(since).await,
+        }
+    }
+
     async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
         match self {
             AnyStore::Sqlite(store) => store.prices().await,

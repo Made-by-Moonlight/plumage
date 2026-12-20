@@ -70,6 +70,11 @@ service BoardService {
   rpc DeleteItems(DeleteItemsRequest) returns (DeleteItemsResponse);
   // Every plume that asked for work, builders and designers alike, with what it last asked with.
   rpc ListPlumes(ListPlumesRequest) returns (ListPlumesResponse);
+  // What each plume spent since the given instant (typically local midnight on the caller's
+  // machine), from the runs of its sessions on items and in design threads that started at or
+  // after it, priced from the price table as it stands now. A plume with no run since then is not
+  // listed.
+  rpc ListPlumeCosts(ListPlumeCostsRequest) returns (ListPlumeCostsResponse);
   // A person has every item a plume gave back offered to it again. Safe to repeat.
   rpc OfferAgain(OfferAgainRequest) returns (OfferAgainResponse);
   // Opens a rework on work that was verified but cannot land: it conflicts with the default branch
@@ -731,6 +736,22 @@ message ListPlumesRequest {}
 message ListPlumesResponse {
   // Ordered by name.
   repeated Plume plumes = 1;
+}
+
+message ListPlumeCostsRequest {
+  // Runs that started at or after this instant, in milliseconds since the Unix epoch. When
+  // omitted, the server counts runs since midnight UTC of its own clock.
+  optional int64 since_ms = 1;
+}
+
+message PlumeCost {
+  string plume = 1;
+  ItemCost cost = 2;
+}
+
+message ListPlumeCostsResponse {
+  // Ordered by plume.
+  repeated PlumeCost plumes = 1;
 }
 
 message OfferAgainRequest {

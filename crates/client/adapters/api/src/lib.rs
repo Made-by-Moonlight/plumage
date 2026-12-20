@@ -2,6 +2,7 @@ mod design;
 mod status;
 mod wire;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::time::Duration;
 
@@ -11,8 +12,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
-    AnswerText, CommitId, Fault, ItemName, PlumeName, PlumePresence, Question, QuestionId, Remark,
-    ThreadId, UnixMillis,
+    AnswerText, CommitId, Fault, ItemCost, ItemName, PlumeName, PlumePresence, Question,
+    QuestionId, Remark, ThreadId, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -434,6 +435,27 @@ impl BoardApi for GrpcBoardApi {
             .iter()
             .map(wire::presence)
             .collect::<Result<Vec<_>, _>>()
+            .map_err(unreadable)
+    }
+
+    async fn plume_costs(
+        &self,
+        since: UnixMillis,
+    ) -> Result<BTreeMap<PlumeName, ItemCost>, BoardApiError> {
+        let response = self
+            .client
+            .clone()
+            .list_plume_costs(pb::ListPlumeCostsRequest {
+                since_ms: Some(since.get()),
+            })
+            .await
+            .map_err(status::into_api_error)?
+            .into_inner();
+        response
+            .plumes
+            .iter()
+            .map(wire::plume_cost)
+            .collect::<Result<_, _>>()
             .map_err(unreadable)
     }
 

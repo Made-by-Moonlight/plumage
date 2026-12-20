@@ -593,6 +593,13 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
     })
 }
 
+pub fn plume_cost(sent: &pb::PlumeCost) -> Result<(PlumeName, ItemCost), WireError> {
+    Ok((
+        plume("plume", &sent.plume)?,
+        sent.cost.as_ref().map(item_cost).unwrap_or_default(),
+    ))
+}
+
 fn item_cost(sent: &pb::ItemCost) -> ItemCost {
     ItemCost {
         priced: Micros(sent.priced_micros),

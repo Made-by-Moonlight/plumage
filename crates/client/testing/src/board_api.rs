@@ -111,6 +111,8 @@ struct State {
     asked: BTreeMap<RepoName, UnixMillis>,
     plumes: BTreeMap<PlumeName, PlumePresence>,
     plumes_lost: bool,
+    plume_costs: BTreeMap<PlumeName, plumage_kernel::ItemCost>,
+    plume_costs_since: Option<UnixMillis>,
     usage: Vec<(ItemName, PlumeName, RunReport)>,
     design_usage: Vec<(ThreadId, PlumeName, RunReport)>,
 }
@@ -306,6 +308,14 @@ impl FakeBoardApi {
 
     pub fn lose_plumes(&self, lost: bool) {
         self.state().plumes_lost = lost;
+    }
+
+    pub fn note_plume_cost(&self, plume: PlumeName, cost: plumage_kernel::ItemCost) {
+        self.state().plume_costs.insert(plume, cost);
+    }
+
+    pub fn last_plume_costs_since(&self) -> Option<UnixMillis> {
+        self.state().plume_costs_since
     }
 
     pub fn note_plume(&self, presence: PlumePresence) {
@@ -1444,6 +1454,20 @@ impl BoardApi for FakeBoardApi {
     async fn plumes(&self) -> Result<Vec<PlumePresence>, BoardApiError> {
         self.answering().await;
         self.plumes_now()
+    }
+
+    async fn plume_costs(
+        &self,
+        since: UnixMillis,
+    ) -> Result<BTreeMap<PlumeName, plumage_kernel::ItemCost>, BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("plume_costs")?;
+        state.plume_costs_since = Some(since);
+        if state.plumes_lost {
+            return Err(BoardApiError::Unreachable(Fault::new(InjectedFault)));
+        }
+        Ok(state.plume_costs.clone())
     }
 
     async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {

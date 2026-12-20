@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1030664849;
+  int get rustContentHash => -1609968322;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -173,6 +173,8 @@ abstract class RustLibApi extends BaseApi {
   Future<BoardDto> crateApiBoardClientLoad({required BoardClient that});
 
   Future<String> crateApiBoardClientOpenBigPicture({required BoardClient that});
+
+  Future<PlumesDto> crateApiBoardClientPlumes({required BoardClient that});
 
   Future<QuestionsDto> crateApiBoardClientQuestions({
     required BoardClient that,
@@ -969,6 +971,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<PlumesDto> crateApiBoardClientPlumes({required BoardClient that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 20,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_plumes_dto,
+          decodeErrorData: sse_decode_board_failure,
+        ),
+        constMeta: kCrateApiBoardClientPlumesConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientPlumesConstMeta =>
+      const TaskConstMeta(debugName: "BoardClient_plumes", argNames: ["that"]);
+
+  @override
   Future<QuestionsDto> crateApiBoardClientQuestions({
     required BoardClient that,
   }) {
@@ -983,7 +1016,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1023,7 +1056,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1063,7 +1096,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 22,
+            funcId: 23,
             port: port_,
           );
         },
@@ -1103,7 +1136,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1143,7 +1176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1180,7 +1213,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1216,7 +1249,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1250,7 +1283,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1292,7 +1325,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1332,7 +1365,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 29,
+            funcId: 30,
             port: port_,
           );
         },
@@ -1372,7 +1405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1402,7 +1435,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1430,7 +1463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -2115,6 +2148,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlumeRowDto> dco_decode_list_plume_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_plume_row_dto).toList();
+  }
+
+  @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as Uint8List;
@@ -2279,6 +2318,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlumeActivityDto dco_decode_plume_activity_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return PlumeActivityDto.values[raw as int];
+  }
+
+  @protected
   PlumeCraftDto dco_decode_plume_craft_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2287,6 +2332,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return PlumeCraftDto(
       plume: dco_decode_String(arr[0]),
       craft: dco_decode_String(arr[1]),
+    );
+  }
+
+  @protected
+  PlumeRowDto dco_decode_plume_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return PlumeRowDto(
+      plume: dco_decode_String(arr[0]),
+      activity: dco_decode_plume_activity_dto(arr[1]),
+      doing: dco_decode_String(arr[2]),
+      runningOn: dco_decode_opt_String(arr[3]),
+      today: dco_decode_opt_String(arr[4]),
+    );
+  }
+
+  @protected
+  PlumesDto dco_decode_plumes_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return PlumesDto(
+      paused: dco_decode_opt_String(arr[0]),
+      plumes: dco_decode_list_plume_row_dto(arr[1]),
     );
   }
 
@@ -3427,6 +3499,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<PlumeRowDto> sse_decode_list_plume_row_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PlumeRowDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_plume_row_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var len_ = sse_decode_i_32(deserializer);
@@ -3731,11 +3817,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  PlumeActivityDto sse_decode_plume_activity_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return PlumeActivityDto.values[inner];
+  }
+
+  @protected
   PlumeCraftDto sse_decode_plume_craft_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_plume = sse_decode_String(deserializer);
     var var_craft = sse_decode_String(deserializer);
     return PlumeCraftDto(plume: var_plume, craft: var_craft);
+  }
+
+  @protected
+  PlumeRowDto sse_decode_plume_row_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_plume = sse_decode_String(deserializer);
+    var var_activity = sse_decode_plume_activity_dto(deserializer);
+    var var_doing = sse_decode_String(deserializer);
+    var var_runningOn = sse_decode_opt_String(deserializer);
+    var var_today = sse_decode_opt_String(deserializer);
+    return PlumeRowDto(
+      plume: var_plume,
+      activity: var_activity,
+      doing: var_doing,
+      runningOn: var_runningOn,
+      today: var_today,
+    );
+  }
+
+  @protected
+  PlumesDto sse_decode_plumes_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_paused = sse_decode_opt_String(deserializer);
+    var var_plumes = sse_decode_list_plume_row_dto(deserializer);
+    return PlumesDto(paused: var_paused, plumes: var_plumes);
   }
 
   @protected
@@ -4715,6 +4833,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_plume_row_dto(
+    List<PlumeRowDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_plume_row_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
     SseSerializer serializer,
@@ -5003,6 +5133,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_plume_activity_dto(
+    PlumeActivityDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
   void sse_encode_plume_craft_dto(
     PlumeCraftDto self,
     SseSerializer serializer,
@@ -5010,6 +5149,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.plume, serializer);
     sse_encode_String(self.craft, serializer);
+  }
+
+  @protected
+  void sse_encode_plume_row_dto(PlumeRowDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.plume, serializer);
+    sse_encode_plume_activity_dto(self.activity, serializer);
+    sse_encode_String(self.doing, serializer);
+    sse_encode_opt_String(self.runningOn, serializer);
+    sse_encode_opt_String(self.today, serializer);
+  }
+
+  @protected
+  void sse_encode_plumes_dto(PlumesDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_opt_String(self.paused, serializer);
+    sse_encode_list_plume_row_dto(self.plumes, serializer);
   }
 
   @protected
@@ -5355,6 +5511,9 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<String> openBigPicture() =>
       RustLib.instance.api.crateApiBoardClientOpenBigPicture(that: this);
+
+  Future<PlumesDto> plumes() =>
+      RustLib.instance.api.crateApiBoardClientPlumes(that: this);
 
   Future<QuestionsDto> questions() =>
       RustLib.instance.api.crateApiBoardClientQuestions(that: this);

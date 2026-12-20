@@ -8,6 +8,7 @@ import 'design_screen.dart';
 import 'failures.dart';
 import 'focus_view.dart';
 import 'item_sheet.dart';
+import 'plumes_screen.dart';
 import 'rail.dart';
 
 class AppShell extends StatefulWidget {
@@ -20,6 +21,8 @@ class AppShell extends StatefulWidget {
     required this.designFailure,
     required this.clusters,
     required this.atlasFailure,
+    this.plumes,
+    this.plumesFailure,
     required this.desk,
     required this.boardDesk,
     required this.atlasDesk,
@@ -34,6 +37,8 @@ class AppShell extends StatefulWidget {
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
   final BoardFailure? atlasFailure;
+  final PlumesDto? plumes;
+  final BoardFailure? plumesFailure;
   final DesignDesk desk;
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
@@ -177,6 +182,11 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
+                    ),
+                    Section.plumes => PlumesScreen(
+                      plumes: widget.plumes,
+                      failure: widget.plumesFailure,
+                      offer: widget.offer,
                     ),
                   },
                 ),

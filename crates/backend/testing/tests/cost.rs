@@ -4,8 +4,9 @@ mod cost {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, GetItem, GetItemError, ItemStore, NewItem, ReportDesignUsage,
-        ReportDesignUsageError, ReportUsage, ReportUsageError, ThreadChange, ThreadStore,
+        AddItem, GetItem, GetItemError, ItemStore, ListPlumeCosts, ListPlumeCostsError, NewItem,
+        ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError, ThreadChange,
+        ThreadStore, UsageStore,
     };
     use plumage_backend_domain::{
         Brief, DefaultChecks, DesignUsage, Links, ModelPrice, SessionUsage, Task, thread,
@@ -353,6 +354,154 @@ mod cost {
         assert!(matches!(
             block_on(report.run(&design_run("nowhere", "d1", Some(1)))),
             Err(ReportDesignUsageError::Unavailable(_))
+        ));
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    fn on_plume(plume: &str, run: SessionUsage) -> SessionUsage {
+        SessionUsage {
+            plume: PlumeName::parse(plume).unwrap(),
+            ..run
+        }
+    }
+
+    fn costs_since(
+        store: &InMemoryItemStore,
+        since: Option<UnixMillis>,
+    ) -> Vec<(String, Micros, u32, u32)> {
+        let clock = FixedClock::at(UnixMillis::new(DAY * 3 + 5_000));
+        let listed = block_on(
+            ListPlumeCosts {
+                store,
+                clock: &clock,
+            }
+            .run(since),
+        )
+        .unwrap();
+        listed
+            .into_iter()
+            .map(|(plume, cost)| {
+                (
+                    plume.to_string(),
+                    cost.priced,
+                    cost.unpriced,
+                    cost.not_reported,
+                )
+            })
+            .collect()
+    }
+
+    fn costs_today(store: &InMemoryItemStore) -> Vec<(String, Micros, u32, u32)> {
+        costs_since(store, None)
+    }
+
+    #[test]
+    fn each_plume_shows_what_its_runs_cost_since_local_midnight() {
+        let (store, _clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        let local_midnight = DAY * 3 - 5 * 3_600_000;
+        block_on(report.run(&on_plume(
+            "wren",
+            run("before-midnight", local_midnight - 1, Some(9_000_000)),
+        )))
+        .unwrap();
+        block_on(report.run(&on_plume(
+            "wren",
+            run("after-local-midnight", local_midnight, Some(1_000_000)),
+        )))
+        .unwrap();
+        block_on(report.run(&on_plume(
+            "finch",
+            run("after-utc-midnight", DAY * 3 + 10, Some(250_000)),
+        )))
+        .unwrap();
+
+        assert_eq!(
+            costs_since(&store, Some(UnixMillis::new(local_midnight))),
+            [
+                ("finch".to_owned(), Micros(500_000), 0, 0),
+                ("wren".to_owned(), Micros(2_000_000), 0, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn each_plume_shows_what_its_runs_cost_since_midnight_utc() {
+        let (store, _clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        let today = DAY * 3;
+        block_on(report.run(&on_plume("wren", run("s1", today, Some(1_000_000))))).unwrap();
+        block_on(report.run(&on_plume("wren", run("s2", today + 1, Some(500_000))))).unwrap();
+        block_on(report.run(&on_plume("finch", run("s3", today + 2, Some(250_000))))).unwrap();
+        block_on(report.run(&on_plume("wren", run("old", today - 1, Some(9_000_000))))).unwrap();
+
+        assert_eq!(
+            costs_today(&store),
+            [
+                ("finch".to_owned(), Micros(500_000), 0, 0),
+                ("wren".to_owned(), Micros(3_000_000), 0, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_that_reported_nothing_today_is_counted_as_not_reported() {
+        let (store, _clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        let today = DAY * 3;
+        block_on(report.run(&run("s1", today, Some(1_000_000)))).unwrap();
+        block_on(report.run(&run("s2", today + 1, None))).unwrap();
+
+        assert_eq!(
+            costs_today(&store),
+            [("wren".to_owned(), Micros(2_000_000), 0, 1)]
+        );
+    }
+
+    #[test]
+    fn a_plume_with_no_run_today_is_not_listed() {
+        let (store, _clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", DAY * 2, Some(1_000_000)))).unwrap();
+
+        assert_eq!(costs_today(&store), []);
+    }
+
+    #[test]
+    fn design_replies_count_toward_the_plume_that_gave_them() {
+        let (store, _clock) = world();
+        store.set_price(price(2_000_000));
+        let design = DesignUsage {
+            started_at: UnixMillis::new(DAY * 3),
+            ..design_run("frame-it", "d1", Some(1_000_000))
+        };
+        block_on(store.record_design_usage(&design)).unwrap();
+
+        assert_eq!(
+            costs_today(&store),
+            [(design.plume.to_string(), Micros(2_000_000), 0, 0)]
+        );
+    }
+
+    #[test]
+    fn plume_costs_cannot_be_read_while_the_board_is_unavailable() {
+        let store = InMemoryItemStore::new();
+        store.set_unavailable(true);
+        let clock = FixedClock::at(UnixMillis::new(0));
+        assert!(matches!(
+            block_on(
+                ListPlumeCosts {
+                    store: &store,
+                    clock: &clock
+                }
+                .run(None)
+            ),
+            Err(ListPlumeCostsError::Unavailable(_))
         ));
     }
 }

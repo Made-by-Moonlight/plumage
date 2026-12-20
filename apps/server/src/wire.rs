@@ -378,6 +378,13 @@ fn session_cost(session: &PricedSession) -> pb::SessionCost {
     }
 }
 
+pub fn plume_cost((plume, cost): &(PlumeName, ItemCost)) -> pb::PlumeCost {
+    pb::PlumeCost {
+        plume: plume.to_string(),
+        cost: Some(item_cost(cost)),
+    }
+}
+
 fn item_cost(cost: &ItemCost) -> pb::ItemCost {
     pb::ItemCost {
         priced_micros: cost.priced.0,
