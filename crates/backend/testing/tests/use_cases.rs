@@ -10,10 +10,10 @@ mod board {
         AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditDecision,
         EditItem, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard,
         ListBoardError, ListQuestions, ListQuestionsError, NewItem, NewThread, OfferAgain,
-        OfferAgainError, RecordDecision, RepoWanted, ReportChecks, ReportChecksError,
-        RequestContext, RequestContextError, Revision, SaveProgress, SaveProgressError,
-        StartThread, Submission, SubmitItem, SubmitItemError, TakeError, UpdateError,
-        WithdrawQuestion, WithdrawQuestionError,
+        OfferAgainError, OpenRework, OpenReworkError, RecordDecision, RepoWanted, ReportChecks,
+        ReportChecksError, RequestContext, RequestContextError, Revision, SaveProgress,
+        SaveProgressError, StartThread, Submission, SubmitItem, SubmitItemError, TakeError,
+        UpdateError, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -22,7 +22,7 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
-        ReleaseReason, RepoName, Ruling, Title, UnixMillis, Verdict,
+        ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict,
     };
 
     const LEASE: Lease = Lease {
@@ -321,6 +321,26 @@ mod board {
 
         fn allow(&self, raw: &str) -> Result<Item, AllowItemError> {
             block_on(AllowItem { store: &self.store }.run(&name(raw)))
+        }
+
+        fn open_rework(
+            &self,
+            raw: &str,
+            digit: &str,
+            reason: ReworkReason,
+        ) -> Result<ItemName, OpenReworkError> {
+            let open = OpenRework {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            block_on(open.run(&name(raw), &commit(digit), reason, &plume("kite")))
+        }
+
+        fn verified(&self, raw: &str) {
+            let verification = self.build(raw, "tawny");
+            self.claim(verification.as_str(), "snowy").unwrap();
+            let passed = self.judge(verification.as_str(), "snowy", Verdict::Pass);
+            assert_eq!(passed.unwrap(), None);
         }
 
         fn detail(&self, raw: &str) -> plumage_backend_app::Detail {
@@ -1139,6 +1159,104 @@ mod board {
         let reasons = rework.progress[0].note.learned.as_ref().unwrap();
         assert_eq!(reasons.as_str(), "Old tokens still work.");
         assert_eq!(world.detail("verify-x").result.unwrap().summary, *reasons);
+    }
+
+    #[test]
+    fn verified_work_gets_one_rework_for_a_commit_and_reason() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        world.store.lose_next_updates(2);
+        for _ in 0..2 {
+            let rework = world.open_rework("x", "c", ReworkReason::Conflict);
+            assert_eq!(rework.unwrap(), name("x-rework-1"));
+        }
+        assert_eq!(world.board().unwrap().len(), 3);
+
+        let rework = world.detail("x-rework-1");
+        assert_eq!(rework.item.links.reworks, Some(name("x")));
+        assert_eq!(rework.item.brief.base_commit, Some(commit("c")));
+        assert_eq!(rework.item.state, ItemState::Open);
+        let note = &rework.progress[0].note;
+        assert_eq!(note.commit, Some(commit("c")));
+        assert_eq!(note.done, Prose::rework_opened(ReworkReason::Conflict));
+
+        world.build("x-rework-1", "heron");
+        let again = world.open_rework("x", "c", ReworkReason::Conflict);
+        assert_eq!(again.unwrap(), name("x-rework-1"));
+        assert_eq!(world.board().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_rework_for_another_commit_or_reason_is_a_new_one_after_the_last_is_put_right() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        let first = world.open_rework("x", "c", ReworkReason::Conflict).unwrap();
+        assert!(matches!(
+            world.open_rework("x", "d", ReworkReason::CiFailed),
+            Err(OpenReworkError::NotVerified)
+        ));
+        world.claim(first.as_str(), "heron").unwrap();
+        world.submit(first.as_str(), "heron", "Merged.").unwrap();
+        world.report(first.as_str(), "heron", "b", &[]).unwrap();
+        world.claim("verify-x-rework-1", "snowy").unwrap();
+        let passed = world.judge("verify-x-rework-1", "snowy", Verdict::Pass);
+        assert_eq!(passed.unwrap(), None);
+
+        let second = world.open_rework("x-rework-1", "e", ReworkReason::CiFailed);
+        assert_eq!(second.unwrap(), name("x-rework-2"));
+        let note = &world.detail("x-rework-2").progress[0].note;
+        assert_eq!(note.done, Prose::rework_opened(ReworkReason::CiFailed));
+    }
+
+    #[test]
+    fn only_verified_work_is_reworked_this_way() {
+        let world = World::new();
+        assert!(matches!(
+            world.open_rework("x", "c", ReworkReason::Conflict),
+            Err(OpenReworkError::NotFound)
+        ));
+        world.add_here("x", Task::Work);
+        assert!(matches!(
+            world.open_rework("x", "c", ReworkReason::Conflict),
+            Err(OpenReworkError::NotVerified)
+        ));
+        let verification = world.build("x", "tawny");
+        for raw in ["x", verification.as_str()] {
+            assert!(matches!(
+                world.open_rework(raw, "c", ReworkReason::CiFailed),
+                Err(OpenReworkError::NotVerified)
+            ));
+        }
+        world.claim(verification.as_str(), "snowy").unwrap();
+        world
+            .judge(verification.as_str(), "snowy", Verdict::Fail)
+            .unwrap();
+        assert!(matches!(
+            world.open_rework("x", "c", ReworkReason::CiFailed),
+            Err(OpenReworkError::NotVerified)
+        ));
+        assert_eq!(world.board().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn opening_a_rework_fails_when_the_board_does() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.open_rework("x", "c", ReworkReason::Conflict),
+            Err(OpenReworkError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.open_rework("x", "c", ReworkReason::Conflict),
+            Err(OpenReworkError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        assert_eq!(world.board().unwrap().len(), 2);
     }
 
     #[test]

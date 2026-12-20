@@ -112,4 +112,7 @@ enum ErrorReason {
   // A draft names no repo, and every draft names the one repo it changes.
   // ErrorInfo.metadata["item"] names the draft.
   ERROR_REASON_NO_REPO = 50;
+  // A rework was asked for work that is not built, did not pass its verification, or was reworked
+  // since.
+  ERROR_REASON_NOT_VERIFIED = 51;
 }

@@ -36,6 +36,7 @@ mod board {
     use plumage_protocol::errors::v1::ErrorReason;
     use tokio::sync::Barrier;
     use tonic::transport::server::TcpIncoming;
+    use tonic_types::StatusExt;
 
     struct Shared<T>(Arc<T>);
 
@@ -946,6 +947,23 @@ mod board {
     enum Tried {
         Board(Result<(), BoardApiError>),
         Design(Result<(), DesignApiError>),
+        Raw(String),
+    }
+
+    async fn rework_unverified_work(world: &World) -> String {
+        let mut raw = BoardServiceClient::connect(world.url.clone())
+            .await
+            .unwrap();
+        let request = pb::OpenReworkRequest {
+            work: "work".to_owned(),
+            commit: "a".repeat(40),
+            reason: pb::ReworkReason::CiFailed.into(),
+            by: "kite".to_owned(),
+        };
+        let refused = raw.open_rework(request).await.unwrap_err();
+        let details = refused.get_error_details();
+        let info = details.error_info().unwrap();
+        format!("{:?} {}", refused.code(), info.reason)
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -1299,6 +1317,7 @@ mod board {
             ErrorReason::ReplacesOtherDecision => {
                 return in_thread(InThread::ReplacesOtherDecision).await;
             }
+            ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
@@ -1438,6 +1457,10 @@ mod board {
                     outcomes.push(format!("{} -> {tried:?}", reason.as_str_name()));
                     continue;
                 }
+                Tried::Raw(said) => {
+                    outcomes.push(format!("{} -> {said}", reason.as_str_name()));
+                    continue;
+                }
             };
             let outcome = said(tried);
             outcomes.push(format!("{} -> {outcome}", reason.as_str_name()));
@@ -1496,6 +1519,7 @@ mod board {
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
                 "ERROR_REASON_TOO_LONG -> TooLong(400)",
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
+                "ERROR_REASON_NOT_VERIFIED -> FailedPrecondition ERROR_REASON_NOT_VERIFIED",
             ]
         );
     }

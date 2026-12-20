@@ -6,6 +6,7 @@ mod name;
 mod presence;
 mod question;
 mod release_reason;
+mod rework_reason;
 mod text;
 mod thread;
 mod time;
@@ -20,6 +21,7 @@ pub use name::{DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionI
 pub use presence::{PlumePresence, PlumeRole};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
+pub use rework_reason::ReworkReason;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
     Outcome, Prose, QuestionText, Remark, RepoName, TextError,

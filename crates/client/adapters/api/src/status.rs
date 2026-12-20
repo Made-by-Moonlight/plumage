@@ -194,7 +194,8 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         | ErrorReason::NotSubmitted
         | ErrorReason::ChecksDiffer
         | ErrorReason::NotClaimed
-        | ErrorReason::LeaseExpired => design_bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::LeaseExpired
+        | ErrorReason::NotVerified => design_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -304,7 +305,8 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         | ErrorReason::NoChecks
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
-        | ErrorReason::ReplacesOtherDecision => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::ReplacesOtherDecision
+        | ErrorReason::NotVerified => bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
