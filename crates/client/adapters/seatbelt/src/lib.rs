@@ -4,6 +4,22 @@ use std::process::Command;
 
 use plumage_client_app::{Limit, Sandbox, SandboxError, SandboxPolicy};
 
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+const SYSTEM_READABLE: [&str; 11] = [
+    "/usr",
+    "/bin",
+    "/sbin",
+    "/System",
+    "/Library",
+    "/private/etc",
+    "/private/var/db",
+    "/dev",
+    "/etc",
+    "/var/db",
+    "/private/var/select",
+];
+const DEVICES_WRITABLE: [&str; 4] = ["/dev/null", "/dev/zero", "/dev/tty", "/dev/dtracehelper"];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seatbelt {
     program: PathBuf,
@@ -11,20 +27,28 @@ pub struct Seatbelt {
 
 impl Seatbelt {
     pub fn at(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into() }
+        Self {
+            program: program.into(),
+        }
     }
 
     pub fn found() -> Result<Self, SandboxError> {
-        if !cfg!(target_os = "macos") {
-            return Err(SandboxError::Unsupported);
+        if cfg!(target_os = "macos") && Path::new(SANDBOX_EXEC).is_file() {
+            return Ok(Self::at(SANDBOX_EXEC));
         }
-        Ok(Self::at("/usr/bin/sandbox-exec"))
+        Err(SandboxError::Unsupported)
     }
 
-    pub fn command(&self, policy: &SandboxPolicy, program: impl AsRef<Path>, arguments: &[OsString]) -> Result<Command, SandboxError> {
-        let profile = profile(policy)?;
+    pub fn command(
+        &self,
+        policy: &SandboxPolicy,
+        program: impl AsRef<Path>,
+        arguments: &[OsString],
+    ) -> Result<Command, SandboxError> {
         let mut command = Command::new(&self.program);
-        command.arg("-p").arg(profile).arg(program.as_ref()).args(arguments);
+        command.arg("-p").arg(profile(policy)?);
+        command.arg(program.as_ref()).args(arguments);
+        command.current_dir(&policy.workspace);
         Ok(command)
     }
 }
@@ -32,26 +56,73 @@ impl Seatbelt {
 impl Sandbox for Seatbelt {
     fn confine(&self, policy: &SandboxPolicy) -> Result<(), SandboxError> {
         let mut probe = self.command(policy, "/usr/bin/true", &[])?;
-        let output = probe.output().map_err(|error| SandboxError::LimitNotApplied {
-            limit: Limit::Workspace, reason: format!("sandbox-exec could not start: {error}"),
-        })?;
-        if output.status.success() { return Ok(()); }
-        Err(SandboxError::LimitNotApplied { limit: Limit::Workspace, reason: String::from_utf8_lossy(&output.stderr).trim().to_owned() })
+        let output = probe
+            .output()
+            .map_err(|error| SandboxError::LimitNotApplied {
+                limit: Limit::Workspace,
+                reason: format!("sandbox-exec could not start: {error}"),
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&output.stderr);
+        Err(SandboxError::LimitNotApplied {
+            limit: Limit::Workspace,
+            reason: said.trim().to_owned(),
+        })
     }
 }
 
+fn resolved(limit: Limit, path: &Path) -> Result<String, SandboxError> {
+    if !path.is_absolute() {
+        return Err(SandboxError::LimitNotApplied {
+            limit,
+            reason: format!("{} is not an absolute path", path.display()),
+        });
+    }
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let text = real.to_string_lossy();
+    if text.contains('"') || text.contains('\\') {
+        return Err(SandboxError::LimitNotApplied {
+            limit,
+            reason: format!("{} has a quote or backslash in it", path.display()),
+        });
+    }
+    Ok(text.into_owned())
+}
+
+fn subpaths(paths: impl IntoIterator<Item = String>) -> String {
+    paths
+        .into_iter()
+        .map(|path| format!("(subpath \"{path}\")"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn profile(policy: &SandboxPolicy) -> Result<String, SandboxError> {
-    let mut writable = Vec::new();
-    for (limit, paths) in [(Limit::Workspace, std::slice::from_ref(&policy.workspace)), (Limit::BuildOutput, &policy.build_output), (Limit::HarnessLogin, &policy.harness_login)] {
-        for path in paths {
-            if !path.is_absolute() { return Err(SandboxError::LimitNotApplied { limit, reason: format!("{} is not an absolute path", path.display()) }); }
-            writable.push(format!("(subpath \"{}\"))", path.display()));
-        }
-    }
-    let mut readonly = Vec::new();
+    let mut readable: Vec<String> = SYSTEM_READABLE.map(String::from).to_vec();
+    let mut writable = vec![resolved(Limit::Workspace, &policy.workspace)?];
     for path in &policy.tools {
-        if !path.is_absolute() { return Err(SandboxError::LimitNotApplied { limit: Limit::Tools, reason: format!("{} is not an absolute path", path.display()) }); }
-        readonly.push(format!("(subpath \"{}\")", path.display()));
+        readable.push(resolved(Limit::Tools, path)?);
     }
-    Ok(format!("(version 1)(allow default)(deny file-write*)(allow file-write* (require-all (literal \"/dev/null\") (literal \"/dev/null\")))(allow file-write* (require-any {}))(deny file-read* (require-any (subpath \"$HOME/.ssh\") (subpath \"$HOME/.aws\")))(allow file-read*)(allow network*)", writable.join(" ")))
+    for path in &policy.harness_login {
+        writable.push(resolved(Limit::HarnessLogin, path)?);
+    }
+    for path in &policy.build_output {
+        writable.push(resolved(Limit::BuildOutput, path)?);
+    }
+    readable.extend(writable.iter().cloned());
+    let devices = DEVICES_WRITABLE
+        .map(|device| format!("(literal \"{device}\")"))
+        .join(" ");
+    Ok(format!(
+        "(version 1)\n\
+         (allow default)\n\
+         (deny file-read-data)\n\
+         (allow file-read-data {readable})\n\
+         (deny file-write*)\n\
+         (allow file-write* {writable} {devices})\n",
+        readable = subpaths(readable),
+        writable = subpaths(writable),
+    ))
 }
