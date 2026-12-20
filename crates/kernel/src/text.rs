@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason};
+use crate::{CommitId, DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -276,6 +276,18 @@ fn shortened(text: &str, most: usize) -> String {
 }
 
 impl Prose {
+    /// Why an item no plume may take waits for a person after several plumes gave it up.
+    pub fn given_up_by_several(plumes: &[&PlumeName]) -> Self {
+        let names = plumes
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Self(format!(
+            "{names} each gave this item up, so no plume may take it until a person allows it."
+        ))
+    }
+
     /// Why a rework waits for a person instead of being offered to plumes.
     pub fn rework_waits() -> Self {
         Self(

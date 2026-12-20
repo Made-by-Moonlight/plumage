@@ -822,6 +822,28 @@ mod board {
     }
 
     #[test]
+    fn a_second_plume_giving_up_flags_the_item_until_a_person_allows_it() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        let give_up = ClaimAction::Release(ReleaseReason::GaveUp);
+        world.claim("x", "tawny").unwrap();
+        world.act("x", "tawny", give_up).unwrap();
+        assert!(!world.get("x").unwrap().needs_person);
+        world.claim("x", "snowy").unwrap();
+        world.act("x", "snowy", give_up).unwrap();
+        let flagged = world.get("x").unwrap();
+        assert!(flagged.needs_person);
+        assert_eq!(world.detail("x").progress.len(), 1);
+        assert!(matches!(
+            world.claim("x", "barn"),
+            Err(ClaimItemError::NeedsPerson)
+        ));
+        let allowed = world.allow("x").unwrap();
+        assert!(!allowed.needs_person && allowed.given_up_by.is_empty());
+        world.claim("x", "barn").unwrap();
+    }
+
+    #[test]
     fn a_paused_plume_keeps_its_item_until_the_limit() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
