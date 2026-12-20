@@ -238,22 +238,9 @@ fn waiting_text(item: &ItemDetail) -> String {
         "Waiting",
         [
             row("why", waits.as_ref()),
-            rows("given back", &given_back(&item.card, item.now)),
+            rows("given back", &item.given_back()),
         ],
     )
-}
-
-fn given_back(card: &Card, now: UnixMillis) -> Vec<String> {
-    card.given_up
-        .iter()
-        .map(|gave_up| {
-            format!(
-                "{} is not offered it for {} more, unless it changes first",
-                gave_up.plume,
-                age_label(gave_up.until, now)
-            )
-        })
-        .collect()
 }
 
 fn withdrawn_text(card: &Card) -> String {

@@ -576,6 +576,7 @@ class WithdrawnNote extends StatelessWidget {
 const proseLabels = {
   'outcome',
   'why',
+  'needs a person',
   'decided',
   'considered',
   'learned',
