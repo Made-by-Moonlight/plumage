@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use plumage_client_app::{
     AgentCall, Clock as _, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession,
-    Harnesses, KnownProcess, LoginNeeded, PromptError, SaveRecordError, SessionId, SessionLaunch,
-    SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, Toolchain,
-    TurnEnd,
+    Harnesses, KnownProcess, LoginNeeded, PromptError, Sandbox as _, SandboxPolicy,
+    SaveRecordError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
+    StartSessionError, StopSessionError, Toolchain, TurnEnd,
 };
 use plumage_kernel::{TokenUsage, UnixMillis};
 
 use crate::workspace_contract::Hands as _;
-use crate::{FakeClock, FakeDoor, FakeWorkspaces};
+use crate::{FakeClock, FakeDoor, FakeSandbox, FakeWorkspaces};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FakeStep {
@@ -78,6 +78,7 @@ struct World {
     prompts: Vec<String>,
     known: HashSet<SessionId>,
     usage: Option<TokenUsage>,
+    sandbox: Option<FakeSandbox>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -102,6 +103,10 @@ impl FakeHarnesses {
             ..World::default()
         };
         Self(Arc::new(Mutex::new(world)))
+    }
+
+    pub fn confined_by(&self, sandbox: &FakeSandbox) {
+        lock(&self.0).sandbox = Some(sandbox.clone());
     }
 
     pub fn reports_usage(&self, usage: TokenUsage) {
@@ -194,6 +199,17 @@ impl FakeHarnesses {
             .map_err(StartSessionError::Missing)?;
         let mut world = lock(&self.0);
         world.launches.push(launch.clone());
+        if let Some(sandbox) = &world.sandbox {
+            let policy = SandboxPolicy {
+                workspace: launch.workspace.clone(),
+                build_output: Vec::new(),
+                harness_login: Vec::new(),
+                tools: launch.toolchain.folders().to_vec(),
+            };
+            sandbox
+                .confine(&policy)
+                .map_err(StartSessionError::LimitNotApplied)?;
+        }
         if let Some(error) = world.start_failures.pop_front() {
             return Err(error);
         }
