@@ -4,8 +4,9 @@ use std::sync::Arc;
 use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumes,
-    ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks, RequestContext,
-    SaveProgress, Submission, SubmitItem, ThreadStore, WithdrawItem, WithdrawQuestion,
+    ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore, ReportChecks, ReportDesignUsage,
+    ReportUsage, RequestContext, SaveProgress, Submission, SubmitItem, ThreadStore, UsageStore,
+    WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -268,7 +269,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C> BoardHandler<S, C>
 where
-    S: ItemStore + ThreadStore + PresenceStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
 {
     async fn act(&self, name: &str, plume: &str, action: ClaimAction) -> Result<Item, Status> {
@@ -288,7 +289,7 @@ where
 #[tonic::async_trait]
 impl<S, C> BoardService for BoardHandler<S, C>
 where
-    S: ItemStore + ThreadStore + PresenceStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
 {
     async fn list_items(
@@ -641,6 +642,34 @@ where
         Ok(Response::new(pb::OpenReworkResponse {
             rework: rework.to_string(),
         }))
+    }
+
+    async fn report_usage(
+        &self,
+        request: Request<pb::ReportUsageRequest>,
+    ) -> Result<Response<pb::ReportUsageResponse>, Status> {
+        let usage = wire::session_usage(request.get_ref())?;
+        ReportUsage {
+            store: &*self.store,
+        }
+        .run(&usage)
+        .await
+        .map_err(|error| status::report_usage(&error))?;
+        Ok(Response::new(pb::ReportUsageResponse {}))
+    }
+
+    async fn report_design_usage(
+        &self,
+        request: Request<pb::ReportDesignUsageRequest>,
+    ) -> Result<Response<pb::ReportDesignUsageResponse>, Status> {
+        let usage = wire::design_usage(request.get_ref())?;
+        ReportDesignUsage {
+            store: &*self.store,
+        }
+        .run(&usage)
+        .await
+        .map_err(|error| status::report_design_usage(&error))?;
+        Ok(Response::new(pb::ReportDesignUsageResponse {}))
     }
 
     async fn withdraw_item(

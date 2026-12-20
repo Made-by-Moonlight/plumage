@@ -56,14 +56,14 @@ pub use plumage_client_domain::{
     CheckRun, Checked, Column, ColumnKind, DESIGNER_AROUND, DecisionGroup, DecisionNode,
     DesignView, Designing, FOCUS_REACH, Focus, Footprint, GaveUp, ItemDetail, LineageGraph, Links,
     Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView,
-    ROOST_SILENT, RepoWanted, ReworkLink, ThreadView, VerificationNode, Weight, WorkNode,
-    WorkResult, age_label, overlap,
+    ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ThreadView, VerificationNode,
+    Weight, WorkNode, WorkResult, age_label, dollars, overlap, tokens_label, total_text,
 };
 pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
     DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, NewThread,
-    ProgressNote, ProposalAcceptance, Questions, ReplacedDraft, Replies, Reply, SentDrafts,
-    Snapshot, Submission, Threads, replaced_words,
+    ProgressNote, ProposalAcceptance, Questions, ReplacedDraft, Replies, Reply, RunReport,
+    SentDrafts, Snapshot, Submission, Threads, replaced_words,
 };
 pub use reason::full_reason;
 pub use roost::{

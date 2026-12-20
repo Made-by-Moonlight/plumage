@@ -29,6 +29,7 @@ mod question_threads;
 mod record_decision;
 mod replies;
 mod report_checks;
+mod report_usage;
 mod request_context;
 mod rewrite;
 mod save_progress;
@@ -54,7 +55,9 @@ pub use discard_draft::{DiscardDraft, DiscardDraftError};
 pub use draft_work::{DraftWork, DraftWorkError};
 pub use edit_decision::{EditDecision, EditDecisionError};
 pub use file_thread::{FileThread, FileThreadError};
-pub use get_item::{GetItem, GetItemError, ItemView, RepoWanted};
+pub use get_item::{
+    GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
+};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
@@ -64,7 +67,7 @@ pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use ports::{
     Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
 };
 pub use proposals::{
     AcceptProposal, AcceptProposalError, AcceptedProposal, Accepting, DiscardProposal,
@@ -77,6 +80,7 @@ pub use replies::{
     SwitchDesignAgentError, TakeReply, TakeReplyError,
 };
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
+pub use report_usage::{ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
 pub use say_in_thread::{SayInThread, SayInThreadError};

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use plumage_kernel::{RepoName, Thread, ThreadId};
 
-use super::keeper::{Keeper, Rest, Session};
+use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
@@ -127,6 +127,7 @@ impl<P: RoostPorts> Keeper<P> {
         ledger.show(Doing::Replying {
             thread: thread.id.clone(),
         });
+        let started_at = self.ports.clock().now();
         let running = match self.launch(&launch).await {
             Some(Ok(running)) => running,
             Some(Err(error)) => {
@@ -152,6 +153,7 @@ impl<P: RoostPorts> Keeper<P> {
         let following = self.follow(&running, &admitted, PROMPT);
         let ending = ledger.asks.unless_halted(following).await;
         self.replying = None;
+        self.note_design_run(&thread.id, run_report(&running, &launch, started_at));
         let stopped = if ending.is_none() {
             running.stop_now().await
         } else {

@@ -194,7 +194,7 @@ fn an_unreachable_server_holds_up_neither_pausing_nor_resuming() {
         world.wait(SECOND * 15).await;
         assert!(matches!(doing(roost), Doing::Held { .. }));
         world.0.board.go_offline(false);
-        world.wait(MINUTE * 3).await;
+        world.wait(MINUTE * 4).await;
         world.has_finished("a", &doing(roost));
     });
     assert_eq!(world.file("draft").as_deref(), Some("precious"));

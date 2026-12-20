@@ -1,8 +1,10 @@
 use std::time::Duration;
 
+use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, ItemEdit, ItemName,
-    Line, Outcome, PlumeName, Prose, Question, RepoName, UnixMillis,
+    Line, Outcome, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId, TokenUsage,
+    UnixMillis,
 };
 
 use crate::{Card, CardState, age_label};
@@ -72,6 +74,28 @@ pub struct ItemDetail {
     pub decision: Option<Decision>,
     pub edits: Vec<ItemEdit>,
     pub repos: Vec<RepoWanted>,
+    pub sessions: Vec<RunCost>,
+    pub cost: ItemCost,
+    pub shared_design: Vec<SharedDesign>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunCost {
+    pub item: Option<ItemName>,
+    pub thread: Option<ThreadId>,
+    pub plume: PlumeName,
+    pub harness: String,
+    pub model: Option<String>,
+    pub started_at: UnixMillis,
+    pub tokens: Option<TokenUsage>,
+    pub cost: SessionCost,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedDesign {
+    pub thread: ThreadId,
+    pub items: u32,
+    pub cost: ItemCost,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -128,6 +152,9 @@ mod tests {
 
     fn detail(state: CardState, repos: &[(&str, Option<i64>)]) -> ItemDetail {
         ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),

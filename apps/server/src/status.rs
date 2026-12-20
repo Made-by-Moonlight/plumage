@@ -8,8 +8,8 @@ use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumesError, ListQuestionsError, OfferAgainError, OpenReworkError, ReportChecksError,
-    RequestContextError, SaveProgressError, SubmitItemError, WithdrawItemError,
-    WithdrawQuestionError,
+    ReportDesignUsageError, ReportUsageError, RequestContextError, SaveProgressError,
+    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -117,6 +117,22 @@ pub fn open_rework(error: &OpenReworkError) -> Status {
         }
         OpenReworkError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         OpenReworkError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_usage(error: &ReportUsageError) -> Status {
+    match error {
+        ReportUsageError::NotFound => {
+            status(Code::NotFound, ErrorReason::ItemNotFound, error.to_string())
+        }
+        ReportUsageError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn report_design_usage(error: &ReportDesignUsageError) -> Status {
+    match error {
+        ReportDesignUsageError::NotFound => no_thread(error.to_string()),
+        ReportDesignUsageError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -889,8 +905,8 @@ mod tests {
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
         ListBoardError, ListPlumesError, ListQuestionsError, OfferAgainError, OpenReworkError,
-        ReportChecksError, RequestContextError, SaveProgressError, SubmitItemError,
-        WithdrawItemError, WithdrawQuestionError,
+        ReportChecksError, ReportDesignUsageError, ReportUsageError, RequestContextError,
+        SaveProgressError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_backend_domain::Replaced;
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
@@ -1075,6 +1091,22 @@ mod tests {
             (
                 "ListPlumesError::Unavailable",
                 super::list_plumes(&ListPlumesError::Unavailable(fault())),
+            ),
+            (
+                "ReportUsageError::NotFound",
+                super::report_usage(&ReportUsageError::NotFound),
+            ),
+            (
+                "ReportUsageError::Unavailable",
+                super::report_usage(&ReportUsageError::Unavailable(fault())),
+            ),
+            (
+                "ReportDesignUsageError::NotFound",
+                super::report_design_usage(&ReportDesignUsageError::NotFound),
+            ),
+            (
+                "ReportDesignUsageError::Unavailable",
+                super::report_design_usage(&ReportDesignUsageError::Unavailable(fault())),
             ),
             (
                 "OfferAgainError::Contended",

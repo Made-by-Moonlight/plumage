@@ -1,16 +1,19 @@
 use std::fmt::Display;
 
-use plumage_client_app::{Asking, Assignee, CheckReport, ItemChanges, ProgressNote, Questions};
+use plumage_client_app::{
+    Asking, Assignee, CheckReport, ItemChanges, ProgressNote, Questions, RunReport,
+};
 use plumage_client_domain::{
     AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, Pausing,
-    ProgressEntry, RepoWanted, WorkResult,
+    ProgressEntry, RepoWanted, RunCost, SharedDesign, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, FieldChange, ItemEdit, ItemField, ItemKind,
-    ItemName, Line, NameError, Opening, Outcome, PlumeName, PlumePresence, PlumeRole, Prose,
-    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, Stage,
-    Statement, Step, Tag, TextError, Title, TitleError, Turn, UnixMillis, Verdict, Withdrawal,
+    CommitIdError, Craft, Decision, DecisionId, FieldChange, ItemCost, ItemEdit, ItemField,
+    ItemKind, ItemName, Line, Micros, NameError, Opening, Outcome, PlumeName, PlumePresence,
+    PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark,
+    RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError, ThreadId, Title,
+    TitleError, TokenUsage, Turn, UnixMillis, Verdict, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -40,6 +43,8 @@ pub enum WireError {
         #[source]
         source: CommitIdError,
     },
+    #[error("a session of the item has no price or word that it has none")]
+    MissingPrice,
     #[error("the response has no question")]
     MissingQuestion,
     #[error("question {question} has nobody asking it")]
@@ -78,6 +83,14 @@ pub enum WireError {
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
+    ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+fn thread_id(field: &'static str, raw: &str) -> Result<ThreadId, WireError> {
+    ThreadId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
@@ -525,7 +538,108 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 })
             })
             .collect::<Result<_, WireError>>()?,
+        sessions: response
+            .sessions
+            .iter()
+            .map(run_cost)
+            .collect::<Result<_, _>>()?,
+        cost: response.cost.as_ref().map(item_cost).unwrap_or_default(),
+        shared_design: response
+            .shared_design
+            .iter()
+            .map(|shared| {
+                Ok(SharedDesign {
+                    thread: thread_id("shared_design.thread", &shared.thread)?,
+                    items: shared.items,
+                    cost: shared.cost.as_ref().map(item_cost).unwrap_or_default(),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
     })
+}
+
+fn token_usage(sent: &pb::TokenUsage) -> TokenUsage {
+    TokenUsage {
+        input: sent.input,
+        output: sent.output,
+        cache_read: sent.cache_read,
+        cache_write: sent.cache_write,
+    }
+}
+
+fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
+    let cost = match sent.price.as_ref().ok_or(WireError::MissingPrice)? {
+        pb::session_cost::Price::PricedMicros(micros) => SessionCost::Priced(Micros(*micros)),
+        pb::session_cost::Price::Unpriced(_) => SessionCost::Unpriced,
+        pb::session_cost::Price::NotReported(_) => SessionCost::NotReported,
+    };
+    Ok(RunCost {
+        item: sent
+            .item
+            .as_deref()
+            .map(|raw| item_name("sessions.item", raw))
+            .transpose()?,
+        thread: sent
+            .thread
+            .as_deref()
+            .map(|raw| thread_id("sessions.thread", raw))
+            .transpose()?,
+        plume: plume("sessions.plume", &sent.plume)?,
+        harness: sent.harness.clone(),
+        model: sent.model.clone(),
+        started_at: UnixMillis::new(sent.started_at_ms),
+        tokens: sent.tokens.as_ref().map(token_usage),
+        cost,
+    })
+}
+
+fn item_cost(sent: &pb::ItemCost) -> ItemCost {
+    ItemCost {
+        priced: Micros(sent.priced_micros),
+        unpriced: sent.unpriced,
+        not_reported: sent.not_reported,
+    }
+}
+
+pub fn usage_request(
+    item: &ItemName,
+    plume: &PlumeName,
+    run: &RunReport,
+) -> pb::ReportUsageRequest {
+    pb::ReportUsageRequest {
+        item: item.to_string(),
+        plume: plume.to_string(),
+        session: run.session.clone(),
+        started_at_ms: run.started_at.get(),
+        harness: run.harness.clone(),
+        model: run.model.clone(),
+        tokens: run.tokens.map(token_request),
+    }
+}
+
+pub fn design_usage_request(
+    thread: &ThreadId,
+    plume: &PlumeName,
+    run: &RunReport,
+) -> pb::ReportDesignUsageRequest {
+    pb::ReportDesignUsageRequest {
+        thread: thread.to_string(),
+        plume: plume.to_string(),
+        session: run.session.clone(),
+        started_at_ms: run.started_at.get(),
+        harness: run.harness.clone(),
+        model: run.model.clone(),
+        tokens: run.tokens.map(token_request),
+    }
+}
+
+fn token_request(used: TokenUsage) -> pb::TokenUsage {
+    pb::TokenUsage {
+        input: used.input,
+        output: used.output,
+        cache_read: used.cache_read,
+        cache_write: used.cache_write,
+    }
 }
 
 pub fn decision_id(field: &'static str, raw: &str) -> Result<DecisionId, WireError> {
@@ -831,6 +945,9 @@ mod tests {
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
+            sessions: Vec::new(),
+            cost: None,
+            shared_design: Vec::new(),
         })
         .unwrap();
 
@@ -976,6 +1093,9 @@ mod tests {
             decision: None,
             edits: Vec::new(),
             repos: Vec::new(),
+            sessions: Vec::new(),
+            cost: None,
+            shared_design: Vec::new(),
         };
         let mut bad = full();
         bad.repos = vec![pb::RepoWanted {

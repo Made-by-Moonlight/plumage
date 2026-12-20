@@ -1,9 +1,9 @@
 #[cfg(test)]
 mod sqlite {
-    use plumage_backend_app::ItemStore;
+    use plumage_backend_app::{ItemStore, UsageStore};
     use plumage_backend_sqlite::SqliteItemStore;
     use plumage_backend_testing::{
-        item_store_contract, presence_store_contract, thread_store_contract,
+        item_store_contract, presence_store_contract, thread_store_contract, usage_store_contract,
     };
     use sqlx::SqlitePool;
 
@@ -27,6 +27,33 @@ mod sqlite {
         let store = SqliteItemStore::open(&url).await.unwrap();
 
         assert_eq!(presence_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_usage_store_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        assert_eq!(usage_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn starts_with_the_prices_of_the_claude_models_each_dated() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let store = SqliteItemStore::open(&url).await.unwrap();
+
+        let prices = store.prices().await.unwrap();
+        let sonnet = prices
+            .iter()
+            .find(|price| price.model == "claude-sonnet-5-5")
+            .unwrap();
+        assert_eq!(sonnet.input.0, 2_000_000);
+        assert_eq!(sonnet.output.0, 10_000_000);
+        assert_eq!(sonnet.cache_read.map(|price| price.0), Some(100_000));
+        assert_eq!(sonnet.cache_write, None);
+        assert!(prices.iter().all(|price| price.set_at.get() > 0));
     }
 
     #[tokio::test]

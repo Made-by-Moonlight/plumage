@@ -7,10 +7,12 @@ mod board {
 
     use plumage_backend_app::{
         Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision,
-        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore,
+        WorkAsked,
     };
     use plumage_backend_domain::{
-        ClaimLimits, DefaultChecks, Item, Lease, PauseLimit, ProgressNote,
+        ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PauseLimit, ProgressNote,
+        SessionUsage,
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
@@ -18,16 +20,16 @@ mod board {
         AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
         ClaimAction, DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft,
         EditItemError, ItemChanges, Judgement, NewThread, ProposalAcceptance, ProposalActionError,
-        ReplacedDraft, Replies, Reply, ShowItemError, StartThreadError, Submission,
+        ReplacedDraft, Replies, Reply, RunReport, ShowItemError, StartThreadError, Submission,
         WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
-        DraftLabels, ItemField, ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId,
-        ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling,
-        Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind, Title, UnixMillis,
-        Verdict,
+        DraftLabels, ItemField, ItemName, Micros, Outcome, PlumeName, PlumePresence, PlumeRole,
+        ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+        Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind,
+        Title, TokenUsage, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -149,6 +151,27 @@ mod board {
         }
         async fn plumes(&self) -> Result<Vec<PlumePresence>, ItemStoreError> {
             self.store.plumes().await
+        }
+    }
+
+    impl UsageStore for SharedStore {
+        async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
+            self.store.record_usage(usage).await
+        }
+        async fn usages(&self, item: &ItemName) -> Result<Vec<SessionUsage>, ItemStoreError> {
+            self.store.usages(item).await
+        }
+        async fn record_design_usage(&self, usage: &DesignUsage) -> Result<(), ItemStoreError> {
+            self.store.record_design_usage(usage).await
+        }
+        async fn design_usages(
+            &self,
+            thread: &plumage_kernel::ThreadId,
+        ) -> Result<Vec<DesignUsage>, ItemStoreError> {
+            self.store.design_usages(thread).await
+        }
+        async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
+            self.store.prices().await
         }
     }
 
@@ -509,6 +532,142 @@ mod board {
                 .iter()
                 .all(|card| matches!(card.state, CardState::Done { .. }))
         );
+    }
+
+    #[tokio::test]
+    async fn an_item_shows_what_its_sessions_cost_and_what_reported_nothing() {
+        let world = World::start();
+        world.add("token-rotation", None).await.unwrap();
+        world.store.set_price(ModelPrice {
+            model: "claude-sonnet-5-5".to_owned(),
+            input: Micros(2_000_000),
+            output: Micros(10_000_000),
+            cache_read: Some(Micros(100_000)),
+            cache_write: None,
+            set_at: UnixMillis::new(1),
+        });
+        let run = |session: &str, started: i64, tokens: Option<TokenUsage>| RunReport {
+            session: session.to_owned(),
+            started_at: UnixMillis::new(started),
+            harness: "claude".to_owned(),
+            model: Some("claude-sonnet-5-5".to_owned()),
+            tokens,
+        };
+        let used = TokenUsage {
+            input: 1_000_000,
+            output: 100_000,
+            cache_read: 0,
+            cache_write: 0,
+        };
+        let tawny = PlumeName::parse("tawny").unwrap();
+        let name = item("token-rotation");
+        for report in [run("s1", 1, Some(used)), run("s2", 2, None)] {
+            world
+                .api
+                .report_usage(&name, &tawny, &report)
+                .await
+                .unwrap();
+        }
+        world
+            .api
+            .report_usage(&name, &tawny, &run("s1", 1, Some(used)))
+            .await
+            .unwrap();
+
+        let shown = world.api.detail(&name).await.unwrap();
+
+        assert_eq!(shown.sessions.len(), 2);
+        assert_eq!(shown.cost.priced, Micros(3_000_000));
+        assert_eq!(shown.cost.not_reported, 1);
+        assert_eq!(shown.sessions[1].cost, SessionCost::NotReported);
+        assert_eq!(shown.sessions[1].tokens, None);
+    }
+
+    #[tokio::test]
+    async fn design_of_a_thread_that_sent_two_items_is_shown_apart_from_both() {
+        let world = World::start();
+        world.store.set_price(ModelPrice {
+            model: "claude-sonnet-5-5".to_owned(),
+            input: Micros(2_000_000),
+            output: Micros(0),
+            cache_read: Some(Micros(0)),
+            cache_write: None,
+            set_at: UnixMillis::new(1),
+        });
+        let id = world.start_thread("Token lives").await;
+        world.decide_and_draft(&id, "clock-port", &[]).await;
+        world.decide_and_draft(&id, "token-rotation", &[]).await;
+        DesignActions { api: &world.api }
+            .send(&id, &person())
+            .await
+            .unwrap();
+        let run = |session: &str, tokens: Option<TokenUsage>| RunReport {
+            session: session.to_owned(),
+            started_at: UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: Some("claude-sonnet-5-5".to_owned()),
+            tokens,
+        };
+        let used = TokenUsage {
+            input: 1_000_000,
+            ..TokenUsage::default()
+        };
+        let kite = PlumeName::parse("kite").unwrap();
+        world
+            .api
+            .report_design_usage(&id, &kite, &run("d1", Some(used)))
+            .await
+            .unwrap();
+        world
+            .api
+            .report_design_usage(&id, &kite, &run("d2", None))
+            .await
+            .unwrap();
+
+        let shown = world.api.detail(&item("clock-port")).await.unwrap();
+
+        assert_eq!(shown.cost.priced, Micros(0));
+        assert_eq!(shown.cost.not_reported, 0);
+        assert_eq!(shown.shared_design.len(), 1);
+        let shared = &shown.shared_design[0];
+        assert_eq!((&shared.thread, shared.items), (&id, 2));
+        assert_eq!(shared.cost.priced, Micros(2_000_000));
+        assert_eq!(shared.cost.not_reported, 1);
+    }
+
+    #[tokio::test]
+    async fn design_usage_of_a_thread_that_does_not_exist_is_refused() {
+        let world = World::start();
+        let report = RunReport {
+            session: "d1".to_owned(),
+            started_at: UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: None,
+            tokens: None,
+        };
+        let nowhere = ThreadId::parse("nowhere").unwrap();
+        let refused = world
+            .api
+            .report_design_usage(&nowhere, &person(), &report)
+            .await;
+        assert!(refused.is_err());
+    }
+
+    #[tokio::test]
+    async fn usage_of_an_item_that_does_not_exist_is_refused() {
+        let world = World::start();
+        let report = RunReport {
+            session: "s1".to_owned(),
+            started_at: UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: None,
+            tokens: None,
+        };
+        let refused = world
+            .api
+            .report_usage(&item("nothing"), &person(), &report)
+            .await;
+        assert!(matches!(refused, Err(BoardApiError::NotFound)));
     }
 
     #[tokio::test]

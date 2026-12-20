@@ -1,0 +1,201 @@
+use plumage_kernel::{
+    ItemCost, ItemName, Micros, PlumeName, SessionCost, ThreadId, TokenUsage, UnixMillis,
+};
+
+const PER_MILLION: u128 = 1_000_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelPrice {
+    pub model: String,
+    pub input: Micros,
+    pub output: Micros,
+    pub cache_read: Option<Micros>,
+    pub cache_write: Option<Micros>,
+    pub set_at: UnixMillis,
+}
+
+impl ModelPrice {
+    pub fn price(&self, usage: &TokenUsage) -> Option<Micros> {
+        let parts = [
+            (usage.input, Some(self.input)),
+            (usage.output, Some(self.output)),
+            (usage.cache_read, self.cache_read),
+            (usage.cache_write, self.cache_write),
+        ];
+        let mut total = Micros(0);
+        for (tokens, price) in parts {
+            if tokens == 0 {
+                continue;
+            }
+            let each = price?;
+            let cost = u128::from(tokens) * u128::from(each.0) / PER_MILLION;
+            total = total + Micros(u64::try_from(cost).unwrap_or(u64::MAX));
+        }
+        Some(total)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionUsage {
+    pub item: ItemName,
+    pub plume: PlumeName,
+    pub session: String,
+    pub started_at: UnixMillis,
+    pub harness: String,
+    pub model: Option<String>,
+    pub usage: Option<TokenUsage>,
+}
+
+impl SessionUsage {
+    pub fn cost(&self, prices: &[ModelPrice]) -> SessionCost {
+        session_cost(self.model.as_deref(), self.usage.as_ref(), prices)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesignUsage {
+    pub thread: ThreadId,
+    pub plume: PlumeName,
+    pub session: String,
+    pub started_at: UnixMillis,
+    pub harness: String,
+    pub model: Option<String>,
+    pub usage: Option<TokenUsage>,
+}
+
+impl DesignUsage {
+    pub fn cost(&self, prices: &[ModelPrice]) -> SessionCost {
+        session_cost(self.model.as_deref(), self.usage.as_ref(), prices)
+    }
+}
+
+fn session_cost(
+    model: Option<&str>,
+    usage: Option<&TokenUsage>,
+    prices: &[ModelPrice],
+) -> SessionCost {
+    let Some(usage) = usage else {
+        return SessionCost::NotReported;
+    };
+    let price = model.and_then(|model| prices.iter().find(|price| price.model == model));
+    match price.and_then(|price| price.price(usage)) {
+        Some(cost) => SessionCost::Priced(cost),
+        None => SessionCost::Unpriced,
+    }
+}
+
+pub fn item_cost(
+    sessions: &[SessionUsage],
+    designs: &[DesignUsage],
+    prices: &[ModelPrice],
+) -> ItemCost {
+    let built = sessions.iter().fold(ItemCost::default(), |total, session| {
+        total.with(session.cost(prices))
+    });
+    designs
+        .iter()
+        .fold(built, |total, design| total.with(design.cost(prices)))
+}
+
+pub fn design_cost(designs: &[DesignUsage], prices: &[ModelPrice]) -> ItemCost {
+    item_cost(&[], designs, prices)
+}
+
+#[cfg(test)]
+mod tests {
+    use plumage_kernel::{ItemName, Micros, PlumeName, SessionCost, TokenUsage, UnixMillis};
+
+    use super::{DesignUsage, ModelPrice, SessionUsage, design_cost, item_cost};
+
+    fn price() -> ModelPrice {
+        ModelPrice {
+            model: "m".to_owned(),
+            input: Micros(2_000_000),
+            output: Micros(10_000_000),
+            cache_read: Some(Micros(100_000)),
+            cache_write: None,
+            set_at: UnixMillis::new(0),
+        }
+    }
+
+    fn session(model: Option<&str>, usage: Option<TokenUsage>) -> SessionUsage {
+        SessionUsage {
+            item: ItemName::parse("an-item").expect("valid"),
+            plume: PlumeName::parse("wren").expect("valid"),
+            session: "s".to_owned(),
+            started_at: UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: model.map(str::to_owned),
+            usage,
+        }
+    }
+
+    fn tokens(input: u64, output: u64, cache_read: u64, cache_write: u64) -> TokenUsage {
+        TokenUsage {
+            input,
+            output,
+            cache_read,
+            cache_write,
+        }
+    }
+
+    #[test]
+    fn tokens_are_priced_per_million_by_kind() {
+        let cost = price().price(&tokens(500_000, 100_000, 1_000_000, 0));
+        assert_eq!(cost, Some(Micros(1_000_000 + 1_000_000 + 100_000)));
+    }
+
+    #[test]
+    fn a_kind_of_token_without_a_price_is_not_priced_at_all() {
+        assert_eq!(price().price(&tokens(1, 1, 0, 1)), None);
+        assert!(price().price(&tokens(1, 1, 0, 0)).is_some());
+    }
+
+    #[test]
+    fn a_session_without_tokens_is_not_reported_and_never_zero() {
+        let silent = session(Some("m"), None);
+        assert_eq!(silent.cost(&[price()]), SessionCost::NotReported);
+    }
+
+    #[test]
+    fn tokens_of_a_model_without_a_price_are_unpriced() {
+        let unknown = session(Some("other"), Some(tokens(1, 1, 0, 0)));
+        assert_eq!(unknown.cost(&[price()]), SessionCost::Unpriced);
+        let nameless = session(None, Some(tokens(1, 1, 0, 0)));
+        assert_eq!(nameless.cost(&[price()]), SessionCost::Unpriced);
+    }
+
+    #[test]
+    fn an_item_sums_what_is_priced_and_counts_the_rest() {
+        let sessions = [
+            session(Some("m"), Some(tokens(1_000_000, 0, 0, 0))),
+            session(Some("m"), Some(tokens(0, 1_000_000, 0, 0))),
+            session(Some("m"), None),
+            session(Some("x"), Some(tokens(1, 0, 0, 0))),
+        ];
+        let cost = item_cost(&sessions, &[], &[price()]);
+        assert_eq!(cost.priced, Micros(12_000_000));
+        assert_eq!((cost.not_reported, cost.unpriced), (1, 1));
+    }
+
+    #[test]
+    fn design_runs_add_to_the_cost_and_count_as_unreported_when_silent() {
+        let design = |usage| DesignUsage {
+            thread: plumage_kernel::ThreadId::parse("thread-1").expect("valid"),
+            plume: PlumeName::parse("finch").expect("valid"),
+            session: "d".to_owned(),
+            started_at: UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: Some("m".to_owned()),
+            usage,
+        };
+        let runs = [design(Some(tokens(1_000_000, 0, 0, 0))), design(None)];
+        let cost = design_cost(&runs, &[price()]);
+        assert_eq!(cost.priced, Micros(2_000_000));
+        assert_eq!((cost.not_reported, cost.unpriced), (1, 0));
+        let sessions = [session(Some("m"), Some(tokens(0, 1_000_000, 0, 0)))];
+        let both = item_cost(&sessions, &runs, &[price()]);
+        assert_eq!(both.priced, Micros(12_000_000));
+        assert_eq!(both.not_reported, 1);
+    }
+}

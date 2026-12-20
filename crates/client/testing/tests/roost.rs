@@ -32,7 +32,7 @@ mod roost {
         Kill, Killed, login_needed, records_contract,
     };
     use plumage_kernel::{
-        Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title, Verdict,
+        Fault, ItemName, PlumeName, Prose, ReleaseReason, RepoName, Title, TokenUsage, Verdict,
     };
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -359,6 +359,40 @@ mod roost {
             Vec::<String>::new(),
             "submitted work is not a leftover"
         );
+    }
+
+    #[test]
+    fn a_session_tells_the_board_what_its_harness_reported_for_the_item() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world.0.harnesses.reports_usage(TokenUsage {
+            input: 10,
+            output: 20,
+            cache_read: 30,
+            cache_write: 0,
+        });
+
+        world.doing_after(HOUR);
+
+        let reports = world.0.board.usage_reports();
+        assert_eq!(reports.len(), 1);
+        let (item, who, run) = &reports[0];
+        assert_eq!((item, who), (&name("a"), &plume("tawny")));
+        assert_eq!(run.harness, world.0.harnesses.launches()[0].harness.name);
+        assert_eq!(run.model.as_deref(), Some("small"));
+        assert_eq!(run.tokens.map(|used| used.output), Some(20));
+    }
+
+    #[test]
+    fn a_harness_that_reports_no_tokens_is_reported_as_having_reported_none() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+
+        world.doing_after(HOUR);
+
+        let reports = world.0.board.usage_reports();
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].2.tokens, None);
     }
 
     #[test]

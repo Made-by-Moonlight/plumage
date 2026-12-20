@@ -5,7 +5,7 @@ use std::time::Duration;
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
     DesignApiError, Draft, Edited, ItemChanges, Judgement, ProgressNote, Questions, Replies, Reply,
-    Snapshot, Submission,
+    RunReport, Snapshot, Submission,
 };
 use plumage_client_domain::{
     AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing, ProgressEntry,
@@ -111,6 +111,8 @@ struct State {
     asked: BTreeMap<RepoName, UnixMillis>,
     plumes: BTreeMap<PlumeName, PlumePresence>,
     plumes_lost: bool,
+    usage: Vec<(ItemName, PlumeName, RunReport)>,
+    design_usage: Vec<(ThreadId, PlumeName, RunReport)>,
 }
 
 impl State {
@@ -275,6 +277,14 @@ impl FakeBoardApi {
         self.state().planned.clear();
     }
 
+    pub fn design_usage_reports(&self) -> Vec<(ThreadId, PlumeName, RunReport)> {
+        self.state().design_usage.clone()
+    }
+
+    pub fn usage_reports(&self) -> Vec<(ItemName, PlumeName, RunReport)> {
+        self.state().usage.clone()
+    }
+
     pub fn calls(&self) -> Vec<&'static str> {
         self.state().calls.clone()
     }
@@ -342,6 +352,8 @@ impl FakeBoardApi {
             })
             .collect();
         Ok(ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
             now,
             card: state.as_seen(&item.card),
             repos,
@@ -382,6 +394,9 @@ impl FakeBoardApi {
         };
         let now = state.clock.now();
         state.items.push(ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
             now,
             card: card.clone(),
             brief: draft.brief.clone(),
@@ -1434,5 +1449,47 @@ impl BoardApi for FakeBoardApi {
     async fn offer_again(&self, plume: &PlumeName) -> Result<Vec<ItemName>, BoardApiError> {
         self.answering().await;
         self.offer_again_now(plume)
+    }
+
+    async fn report_usage(
+        &self,
+        item: &ItemName,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("report_usage")?;
+        let same = |(kept_item, kept_plume, kept): &(ItemName, PlumeName, RunReport)| {
+            (kept_item, kept_plume, &kept.session, kept.started_at)
+                == (item, plume, &run.session, run.started_at)
+        };
+        match state.usage.iter_mut().find(|kept| same(kept)) {
+            Some(kept) => kept.2 = run.clone(),
+            None => state.usage.push((item.clone(), plume.clone(), run.clone())),
+        }
+        Ok(())
+    }
+
+    async fn report_design_usage(
+        &self,
+        thread: &ThreadId,
+        plume: &PlumeName,
+        run: &RunReport,
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("report_design_usage")?;
+        let same = |(kept_thread, kept_plume, kept): &(ThreadId, PlumeName, RunReport)| {
+            (kept_thread, kept_plume, &kept.session, kept.started_at)
+                == (thread, plume, &run.session, run.started_at)
+        };
+        match state.design_usage.iter_mut().find(|kept| same(kept)) {
+            Some(kept) => kept.2 = run.clone(),
+            None => state
+                .design_usage
+                .push((thread.clone(), plume.clone(), run.clone())),
+        }
+        Ok(())
     }
 }

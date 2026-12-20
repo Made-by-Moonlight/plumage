@@ -6,9 +6,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
 };
-use plumage_backend_domain::{Item, ItemState, ProgressEntry, Question, WorkResult};
+use plumage_backend_domain::{
+    DesignUsage, Item, ItemState, ModelPrice, ProgressEntry, Question, SessionUsage, WorkResult,
+};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, ThreadId,
@@ -53,6 +55,9 @@ pub struct InMemoryItemStore {
     designers: Mutex<BTreeMap<(PlumeName, RepoName), DesignerSeen>>,
     asked: Mutex<BTreeMap<RepoName, UnixMillis>>,
     plumes: Mutex<BTreeMap<PlumeName, PlumePresence>>,
+    usages: Mutex<Vec<SessionUsage>>,
+    design_usages: Mutex<Vec<DesignUsage>>,
+    prices: Mutex<BTreeMap<String, ModelPrice>>,
     unavailable: AtomicBool,
     stale_updates: AtomicUsize,
 }
@@ -68,6 +73,13 @@ impl InMemoryItemStore {
 
     pub fn lose_next_updates(&self, count: usize) {
         self.stale_updates.store(count, Ordering::SeqCst);
+    }
+
+    pub fn set_price(&self, price: ModelPrice) {
+        self.prices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(price.model.clone(), price);
     }
 
     fn items(&self) -> MutexGuard<'_, BTreeMap<ItemName, Entry>> {
@@ -177,6 +189,10 @@ impl InMemoryItemStore {
         for (name, _) in doomed {
             items.remove(name);
         }
+        self.usages
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|run| !doomed.iter().any(|(name, _)| name == &run.item));
         Ok(())
     }
 
@@ -367,6 +383,97 @@ impl PresenceStore for InMemoryItemStore {
             plumes.values().cloned().collect()
         });
         ready(noted)
+    }
+}
+
+impl UsageStore for InMemoryItemStore {
+    fn record_usage(
+        &self,
+        usage: &SessionUsage,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let recorded = self.threads_now().map(|_| {
+            let mut runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
+            let same = |run: &SessionUsage| {
+                (&run.item, &run.plume, &run.session, run.started_at)
+                    == (&usage.item, &usage.plume, &usage.session, usage.started_at)
+            };
+            match runs.iter_mut().find(|run| same(run)) {
+                Some(run) => *run = usage.clone(),
+                None => runs.push(usage.clone()),
+            }
+        });
+        ready(recorded)
+    }
+
+    fn usages(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> {
+        let found = self.threads_now().map(|_| {
+            let runs = self.usages.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut mine: Vec<SessionUsage> = runs
+                .iter()
+                .filter(|run| &run.item == item)
+                .cloned()
+                .collect();
+            mine.sort_by_key(|run| run.started_at);
+            mine
+        });
+        ready(found)
+    }
+
+    fn record_design_usage(
+        &self,
+        usage: &DesignUsage,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> {
+        let recorded = self.threads_now().map(|_| {
+            let mut runs = self
+                .design_usages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let same = |run: &DesignUsage| {
+                (&run.thread, &run.plume, &run.session, run.started_at)
+                    == (
+                        &usage.thread,
+                        &usage.plume,
+                        &usage.session,
+                        usage.started_at,
+                    )
+            };
+            match runs.iter_mut().find(|run| same(run)) {
+                Some(run) => *run = usage.clone(),
+                None => runs.push(usage.clone()),
+            }
+        });
+        ready(recorded)
+    }
+
+    fn design_usages(
+        &self,
+        thread: &ThreadId,
+    ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> {
+        let found = self.threads_now().map(|_| {
+            let runs = self
+                .design_usages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut mine: Vec<DesignUsage> = runs
+                .iter()
+                .filter(|run| &run.thread == thread)
+                .cloned()
+                .collect();
+            mine.sort_by_key(|run| run.started_at);
+            mine
+        });
+        ready(found)
+    }
+
+    fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> {
+        let found = self.threads_now().map(|_| {
+            let prices = self.prices.lock().unwrap_or_else(PoisonError::into_inner);
+            prices.values().cloned().collect()
+        });
+        ready(found)
     }
 }
 

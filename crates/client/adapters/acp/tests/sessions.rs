@@ -14,6 +14,7 @@ mod sessions {
         SessionLaunch, StartSessionError, ToolKind, Toolchain, TurnEnd, full_reason,
     };
     use plumage_client_testing::harness_contract::{self, WAIT, WORK};
+    use plumage_kernel::TokenUsage;
     use serde_json::{Value, json};
     use tempfile::TempDir;
     use tokio::time::timeout;
@@ -430,6 +431,41 @@ mod sessions {
             Err(PromptError::LoginRequired(needed)) if needed.harness == "fake"
         ));
         assert!(matches!(session.prompt(WORK).await, Ok(TurnEnd::Finished)));
+    }
+
+    #[tokio::test]
+    async fn adds_up_the_tokens_the_harness_reports_and_reports_none_it_did_not() {
+        let workspace = TempDir::new().unwrap();
+        let session = start(&launch(&workspace, &[])).await.unwrap();
+        assert_eq!(session.usage(), None);
+
+        assert!(matches!(
+            session.prompt("end end_turn").await,
+            Ok(TurnEnd::Finished)
+        ));
+        assert_eq!(session.usage(), None);
+
+        assert!(matches!(
+            session.prompt("spend 100 20 7").await,
+            Ok(TurnEnd::Finished)
+        ));
+        assert!(matches!(
+            session.prompt("spend 1 2 3").await,
+            Ok(TurnEnd::Finished)
+        ));
+        assert!(matches!(
+            session.prompt("end end_turn").await,
+            Ok(TurnEnd::Finished)
+        ));
+        assert_eq!(
+            session.usage(),
+            Some(TokenUsage {
+                input: 101,
+                output: 22,
+                cache_read: 10,
+                cache_write: 0,
+            })
+        );
     }
 
     #[tokio::test]

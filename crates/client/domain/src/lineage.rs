@@ -396,6 +396,9 @@ mod tests {
         linked_decision: Option<Decision>,
     ) -> ItemDetail {
         ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
             now: UnixMillis::new(100),
             card,
             brief: Brief::default(),

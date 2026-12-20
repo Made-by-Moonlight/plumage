@@ -12,6 +12,7 @@ mod text;
 mod thread;
 mod time;
 mod title;
+mod usage;
 mod verdict;
 
 pub use commit_id::{CommitId, CommitIdError};
@@ -35,4 +36,5 @@ pub use thread::{
 };
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};
+pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;

@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label,
+    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
 };
 use plumage_kernel::{ItemEdit, UnixMillis};
 
@@ -107,6 +107,9 @@ pub fn item_text(item: &ItemDetail) -> String {
         decision,
         edits,
         repos: _,
+        sessions: _,
+        cost: _,
+        shared_design: _,
     } = item;
     let withdrawn_needs: Vec<String> = card
         .waits_on_withdrawn
@@ -186,12 +189,32 @@ pub fn item_text(item: &ItemDetail) -> String {
             .as_ref()
             .map(|result| result_text(result, card, *now))
             .unwrap_or_default(),
+        cost_text(item),
         section(
             "Edits",
             edits.iter().map(|edit| Some(edit_text(edit, *now))),
         ),
     ]
     .concat()
+}
+
+fn cost_text(item: &ItemDetail) -> String {
+    if !item.has_cost() {
+        return String::new();
+    }
+    let runs = item
+        .sessions
+        .iter()
+        .map(|run| Some(format!("  {}: {}\n", item.run_label(run), run.summary())));
+    let total = std::iter::once(Some(format!("  total: {}\n", total_text(&item.cost))));
+    let shared = item.shared_design.iter().map(|design| {
+        Some(format!(
+            "  {} (not in the total): {}\n",
+            design.label(),
+            design.summary()
+        ))
+    });
+    section("Cost", runs.chain(total).chain(shared))
 }
 
 fn waiting_text(item: &ItemDetail) -> String {
@@ -250,9 +273,12 @@ mod tests {
         Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail, Links, ProgressEntry,
         RepoWanted, WorkResult,
     };
+    use plumage_client_app::{RunCost, SharedDesign};
+    use plumage_kernel::ItemCost;
     use plumage_kernel::{
-        CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, PlumeName,
-        Recorded, Ruling, Tag, Title, UnixMillis, Withdrawal,
+        CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, Micros,
+        PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage, UnixMillis,
+        Withdrawal,
     };
 
     use super::item_text;
@@ -260,6 +286,9 @@ mod tests {
 
     fn bare() -> ItemDetail {
         ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
@@ -297,6 +326,69 @@ mod tests {
             passed,
             output: Some("2 tests\nran".parse().unwrap()),
         }
+    }
+
+    #[test]
+    fn prints_what_each_session_cost_and_says_so_when_one_reported_nothing() {
+        let run = |tokens: Option<u64>, cost: SessionCost| RunCost {
+            item: None,
+            thread: None,
+            plume: PlumeName::parse("wren").unwrap(),
+            harness: "claude".to_owned(),
+            model: Some("claude-sonnet-5-5".to_owned()),
+            started_at: UnixMillis::new(0),
+            tokens: tokens.map(|input| TokenUsage {
+                input,
+                ..TokenUsage::default()
+            }),
+            cost,
+        };
+        let mut item = bare();
+        item.sessions = vec![
+            run(Some(41_000), SessionCost::Priced(Micros(90_000))),
+            run(None, SessionCost::NotReported),
+        ];
+        item.cost = ItemCost {
+            priced: Micros(90_000),
+            unpriced: 0,
+            not_reported: 1,
+        };
+
+        let text = item_text(&item);
+
+        assert!(text.contains("\nCost\n"));
+        assert!(text.contains("wren, claude, claude-sonnet-5-5: tokens 41k, cost $0.09"));
+        assert!(
+            text.contains(
+                "wren, claude, claude-sonnet-5-5: tokens not reported, cost not reported"
+            )
+        );
+        assert!(text.contains("total: $0.09 + 1 not reported"));
+    }
+
+    #[test]
+    fn prints_design_shared_with_other_items_apart_from_the_total() {
+        let mut item = bare();
+        item.shared_design = vec![SharedDesign {
+            thread: ThreadId::parse("plume-identity").unwrap(),
+            items: 3,
+            cost: ItemCost {
+                priced: Micros(120_000),
+                unpriced: 0,
+                not_reported: 1,
+            },
+        }];
+
+        let text = item_text(&item);
+
+        assert!(text.contains("\nCost\n"));
+        assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, in thread plume-identity"));
+        assert!(text.contains("total: $0.00"));
+    }
+
+    #[test]
+    fn prints_no_cost_for_an_item_no_session_worked_on() {
+        assert!(!item_text(&bare()).contains("Cost"));
     }
 
     #[test]

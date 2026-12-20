@@ -1,0 +1,358 @@
+#[cfg(test)]
+mod cost {
+    use std::collections::BTreeSet;
+
+    use futures_executor::block_on;
+    use plumage_backend_app::{
+        AddItem, GetItem, GetItemError, ItemStore, NewItem, ReportDesignUsage,
+        ReportDesignUsageError, ReportUsage, ReportUsageError, ThreadChange, ThreadStore,
+    };
+    use plumage_backend_domain::{
+        Brief, DefaultChecks, DesignUsage, Links, ModelPrice, SessionUsage, Task, thread,
+    };
+    use plumage_backend_testing::{FixedClock, InMemoryItemStore, usage_store_contract};
+    use plumage_kernel::{
+        DecisionId, ItemName, Micros, Outcome, PlumeName, SessionCost, Thread, ThreadId, Title,
+        TokenUsage, UnixMillis,
+    };
+
+    fn name(raw: &str) -> ItemName {
+        ItemName::parse(raw).unwrap()
+    }
+
+    fn world() -> (InMemoryItemStore, FixedClock) {
+        let store = InMemoryItemStore::new();
+        let clock = FixedClock::at(UnixMillis::new(0));
+        let add = AddItem {
+            store: &store,
+            clock: &clock,
+            default_checks: &DefaultChecks::default(),
+        };
+        let brief = plumage_backend_domain::Brief {
+            outcome: Some(Outcome::parse("It works.").unwrap()),
+            ..plumage_backend_domain::Brief::default()
+        };
+        block_on(add.run(NewItem {
+            name: name("an-item"),
+            title: Title::parse("Do the thing").unwrap(),
+            task: Task::Work,
+            tags: BTreeSet::new(),
+            brief,
+            links: Links::default(),
+        }))
+        .unwrap();
+        (store, clock)
+    }
+
+    fn price(input: u64) -> ModelPrice {
+        ModelPrice {
+            model: "m".to_owned(),
+            input: Micros(input),
+            output: Micros(0),
+            cache_read: Some(Micros(0)),
+            cache_write: Some(Micros(0)),
+            set_at: UnixMillis::new(1),
+        }
+    }
+
+    fn run(session: &str, started: i64, tokens: Option<u64>) -> SessionUsage {
+        SessionUsage {
+            item: name("an-item"),
+            plume: PlumeName::parse("wren").unwrap(),
+            session: session.to_owned(),
+            started_at: UnixMillis::new(started),
+            harness: "claude".to_owned(),
+            model: Some("m".to_owned()),
+            usage: tokens.map(|input| TokenUsage {
+                input,
+                ..TokenUsage::default()
+            }),
+        }
+    }
+
+    fn view(store: &InMemoryItemStore, clock: &FixedClock) -> plumage_backend_app::ItemView {
+        block_on(GetItem { store, clock }.run(&name("an-item"))).unwrap()
+    }
+
+    #[test]
+    fn the_in_memory_store_keeps_the_usage_store_contract() {
+        let store = InMemoryItemStore::new();
+        assert_eq!(block_on(usage_store_contract::run(&store)), Ok(()));
+    }
+
+    #[test]
+    fn an_item_shows_its_cost_summed_over_every_session_that_reported() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", 1, Some(1_000_000)))).unwrap();
+        block_on(report.run(&run("s2", 2, Some(500_000)))).unwrap();
+
+        let shown = view(&store, &clock);
+        assert_eq!(shown.cost.priced, Micros(3_000_000));
+        assert_eq!((shown.cost.not_reported, shown.cost.unpriced), (0, 0));
+        assert_eq!(shown.sessions.len(), 2);
+    }
+
+    #[test]
+    fn a_session_that_reported_nothing_is_not_reported_and_adds_nothing() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", 1, Some(1_000_000)))).unwrap();
+        block_on(report.run(&run("s2", 2, None))).unwrap();
+
+        let shown = view(&store, &clock);
+        assert_eq!(shown.cost.priced, Micros(2_000_000));
+        assert_eq!(shown.cost.not_reported, 1);
+        assert_eq!(shown.sessions[1].cost, SessionCost::NotReported);
+    }
+
+    #[test]
+    fn tokens_of_a_model_with_no_price_are_unpriced() {
+        let (store, clock) = world();
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", 1, Some(10)))).unwrap();
+
+        let shown = view(&store, &clock);
+        assert_eq!(shown.cost.priced, Micros(0));
+        assert_eq!(shown.cost.unpriced, 1);
+        assert_eq!(shown.sessions[0].cost, SessionCost::Unpriced);
+    }
+
+    #[test]
+    fn a_new_price_recomputes_the_cost_of_what_was_reported_before() {
+        let (store, clock) = world();
+        store.set_price(price(2_000_000));
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", 1, Some(1_000_000)))).unwrap();
+        assert_eq!(view(&store, &clock).cost.priced, Micros(2_000_000));
+
+        store.set_price(price(5_000_000));
+        assert_eq!(view(&store, &clock).cost.priced, Micros(5_000_000));
+    }
+
+    #[test]
+    fn reporting_a_run_again_replaces_its_tokens_instead_of_adding_them() {
+        let (store, clock) = world();
+        store.set_price(price(1_000_000));
+        let report = ReportUsage { store: &store };
+        block_on(report.run(&run("s1", 1, Some(1_000_000)))).unwrap();
+        block_on(report.run(&run("s1", 1, Some(3_000_000)))).unwrap();
+
+        assert_eq!(view(&store, &clock).cost.priced, Micros(3_000_000));
+    }
+
+    #[test]
+    fn usage_of_an_item_that_does_not_exist_is_refused() {
+        let store = InMemoryItemStore::new();
+        let report = ReportUsage { store: &store };
+        assert!(matches!(
+            block_on(report.run(&run("s1", 1, Some(1)))),
+            Err(ReportUsageError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn usage_cannot_be_reported_while_the_board_is_unavailable() {
+        let (store, clock) = world();
+        store.set_unavailable(true);
+        let report = ReportUsage { store: &store };
+        assert!(matches!(
+            block_on(report.run(&run("s1", 1, Some(1)))),
+            Err(ReportUsageError::Unavailable(_))
+        ));
+        let read = block_on(
+            GetItem {
+                store: &store,
+                clock: &clock,
+            }
+            .run(&name("an-item")),
+        );
+        assert!(matches!(read, Err(GetItemError::Unavailable(_))));
+    }
+
+    fn add(store: &InMemoryItemStore, clock: &FixedClock, item: &str, task: Task, links: Links) {
+        let brief = Brief {
+            outcome: Some(Outcome::parse("It works.").unwrap()),
+            ..Brief::default()
+        };
+        let add = AddItem {
+            store,
+            clock,
+            default_checks: &DefaultChecks::default(),
+        };
+        block_on(add.run(NewItem {
+            name: name(item),
+            title: Title::parse("Do the thing").unwrap(),
+            task,
+            tags: BTreeSet::new(),
+            brief,
+            links,
+        }))
+        .unwrap();
+    }
+
+    fn run_on(item: &str, session: &str, started: i64, tokens: Option<u64>) -> SessionUsage {
+        SessionUsage {
+            item: name(item),
+            ..run(session, started, tokens)
+        }
+    }
+
+    fn design_run(thread: &str, session: &str, tokens: Option<u64>) -> DesignUsage {
+        DesignUsage {
+            thread: ThreadId::parse(thread).unwrap(),
+            plume: PlumeName::parse("finch").unwrap(),
+            session: session.to_owned(),
+            started_at: UnixMillis::new(5),
+            harness: "claude".to_owned(),
+            model: Some("m".to_owned()),
+            usage: tokens.map(|input| TokenUsage {
+                input,
+                ..TokenUsage::default()
+            }),
+        }
+    }
+
+    fn open_thread(store: &InMemoryItemStore, id: &str, asked_by: Option<&str>) {
+        let id = ThreadId::parse(id).unwrap();
+        let barn = PlumeName::parse("finch").unwrap();
+        let stored = block_on(store.get(&name("an-item"))).unwrap().unwrap();
+        let base = thread::opened_for(id, &stored.item, &barn, UnixMillis::new(1));
+        let thread = Thread {
+            opened_for: asked_by.map(name),
+            ..base
+        };
+        let change = ThreadChange {
+            thread,
+            expected: None,
+        };
+        block_on(store.write_thread(&change, &[])).unwrap();
+    }
+
+    #[test]
+    fn what_verified_and_reworked_an_item_is_part_of_its_cost() {
+        let (store, clock) = world();
+        store.set_price(price(1_000_000));
+        let own = Links::default();
+        add(
+            &store,
+            &clock,
+            "verify-an-item",
+            Task::Verify(name("an-item")),
+            own.clone(),
+        );
+        let reworks = Links {
+            reworks: Some(name("verify-an-item")),
+            ..Links::default()
+        };
+        add(&store, &clock, "an-item-rework-1", Task::Work, reworks);
+        add(
+            &store,
+            &clock,
+            "verify-an-item-rework-1",
+            Task::Verify(name("an-item-rework-1")),
+            own,
+        );
+        let report = ReportUsage { store: &store };
+        for (item, tokens) in [
+            ("an-item", Some(1_000_000)),
+            ("verify-an-item", Some(2_000_000)),
+            ("an-item-rework-1", Some(4_000_000)),
+            ("verify-an-item-rework-1", None),
+        ] {
+            block_on(report.run(&run_on(item, "s", 1, tokens))).unwrap();
+        }
+
+        let whole = view(&store, &clock);
+        assert_eq!(whole.cost.priced, Micros(7_000_000));
+        assert_eq!(whole.cost.not_reported, 1);
+        assert_eq!(whole.sessions.len(), 4);
+        let checked = block_on(
+            GetItem {
+                store: &store,
+                clock: &clock,
+            }
+            .run(&name("verify-an-item")),
+        )
+        .unwrap();
+        assert_eq!(checked.cost.priced, Micros(2_000_000));
+        assert_eq!(checked.sessions.len(), 1);
+    }
+
+    #[test]
+    fn a_thread_opened_to_answer_an_item_is_part_of_that_items_cost() {
+        let (store, clock) = world();
+        store.set_price(price(1_000_000));
+        open_thread(&store, "about-an-item", Some("an-item"));
+        let report = ReportDesignUsage { store: &store };
+        block_on(report.run(&design_run("about-an-item", "d1", Some(3_000_000)))).unwrap();
+        block_on(report.run(&design_run("about-an-item", "d2", None))).unwrap();
+
+        let shown = view(&store, &clock);
+        assert_eq!(shown.cost.priced, Micros(3_000_000));
+        assert_eq!(shown.cost.not_reported, 1);
+        assert_eq!(shown.design.len(), 2);
+        assert_eq!(shown.shared_design.len(), 0);
+    }
+
+    #[test]
+    fn a_thread_that_sent_one_item_rolls_fully_into_it_and_one_that_sent_several_stays_apart() {
+        let (store, clock) = world();
+        store.set_price(price(1_000_000));
+        let from = |thread: &str| Links {
+            decided_in: Some(DecisionId::of(&ThreadId::parse(thread).unwrap(), 1)),
+            ..Links::default()
+        };
+        add(&store, &clock, "alone", Task::Work, from("one-item"));
+        add(&store, &clock, "first", Task::Work, from("many-items"));
+        add(&store, &clock, "second", Task::Work, from("many-items"));
+        open_thread(&store, "one-item", None);
+        open_thread(&store, "many-items", None);
+        let report = ReportDesignUsage { store: &store };
+        block_on(report.run(&design_run("one-item", "d1", Some(2_000_000)))).unwrap();
+        block_on(report.run(&design_run("many-items", "d1", Some(5_000_000)))).unwrap();
+        block_on(report.run(&design_run("many-items", "d2", None))).unwrap();
+        let read = |item: &str| {
+            block_on(
+                GetItem {
+                    store: &store,
+                    clock: &clock,
+                }
+                .run(&name(item)),
+            )
+            .unwrap()
+        };
+
+        let alone = read("alone");
+        assert_eq!(alone.cost.priced, Micros(2_000_000));
+        assert_eq!(alone.shared_design.len(), 0);
+        for item in ["first", "second"] {
+            let shown = read(item);
+            assert_eq!(shown.cost.priced, Micros(0));
+            assert_eq!(shown.cost.not_reported, 0);
+            assert_eq!(shown.shared_design.len(), 1);
+            let shared = &shown.shared_design[0];
+            assert_eq!(shared.thread.as_str(), "many-items");
+            assert_eq!(shared.items, 2);
+            assert_eq!(shared.cost.priced, Micros(5_000_000));
+            assert_eq!(shared.cost.not_reported, 1);
+        }
+    }
+
+    #[test]
+    fn design_usage_of_a_thread_that_does_not_exist_is_refused() {
+        let store = InMemoryItemStore::new();
+        let report = ReportDesignUsage { store: &store };
+        assert!(matches!(
+            block_on(report.run(&design_run("nowhere", "d1", Some(1)))),
+            Err(ReportDesignUsageError::NotFound)
+        ));
+        store.set_unavailable(true);
+        assert!(matches!(
+            block_on(report.run(&design_run("nowhere", "d1", Some(1)))),
+            Err(ReportDesignUsageError::Unavailable(_))
+        ));
+    }
+}

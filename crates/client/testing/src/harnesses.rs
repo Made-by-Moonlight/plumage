@@ -12,7 +12,7 @@ use plumage_client_app::{
     SessionMarker, SessionTrace, SessionWitness, StartSessionError, StopSessionError, Toolchain,
     TurnEnd,
 };
-use plumage_kernel::UnixMillis;
+use plumage_kernel::{TokenUsage, UnixMillis};
 
 use crate::workspace_contract::Hands as _;
 use crate::{FakeClock, FakeDoor, FakeWorkspaces};
@@ -77,6 +77,7 @@ struct World {
     launches: Vec<SessionLaunch>,
     prompts: Vec<String>,
     known: HashSet<SessionId>,
+    usage: Option<TokenUsage>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -101,6 +102,10 @@ impl FakeHarnesses {
             ..World::default()
         };
         Self(Arc::new(Mutex::new(world)))
+    }
+
+    pub fn reports_usage(&self, usage: TokenUsage) {
+        lock(&self.0).usage = Some(usage);
     }
 
     pub fn set_now(&self, now: UnixMillis) {
@@ -479,6 +484,10 @@ impl HarnessSession for FakeSession {
                 Poll::Ready(None)
             }
         })
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        lock(&self.world).usage
     }
 
     fn last_activity(&self) -> UnixMillis {

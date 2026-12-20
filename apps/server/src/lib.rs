@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     Clock, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError, PresenceStore, ThreadStore,
+    UsageStore,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
@@ -28,7 +29,7 @@ pub async fn serve<S, C>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ThreadStore + PresenceStore + 'static,
+    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
 {
     let (store, clock) = (Arc::new(store), Arc::new(clock));

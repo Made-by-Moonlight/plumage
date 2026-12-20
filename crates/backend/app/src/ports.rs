@@ -1,6 +1,8 @@
 use std::future::Future;
 
-use plumage_backend_domain::{Item, Noted, ProgressEntry, Question, WorkResult};
+use plumage_backend_domain::{
+    DesignUsage, Item, ModelPrice, Noted, ProgressEntry, Question, SessionUsage, WorkResult,
+};
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, QuestionId, RepoName, Thread,
@@ -260,4 +262,37 @@ pub trait PresenceStore: Send + Sync {
 
     /// Every plume noted, ordered by name.
     fn plumes(&self) -> impl Future<Output = Result<Vec<PlumePresence>, ItemStoreError>> + Send;
+}
+
+/// What the harnesses reported spending, and what a token of each model costs.
+pub trait UsageStore: Send + Sync {
+    /// Keeps what a roost last reported of one run of a session, in the place of what it reported
+    /// of that run before. A run is told apart by its item, plume, session and start.
+    fn record_usage(
+        &self,
+        usage: &SessionUsage,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every run reported for the item, oldest first.
+    fn usages(
+        &self,
+        item: &ItemName,
+    ) -> impl Future<Output = Result<Vec<SessionUsage>, ItemStoreError>> + Send;
+
+    /// Keeps what a roost last reported of one run of a designer's session in a thread, in the
+    /// place of what it reported of that run before. A run is told apart by its thread, plume,
+    /// session and start.
+    fn record_design_usage(
+        &self,
+        usage: &DesignUsage,
+    ) -> impl Future<Output = Result<(), ItemStoreError>> + Send;
+
+    /// Every run reported for the thread, oldest first.
+    fn design_usages(
+        &self,
+        thread: &ThreadId,
+    ) -> impl Future<Output = Result<Vec<DesignUsage>, ItemStoreError>> + Send;
+
+    /// The price of every model, ordered by model.
+    fn prices(&self) -> impl Future<Output = Result<Vec<ModelPrice>, ItemStoreError>> + Send;
 }

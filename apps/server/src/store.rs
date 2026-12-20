@@ -1,8 +1,8 @@
 use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, WorkAsked,
+    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
 };
-use plumage_backend_domain::{Item, Question};
+use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
@@ -130,6 +130,43 @@ impl ItemStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.work_asked().await,
             AnyStore::Postgres(store) => store.work_asked().await,
+        }
+    }
+}
+
+impl UsageStore for AnyStore {
+    async fn record_usage(&self, usage: &SessionUsage) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.record_usage(usage).await,
+            AnyStore::Postgres(store) => store.record_usage(usage).await,
+        }
+    }
+
+    async fn usages(&self, item: &ItemName) -> Result<Vec<SessionUsage>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.usages(item).await,
+            AnyStore::Postgres(store) => store.usages(item).await,
+        }
+    }
+
+    async fn record_design_usage(&self, usage: &DesignUsage) -> Result<(), ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.record_design_usage(usage).await,
+            AnyStore::Postgres(store) => store.record_design_usage(usage).await,
+        }
+    }
+
+    async fn design_usages(&self, thread: &ThreadId) -> Result<Vec<DesignUsage>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.design_usages(thread).await,
+            AnyStore::Postgres(store) => store.design_usages(thread).await,
+        }
+    }
+
+    async fn prices(&self) -> Result<Vec<ModelPrice>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.prices().await,
+            AnyStore::Postgres(store) => store.prices().await,
         }
     }
 }

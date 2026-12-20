@@ -12,11 +12,12 @@ use super::signal::{First, Order, race};
 use super::trouble::Trouble;
 use crate::agent::{Files, checks_failed, failed_checks};
 use crate::{
-    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, CardState,
-    ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty, FilesKept, GiveBackError,
-    HarnessMissing, HarnessSession as _, Harnesses, ItemChanges, ItemDetail, Leftovers, Offered,
-    Place, PlumeRecord, RepoSource, Role, RoostPorts, Seat, SessionId, SessionLaunch, Standing,
-    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    ActOnClaimError, Admittance as _, AgentDoor as _, AgentSession, BoardActions, BoardApi as _,
+    BoardApiError, CardState, ClaimAction, ClaimItemError, Clock as _, Conversation, Doing, Duty,
+    FilesKept, GiveBackError, HarnessMissing, HarnessSession, Harnesses, ItemChanges, ItemDetail,
+    Leftovers, Offered, Place, PlumeRecord, RepoSource, Role, RoostPorts, RunReport, Seat,
+    SessionId, SessionLaunch, Standing, StartSessionError, Tally, Toolchain, Workspaces as _,
+    full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -81,6 +82,8 @@ pub struct Keeper<P: RoostPorts> {
     /// An item was held since the build output was last removed. A roost that was killed cannot
     /// tell, so this starts out true.
     pub(super) unswept: bool,
+    /// What sessions spent, not yet told to the board. A pause does not wait for the board.
+    unreported: Vec<(Spent, RunReport)>,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -104,6 +107,7 @@ impl<P: RoostPorts> Keeper<P> {
             ask: Backoff::new(ask),
             retry: Backoff::new(retry),
             remote_failed: None,
+            unreported: Vec::new(),
             may_hold,
             pause_ends: None,
             replying: None,
@@ -202,6 +206,9 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(rest) => rest,
                 Err(trouble) => self.hold_off(&trouble),
             };
+            if order == Order::Run {
+                ledger.asks.unless_halted(self.send_usage()).await;
+            }
             match rest {
                 Rest::No => {}
                 Rest::For(wait) => {
@@ -633,7 +640,8 @@ impl<P: RoostPorts> Keeper<P> {
             identity: self.identity()?,
         };
         let ledger = Arc::clone(&self.ledger);
-        ledger.show(Doing::Starting { item });
+        ledger.show(Doing::Starting { item: item.clone() });
+        let started_at = self.ports.clock().now();
         let mut started = self.launch(&launch).await;
         if launch.resume.is_some() && matches!(started, Some(Err(_))) {
             ledger.clear_away().await?;
@@ -663,13 +671,13 @@ impl<P: RoostPorts> Keeper<P> {
             None => return ledger.clear_away().await.map(|()| Rest::No),
         };
         let carried_on = launch.resume.is_some();
-        let prompt = match &news {
-            _ if !carried_on => PROMPT,
-            Some(news) => news,
-            None => PROMPT_AGAIN,
-        };
-        let following = self.follow(&running, &admitted, prompt);
+        let following = self.follow(
+            &running,
+            &admitted,
+            opening_prompt(carried_on, news.as_ref()),
+        );
         let ending = ledger.asks.unless_halted(following).await;
+        self.note_run(&item, run_report(&running, &launch, started_at));
         let hurried = matches!(ledger.asks.order(), Order::Pause | Order::Leave);
         let stopped = if ending.is_none() && hurried {
             running.stop_now().await
@@ -700,6 +708,39 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::No)
             }
             (Some(ending), First::Left(Some(session))) => self.settle(ending, session).await,
+        }
+    }
+
+    fn note_run(&mut self, item: &ItemName, run: RunReport) {
+        self.unreported.push((Spent::OnItem(item.clone()), run));
+    }
+
+    pub(super) fn note_design_run(&mut self, thread: &ThreadId, run: RunReport) {
+        self.unreported.push((Spent::InThread(thread.clone()), run));
+    }
+
+    /// Tells the board what runs spent, oldest first, until one cannot be told. A board that
+    /// cannot be reached is tried again after the next step. Nothing is ever told as zero.
+    async fn send_usage(&mut self) {
+        let plume = self.ledger.record().setup.plume;
+        while let Some((spent, run)) = self.unreported.first() {
+            let told = match spent {
+                Spent::OnItem(item) => self.ports.board().report_usage(item, &plume, run).await,
+                Spent::InThread(thread) => {
+                    let board = self.ports.board();
+                    board.report_design_usage(thread, &plume, run).await
+                }
+            };
+            match told {
+                Err(
+                    BoardApiError::Unreachable(_)
+                    | BoardApiError::BoardUnavailable
+                    | BoardApiError::Contended,
+                ) => return,
+                Ok(()) | Err(_) => {
+                    self.unreported.remove(0);
+                }
+            }
         }
     }
 
@@ -969,6 +1010,35 @@ impl<P: RoostPorts> Keeper<P> {
 }
 
 /// The session that ended by itself, if the checks of its work may need it again.
+fn opening_prompt(carried_on: bool, news: Option<&String>) -> &str {
+    match news {
+        _ if !carried_on => PROMPT,
+        Some(news) => news,
+        None => PROMPT_AGAIN,
+    }
+}
+
+/// What a run of a session was spent on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Spent {
+    OnItem(ItemName),
+    InThread(ThreadId),
+}
+
+pub(super) fn run_report<S: HarnessSession>(
+    running: &S,
+    launch: &SessionLaunch,
+    started_at: UnixMillis,
+) -> RunReport {
+    RunReport {
+        session: running.id().as_str().to_owned(),
+        started_at,
+        harness: launch.harness.name.clone(),
+        model: launch.model.clone(),
+        tokens: running.usage(),
+    }
+}
+
 fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
     match standing {
         Standing::Submitted { item, .. } => Some(Conversation {
