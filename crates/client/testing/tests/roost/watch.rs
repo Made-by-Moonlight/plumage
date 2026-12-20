@@ -10,6 +10,7 @@ fn working() -> FakeAgent {
         FakeStep::Wait(SECOND * 30),
         tool(ToolStatus::Succeeded),
         say("done"),
+        FakeStep::Write("feature", "done"),
         submit(),
     ])
 }

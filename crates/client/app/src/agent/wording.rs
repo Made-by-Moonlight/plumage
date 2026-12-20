@@ -238,6 +238,11 @@ fn submission_refused(error: &SubmitWorkError) -> String {
             files.len(),
             files.join(", ")
         ),
+        SubmitWorkError::NothingChanged => "Not submitted, because your work changes nothing \
+             over the default branch: your final commit adds nothing to the commit you started \
+             from. Make the change the item asks for, commit it, run the item's checks and call \
+             `submit` again. If the item needs no change, call `release` and say why."
+            .to_owned(),
         SubmitWorkError::NotReached(why) => format!(
             "{} Make the same call again. If it fails three times in a row, call `release` and \
              say why.",

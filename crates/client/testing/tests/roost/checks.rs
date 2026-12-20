@@ -574,7 +574,11 @@ fn work_left_unchecked_by_an_earlier_roost_is_checked() {
 fn an_agent_that_just_stops_is_asked_once_in_the_same_session() {
     let world = World::with_item("a");
     world.0.harnesses.next_agent(agent([WHOAMI]));
-    world.0.harnesses.next_agent(agent([submit()]));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        submit(),
+    ]));
     let status = world.doing_after(MINUTE);
     world.has_finished("a", &status.doing);
     assert_eq!(world.sessions(), 1);
@@ -598,7 +602,11 @@ fn an_agent_that_just_stops_is_asked_once_in_the_same_session() {
 fn a_handoff_is_an_answer_and_the_next_session_starts_fresh() {
     let world = World::with_item("a");
     world.0.harnesses.next_agent(agent([WHOAMI, handoff()]));
-    world.0.harnesses.next_agent(agent([WHOAMI, submit()]));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        submit(),
+    ]));
     let status = world.doing_after(MINUTE);
     world.has_finished("a", &status.doing);
     assert_eq!(
@@ -614,7 +622,11 @@ fn a_handoff_is_an_answer_and_the_next_session_starts_fresh() {
         .0
         .harnesses
         .next_agent(agent([WHOAMI, handoff(), more]));
-    world.0.harnesses.next_agent(agent([WHOAMI, submit()]));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        submit(),
+    ]));
     world.doing_after(MINUTE);
     assert_eq!(world.sessions(), 2, "files written later do not undo it");
 }

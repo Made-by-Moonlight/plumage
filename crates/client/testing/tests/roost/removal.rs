@@ -111,7 +111,11 @@ fn an_idle_plume_goes_without_asking_the_server_and_takes_the_copy_along() {
 fn a_working_plume_is_stopped_saved_and_its_item_is_open_at_once() {
     let world = World::with_item("a");
     world.0.harnesses.next_agent(drafting());
-    world.0.harnesses.next_agent(agent([WHOAMI, submit()]));
+    world.0.harnesses.next_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        submit(),
+    ]));
     world.while_running(async |roost| {
         world.wait(MINUTE).await;
         let asked = world.0.clock.now();

@@ -274,6 +274,9 @@ pub enum SubmitWorkError {
         files: Vec<String>,
         default: CommitId,
     },
+    /// The final commit changes nothing over where the work branched from the default branch.
+    #[error("the work changes nothing over the default branch")]
+    NothingChanged,
     #[error("what the default branch changed could not be read")]
     NotReached(#[source] ReachError),
     #[error("a verifier submits a verdict: pass or fail")]
@@ -1073,6 +1076,9 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 });
             }
             Some(_) | None => {}
+        }
+        if reach.default.is_some() && reach.own.is_empty() {
+            return Err(SubmitWorkError::NothingChanged);
         }
         let submission = Submission {
             summary: summary.clone(),

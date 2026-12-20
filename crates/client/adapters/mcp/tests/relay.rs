@@ -253,6 +253,7 @@ mod relay {
         let (failed, text) = harness.call("save_handoff", json!({"done": "Half."})).await;
         assert!(!failed, "{text}");
         assert_refused(harness.call("submit", json!({})).await, "missing field");
+        world.files.write_in_every_desk("feature", "done");
         let (failed, text) = harness
             .call("submit", json!({"summary": "All of it."}))
             .await;
@@ -378,6 +379,7 @@ mod relay {
 
         assert!(!first.0 && !second.0);
         assert_eq!((world.count("assign_item"), world.count("prepare")), (1, 1));
+        world.files.write_in_every_desk("feature", "done");
         let (first, second) = tokio::join!(
             one.call("submit", json!({"summary": "One."})),
             other.call("release", json!({"why": "Two."}))

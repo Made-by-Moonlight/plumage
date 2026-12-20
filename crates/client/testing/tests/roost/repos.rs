@@ -168,7 +168,11 @@ fn a_plume_from_before_repos_carries_on_its_item_after_the_upgrade() {
     assert_eq!(held.duty.holding(), Some((&name("a"), &repo())));
     world.0.records.set_repos(&[]).unwrap();
     world.0.records.set_repos(&[source()]).unwrap();
-    world.0.harnesses.every_agent(agent([WHOAMI, submit()]));
+    world.0.harnesses.every_agent(agent([
+        WHOAMI,
+        FakeStep::Write("feature", "done"),
+        submit(),
+    ]));
 
     let status = world.doing_after(MINUTE);
 
