@@ -229,7 +229,8 @@ impl<P: RoostPorts> Keeper<P> {
         if !matches!(trouble, Trouble::Remote(_)) {
             self.remote_failed = None;
         }
-        let wait = self.retry.step();
+        let stepped = self.retry.step();
+        let wait = trouble.resets_in().unwrap_or(stepped);
         let until = self.ports.clock().now().plus(wait);
         self.ledger.show(Doing::Held { why, until });
         Rest::For(wait)
