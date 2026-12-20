@@ -5,6 +5,7 @@ import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'design_screen.dart';
+import 'labels.dart';
 
 typedef Opened = ({ItemDto? item, CurateFailure? failure});
 
@@ -176,8 +177,23 @@ class _ItemSheetState extends State<ItemSheet> {
       paths: changed('paths', now.paths),
       outOfScope: changed('out_of_scope', now.outOfScope),
       tags: changed('tags', now.tags),
+      reads: null,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Changed.');
+  }
+
+  Future<void> relabel(ItemDto shown, Labels labels) {
+    final readsChanged = labels.reads.join(' ') != shown.reads.join(' ');
+    final changes = EditInput(
+      outcome: null,
+      checks: null,
+      needs: null,
+      paths: null,
+      outOfScope: null,
+      tags: readsChanged ? null : labels.tags.join(' '),
+      reads: readsChanged ? labels.reads.join(' ') : null,
+    );
+    return act(() => widget.desk.edit(widget.name, changes), 'Changed.');
   }
 
   Future<void> delete(List<String> names) async {
@@ -246,6 +262,23 @@ class _ItemSheetState extends State<ItemSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ItemHeading(name: widget.name, item: shown),
+              if (shown != null) ...[
+                const SizedBox(height: 8),
+                LabelsView(
+                  foundBy: shown.foundBy,
+                  from: shown.proposal,
+                  labels: Labels(
+                    repo: shown.repo,
+                    reads: shown.reads,
+                    tags: shown.tags,
+                  ),
+                  repoFixed:
+                      'The repo an item changes is set when it is accepted',
+                  onChanged: shown.canChange && !isBusy
+                      ? (labels) => unawaited(relabel(shown, labels))
+                      : null,
+                ),
+              ],
               if (shown?.withdrawn case final withdrawn?) ...[
                 const SizedBox(height: 12),
                 WithdrawnNote(withdrawn: withdrawn),

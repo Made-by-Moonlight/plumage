@@ -226,7 +226,7 @@ mod design_actions {
         assert_eq!(accepted.decisions.len(), 1);
         assert_eq!(accepted.decisions[0].latest().by, ana());
         assert_eq!(accepted.decisions[0].latest().ruling, edited);
-        assert!(accepted.drafts.is_empty());
+        assert_eq!(accepted.drafts, [] as [plumage_kernel::DraftItem; 0]);
         assert_eq!(accepted.sent[0].draft.decision, decision_id());
         assert_eq!(accepted.sent[0].draft.tags, labels.tags);
         assert_eq!(accepted.sent[0].draft.repo, labels.repo);
@@ -290,7 +290,7 @@ mod design_actions {
             ..accepting(ana())
         };
         let accepted = block_on(actions.accept_proposal(&proposal, &replacing)).unwrap();
-        assert!(accepted.thread.drafts.is_empty());
+        assert_eq!(accepted.thread.drafts, [] as [plumage_kernel::DraftItem; 0]);
         assert_eq!(
             accepted.thread.sent[0].draft.decision,
             DecisionId::parse("token-lives-d2").unwrap()

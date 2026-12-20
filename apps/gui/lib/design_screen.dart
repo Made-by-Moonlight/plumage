@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
+import 'labels.dart';
 
 typedef Started = ({String? thread, DesignFailure? failure});
 typedef SentItems = ({List<String> items, DesignFailure? failure});
@@ -17,9 +18,14 @@ abstract interface class DesignDesk {
     List<String> follows = const [],
   });
   Future<Started> openBigPicture();
-  Future<DesignFailure?> file(String thread, FilingInput filing);
+  Future<DesignFailure?> rename(String thread, String title);
   Future<DesignFailure?> switchAgent(String thread, {required bool on});
-  Future<DesignFailure?> accept(String proposal, RulingInput? edited);
+  Future<DesignFailure?> accept(
+    String proposal,
+    RulingInput? edited, {
+    bool replace = false,
+    List<LabelsInput> labels = const [],
+  });
   Future<DesignFailure?> putAside(String proposal);
   Future<DesignFailure?> say(String thread, String text);
   Future<DesignFailure?> close(String thread, {required bool reopen});
@@ -106,6 +112,11 @@ String designFailureMessage(DesignFailure failure) {
     DesignProblem.bigPicture =>
       'The big picture drafts no work. Start a feature thread from one of '
           'its decisions.',
+    DesignProblem.noChecks =>
+      'Nothing was accepted: $named names no checks and the server has none '
+          'for $field. The designer is told, and can revise it.',
+    DesignProblem.replacesOtherDecision =>
+      'Accepting it replaces drafts of other decisions: $named.',
   };
 }
 
@@ -160,6 +171,7 @@ class _DesignScreenState extends State<DesignScreen> {
   bool isBusy = false;
   bool showsPlan = false;
   bool isDiscussionPending = false;
+  final Map<String, Map<String, Labels>> filed = {};
 
   @override
   void initState() {
@@ -272,50 +284,14 @@ class _DesignScreenState extends State<DesignScreen> {
     });
   }
 
-  Future<void> fileThread(ThreadDto thread) async {
-    final key = 'file/${thread.id}';
-    final texts = widget.texts;
-    texts.of('$key/title').text = thread.title;
-    texts.of('$key/tags').text = thread.tags.join(' ');
-    texts.of('$key/repo').text = thread.repo ?? '';
-    texts.of('$key/reads').text = thread.reads.join(' ');
-    final go = await showDialog<bool>(
-      context: context,
-      builder: (context) => FormDialog(
-        title: 'Name and file the thread',
-        action: 'Keep it',
-        intro:
-            'The designer files the thread from the conversation. Change '
-            'anything it got wrong; it sees what you set.',
-        fields: [
-          FieldSpec('Title', texts.of('$key/title'), autofocus: true),
-          FieldSpec('Tags, separated by spaces', texts.of('$key/tags')),
-          FieldSpec('Repo the work is for', texts.of('$key/repo')),
-          FieldSpec(
-            'Other repos it reads, separated by spaces',
-            texts.of('$key/reads'),
-          ),
-        ],
-      ),
-    );
-    if (go != true) {
+  Future<void> rename(ThreadDto thread, String title) async {
+    if (title.trim().isEmpty || title.trim() == thread.title) {
       return;
     }
-    await run(() async {
-      final failure = await widget.desk.file(
-        thread.id,
-        FilingInput(
-          title: texts.textOf('$key/title'),
-          tags: texts.textOf('$key/tags'),
-          repo: texts.textOf('$key/repo'),
-          reads: texts.textOf('$key/reads'),
-        ),
-      );
-      if (failure == null) {
-        texts.clear('$key/');
-      }
-      return failure;
-    }, done: 'Filed.');
+    await run(
+      () => widget.desk.rename(thread.id, title.trim()),
+      done: 'Renamed.',
+    );
   }
 
   Future<RulingInput?> askRuling(
@@ -523,6 +499,59 @@ class _DesignScreenState extends State<DesignScreen> {
     }, done: 'Sent to the board. Plumes can claim them now.');
   }
 
+  Labels labelsOf(ThreadDto thread, ProposalDto proposal, DraftDto draft) =>
+      filed[proposal.id]?[draft.name] ??
+      Labels(
+        repo: draft.repo ?? thread.repo,
+        reads: draft.reads.isEmpty ? thread.reads : draft.reads,
+        tags: draft.tags.isEmpty ? thread.tags : draft.tags,
+      );
+
+  void label(ProposalDto proposal, DraftDto draft, Labels labels) =>
+      setState(() => (filed[proposal.id] ??= {})[draft.name] = labels);
+
+  List<LabelsInput> labelsFor(ProposalDto proposal) => [
+    for (final MapEntry(key: name, value: labels)
+        in (filed[proposal.id] ?? const <String, Labels>{}).entries)
+      LabelsInput(
+        name: name,
+        tags: labels.tags,
+        repo: labels.repo ?? '',
+        reads: labels.reads,
+      ),
+  ];
+
+  Future<bool> confirmReplacing(DesignFailure failure) async {
+    final colors = PlumageTheme.of(context);
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: colors.panel,
+        title: Text(
+          'Replace drafts of another decision?',
+          style: TextStyle(color: colors.text, fontSize: 18),
+        ),
+        content: Text(
+          'Accepting puts this proposal on the board in place of drafts that '
+          'carry out other decisions: ${failure.named ?? 'some drafts'}. '
+          'Those drafts will not go on the board.',
+          style: TextStyle(color: colors.text2),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Keep them'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Replace them'),
+          ),
+        ],
+      ),
+    );
+    return go == true;
+  }
+
   Future<void> accept(ProposalDto proposal, {required bool edits}) async {
     RulingInput? edited;
     if (edits) {
@@ -542,10 +571,36 @@ class _DesignScreenState extends State<DesignScreen> {
         return;
       }
     }
-    await run(
-      () => widget.desk.accept(proposal.id, edited),
-      done: 'Accepted. The decision is yours and its drafts are in the plan.',
-    );
+    final labels = labelsFor(proposal);
+    final count = proposal.drafts.length;
+    final done = switch (count) {
+      0 => 'Accepted. The decision is yours.',
+      1 => 'Accepted. The decision is yours and its item is on the board.',
+      _ =>
+        'Accepted. The decision is yours and its $count items are on the '
+            'board.',
+    };
+    await run(() async {
+      final failure = await widget.desk.accept(
+        proposal.id,
+        edited,
+        labels: labels,
+      );
+      if (failure?.problem != DesignProblem.replacesOtherDecision ||
+          !mounted ||
+          !await confirmReplacing(failure!)) {
+        return failure;
+      }
+      return widget.desk.accept(
+        proposal.id,
+        edited,
+        replace: true,
+        labels: labels,
+      );
+    }, done: done);
+    if (refused == null && mounted) {
+      setState(() => filed.remove(proposal.id));
+    }
   }
 
   Future<void> askForMore(QuestionDto question) => run(
@@ -633,7 +688,10 @@ class _DesignScreenState extends State<DesignScreen> {
                 onClose: (reopen) => unawaited(
                   run(() => widget.desk.close(thread.id, reopen: reopen)),
                 ),
-                onFile: () => unawaited(fileThread(thread)),
+                onRename: (title) => unawaited(rename(thread, title)),
+                labelsOf: (proposal, draft) =>
+                    labelsOf(thread, proposal, draft),
+                onLabel: label,
                 onSwitch: (on) => unawaited(
                   run(() => widget.desk.switchAgent(thread.id, on: on)),
                 ),
@@ -1037,7 +1095,9 @@ class Conversation extends StatelessWidget {
     required this.onFollow,
     required this.onMoreContext,
     required this.onClose,
-    required this.onFile,
+    required this.onRename,
+    required this.labelsOf,
+    required this.onLabel,
     required this.onSwitch,
     required this.onAccept,
     required this.onPutAside,
@@ -1054,7 +1114,10 @@ class Conversation extends StatelessWidget {
   final ValueChanged<DecisionDto> onFollow;
   final ValueChanged<QuestionDto> onMoreContext;
   final ValueChanged<bool> onClose;
-  final VoidCallback onFile;
+  final ValueChanged<String> onRename;
+  final Labels Function(ProposalDto proposal, DraftDto draft) labelsOf;
+  final void Function(ProposalDto proposal, DraftDto draft, Labels labels)
+  onLabel;
   final ValueChanged<bool> onSwitch;
   final void Function(ProposalDto proposal, bool edits) onAccept;
   final ValueChanged<ProposalDto> onPutAside;
@@ -1078,16 +1141,12 @@ class Conversation extends StatelessWidget {
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  thread.title,
-                  style: TextStyle(
-                    color: colors.text,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+              ThreadTitle(
+                key: ValueKey('title ${thread.id} ${thread.title}'),
+                title: thread.title,
+                onRename: isOpen && !thread.bigPicture && !isBusy
+                    ? onRename
+                    : null,
               ),
               if (thread.untitled)
                 Text(
@@ -1105,28 +1164,12 @@ class Conversation extends StatelessWidget {
                   'follows ${thread.follows.join(', ')}',
                   style: TextStyle(color: colors.textMuted, fontSize: 12),
                 ),
-              for (final tag in thread.tags) TagChip(tag: tag),
-              if (thread.repo case final repo?)
-                Text(
-                  repo,
-                  style: TextStyle(color: colors.textMuted, fontSize: 12),
-                ),
-              if (thread.reads.isNotEmpty)
-                Text(
-                  'reads ${thread.reads.join(', ')}',
-                  style: TextStyle(color: colors.textMuted, fontSize: 12),
-                ),
               Text(
                 isOpen
                     ? 'started by ${thread.startedBy}'
                     : 'closed by ${thread.closedBy}',
                 style: TextStyle(color: colors.textMuted, fontSize: 12),
               ),
-              if (isOpen && !thread.bigPicture)
-                TextButton(
-                  onPressed: isBusy ? null : onFile,
-                  child: const Text('Name and file'),
-                ),
               TextButton(
                 onPressed: isBusy ? null : () => onClose(!isOpen),
                 child: Text(isOpen ? 'Close thread' : 'Reopen thread'),
@@ -1170,6 +1213,11 @@ class Conversation extends StatelessWidget {
                     ),
                     EntryKind.proposal => ProposalCard(
                       proposal: entry.proposal!,
+                      labelsOf: (draft) => labelsOf(entry.proposal!, draft),
+                      onLabel: isBusy || !isOpen
+                          ? null
+                          : (draft, labels) =>
+                                onLabel(entry.proposal!, draft, labels),
                       onAccept: isBusy || !isOpen
                           ? null
                           : (edits) => onAccept(entry.proposal!, edits),
@@ -1501,12 +1549,16 @@ class ProposalCard extends StatelessWidget {
     required this.onAccept,
     required this.onPutAside,
     this.isCompact = false,
+    this.labelsOf,
+    this.onLabel,
   });
 
   final ProposalDto proposal;
   final ValueChanged<bool>? onAccept;
   final VoidCallback? onPutAside;
   final bool isCompact;
+  final Labels Function(DraftDto draft)? labelsOf;
+  final void Function(DraftDto draft, Labels labels)? onLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1576,6 +1628,22 @@ class ProposalCard extends StatelessWidget {
                             : 'Work: ${draft.name}, ${draft.outcome}',
                         style: TextStyle(color: colors.text2, fontSize: 13),
                       ),
+                      if (labelsOf case final labelsOf? when !isCompact)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 12, top: 2),
+                          child: LabelsView(
+                            key: ValueKey('labels ${draft.name}'),
+                            foundBy: proposal.by,
+                            labels: labelsOf(draft),
+                            onChanged: switch (onLabel) {
+                              final onLabel? when isOpen => (labels) => onLabel(
+                                draft,
+                                labels,
+                              ),
+                              _ => null,
+                            },
+                          ),
+                        ),
                     ],
                     for (final split in proposal.threads) ...[
                       const SizedBox(height: 6),
@@ -1591,6 +1659,18 @@ class ProposalCard extends StatelessWidget {
               ),
             ],
           ),
+          if (proposal.refusal case final refusal? when isOpen) ...[
+            const SizedBox(height: 10),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Not accepted when ${proposal.refusedBy ?? 'someone'} tried: '
+                '$refusal. Nothing went on the board; the designer is told and '
+                'can revise it.',
+                style: TextStyle(color: colors.attention, fontSize: 13),
+              ),
+            ),
+          ],
           if (isOpen && accept != null) ...[
             const SizedBox(height: 10),
             Wrap(
@@ -1606,7 +1686,7 @@ class ProposalCard extends StatelessWidget {
                   ),
                 FilledButton(
                   onPressed: () => accept(false),
-                  child: const Text('Accept'),
+                  child: Text(acceptWords(proposal.drafts.length)),
                 ),
               ],
             ),
@@ -1616,6 +1696,12 @@ class ProposalCard extends StatelessWidget {
     );
   }
 }
+
+String acceptWords(int drafts) => switch (drafts) {
+  0 => 'Accept',
+  1 => 'Accept and send 1 item',
+  _ => 'Accept and send $drafts items',
+};
 
 String waitingHere(int count) => count == 1
     ? 'Answer the waiting question in your own words'
@@ -1960,7 +2046,8 @@ class PlanPanel extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Plumes can claim them once you send. All go, or none.',
+                    'For drafts you wrote here. Accepting a proposal sends '
+                    'its own. All go, or none.',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: colors.textMuted, fontSize: 12),
                   ),
@@ -2029,6 +2116,86 @@ class DraftRow extends StatelessWidget {
             icon: const Icon(Icons.close, size: 18),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class ThreadTitle extends StatefulWidget {
+  const ThreadTitle({super.key, required this.title, required this.onRename});
+
+  final String title;
+  final ValueChanged<String>? onRename;
+
+  @override
+  State<ThreadTitle> createState() => _ThreadTitleState();
+}
+
+class _ThreadTitleState extends State<ThreadTitle> {
+  final TextEditingController typed = TextEditingController();
+  bool isEditing = false;
+
+  @override
+  void dispose() {
+    typed.dispose();
+    super.dispose();
+  }
+
+  void edit() {
+    typed.text = widget.title;
+    setState(() => isEditing = true);
+  }
+
+  void keep(ValueChanged<String> rename) {
+    setState(() => isEditing = false);
+    rename(typed.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final rename = widget.onRename;
+    final style = TextStyle(
+      color: colors.text,
+      fontSize: 22,
+      fontWeight: FontWeight.w600,
+    );
+    if (isEditing && rename != null) {
+      return SizedBox(
+        width: 420,
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                setState(() => isEditing = false),
+          },
+          child: TextField(
+            key: const ValueKey('rename the thread'),
+            controller: typed,
+            autofocus: true,
+            style: style,
+            decoration: InputDecoration(
+              isDense: true,
+              helperText: 'Enter keeps it, Esc cancels',
+              helperStyle: TextStyle(color: colors.textMuted),
+            ),
+            onSubmitted: (_) => keep(rename),
+          ),
+        ),
+      );
+    }
+    final shown = Semantics(
+      header: true,
+      child: Text(widget.title, style: style),
+    );
+    if (rename == null) {
+      return shown;
+    }
+    return Tooltip(
+      message: 'Click to rename',
+      child: InkWell(
+        onTap: edit,
+        borderRadius: BorderRadius.circular(6),
+        child: shown,
       ),
     );
   }

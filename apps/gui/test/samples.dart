@@ -223,20 +223,37 @@ class FakeDesk implements DesignDesk {
   }
 
   @override
-  Future<DesignFailure?> file(String thread, FilingInput filing) => did(
-    'file $thread ${filing.title}|${filing.tags}|${filing.repo}|${filing.reads}',
-  );
+  Future<DesignFailure?> rename(String thread, String title) =>
+      did('rename $thread $title');
 
   @override
   Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
       did('agent $thread ${on ? 'on' : 'off'}');
 
+  final List<List<LabelsInput>> labelled = [];
+  DesignFailure? firstAccept;
+
   @override
-  Future<DesignFailure?> accept(String proposal, RulingInput? edited) {
+  Future<DesignFailure?> accept(
+    String proposal,
+    RulingInput? edited, {
+    bool replace = false,
+    List<LabelsInput> labels = const [],
+  }) async {
     if (edited != null) {
       rulings.add(edited);
     }
-    return did('accept $proposal ${edited?.decided ?? 'as proposed'}');
+    labelled.add(labels);
+    final replacing = replace ? ' replacing' : '';
+    final refused = firstAccept;
+    if (refused != null) {
+      firstAccept = null;
+      calls.add('accept $proposal refused');
+      return refused;
+    }
+    return did(
+      'accept $proposal ${edited?.decided ?? 'as proposed'}$replacing',
+    );
   }
 
   @override
@@ -321,6 +338,7 @@ const tokenDraft = DraftDto(
   paths: [],
   outOfScope: [],
   needs: [],
+  reads: [],
 );
 
 ThreadDto thread({
@@ -415,7 +433,13 @@ const sampleItem = ItemDto(
     paths: '',
     outOfScope: '',
     tags: 'auth',
+    reads: 'design',
   ),
+  repo: 'plumage',
+  reads: ['design'],
+  tags: ['auth'],
+  foundBy: 'heron',
+  proposal: 'plume-identity-p1',
   sections: [
     SectionDto(
       heading: 'Goal',
@@ -469,6 +493,11 @@ class FakeBoardDesk implements BoardDesk {
         canDelete: item.canDelete,
         current: item.current,
         sections: item.sections,
+        repo: item.repo,
+        reads: item.reads,
+        tags: item.tags,
+        foundBy: item.foundBy,
+        proposal: item.proposal,
       );
     }
     return refused;

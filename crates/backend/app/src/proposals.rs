@@ -88,7 +88,9 @@ impl<S: ItemStore + ThreadStore, C: Clock> AcceptProposal<'_, S, C> {
         let by = accepting.by;
         let accepted = match self.take(id, accepting).await {
             Err(error) => {
-                if let Some(reason) = cannot_go(&error) {
+                if cannot_go(&error)
+                    && let Ok(reason) = Prose::parse(&error.to_string())
+                {
                     self.note_refusal(id, by, reason).await?;
                 }
                 return Err(error);
@@ -192,21 +194,18 @@ impl<S: ItemStore + ThreadStore, C: Clock> AcceptProposal<'_, S, C> {
     }
 }
 
-fn cannot_go(error: &AcceptProposalError) -> Option<Prose> {
+fn cannot_go(error: &AcceptProposalError) -> bool {
     match error {
         AcceptProposalError::NameTaken(_)
         | AcceptProposalError::UnknownNeed(_)
-        | AcceptProposalError::NoChecks { .. } => match Prose::parse(&error.to_string()) {
-            Ok(reason) => Some(reason),
-            Err(_unsayable) => None,
-        },
+        | AcceptProposalError::NoChecks { .. } => true,
         AcceptProposalError::NotFound
         | AcceptProposalError::Closed { .. }
         | AcceptProposalError::OnlyProposes { .. }
         | AcceptProposalError::AlreadyHandled { .. }
         | AcceptProposalError::Replaces(_)
         | AcceptProposalError::Contended
-        | AcceptProposalError::Unavailable(_) => None,
+        | AcceptProposalError::Unavailable(_) => false,
     }
 }
 
@@ -303,8 +302,8 @@ impl<S: ThreadStore, C: Clock> DiscardProposal<'_, S, C> {
                 | ProposalError::UnknownNeed(_)
                 | ProposalError::NoChecks { .. }
                 | ProposalError::Replaces(_),
-            ) => DiscardProposalError::Contended,
-            Failed::Contended => DiscardProposalError::Contended,
+            )
+            | Failed::Contended => DiscardProposalError::Contended,
             Failed::Unavailable(fault) => DiscardProposalError::Unavailable(fault),
         })
     }

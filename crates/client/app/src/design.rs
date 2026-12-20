@@ -338,7 +338,6 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         DesignApiError::NameTaken(item) => DraftWorkError::NameTaken(item),
         DesignApiError::UnknownNeed(item) => DraftWorkError::UnknownNeed(item),
         DesignApiError::BigPicture => DraftWorkError::BigPicture,
-        DesignApiError::ReplacesOtherDecision(_) => DraftWorkError::ServerMisbehaved(None),
         DesignApiError::Contended => DraftWorkError::Contended,
         DesignApiError::InvalidFields(fields) => DraftWorkError::InvalidFields(fields),
         DesignApiError::Unreachable(fault) => DraftWorkError::ServerUnreachable(fault),
@@ -356,7 +355,8 @@ fn draft_work_failed(error: DesignApiError) -> DraftWorkError {
         | DesignApiError::ReplyNotAwaited { .. }
         | DesignApiError::DraftedTwice(_)
         | DesignApiError::NoChecks { .. }
-        | DesignApiError::QuestionWithdrawn { .. } => DraftWorkError::ServerMisbehaved(None),
+        | DesignApiError::QuestionWithdrawn { .. }
+        | DesignApiError::ReplacesOtherDecision(_) => DraftWorkError::ServerMisbehaved(None),
     }
 }
 
