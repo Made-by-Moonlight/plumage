@@ -11,7 +11,8 @@ mod design_actions {
     use plumage_client_testing::{FakeClock, FakeDesignApi, InjectedFault};
     use plumage_kernel::{
         AnswerText, Choices, DecisionId, DraftItem, Fault, ItemName, Opening, Outcome, PlumeName,
-        ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadId, Title, UnixMillis,
+        ProposalId, Prose, Question, QuestionId, Ruling, Statement, ThreadFiling, ThreadId, Title,
+        UnixMillis,
     };
 
     fn ana() -> PlumeName {
@@ -57,12 +58,11 @@ mod design_actions {
     fn new_thread() -> NewThread {
         NewThread {
             reads: Vec::new(),
-            title: Title::parse("Token lives").unwrap(),
+            title: Some(Title::parse("Token lives").unwrap()),
             tags: Vec::new(),
             repo: None,
             by: ana(),
             first: Some(prose()),
-            design_agent: false,
         }
     }
 
@@ -113,6 +113,14 @@ mod design_actions {
         let thread = block_on(actions.start(&new_thread())).unwrap();
         assert_eq!(thread.id, thread_id());
         assert_eq!(thread.messages.len(), 1);
+        assert!(thread.design_agent && !thread.untitled);
+        let filing = ThreadFiling {
+            tags: Some(["auth".parse().unwrap()].into()),
+            ..ThreadFiling::default()
+        };
+        let filed = block_on(actions.file(&thread.id, &filing)).unwrap();
+        assert_eq!(filed.tags.len(), 1);
+        assert_eq!(filed.title, thread.title);
         block_on(actions.say(&thread.id, &ana(), &prose())).unwrap();
         let decision = block_on(actions.decide(&thread.id, &ana(), &ruling())).unwrap();
         assert_eq!(decision.id, decision_id());
@@ -134,6 +142,19 @@ mod design_actions {
             view.thread("token-lives")
                 .is_some_and(plumage_client_domain::ThreadView::is_open)
         );
+    }
+
+    #[test]
+    fn a_thread_started_with_only_words_is_named_after_them() {
+        let api = FakeDesignApi::default();
+        let actions = DesignActions { api: &api };
+        let thread = block_on(actions.start(&NewThread {
+            title: None,
+            ..new_thread()
+        }))
+        .unwrap();
+        assert!(thread.untitled && thread.awaited.is_some());
+        assert_eq!(thread.title.as_str(), prose().as_str());
     }
 
     #[test]
@@ -174,11 +195,7 @@ mod design_actions {
     fn a_person_takes_what_a_designer_proposed_or_puts_it_aside() {
         let api = FakeDesignApi::new(&FakeClock::at(UnixMillis::new(5)));
         let actions = DesignActions { api: &api };
-        let thread = block_on(actions.start(&NewThread {
-            design_agent: true,
-            ..new_thread()
-        }))
-        .unwrap();
+        let thread = block_on(actions.start(&new_thread())).unwrap();
         assert!(thread.awaited.is_some());
         let off = block_on(actions.switch_design_agent(&thread.id, false)).unwrap();
         assert!(!off.design_agent && off.awaited.is_none());

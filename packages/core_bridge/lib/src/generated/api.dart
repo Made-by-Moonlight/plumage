@@ -51,6 +51,11 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<bool> editItem({required String name, required EditInput changes});
 
+  Future<void> fileThread({
+    required String thread,
+    required FilingInput filing,
+  });
+
   Future<ItemDto> item({required String name});
 
   Future<BoardDto> load();
@@ -75,13 +80,7 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> startPlumage();
 
-  Future<String> startThread({
-    required String title,
-    required String tags,
-    required String repo,
-    required String first,
-    required bool designAgent,
-  });
+  Future<String> startThread({required String first, required String tags});
 
   Future<void> switchDesignAgent({required String thread, required bool on_});
 
@@ -669,6 +668,34 @@ class EntryDto {
 
 enum EntryKind { message, decision, question, proposal }
 
+class FilingInput {
+  final String title;
+  final String tags;
+  final String repo;
+  final String reads;
+
+  const FilingInput({
+    required this.title,
+    required this.tags,
+    required this.repo,
+    required this.reads,
+  });
+
+  @override
+  int get hashCode =>
+      title.hashCode ^ tags.hashCode ^ repo.hashCode ^ reads.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FilingInput &&
+          runtimeType == other.runtimeType &&
+          title == other.title &&
+          tags == other.tags &&
+          repo == other.repo &&
+          reads == other.reads;
+}
+
 class FocusDto {
   final AreaDto area;
   final List<NeighbourDto> neighbours;
@@ -1210,8 +1237,10 @@ class StatementDto {
 class ThreadDto {
   final String id;
   final String title;
+  final bool untitled;
   final List<String> tags;
   final String? repo;
+  final List<String> reads;
   final String startedBy;
   final String active;
   final String? closedBy;
@@ -1229,8 +1258,10 @@ class ThreadDto {
   const ThreadDto({
     required this.id,
     required this.title,
+    required this.untitled,
     required this.tags,
     this.repo,
+    required this.reads,
     required this.startedBy,
     required this.active,
     this.closedBy,
@@ -1250,8 +1281,10 @@ class ThreadDto {
   int get hashCode =>
       id.hashCode ^
       title.hashCode ^
+      untitled.hashCode ^
       tags.hashCode ^
       repo.hashCode ^
+      reads.hashCode ^
       startedBy.hashCode ^
       active.hashCode ^
       closedBy.hashCode ^
@@ -1273,8 +1306,10 @@ class ThreadDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           title == other.title &&
+          untitled == other.untitled &&
           tags == other.tags &&
           repo == other.repo &&
+          reads == other.reads &&
           startedBy == other.startedBy &&
           active == other.active &&
           closedBy == other.closedBy &&

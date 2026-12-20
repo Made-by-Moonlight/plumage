@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use plumage_kernel::{DecisionId, PlumeName, RepoName, Thread, ThreadId};
+use plumage_kernel::{DecisionId, PlumeName, RepoName, Thread, ThreadFiling, ThreadId};
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
 use crate::{BoardApi, DesignApiError, Replies, Reply, Workspaces, full_reason};
@@ -12,6 +12,8 @@ pub struct DesignJob {
     /// A fresh checkout of the latest default branch to read. Nothing written there is kept.
     pub folder: PathBuf,
     pub thread: Thread,
+    /// The repos of the plume's roost, which the thread may be filed under.
+    pub repos: Vec<RepoName>,
 }
 
 /// A designer's reply was not written in its thread.
@@ -49,6 +51,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     plume: self.seat.plume.clone(),
                     folder: self.folder().to_owned(),
                     thread: held,
+                    repos,
                 })))
             }
             Ok(Some(_) | None) => {
@@ -69,6 +72,46 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 Err(WhoamiError::Replying(error))
             }
         }
+    }
+
+    /// Names and files the designer's thread, as a person could. The session goes on: the reply
+    /// is still to be written.
+    pub async fn file_thread(&mut self, filing: &ThreadFiling) -> Result<Thread, WriteReplyError> {
+        let Some(thread) = self.replying.clone() else {
+            return Err(WriteReplyError::NotADesigner);
+        };
+        if let Stage::Over(_) = self.stage {
+            return Err(WriteReplyError::SessionOver);
+        }
+        let filed = self.board.file_thread(&thread, filing).await;
+        filed.map_err(|error| match error {
+            DesignApiError::ThreadNotFound | DesignApiError::ThreadClosed { .. } => {
+                self.stage = Stage::Over(Standing::NoWork);
+                WriteReplyError::Lost
+            }
+            DesignApiError::InvalidFields(_) => WriteReplyError::Refused(error),
+            DesignApiError::UnknownDecision(_)
+            | DesignApiError::DecisionNotFound
+            | DesignApiError::NameTaken(_)
+            | DesignApiError::UnknownNeed(_)
+            | DesignApiError::DraftedTwice(_)
+            | DesignApiError::NoChecks { .. }
+            | DesignApiError::ReplyNotAwaited { .. }
+            | DesignApiError::Contended
+            | DesignApiError::BoardUnavailable
+            | DesignApiError::Unreachable(_)
+            | DesignApiError::BadResponse(_)
+            | DesignApiError::DraftNotFound(_)
+            | DesignApiError::DraftSent(_)
+            | DesignApiError::NothingToSend
+            | DesignApiError::NotFromAThread
+            | DesignApiError::QuestionNotFound
+            | DesignApiError::AlreadyAnswered { .. }
+            | DesignApiError::QuestionWithdrawn { .. }
+            | DesignApiError::ProposalNotFound
+            | DesignApiError::ProposalHandled { .. }
+            | DesignApiError::OnlyProposes { .. } => WriteReplyError::NotWritten(error),
+        })
     }
 
     /// Writes the designer's answer, with what it proposes for a person to accept. This is the

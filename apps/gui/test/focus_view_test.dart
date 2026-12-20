@@ -235,7 +235,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Start the thread'), findsOneWidget);
-        expect(find.widgetWithText(TextField, 'auth'), findsOneWidget);
+        expect(find.widgetWithText(TextField, 'About auth: '), findsOneWidget);
       },
     );
   });

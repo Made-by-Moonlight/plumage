@@ -8,8 +8,8 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     AnswerText, Awaited, Closing, Decision, DecisionId, DesignerSeen, DraftItem, Handled, ItemName,
-    Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, RepoName, Ruling,
-    SentItem, Stage, Step, Thread, ThreadId, UnixMillis,
+    Message, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Ruling, SentItem, Stage,
+    Step, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
 };
 
 use crate::FakeClock;
@@ -181,13 +181,18 @@ impl FakeDesignApi {
         let mut state = self.state();
         let at = state.called("start_thread")?;
         let taken = |id: &ThreadId| state.threads.iter().any(|view| &view.thread.id == id);
+        let title = new
+            .title
+            .clone()
+            .unwrap_or_else(|| Title::from_words(new.first.as_ref().map_or("", Prose::as_str)));
         let id = (1..=u32::MAX)
-            .map(|number| ThreadId::from_title(new.title.as_str(), number))
+            .map(|number| ThreadId::from_title(title.as_str(), number))
             .find(|id| !taken(id))
-            .unwrap_or_else(|| ThreadId::from_title(new.title.as_str(), 1));
+            .unwrap_or_else(|| ThreadId::from_title(title.as_str(), 1));
         let thread = Thread {
             id,
-            title: new.title.clone(),
+            untitled: new.title.is_none(),
+            title,
             tags: new.tags.iter().cloned().collect(),
             repo: new.repo.clone(),
             reads: new.reads.iter().cloned().collect(),
@@ -207,8 +212,8 @@ impl FakeDesignApi {
             drafts: Vec::new(),
             sent: Vec::new(),
             closed: None,
-            design_agent: new.design_agent,
-            awaited: (new.design_agent && new.first.is_some()).then_some(Awaited {
+            design_agent: true,
+            awaited: new.first.is_some().then_some(Awaited {
                 asked_at: at,
                 hold: None,
             }),
@@ -262,11 +267,11 @@ impl FakeDesignApi {
         Ok(thread.clone())
     }
 
-    fn set_reads_now(&self, id: &ThreadId, reads: &[RepoName]) -> Result<Thread, DesignApiError> {
+    fn file_now(&self, id: &ThreadId, filing: &ThreadFiling) -> Result<Thread, DesignApiError> {
         let mut state = self.state();
-        state.called("set_reads")?;
+        state.called("file")?;
         let thread = state.open(id)?;
-        thread.reads = reads.iter().cloned().collect();
+        *thread = filing.applied_to(thread);
         Ok(thread.clone())
     }
 
@@ -514,12 +519,12 @@ impl DesignApi for FakeDesignApi {
         std::future::ready(self.close_now(id, by, reopen))
     }
 
-    fn set_reads(
+    fn file(
         &self,
         id: &ThreadId,
-        reads: &[RepoName],
+        filing: &ThreadFiling,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send {
-        std::future::ready(self.set_reads_now(id, reads))
+        std::future::ready(self.file_now(id, filing))
     }
 
     fn record_decision(

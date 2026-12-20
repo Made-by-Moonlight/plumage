@@ -18,7 +18,8 @@ use plumage_client_systemd::SystemdUnits;
 use plumage_kernel::{
     AnswerText, CheckCommand, Decision, DecisionId, DraftItem, ItemField, ItemKind, ItemName, Line,
     NameError, Outcome, PlumeName, Proposal, ProposalId, Prose, QuestionId, Recorded, Remark,
-    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadId, Title, Turn, UnixMillis,
+    RepoName, Ruling, Stage, Statement, Step, Tag, TextError, ThreadFiling, ThreadId, Title, Turn,
+    UnixMillis,
 };
 use tokio::runtime::Runtime;
 
@@ -587,8 +588,10 @@ pub struct EntryDto {
 pub struct ThreadDto {
     pub id: String,
     pub title: String,
+    pub untitled: bool,
     pub tags: Vec<String>,
     pub repo: Option<String>,
+    pub reads: Vec<String>,
     pub started_by: String,
     pub active: String,
     pub closed_by: Option<String>,
@@ -623,6 +626,13 @@ pub struct DraftInput {
     pub needs: String,
 }
 
+pub struct FilingInput {
+    pub title: String,
+    pub tags: String,
+    pub repo: String,
+    pub reads: String,
+}
+
 pub struct RulingInput {
     pub decided: String,
     pub why: String,
@@ -641,28 +651,43 @@ impl BoardClient {
         Ok(design_dto(&view))
     }
 
-    pub fn start_thread(
-        &self,
-        title: &str,
-        tags: &str,
-        repo: &str,
-        first: &str,
-        design_agent: bool,
-    ) -> Result<String, DesignFailure> {
+    pub fn start_thread(&self, first: &str, tags: &str) -> Result<String, DesignFailure> {
         let new = NewThread {
-            title: Title::parse(title)
-                .map_err(|_untitled| field(DesignProblem::Unreadable, "title"))?,
+            title: None,
             tags: words(tags, "tags", Tag::parse)?,
-            repo: given(repo, "repo", RepoName::parse)?,
+            repo: None,
             reads: Vec::new(),
             by: person(),
-            first: given(first, "text", Prose::parse)?,
-            design_agent,
+            first: Some(text_in(first, "what you say", Prose::parse)?),
         };
         let started = design_runtime()?.block_on(DesignActions { api: &self.api }.start(&new));
         started
             .map(|thread| thread.id.to_string())
             .map_err(|error| start_thread_refused(&error))
+    }
+
+    pub fn file_thread(&self, thread: &str, filing: FilingInput) -> Result<(), DesignFailure> {
+        let id = thread_id(thread)?;
+        let title = Title::parse(&filing.title)
+            .map_err(|_untitled| field(DesignProblem::Blank, "title"))?;
+        let filing = ThreadFiling {
+            title: Some(title),
+            tags: Some(
+                words(&filing.tags, "tags", Tag::parse)?
+                    .into_iter()
+                    .collect(),
+            ),
+            repo: Some(given(&filing.repo, "repo", RepoName::parse)?),
+            reads: Some(
+                words(&filing.reads, "reads", RepoName::parse)?
+                    .into_iter()
+                    .collect(),
+            ),
+        };
+        let filed = design_runtime()?.block_on(DesignActions { api: &self.api }.file(&id, &filing));
+        filed
+            .map(|_thread| ())
+            .map_err(|error| say_in_thread_refused(&error))
     }
 
     pub fn say(&self, thread: &str, text: &str) -> Result<(), DesignFailure> {
@@ -1234,8 +1259,10 @@ fn thread_dto(view: &ThreadView, design: &DesignView) -> ThreadDto {
     ThreadDto {
         id: thread.id.to_string(),
         title: thread.title.as_str().to_owned(),
+        untitled: thread.untitled,
         tags: all(&thread.tags),
         repo: thread.repo.as_ref().map(ToString::to_string),
+        reads: all(&thread.reads),
         started_by: thread.started_by.to_string(),
         active: ago(now, thread.last_active()),
         closed_by: thread.closed.as_ref().map(|closing| closing.by.to_string()),

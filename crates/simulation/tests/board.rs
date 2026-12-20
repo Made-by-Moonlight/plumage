@@ -24,8 +24,8 @@ mod board {
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, DecisionId, DesignerSeen, DraftItem, ItemField,
         ItemName, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, Prose, Question,
-        QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag, ThreadId,
-        Title, UnixMillis, Verdict,
+        QuestionId, ReleaseReason, Remark, RepoName, Ruling, Stage, Statement, Step, Tag,
+        ThreadFiling, ThreadId, Title, UnixMillis, Verdict,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -323,13 +323,12 @@ mod board {
 
         async fn start_thread(&self, title: &str) -> ThreadId {
             let new = NewThread {
-                title: Title::parse(title).unwrap(),
+                title: Some(Title::parse(title).unwrap()),
                 tags: vec!["auth".parse().unwrap()],
                 repo: Some(RepoName::parse("plumage").unwrap()),
                 reads: Vec::new(),
                 by: person(),
                 first: Some(prose("How long should a token live?")),
-                design_agent: true,
             };
             self.api.start_thread(&new).await.unwrap().id
         }
@@ -1370,6 +1369,63 @@ mod board {
                 "ERROR_REASON_NO_CHECKS -> Err(NoChecks { item: ItemName(\"unchecked\"), repo: RepoName(\"ninox\") })",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_thread_started_with_words_is_answered_and_filed_by_its_designer() {
+        let world = World::start();
+        let design = DesignActions { api: &world.api };
+        let started = design
+            .start(&NewThread {
+                title: None,
+                tags: Vec::new(),
+                repo: None,
+                reads: Vec::new(),
+                by: person(),
+                first: Some(prose("How long should a plume token live?")),
+            })
+            .await
+            .unwrap();
+        assert!(started.untitled && started.design_agent && started.awaited.is_some());
+        assert_eq!(
+            started.title.as_str(),
+            "How long should a plume token live?"
+        );
+
+        let repo = RepoName::parse("plumage").unwrap();
+        let taken = world
+            .api
+            .take_reply(&owl(), std::slice::from_ref(&repo))
+            .await
+            .unwrap();
+        assert_eq!(taken.map(|thread| thread.id), Some(started.id.clone()));
+        let filing = ThreadFiling {
+            title: Some(Title::parse("Token lives").unwrap()),
+            tags: Some([Tag::parse("auth").unwrap()].into()),
+            repo: Some(Some(repo.clone())),
+            reads: Some([RepoName::parse("design").unwrap()].into()),
+        };
+        let filed = world.api.file_thread(&started.id, &filing).await.unwrap();
+        assert!(!filed.untitled);
+        assert_eq!(filed.id, started.id);
+        assert_eq!(filed.repo, Some(repo));
+        let reply = Reply {
+            text: prose("A day; it limits a leak."),
+            ruling: None,
+            drafts: Vec::new(),
+        };
+        world.api.reply(&started.id, &owl(), &reply).await.unwrap();
+
+        let renamed = ThreadFiling {
+            title: Some(Title::parse("How long tokens live").unwrap()),
+            reads: Some(BTreeSet::new()),
+            ..ThreadFiling::default()
+        };
+        let changed = design.file(&started.id, &renamed).await.unwrap();
+        assert_eq!(changed.title.as_str(), "How long tokens live");
+        assert_eq!(changed.tags, filed.tags);
+        assert!(changed.reads.is_empty());
+        assert_eq!(changed.messages.len(), 2);
     }
 
     #[tokio::test]

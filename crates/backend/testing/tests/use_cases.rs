@@ -1243,13 +1243,12 @@ mod board {
                 clock: &world.clock,
             }
             .run(NewThread {
-                title: Title::parse("Tokens").unwrap(),
+                title: Some(Title::parse("Tokens").unwrap()),
                 tags: BTreeSet::new(),
                 repo: Some(RepoName::parse("plumage").unwrap()),
                 reads: BTreeSet::new(),
                 by: plume("ethan"),
                 first: None,
-                design_agent: false,
             }),
         )
         .unwrap();

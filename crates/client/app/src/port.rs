@@ -4,7 +4,8 @@ use plumage_client_domain::{AskedQuestion, Brief, Card, CheckRun, ItemDetail, Li
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Decision, DecisionId, DesignerSeen, DraftItem, Fault,
     ItemName, PlumeName, PlumePresence, ProposalId, Prose, Question, QuestionId, ReleaseReason,
-    Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadId, Title, UnixMillis, Verdict,
+    Remark, RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, UnixMillis,
+    Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -351,17 +352,16 @@ pub trait BoardApi: Send + Sync {
 /// A design thread to start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewThread {
-    pub title: Title,
+    /// Left out, the server names it after the first words of `first` until it is named.
+    pub title: Option<Title>,
     pub tags: Vec<Tag>,
     /// Where the work drafted in it goes, unless a draft names another repo.
     pub repo: Option<RepoName>,
     /// Other repos the work drafted in it reads, unless a draft names its own.
     pub reads: Vec<RepoName>,
     pub by: PlumeName,
-    /// What they say first.
+    /// What they say first. A thread without a title needs it.
     pub first: Option<Prose>,
-    /// Whether a designer plume answers in it.
-    pub design_agent: bool,
 }
 
 /// The design threads as the server has them, with its own clock.
@@ -470,11 +470,11 @@ pub trait DesignApi: Send + Sync {
         reopen: bool,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
-    /// Sets the repos that work drafted in an open thread reads, in place of those it had.
-    fn set_reads(
+    /// Names and files an open thread: only what the filing sets changes. Safe to repeat.
+    fn file(
         &self,
         id: &ThreadId,
-        reads: &[RepoName],
+        filing: &ThreadFiling,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
     /// Recording the very same decision again returns the first.
@@ -573,6 +573,13 @@ pub trait Replies: Send + Sync {
         id: &ThreadId,
         plume: &PlumeName,
         let_go: bool,
+    ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
+
+    /// Names and files the thread whose reply the plume holds, as a person could. Safe to repeat.
+    fn file_thread(
+        &self,
+        id: &ThreadId,
+        filing: &ThreadFiling,
     ) -> impl Future<Output = Result<Thread, DesignApiError>> + Send;
 
     /// Writes the reply the plume holds. Safe to repeat.

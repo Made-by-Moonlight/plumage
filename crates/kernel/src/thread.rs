@@ -185,6 +185,40 @@ pub struct Thread {
     pub awaited: Option<Awaited>,
     /// In the order they were made.
     pub proposals: Vec<Proposal>,
+    /// Nobody named it yet: its title is the first words said in it.
+    pub untitled: bool,
+}
+
+/// How a thread is named and filed. Only what is set changes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ThreadFiling {
+    pub title: Option<Title>,
+    pub tags: Option<BTreeSet<Tag>>,
+    /// Set to `Some(None)` to have it in no repo.
+    pub repo: Option<Option<RepoName>>,
+    pub reads: Option<BTreeSet<RepoName>>,
+}
+
+impl ThreadFiling {
+    /// The thread as filed this way.
+    #[must_use]
+    pub fn applied_to(&self, thread: &Thread) -> Thread {
+        let mut filed = thread.clone();
+        if let Some(title) = &self.title {
+            filed.title = title.clone();
+            filed.untitled = false;
+        }
+        if let Some(tags) = &self.tags {
+            filed.tags.clone_from(tags);
+        }
+        if let Some(repo) = &self.repo {
+            filed.repo.clone_from(repo);
+        }
+        if let Some(reads) = &self.reads {
+            filed.reads.clone_from(reads);
+        }
+        filed
+    }
 }
 
 impl Thread {
@@ -274,8 +308,18 @@ mod tests {
             design_agent: false,
             awaited: None,
             proposals: Vec::new(),
+            untitled: true,
         };
         assert!(thread.designers().is_empty());
+        let filing = super::ThreadFiling {
+            title: Some(Title::parse("Token lives").unwrap()),
+            repo: Some(None),
+            ..super::ThreadFiling::default()
+        };
+        let filed = filing.applied_to(&thread);
+        assert!(!filed.untitled);
+        assert_eq!(filed.title.as_str(), "Token lives");
+        assert_eq!(super::ThreadFiling::default().applied_to(&thread), thread);
         assert_eq!(thread.next_proposal().number(), 1);
         let id = thread.next_decision();
         assert_eq!(id, DecisionId::of(&thread.id, 1));

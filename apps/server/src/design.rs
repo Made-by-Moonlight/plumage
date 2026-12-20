@@ -2,14 +2,15 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptProposal, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal, DraftWork,
-    EditDecision, ItemStore, KeepReply, ListThreads, NewThread, PresenceStore, RecordDecision,
-    ReplyInThread, SayInThread, SendDrafts, SetThreadReads, StartThread, SwitchDesignAgent,
+    EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread, PresenceStore,
+    RecordDecision, ReplyInThread, SayInThread, SendDrafts, StartThread, SwitchDesignAgent,
     TakeReply, ThreadStore, ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
     AnswerText, CheckCommand, DecisionId, DesignerSeen, DraftItem, ItemName, Line, Outcome,
-    PlumeName, Proposal, ProposalId, Prose, QuestionId, RepoName, Tag, Thread, ThreadId, Title,
+    PlumeName, Proposal, ProposalId, Prose, QuestionId, RepoName, Tag, Thread, ThreadFiling,
+    ThreadId, Title,
 };
 use plumage_protocol::design::v1 as pb;
 use plumage_protocol::design::v1::design_service_server::DesignService;
@@ -23,6 +24,17 @@ pub struct DesignHandler<S, C> {
     clock: Arc<C>,
     default_checks: DefaultChecks,
     lease: Lease,
+}
+
+impl<S: ThreadStore, C> DesignHandler<S, C> {
+    async fn file(&self, id: &ThreadId, filing: &ThreadFiling) -> Result<Thread, Status> {
+        FileThread {
+            store: &*self.store,
+        }
+        .run(id, filing)
+        .await
+        .map_err(|error| status::file_thread(&error))
+    }
 }
 
 impl<S, C> DesignHandler<S, C> {
@@ -98,6 +110,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
             }
         }),
         proposals: thread.proposals.iter().map(proposal).collect(),
+        untitled: thread.untitled,
     }
 }
 
@@ -136,23 +149,26 @@ fn invalid(reader: &Reader) -> Status {
 
 fn new_thread(request: &pb::StartThreadRequest) -> Result<NewThread, Status> {
     let mut reader = Reader::default();
-    let title = reader.one("title", Title::parse(&request.title));
+    let title = reader.optional("title", &request.title, Title::parse);
     let tags = reader.many("tags", &request.tags, Tag::parse);
     let repo = reader.optional("repo", &request.repo, RepoName::parse);
     let reads = reader.many("reads", &request.reads, RepoName::parse);
     let by = reader.one("by", PlumeName::parse(&request.by));
-    let first = reader.optional("text", &request.text, Prose::parse);
-    match (title, by) {
-        (Some(title), Some(by)) if reader.violations.is_empty() => Ok(NewThread {
+    let first = if title.is_some() || !request.title.trim().is_empty() {
+        reader.optional("text", &request.text, Prose::parse)
+    } else {
+        reader.one("text", Prose::parse(&request.text))
+    };
+    match by {
+        Some(by) if reader.violations.is_empty() => Ok(NewThread {
             title,
             tags,
             repo,
             reads,
             by,
             first,
-            design_agent: request.design_agent,
         }),
-        _ => Err(invalid(&reader)),
+        Some(_) | None => Err(invalid(&reader)),
     }
 }
 
@@ -301,13 +317,43 @@ where
         let Some(id) = id.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));
         };
-        let changed = SetThreadReads {
-            store: &*self.store,
-        }
-        .run(&id, &reads)
-        .await
-        .map_err(|error| status::set_thread_reads(&error))?;
+        let filing = ThreadFiling {
+            reads: Some(reads),
+            ..ThreadFiling::default()
+        };
+        let changed = self.file(&id, &filing).await?;
         Ok(Response::new(pb::SetThreadReadsResponse {
+            thread: Some(thread(&changed)),
+        }))
+    }
+
+    async fn file_thread(
+        &self,
+        request: Request<pb::FileThreadRequest>,
+    ) -> Result<Response<pb::FileThreadResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("id", ThreadId::parse(&request.id));
+        let filing = ThreadFiling {
+            title: reader.optional("title", &request.title, Title::parse),
+            tags: request
+                .tags
+                .as_ref()
+                .map(|tags| reader.many("tags", &tags.names, Tag::parse)),
+            repo: request
+                .repo
+                .as_ref()
+                .map(|repo| reader.optional("repo", repo, RepoName::parse)),
+            reads: request
+                .reads
+                .as_ref()
+                .map(|reads| reader.many("reads", &reads.names, RepoName::parse)),
+        };
+        let Some(id) = id.filter(|_| reader.violations.is_empty()) else {
+            return Err(invalid(&reader));
+        };
+        let changed = self.file(&id, &filing).await?;
+        Ok(Response::new(pb::FileThreadResponse {
             thread: Some(thread(&changed)),
         }))
     }

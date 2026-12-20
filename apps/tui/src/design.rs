@@ -4,8 +4,8 @@ use plumage_client_app::{
     DesignActions, DesignApi, DesignView, Designing, NewThread, ThreadView, age_label,
 };
 use plumage_kernel::{
-    Decision, DraftItem, ItemName, PlumeName, Proposal, ProposalId, Ruling, Thread, ThreadId,
-    Title, UnixMillis,
+    Decision, DraftItem, ItemName, PlumeName, Proposal, ProposalId, Prose, Ruling, Tag, Thread,
+    ThreadFiling, ThreadId, Title, UnixMillis,
 };
 
 use crate::commands::{named, print, say};
@@ -80,7 +80,9 @@ pub fn threads_text(view: &DesignView) -> String {
         .filter(|thread| thread.is_open())
         .count();
     let mut text = match open {
-        0 => "No design thread is open. Start one with `plumage new-thread TITLE`.\n".to_owned(),
+        0 => "No design thread is open. Start one with `plumage new-thread WHAT YOU WANT TO \
+              WORK OUT`.\n"
+            .to_owned(),
         1 => format!("1 design thread is open. {HOW}\n"),
         many => format!("{many} design threads are open. {HOW}\n"),
     };
@@ -212,6 +214,7 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
         design_agent: _,
         awaited: _,
         proposals,
+        untitled,
     } = &view.thread;
     let state = match closed {
         Some(closing) => format!(
@@ -230,6 +233,9 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
                 age_label(now, *started_at)
             )),
         ),
+        untitled.then(|| {
+            "untitled: named after its first words until a designer or you name it\n".to_owned()
+        }),
         row("repo", repo.as_ref()),
         rows("reads", &reads.iter().collect::<Vec<_>>()),
         rows("tags", &tags.iter().collect::<Vec<_>>()),
@@ -351,21 +357,55 @@ async fn send<A: DesignApi>(
     }))
 }
 
+fn title(raw: Option<String>) -> Result<Option<Title>, ExitCode> {
+    raw.map(|raw| Title::parse(&raw))
+        .transpose()
+        .map_err(|error| {
+            eprintln!("plumage: --title: {error}");
+            ExitCode::FAILURE
+        })
+}
+
 async fn start<A: DesignApi>(
     actions: &DesignActions<'_, A>,
-    title: &str,
-    new: impl FnOnce(Title) -> NewThread,
+    words: &[String],
+    new: impl FnOnce(Prose) -> NewThread,
 ) -> ExitCode {
-    match Title::parse(title) {
-        Ok(title) => {
-            let started = actions.start(&new(title)).await;
-            say(started.map(|thread| format!("started {}", thread.id)))
+    match Prose::parse(&words.join(" ")) {
+        Ok(first) => {
+            let started = actions.start(&new(first)).await;
+            say(started.map(|thread| {
+                format!(
+                    "started {}; a designer answers there and files it. Read it with `plumage \
+                     thread {}`",
+                    thread.id, thread.id
+                )
+            }))
         }
         Err(error) => {
-            eprintln!("plumage: title: {error}");
+            eprintln!("plumage: what you say: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn filed_text(thread: &Thread) -> String {
+    let tags: Vec<&str> = thread.tags.iter().map(Tag::as_str).collect();
+    let tags = if tags.is_empty() {
+        "no tags".to_owned()
+    } else {
+        format!("tags {}", tags.join(", "))
+    };
+    let repo = thread
+        .repo
+        .as_ref()
+        .map_or_else(|| "no repo".to_owned(), |repo| format!("repo {repo}"));
+    format!(
+        "{} is \"{}\", {tags}, {repo}; {}",
+        thread.id,
+        thread.title.as_str(),
+        reads_text(thread)
+    )
 }
 
 async fn accept<A: DesignApi>(
@@ -435,34 +475,85 @@ async fn with_designer<A: DesignApi>(
     }
 }
 
+async fn filing<A: DesignApi>(actions: &DesignActions<'_, A>, command: DesignCommand) -> ExitCode {
+    match command {
+        DesignCommand::NewThread {
+            words,
+            title: named_as,
+            tags,
+            repo,
+            reads,
+            person,
+        } => match title(named_as) {
+            Ok(title) => {
+                start(actions, &words, |first| NewThread {
+                    title,
+                    tags,
+                    repo,
+                    reads,
+                    by: named(person),
+                    first: Some(first),
+                })
+                .await
+            }
+            Err(code) => code,
+        },
+        DesignCommand::EditThread {
+            thread,
+            title: named_as,
+            tags,
+            no_tags,
+            repo,
+            no_repo,
+            reads,
+            no_reads,
+        } => {
+            let title = match title(named_as) {
+                Ok(title) => title,
+                Err(code) => return code,
+            };
+            let filing = ThreadFiling {
+                title,
+                tags: (no_tags || !tags.is_empty()).then(|| tags.into_iter().collect()),
+                repo: (no_repo || repo.is_some()).then_some(repo),
+                reads: (no_reads || !reads.is_empty()).then(|| reads.into_iter().collect()),
+            };
+            if filing == ThreadFiling::default() {
+                eprintln!(
+                    "plumage: say what to change: --title, --tag, --no-tags, --repo, --no-repo, \
+                     --read or --no-reads"
+                );
+                return ExitCode::FAILURE;
+            }
+            let changed = actions.file(&thread, &filing).await;
+            say(changed.map(|thread| filed_text(&thread)))
+        }
+        DesignCommand::Threads
+        | DesignCommand::Thread { .. }
+        | DesignCommand::DesignAgent { .. }
+        | DesignCommand::Accept { .. }
+        | DesignCommand::PutAside { .. }
+        | DesignCommand::Say { .. }
+        | DesignCommand::Decide { .. }
+        | DesignCommand::Redecide { .. }
+        | DesignCommand::Draft(_)
+        | DesignCommand::Discard { .. }
+        | DesignCommand::Send { .. }
+        | DesignCommand::CloseThread { .. } => ExitCode::FAILURE,
+    }
+}
+
 pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
     let actions = DesignActions { api };
     match command {
         DesignCommand::Threads => print(actions.load().await.map(|view| threads_text(&view))),
         DesignCommand::Thread { thread } => show(&actions, &thread).await,
-        DesignCommand::NewThread {
-            title,
-            tags,
-            repo,
-            reads,
-            text,
-            person,
-            design_agent,
-        } => {
-            start(&actions, &title, |title| NewThread {
-                title,
-                tags,
-                repo,
-                reads,
-                by: named(person),
-                first: text,
-                design_agent,
-            })
-            .await
-        }
         command @ (DesignCommand::DesignAgent { .. }
         | DesignCommand::Accept { .. }
         | DesignCommand::PutAside { .. }) => with_designer(&actions, command).await,
+        command @ (DesignCommand::NewThread { .. } | DesignCommand::EditThread { .. }) => {
+            filing(&actions, command).await
+        }
         DesignCommand::Say {
             thread,
             text,
@@ -499,14 +590,6 @@ pub async fn run<A: DesignApi>(api: &A, command: DesignCommand) -> ExitCode {
             say(discarded.map(|thread| format!("discarded {name} from {}", thread.id)))
         }
         DesignCommand::Send { thread, person } => send(&actions, &thread, person).await,
-        DesignCommand::EditThread {
-            thread,
-            reads,
-            no_reads: _,
-        } => {
-            let changed = actions.set_reads(&thread, &reads).await;
-            say(changed.map(|thread| reads_text(&thread)))
-        }
         DesignCommand::CloseThread {
             thread,
             reopen,
@@ -606,6 +689,7 @@ mod tests {
                 design_agent: false,
                 awaited: None,
                 proposals: Vec::new(),
+                untitled: false,
             },
             questions: Vec::<AskedQuestion>::new(),
         }

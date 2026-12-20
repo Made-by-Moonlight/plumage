@@ -1,8 +1,8 @@
 use plumage_backend_app::{
     AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
-    DiscardProposalError, DraftWorkError, EditDecisionError, KeepReplyError, ListThreadsError,
-    RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
-    SetThreadReadsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
+    DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
+    ListThreadsError, RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
+    StartThreadError, SwitchDesignAgentError, TakeReplyError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -568,13 +568,13 @@ pub fn close_thread(error: &CloseThreadError) -> Status {
     }
 }
 
-pub fn set_thread_reads(error: &SetThreadReadsError) -> Status {
+pub fn file_thread(error: &FileThreadError) -> Status {
     let message = error.to_string();
     match error {
-        SetThreadReadsError::NotFound => no_thread(message),
-        SetThreadReadsError::Closed { by } => closed(by, message),
-        SetThreadReadsError::Contended => contended(message),
-        SetThreadReadsError::Unavailable(fault) => unavailable(fault),
+        FileThreadError::NotFound => no_thread(message),
+        FileThreadError::Closed { by } => closed(by, message),
+        FileThreadError::Contended => contended(message),
+        FileThreadError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -812,9 +812,9 @@ mod tests {
 
     use plumage_backend_app::{
         AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
-        DiscardProposalError, DraftWorkError, EditDecisionError, KeepReplyError, ListThreadsError,
-        RecordDecisionError, ReplyInThreadError, SayInThreadError, SendDraftsError,
-        SetThreadReadsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
+        DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
+        ListThreadsError, RecordDecisionError, ReplyInThreadError, SayInThreadError,
+        SendDraftsError, StartThreadError, SwitchDesignAgentError, TakeReplyError,
     };
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -1651,20 +1651,20 @@ mod tests {
                 super::send_drafts(&SendDraftsError::Contended)
             ),
             (
-                "SetThreadReadsError::NotFound",
-                super::set_thread_reads(&SetThreadReadsError::NotFound)
+                "FileThreadError::NotFound",
+                super::file_thread(&FileThreadError::NotFound)
             ),
             (
-                "SetThreadReadsError::Closed",
-                super::set_thread_reads(&SetThreadReadsError::Closed { by: tawny() })
+                "FileThreadError::Closed",
+                super::file_thread(&FileThreadError::Closed { by: tawny() })
             ),
             (
-                "SetThreadReadsError::Contended",
-                super::set_thread_reads(&SetThreadReadsError::Contended)
+                "FileThreadError::Contended",
+                super::file_thread(&FileThreadError::Contended)
             ),
             (
-                "SetThreadReadsError::Unavailable",
-                super::set_thread_reads(&SetThreadReadsError::Unavailable(fault()))
+                "FileThreadError::Unavailable",
+                super::file_thread(&FileThreadError::Unavailable(fault()))
             ),
             (
                 "SendDraftsError::Unavailable",

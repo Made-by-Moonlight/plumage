@@ -11,13 +11,8 @@ typedef Started = ({String? thread, DesignFailure? failure});
 typedef SentItems = ({List<String> items, DesignFailure? failure});
 
 abstract interface class DesignDesk {
-  Future<Started> startThread(
-    String title,
-    String tags,
-    String repo,
-    String first, {
-    required bool designAgent,
-  });
+  Future<Started> startThread(String first, String tags);
+  Future<DesignFailure?> file(String thread, FilingInput filing);
   Future<DesignFailure?> switchAgent(String thread, {required bool on});
   Future<DesignFailure?> accept(String proposal, RulingInput? edited);
   Future<DesignFailure?> putAside(String proposal);
@@ -161,7 +156,6 @@ class _DesignScreenState extends State<DesignScreen> {
   bool isBusy = false;
   bool showsPlan = false;
   bool isDiscussionPending = false;
-  final startsWithAgent = ValueNotifier(false);
 
   @override
   void initState() {
@@ -182,6 +176,7 @@ class _DesignScreenState extends State<DesignScreen> {
     }
     isDiscussionPending = true;
     widget.texts.of('new/tags').text = tag;
+    widget.texts.of('new/say').text = 'About $tag: ';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         isDiscussionPending = false;
@@ -189,12 +184,6 @@ class _DesignScreenState extends State<DesignScreen> {
         unawaited(startThread());
       }
     });
-  }
-
-  @override
-  void dispose() {
-    startsWithAgent.dispose();
-    super.dispose();
   }
 
   ThreadDto? get shown {
@@ -233,13 +222,18 @@ class _DesignScreenState extends State<DesignScreen> {
       builder: (context) => FormDialog(
         title: 'New thread',
         action: 'Start the thread',
+        intro:
+            'Say what you want to work out, in your own words. A designer '
+            'answers, and names and files the thread from the conversation; '
+            'you can change what it records.',
         fields: [
-          FieldSpec('Title', texts.of('new/title'), autofocus: true),
-          FieldSpec('Tags, separated by spaces', texts.of('new/tags')),
-          FieldSpec('Repo the work is for', texts.of('new/repo')),
-          FieldSpec('What you say first', texts.of('new/say'), lines: 4),
+          FieldSpec(
+            'What do you want to work out?',
+            texts.of('new/say'),
+            lines: 5,
+            autofocus: true,
+          ),
         ],
-        toggle: (label: 'Design agent answers', value: startsWithAgent),
       ),
     );
     if (start != true) {
@@ -247,11 +241,8 @@ class _DesignScreenState extends State<DesignScreen> {
     }
     await run(() async {
       final started = await widget.desk.startThread(
-        texts.textOf('new/title'),
-        texts.textOf('new/tags'),
-        texts.textOf('new/repo'),
         texts.textOf('new/say'),
-        designAgent: startsWithAgent.value,
+        texts.textOf('new/tags'),
       );
       final thread = started.thread;
       if (thread != null) {
@@ -260,6 +251,52 @@ class _DesignScreenState extends State<DesignScreen> {
       }
       return started.failure;
     });
+  }
+
+  Future<void> fileThread(ThreadDto thread) async {
+    final key = 'file/${thread.id}';
+    final texts = widget.texts;
+    texts.of('$key/title').text = thread.title;
+    texts.of('$key/tags').text = thread.tags.join(' ');
+    texts.of('$key/repo').text = thread.repo ?? '';
+    texts.of('$key/reads').text = thread.reads.join(' ');
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => FormDialog(
+        title: 'Name and file the thread',
+        action: 'Keep it',
+        intro:
+            'The designer files the thread from the conversation. Change '
+            'anything it got wrong; it sees what you set.',
+        fields: [
+          FieldSpec('Title', texts.of('$key/title'), autofocus: true),
+          FieldSpec('Tags, separated by spaces', texts.of('$key/tags')),
+          FieldSpec('Repo the work is for', texts.of('$key/repo')),
+          FieldSpec(
+            'Other repos it reads, separated by spaces',
+            texts.of('$key/reads'),
+          ),
+        ],
+      ),
+    );
+    if (go != true) {
+      return;
+    }
+    await run(() async {
+      final failure = await widget.desk.file(
+        thread.id,
+        FilingInput(
+          title: texts.textOf('$key/title'),
+          tags: texts.textOf('$key/tags'),
+          repo: texts.textOf('$key/repo'),
+          reads: texts.textOf('$key/reads'),
+        ),
+      );
+      if (failure == null) {
+        texts.clear('$key/');
+      }
+      return failure;
+    }, done: 'Filed.');
   }
 
   Future<RulingInput?> askRuling(
@@ -619,6 +656,7 @@ class _DesignScreenState extends State<DesignScreen> {
                 onClose: (reopen) => unawaited(
                   run(() => widget.desk.close(thread.id, reopen: reopen)),
                 ),
+                onFile: () => unawaited(fileThread(thread)),
                 onSwitch: (on) => unawaited(
                   run(() => widget.desk.switchAgent(thread.id, on: on)),
                 ),
@@ -698,14 +736,12 @@ class FormDialog extends StatelessWidget {
     required this.action,
     required this.fields,
     this.intro,
-    this.toggle,
   });
 
   final String title;
   final String action;
   final List<FieldSpec> fields;
   final String? intro;
-  final ({String label, ValueNotifier<bool> value})? toggle;
 
   @override
   Widget build(BuildContext context) {
@@ -746,19 +782,6 @@ class FormDialog extends StatelessWidget {
                         fillColor: colors.raised,
                         border: const OutlineInputBorder(),
                       ),
-                    ),
-                  ),
-                if (toggle case final toggle?)
-                  ValueListenableBuilder(
-                    valueListenable: toggle.value,
-                    builder: (context, on, _) => SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        toggle.label,
-                        style: TextStyle(color: colors.text, fontSize: 14),
-                      ),
-                      value: on,
-                      onChanged: (now) => toggle.value.value = now,
                     ),
                   ),
                 Text(
@@ -997,6 +1020,7 @@ class Conversation extends StatelessWidget {
     required this.onEdit,
     required this.onAnswer,
     required this.onClose,
+    required this.onFile,
     required this.onSwitch,
     required this.onAccept,
     required this.onPutAside,
@@ -1012,6 +1036,7 @@ class Conversation extends StatelessWidget {
   final ValueChanged<DecisionDto> onEdit;
   final void Function(QuestionDto question, bool decides) onAnswer;
   final ValueChanged<bool> onClose;
+  final VoidCallback onFile;
   final ValueChanged<bool> onSwitch;
   final void Function(ProposalDto proposal, bool edits) onAccept;
   final ValueChanged<ProposalDto> onPutAside;
@@ -1046,10 +1071,20 @@ class Conversation extends StatelessWidget {
                   ),
                 ),
               ),
+              if (thread.untitled)
+                Text(
+                  'untitled: the designer names it',
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
               for (final tag in thread.tags) TagChip(tag: tag),
               if (thread.repo case final repo?)
                 Text(
                   repo,
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              if (thread.reads.isNotEmpty)
+                Text(
+                  'reads ${thread.reads.join(', ')}',
                   style: TextStyle(color: colors.textMuted, fontSize: 12),
                 ),
               Text(
@@ -1058,6 +1093,11 @@ class Conversation extends StatelessWidget {
                     : 'closed by ${thread.closedBy}',
                 style: TextStyle(color: colors.textMuted, fontSize: 12),
               ),
+              if (isOpen)
+                TextButton(
+                  onPressed: isBusy ? null : onFile,
+                  child: const Text('Name and file'),
+                ),
               TextButton(
                 onPressed: isBusy ? null : () => onClose(!isOpen),
                 child: Text(isOpen ? 'Close thread' : 'Reopen thread'),
