@@ -1,8 +1,8 @@
 use plumage_backend_domain::{
-    CheckRun, CheckRuns, Checked, ProgressEntry, ProgressNote, WorkResult,
+    CheckRun, CheckRuns, Checked, ProgressEntry, ProgressNote, StatusReport, WorkResult,
 };
 use plumage_kernel::{
-    BranchName, CheckCommand, CheckOutput, CommitId, PlumeName, Prose, UnixMillis,
+    BranchName, CheckCommand, CheckOutput, CommitId, Line, Phase, PlumeName, Prose, UnixMillis,
 };
 
 use crate::row::{CorruptRow, bad_commit, bad_name, bad_text, optional};
@@ -37,6 +37,32 @@ impl ProgressRow {
                 commit: optional(self.commit_id.as_deref(), CommitId::parse)
                     .map_err(bad_commit(row, "commit_id"))?,
             },
+        })
+    }
+}
+
+#[derive(Debug, sqlx::FromRow)]
+pub struct StatusRow {
+    item: String,
+    plume: String,
+    reported_at: i64,
+    phase: String,
+    line: String,
+    issue: Option<String>,
+}
+
+impl StatusRow {
+    pub fn into_report(self) -> Result<StatusReport, CorruptRow> {
+        let row = self.item.as_str();
+        Ok(StatusReport {
+            by: PlumeName::parse(&self.plume).map_err(bad_name(row, "plume"))?,
+            at: UnixMillis::new(self.reported_at),
+            phase: Phase::named(&self.phase).ok_or_else(|| CorruptRow::Phase {
+                row: row.to_owned(),
+                phase: self.phase.clone(),
+            })?,
+            line: Line::parse(&self.line).map_err(bad_text(row, "line"))?,
+            issue: optional(self.issue.as_deref(), Line::parse).map_err(bad_text(row, "issue"))?,
         })
     }
 }

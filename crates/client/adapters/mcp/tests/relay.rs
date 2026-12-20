@@ -236,6 +236,7 @@ mod relay {
             [
                 "whoami",
                 "save_handoff",
+                "status",
                 "submit",
                 "ask",
                 "withdraw_question",
@@ -253,6 +254,19 @@ mod relay {
         assert!(matches!(guest.standing(), Standing::Working { .. }));
         let (failed, text) = harness.call("save_handoff", json!({"done": "Half."})).await;
         assert!(!failed, "{text}");
+        let (failed, text) = harness
+            .call(
+                "status",
+                json!({"phase": "building", "line": "Writing the job."}),
+            )
+            .await;
+        assert!(!failed && text.contains("Status kept"), "{text}");
+        assert_refused(
+            harness
+                .call("status", json!({"phase": "dozing", "line": "x"}))
+                .await,
+            "`phase` is wrong",
+        );
         assert_refused(harness.call("submit", json!({})).await, "missing field");
         world.files.write_in_every_desk("feature", "done");
         let (failed, text) = harness

@@ -26,6 +26,9 @@ service BoardService {
   rpc ReleaseClaim(ReleaseClaimRequest) returns (ReleaseClaimResponse);
   // Adds a note to the progress log of an item the plume holds. The lease is left as it was.
   rpc SaveProgress(SaveProgressRequest) returns (SaveProgressResponse);
+  // Keeps, with an item the plume holds, how it says it is going. It replaces what the plume said
+  // before and is not part of the progress log. The lease is left as it was.
+  rpc ReportStatus(ReportStatusRequest) returns (ReportStatusResponse);
   // Hands in an item the plume holds. Work is recorded, in place of anything submitted before: it is
   // not done and the plume still holds it, its lease left as it was, until ReportChecks says its
   // checks passed. A verification needs a verdict, which closes it at once; if that is a failure, an
@@ -388,6 +391,8 @@ message GetItemResponse {
   // The design threads that sent this item together with others. Each is counted once, on the
   // thread, and in none of the items.
   repeated SharedDesign shared_design = 13;
+  // Not set until the plume holding the item reports one.
+  StatusReport status = 14;
 }
 
 // A design thread that sent several items, and what its designers cost altogether.
@@ -617,6 +622,35 @@ message SaveProgressRequest {
 }
 
 message SaveProgressResponse {}
+
+enum Phase {
+  PHASE_UNSPECIFIED = 0;
+  PHASE_READING = 1;
+  PHASE_BUILDING = 2;
+  PHASE_CHECKING = 3;
+  PHASE_STUCK = 4;
+  PHASE_FINISHING = 5;
+}
+
+message ReportStatusRequest {
+  string name = 1;
+  string plume = 2;
+  Phase phase = 3;
+  // One line on what the plume is doing now. The only text that must be given.
+  string line = 4;
+  // One line on what is in the way. Left out when nothing is.
+  string issue = 5;
+}
+
+message ReportStatusResponse {}
+
+message StatusReport {
+  string plume = 1;
+  int64 at_ms = 2;
+  Phase phase = 3;
+  string line = 4;
+  string issue = 5;
+}
 
 message SubmitItemRequest {
   string name = 1;

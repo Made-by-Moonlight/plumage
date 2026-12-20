@@ -1,0 +1,11 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"ReportStatusError::NotFound\",\nsuper::report_status(&ReportStatusError::NotFound)),\n(\"ReportStatusError::NotClaimed\",\nsuper::report_status(&ReportStatusError::NotClaimed)),\n(\"ReportStatusError::ClaimedByOther\",\nsuper::report_status(&ReportStatusError::ClaimedByOther { by: tawny() }),),\n(\"ReportStatusError::LeaseExpired\",\nsuper::report_status(&ReportStatusError::LeaseExpired)),\n(\"ReportStatusError::AlreadyDone\",\nsuper::report_status(&ReportStatusError::AlreadyDone)),\n(\"ReportStatusError::Contended\",\nsuper::report_status(&ReportStatusError::Contended)),\n(\"ReportStatusError::Unavailable\",\nsuper::report_status(&ReportStatusError::Unavailable(fault()))),])"
+---
+ReportStatusError::NotFound            NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+ReportStatusError::NotClaimed          FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+ReportStatusError::ClaimedByOther      FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+ReportStatusError::LeaseExpired        FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+ReportStatusError::AlreadyDone         FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+ReportStatusError::Contended           Aborted              ERROR_REASON_CONTENDED                 []
+ReportStatusError::Unavailable         Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

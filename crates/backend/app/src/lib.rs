@@ -32,6 +32,7 @@ mod question_threads;
 mod record_decision;
 mod replies;
 mod report_checks;
+mod report_status;
 mod report_usage;
 mod request_context;
 mod rewrite;
@@ -87,6 +88,7 @@ pub use replies::{
     SwitchDesignAgentError, TakeReply, TakeReplyError,
 };
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
+pub use report_status::{ReportStatus, ReportStatusError};
 pub use report_usage::{ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};

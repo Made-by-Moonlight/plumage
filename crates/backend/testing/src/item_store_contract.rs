@@ -10,12 +10,13 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{
     Asking, Brief, CheckRun, CheckRuns, Checked, Claim, Completion, Item, ItemState, Lease, Links,
-    Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Statement, Task, Term, WorkResult,
+    Noted, PauseLimit, ProgressEntry, ProgressNote, Question, Statement, StatusReport, Task, Term,
+    WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, CommitId, DecisionId,
-    ItemName, Line, Outcome, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName, Tag,
-    TextError, Title, UnixMillis, Verdict, VerifyWhen,
+    ItemName, Line, Outcome, Phase, PlumeName, Prose, QuestionId, QuestionText, Remark, RepoName,
+    Tag, TextError, Title, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, FieldChange, IssueRef, ItemEdit, ItemField};
 
@@ -244,6 +245,43 @@ async fn replaces_results<S: ItemStore>(
     Ok(at)
 }
 
+async fn keeps_the_last_status<S: ItemStore>(
+    store: &S,
+    item: &Item,
+    from: Revision,
+) -> Result<StatusReport, Breach> {
+    let said = |phase, line: &str, issue: Option<&str>, at| -> Result<StatusReport, Breach> {
+        Ok(StatusReport {
+            by: plume("tawny")?,
+            at: UnixMillis::new(at),
+            phase,
+            line: text(Line::parse(line))?,
+            issue: issue.map(|raw| text(Line::parse(raw))).transpose()?,
+        })
+    };
+    let last = said(
+        Phase::Stuck,
+        "Waiting on a fixture.",
+        Some("Fixture is gone."),
+        30,
+    )?;
+    for (status, revision) in [
+        (said(Phase::Reading, "Reading the job.", None, 20)?, from),
+        (last.clone(), from.next()),
+    ] {
+        must(
+            store
+                .apply(&[Change {
+                    status: Some(status),
+                    ..Change::to(item.clone(), Some(revision))
+                }])
+                .await,
+            "keeps a status",
+        )?;
+    }
+    Ok(last)
+}
+
 async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let missing = must(store.detail(&name("missing")?).await, "has no missing item")?;
     ensure(missing.is_none(), "has no missing item", &missing)?;
@@ -259,6 +297,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let untouched = Detail {
         item: gamma.clone(),
         progress: Vec::new(),
+        status: None,
         result: None,
         questions: Vec::new(),
         edits: Vec::new(),
@@ -328,10 +367,12 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         "updates at the expected revision",
     )?;
 
+    let last_status = Box::pin(keeps_the_last_status(store, &released, at.next())).await?;
     let full = detail_of(store, &released, "keeps progress and the result").await?;
     let expected = Detail {
         item: released,
         progress: vec![first_entry, last_entry],
+        status: Some(last_status),
         result: Some(result),
         questions: Vec::new(),
         edits: Vec::new(),
@@ -739,6 +780,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
                 ..stored.item.clone()
             },
             progress: Vec::new(),
+            status: None,
             result: None,
             questions: Vec::new(),
             edits: Vec::new(),
