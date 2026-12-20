@@ -2,6 +2,7 @@ mod age;
 mod atlas;
 mod board;
 mod board_links;
+mod chain;
 mod cost;
 mod design;
 mod detail;
@@ -14,6 +15,7 @@ pub use age::age_label;
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
 pub use board::{AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
+pub use chain::{Link, chain_for, first_usable};
 pub use cost::{
     MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
 };
