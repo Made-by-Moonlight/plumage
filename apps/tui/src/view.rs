@@ -1,4 +1,4 @@
-use plumage_client_app::{BoardView, Card, Column};
+use plumage_client_app::{BoardView, Card, CardLinks, Column};
 use plumage_kernel::ItemKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -140,7 +140,7 @@ fn draw_column(frame: &mut Frame, area: Rect, column: &Column, board: &BoardView
     );
 }
 
-fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
+fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
     let (mark, colour) = match card.kind {
         ItemKind::Work => ("■", theme::WORK),
         ItemKind::Verification => ("□", theme::VERIFICATION),
@@ -151,7 +151,8 @@ fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(" ");
-    [
+    let linked = board.links.get(&card.name).map(CardLinks::lines);
+    let mut lines = vec![
         Line::from(vec![
             Span::styled(format!("{mark} "), Style::new().fg(colour)),
             Span::styled(
@@ -177,8 +178,15 @@ fn card_lines(card: &Card, board: &BoardView) -> [Line<'static>; 5] {
             format!("  {tags}"),
             Style::new().fg(theme::TEXT_MUTED),
         )),
-        Line::from(""),
-    ]
+    ];
+    for link in linked.into_iter().flatten() {
+        lines.push(Line::from(Span::styled(
+            format!("  ↳ {link}"),
+            Style::new().fg(theme::TEXT_2),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines
 }
 
 #[cfg(test)]
@@ -208,6 +216,10 @@ mod tests {
             to_explain: None,
             withdrawn: None,
             waits_on_withdrawn: Vec::new(),
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
             claimed_before: false,
         }
     }
@@ -273,6 +285,37 @@ mod tests {
             board: Some(&board),
             status: Status::Loaded,
         }));
+    }
+
+    fn linked_board() -> BoardView {
+        let base = card("adapter", ItemKind::Work, CardState::Open);
+        let needs = Card {
+            needs: vec![ItemName::parse("adapter").unwrap()],
+            ..card("budget", ItemKind::Work, CardState::Open)
+        };
+        let check = Card {
+            verifies: Some(ItemName::parse("adapter").unwrap()),
+            ..card("verify-adapter", ItemKind::Verification, CardState::Open)
+        };
+        BoardView::arrange(UnixMillis::new(120_000), vec![base, needs, check])
+    }
+
+    #[test]
+    fn shows_what_each_card_waits_on_and_holds_up() {
+        insta::assert_snapshot!(render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: Some(&linked_board()),
+            status: Status::Loaded,
+        }));
+    }
+
+    #[test]
+    fn prints_what_each_card_waits_on_and_holds_up() {
+        let text = crate::commands::board_text(&linked_board());
+
+        assert!(text.contains("      holds up budget\n"), "{text}");
+        assert!(text.contains("      waits on adapter\n"), "{text}");
+        assert!(text.contains("      verifies adapter\n"), "{text}");
     }
 
     #[test]

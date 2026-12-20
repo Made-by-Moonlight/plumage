@@ -16,6 +16,8 @@ const waitingCard = CardDto(
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
+  linkLines: [],
+  chain: [],
 );
 
 const columns = [
@@ -32,6 +34,8 @@ const columns = [
         when: 'renewed 20 s ago',
         tags: ['auth', 'sessions'],
         withdrawn: false,
+        linkLines: [],
+        chain: [],
       ),
     ],
   ),
@@ -47,6 +51,8 @@ const columns = [
         when: 'added 2 min ago',
         tags: ['auth'],
         withdrawn: false,
+        linkLines: [],
+        chain: [],
       ),
     ],
   ),
@@ -64,6 +70,7 @@ BoardDto boardWith(List<CardDto> waiting) => BoardDto(
     cards: waiting,
   ),
   columns: columns,
+  decisions: [],
 );
 
 StatementDto statement(String text, {List<ChoiceDto> choices = const []}) =>

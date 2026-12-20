@@ -9,7 +9,7 @@ expression: "render(&Screen\n{\n    server: \"http://127.0.0.1:7457\", board: So
 "  Rotate plume tokens daily       Checks token-rotation            Rotate plume tokens daily    "
 "  ethan-tawny  renewed 20 s ago   unclaimed  added 2 min ago       ethan-tawny  done 1 min ago  "
 "  auth                            auth                             auth                         "
-"                                                                                                "
+"                                  ↳ verifies token-rotation                                     "
 "                                                                                                "
 "                                                                                                "
 "                                                                                                "

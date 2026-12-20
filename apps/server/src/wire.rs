@@ -53,6 +53,10 @@ pub fn item(item: &Item) -> pb::Item {
         question: item.open_question().map(question),
         withdrawn: item.withdrawn.as_ref().map(withdrawal),
         waits_on_withdrawn: Vec::new(),
+        needs: texts(&item.links.needs),
+        reworks: text(item.links.reworks.as_ref()),
+        decided_in: text(item.links.decided_in.as_ref()),
+        decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
         given_up: item
             .given_up_by

@@ -5,14 +5,14 @@ use flutter_rust_bridge::frb;
 use plumage_client_api::{GrpcBoardApi, is_on_this_machine};
 use plumage_client_app::{
     AddProposedReposError, AnswerQuestionError, Area, AreaFocus, AreaLink, AskedQuestion,
-    AtlasActions, BoardActions, BoardView, Card, CardState, CloseThreadError, Clusters, Column,
-    ColumnKind, DecideQuestionError, DeleteItemsError, DesignActions, DesignView, Designing,
-    DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges, ItemDetail, LineageGraph,
-    ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
-    LoadThreadsError, LocalServices, Machine, NewThread, ProposalAcceptance, ProposalActionError,
-    QuestionsView, RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError,
-    ServiceState, StartThreadError, SwitchDesignAgentError, ThreadView, add_proposed_repos,
-    age_label, full_reason, replaced_words,
+    AtlasActions, BoardActions, BoardView, Card, CardLinks, CardState, CloseThreadError, Clusters,
+    Column, ColumnKind, DecideQuestionError, DecisionGroup, DeleteItemsError, DesignActions,
+    DesignView, Designing, DiscardDraftError, DraftWorkError, EditDecisionError, ItemChanges,
+    ItemDetail, LineageGraph, ListQuestionsError, LoadBoardError, LoadClustersError,
+    LoadFocusError, LoadLineageError, LoadThreadsError, LocalServices, Machine, NewThread,
+    ProposalAcceptance, ProposalActionError, QuestionsView, RecordDecisionError,
+    RequestContextError, SayInThreadError, SendDraftsError, ServiceState, StartThreadError,
+    SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label, full_reason, replaced_words,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -81,6 +81,20 @@ pub struct CardDto {
     pub tags: Vec<String>,
     pub question_id: Option<String>,
     pub withdrawn: bool,
+    pub link_lines: Vec<String>,
+    pub waits_summary: Option<String>,
+    pub chain: Vec<String>,
+}
+
+pub struct TreeRowDto {
+    pub depth: u32,
+    pub card: CardDto,
+}
+
+pub struct DecisionGroupDto {
+    pub heading: String,
+    pub decision_id: Option<String>,
+    pub rows: Vec<TreeRowDto>,
 }
 
 pub struct ColumnDto {
@@ -92,6 +106,7 @@ pub struct ColumnDto {
 pub struct BoardDto {
     pub waiting: ColumnDto,
     pub columns: Vec<ColumnDto>,
+    pub decisions: Vec<DecisionGroupDto>,
 }
 
 pub struct ChoiceDto {
@@ -430,6 +445,34 @@ fn board_dto(view: &BoardView) -> BoardDto {
             .iter()
             .map(|column| column_dto(column, view))
             .collect(),
+        decisions: view
+            .decisions
+            .iter()
+            .map(|group| decision_group_dto(group, view))
+            .collect(),
+    }
+}
+
+fn decision_group_dto(group: &DecisionGroup, view: &BoardView) -> DecisionGroupDto {
+    let heading = match (&group.wording, &group.decision) {
+        (Some(wording), _) => wording.to_string(),
+        (None, Some(id)) => id.to_string(),
+        (None, None) => "No decision".to_owned(),
+    };
+    DecisionGroupDto {
+        heading,
+        decision_id: group.decision.as_ref().map(ToString::to_string),
+        rows: group
+            .rows
+            .iter()
+            .filter_map(|row| {
+                let card = view.card(&row.name)?;
+                Some(TreeRowDto {
+                    depth: u32::try_from(row.depth).unwrap_or(u32::MAX),
+                    card: card_dto(card, view),
+                })
+            })
+            .collect(),
     }
 }
 
@@ -451,6 +494,7 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
 }
 
 fn card_dto(card: &Card, view: &BoardView) -> CardDto {
+    let links = view.links.get(&card.name);
     CardDto {
         name: card.name.to_string(),
         subtitle: card.subtitle(),
@@ -469,6 +513,11 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
         withdrawn: card.withdrawn.is_some(),
+        link_lines: links.map_or_else(Vec::new, CardLinks::lines),
+        waits_summary: links.and_then(CardLinks::summary),
+        chain: links.map_or_else(Vec::new, |links| {
+            links.chain.iter().map(ToString::to_string).collect()
+        }),
     }
 }
 
