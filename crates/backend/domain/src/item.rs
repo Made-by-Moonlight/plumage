@@ -100,6 +100,8 @@ impl Default for PauseLimit {
     }
 }
 
+pub const GIVE_UPS_THAT_NEED_A_PERSON: usize = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaimLimits {
     pub lease: Lease,
@@ -340,6 +342,7 @@ impl Item {
         let mut released = self.with_state(ItemState::Open);
         if reason.is_giving_up() {
             released.given_up_by.insert(plume.clone(), now);
+            released.needs_person |= released.given_up_by.len() >= GIVE_UPS_THAT_NEED_A_PERSON;
         }
         Ok(released)
     }
@@ -519,6 +522,28 @@ mod tests {
         let claim = |item: &Item| item.claim(&plume("tawny"), at(10), LEASE, &NOBODY);
         assert_eq!(claim(&flagged), Err(ClaimError::NeedsPerson));
         assert_eq!(claim(&flagged.allowed()), claim(&work()));
+    }
+
+    #[test]
+    fn the_second_distinct_plume_to_give_up_an_item_flags_it_for_a_person() {
+        let give_up = |item: &Item, who: &str| {
+            let claimed = item.claim(&plume(who), at(10), LEASE, &NOBODY).unwrap();
+            claimed
+                .release(&plume(who), at(20), ReleaseReason::GaveUp)
+                .unwrap()
+        };
+        let once = give_up(&work(), "tawny");
+        assert!(!once.needs_person);
+        let again = give_up(&once, "tawny");
+        assert!(!again.needs_person);
+        let twice = give_up(&once, "snowy");
+        assert!(twice.needs_person);
+        assert_eq!(
+            twice.claim(&plume("barn"), at(30), LEASE, &NOBODY),
+            Err(ClaimError::NeedsPerson)
+        );
+        assert!(twice.allowed().given_up_by.is_empty());
+        assert!(!twice.allowed().needs_person);
     }
 
     fn done() -> Item {
@@ -807,7 +832,13 @@ mod tests {
             ("snowy", ReleaseReason::Overlapping),
             ("tawny", ReleaseReason::GaveUp),
         ] {
-            let claimed = item.claim(&plume(who), at(10), LEASE, &NOBODY).unwrap();
+            let unflagged = Item {
+                needs_person: false,
+                ..item
+            };
+            let claimed = unflagged
+                .claim(&plume(who), at(10), LEASE, &NOBODY)
+                .unwrap();
             item = claimed.release(&plume(who), at(20), reason).unwrap();
         }
 

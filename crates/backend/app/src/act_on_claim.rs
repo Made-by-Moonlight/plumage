@@ -1,7 +1,7 @@
-use plumage_backend_domain::{HoldError, Item, Lease, PauseLimit};
-use plumage_kernel::{Fault, ItemName, PlumeName, ReleaseReason};
+use plumage_backend_domain::{HoldError, Item, Lease, PauseLimit, ProgressEntry, ProgressNote};
+use plumage_kernel::{Fault, ItemName, PlumeName, Prose, ReleaseReason};
 
-use crate::{Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
+use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
 /// What a plume does with an item it holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +33,8 @@ pub enum ActOnClaimError {
     Unavailable(#[source] Fault),
 }
 
-/// A plume renews, pauses or releases an item it holds.
+/// A plume renews, pauses or releases an item it holds. When the second distinct plume gives an
+/// item up, the item is flagged as needing a person and the reason goes in its progress log.
 pub struct ActOnClaim<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -67,7 +68,22 @@ impl<S: ItemStore, C: Clock> ActOnClaim<'_, S, C> {
                 HoldError::LeaseExpired => ActOnClaimError::LeaseExpired,
                 HoldError::AlreadyDone => ActOnClaimError::AlreadyDone,
             })?;
-            match self.store.update(&changed, stored.revision).await {
+            let mut change = Change::to(changed.clone(), Some(stored.revision));
+            if changed.needs_person && !stored.item.needs_person {
+                let givers: Vec<&PlumeName> = changed.given_up_by.keys().collect();
+                change.progress = Some(ProgressEntry {
+                    by: plume.clone(),
+                    at: now,
+                    note: ProgressNote {
+                        done: Prose::given_up_by_several(&givers),
+                        learned: None,
+                        left: None,
+                        branch: None,
+                        commit: None,
+                    },
+                });
+            }
+            match self.store.apply(&[change]).await {
                 Ok(()) => return Ok(changed),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
