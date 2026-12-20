@@ -12,11 +12,12 @@ use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
 use super::reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, SaveHandoffError,
-    SubmitWorkError, Whoami, WhoamiError, WithdrawError,
+    SayStatusError, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
 };
 use crate::check::last_of;
 use crate::{
-    BoardApi, Crossing, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, Workspaces,
+    BoardApi, Crossing, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, StatusSaid,
+    Workspaces,
 };
 
 const MOST_NOTES: usize = 20;
@@ -41,6 +42,8 @@ const TRY_AGAIN: &str = "Nothing is lost. Make the same call again. If it fails 
 pub enum AgentCall {
     Whoami,
     SaveHandoff(Handoff),
+    /// How the work is going, to be kept with the item and not in its progress log.
+    Status(StatusSaid),
     Submit {
         summary: Prose,
         /// Only a verifier has one, and it must.
@@ -127,6 +130,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     Err(error) => AgentAnswer::failed(reply_refused(&error)),
                 },
                 AgentCall::SaveHandoff(_)
+                | AgentCall::Status(_)
                 | AgentCall::Submit { .. }
                 | AgentCall::Ask(_)
                 | AgentCall::WithdrawQuestion { .. }
@@ -145,6 +149,10 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
             AgentCall::SaveHandoff(handoff) => match self.save_handoff(handoff).await {
                 Ok(files) => AgentAnswer::done(handoff_saved(&files)),
                 Err(error) => AgentAnswer::failed(handoff_refused(&error)),
+            },
+            AgentCall::Status(said) => match self.say_status(said).await {
+                Ok(()) => AgentAnswer::done(STATUS_KEPT.to_owned()),
+                Err(error) => AgentAnswer::failed(status_refused(&error)),
             },
             AgentCall::Submit { summary, verdict } => match self.submit(summary, verdict).await {
                 Ok(()) if verdict.is_some() => {
@@ -213,6 +221,17 @@ fn handoff_refused(error: &SaveHandoffError) -> String {
         SaveHandoffError::SessionOver => OVER.to_owned(),
         SaveHandoffError::ClaimLost => LOST.to_owned(),
         SaveHandoffError::NotSaved(why) => because("Your notes were not saved", why),
+    }
+}
+
+const STATUS_KEPT: &str = "Status kept. You still hold the item. Carry on with it.";
+
+fn status_refused(error: &SayStatusError) -> String {
+    match error {
+        SayStatusError::NoItemYet => CALL_WHOAMI.to_owned(),
+        SayStatusError::SessionOver => OVER.to_owned(),
+        SayStatusError::ClaimLost => LOST.to_owned(),
+        SayStatusError::NotKept(why) => because("Your status was not kept", why),
     }
 }
 
@@ -1116,6 +1135,9 @@ fn build_steps(
          request.\n\
          4. Call `submit` and say what is now true. Then end your turn. Plumage runs the checks \
          again, in a clean copy without the files git ignores.\n\n\
+         Call `status` with your phase and one line each time you start something new, and with \
+         an `issue` when something is in your way. It tells people how you are doing, and it \
+         does not keep your claim alive.\n\
          If you have to stop before that, call `save_handoff` with notes for whoever carries on.\n\
          If you cannot go on without a decision, call `ask`. A person answers, and the item goes on \
          later from your saved work. Ask only when the answer changes what you build, and neither \

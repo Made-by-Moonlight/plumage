@@ -6,7 +6,7 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, PlumeName, PlumePresence,
+    DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName, PlumePresence,
     ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
     RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage,
     UnixMillis, Verdict,
@@ -167,6 +167,16 @@ pub enum ClaimAction {
     Pause,
     /// Giving up keeps the item from being assigned to the plume again.
     Release(ReleaseReason),
+}
+
+/// How a plume says it is going with the item it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StatusSaid {
+    pub phase: Phase,
+    /// What the plume is doing now.
+    pub line: Line,
+    /// What is in the way, if anything.
+    pub issue: Option<Line>,
 }
 
 /// A note for whoever works on an item next.
@@ -349,6 +359,14 @@ pub trait BoardApi: Send + Sync {
         name: &ItemName,
         plume: &PlumeName,
         note: &ProgressNote,
+    ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
+
+    /// Keeps what the plume says about how it is going, apart from the progress log.
+    fn report_status(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        said: &StatusSaid,
     ) -> impl Future<Output = Result<(), BoardApiError>> + Send;
 
     /// Records the work the plume finished, in place of any earlier submission. The item is not

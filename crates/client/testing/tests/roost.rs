@@ -199,11 +199,21 @@ mod roost {
         }
 
         fn add_item(&self, raw: &str, verifies: Option<&str>, checks: &[&str]) {
+            self.add_leveled(raw, verifies, checks, plumage_kernel::ItemLevel::Standard);
+        }
+
+        fn add_leveled(
+            &self,
+            raw: &str,
+            verifies: Option<&str>,
+            checks: &[&str],
+            level: plumage_kernel::ItemLevel,
+        ) {
             let draft = Draft {
                 name: name(raw),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 verifies: verifies.map(name),
-                level: plumage_kernel::ItemLevel::Standard,
+                level,
                 tags: Vec::new(),
                 brief: Brief {
                     outcome: Some("It works.".parse().unwrap()),
@@ -352,7 +362,7 @@ mod roost {
         world.has_finished("b", &status.doing);
         assert_eq!((world.sessions(), world.0.board.submissions()), (2, 2));
         let launch = &world.0.harnesses.launches()[0];
-        assert_eq!(launch.model.as_deref(), Some("small"));
+        assert_eq!(launch.model.as_deref(), Some("sonnet"));
         assert_eq!(
             world.0.harnesses.prompts(),
             ["You are a plume. Call `whoami` and follow what it returns."; 2]
@@ -362,6 +372,45 @@ mod roost {
             Vec::<String>::new(),
             "submitted work is not a leftover"
         );
+    }
+
+    #[test]
+    fn each_level_starts_on_its_own_model_and_skips_harnesses_that_are_not_installed() {
+        use plumage_kernel::ItemLevel;
+        let world = World::new();
+        world.add_leveled("a", None, &[], ItemLevel::Light);
+        world.0.harnesses.every_agent(builder());
+        world.doing_after(HOUR);
+        let first = world.0.harnesses.launches()[0].clone();
+        assert_eq!(first.harness.name, "claude");
+        assert_eq!(first.model.as_deref(), Some("haiku"));
+
+        let world = World::new();
+        world
+            .0
+            .harnesses
+            .install_only(&["fake", "antigravity", "codex"]);
+        world.add_leveled("a", None, &[], ItemLevel::Deep);
+        world.add_leveled("b", None, &[], ItemLevel::Standard);
+        world.0.harnesses.every_agent(builder());
+        world.doing_after(HOUR);
+        let names: Vec<_> = world
+            .0
+            .harnesses
+            .launches()
+            .iter()
+            .map(|launch| launch.harness.name.clone())
+            .collect();
+        assert_eq!(names.len(), 2);
+        assert!(names.contains(&"codex".to_owned()));
+        assert!(names.contains(&"antigravity".to_owned()));
+
+        let world = World::new();
+        world.0.harnesses.install_only(&["codex"]);
+        world.add("a");
+        world.0.harnesses.every_agent(builder());
+        world.doing_after(HOUR);
+        assert_eq!(world.0.harnesses.launches()[0].harness.name, "codex");
     }
 
     #[test]
@@ -382,7 +431,7 @@ mod roost {
         let (item, who, run) = &reports[0];
         assert_eq!((item, who), (&name("a"), &plume("tawny")));
         assert_eq!(run.harness, world.0.harnesses.launches()[0].harness.name);
-        assert_eq!(run.model.as_deref(), Some("small"));
+        assert_eq!(run.model.as_deref(), Some("sonnet"));
         assert_eq!(run.tokens.map(|used| used.output), Some(20));
     }
 
@@ -920,7 +969,7 @@ mod roost {
         world.0.harnesses.set_missing(true);
         let status = world.doing_after(HOUR);
         assert!(
-            held_because(&status).contains("install it with `install fake`"),
+            held_because(&status).contains("install it with `install claude`"),
             "{status:?}"
         );
         assert_eq!(world.item("a").card.state, CardState::Open);
@@ -928,6 +977,18 @@ mod roost {
         world.0.harnesses.set_missing(false);
         let status = world.doing_after(MINUTE);
         world.has_finished("a", &status.doing);
+    }
+
+    #[test]
+    fn a_plume_whose_own_harness_is_not_in_any_chain_takes_no_item_when_no_chain_harness_is_installed()
+     {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        world.0.harnesses.install_only(&["fake"]);
+        let status = world.doing_after(HOUR);
+        assert!(held_because(&status).contains("install"), "{status:?}");
+        assert_eq!(world.sessions(), 0);
+        assert!(!world.is_done("a"), "{:?}", world.item("a").card.state);
     }
 
     #[test]
@@ -943,7 +1004,7 @@ mod roost {
         ));
         let status = world.doing_after(HOUR);
         assert!(
-            held_because(&status).contains("install it with `install fake`"),
+            held_because(&status).contains("install it with `install claude`"),
             "{status:?}"
         );
         assert_eq!(world.sessions(), 0);
@@ -1198,7 +1259,7 @@ mod roost {
                 other.harness = "unheard-of".to_owned();
                 assert!(matches!(
                     roost.add(&other, Some(&source())).map(|_| ()),
-                    Err(RoostControlError::UnknownHarness { known }) if known == ["fake"]
+                    Err(RoostControlError::UnknownHarness { known }) if known == ["fake", "claude", "antigravity", "codex"]
                 ));
                 world.0.harnesses.set_missing(true);
                 assert!(matches!(
@@ -1265,6 +1326,6 @@ mod roost {
             assert!(error.to_string().contains(words), "{error}");
         }
         let world = World::new();
-        assert_eq!(world.0.definitions().len(), 1);
+        assert_eq!(world.0.definitions().len(), 4);
     }
 }

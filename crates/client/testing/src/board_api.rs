@@ -5,7 +5,7 @@ use std::time::Duration;
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
     DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote,
-    Questions, Replies, Reply, RunReport, Snapshot, Submission,
+    Questions, Replies, Reply, RunReport, Snapshot, StatusSaid, Submission,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing,
@@ -105,6 +105,7 @@ struct State {
     items: Vec<ItemDetail>,
     planned: VecDeque<Option<BoardApiError>>,
     calls: Vec<&'static str>,
+    statuses: BTreeMap<ItemName, StatusSaid>,
     offline: bool,
     takes: Duration,
     threads: Vec<Thread>,
@@ -291,6 +292,10 @@ impl FakeBoardApi {
 
     pub fn usage_reports(&self) -> Vec<(ItemName, PlumeName, RunReport)> {
         self.state().usage.clone()
+    }
+
+    pub fn status_of(&self, name: &ItemName) -> Option<StatusSaid> {
+        self.state().statuses.get(name).cloned()
     }
 
     pub fn calls(&self) -> Vec<&'static str> {
@@ -1339,6 +1344,18 @@ impl BoardApi for FakeBoardApi {
                 commit: note.commit.clone(),
             });
         })
+    }
+
+    async fn report_status(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        said: &StatusSaid,
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        self.record("report_status", name, plume, |_item, _now| {})?;
+        self.state().statuses.insert(name.clone(), said.clone());
+        Ok(())
     }
 
     async fn submit(

@@ -10,15 +10,15 @@ mod board_actions {
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
         OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
-        RequestContextError, SaveProgressError, SetPriceError, ShowItemError, Submission,
-        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
+        StatusSaid, Submission, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
-        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Micros, Outcome, PlumeName,
-        PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark, RepoName, Statement,
-        Tag, Title, UnixMillis, Verdict,
+        CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
+        Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
+        RepoName, Statement, Tag, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -748,6 +748,93 @@ mod board_actions {
                     Err(SaveProgressError::BoardUnavailable) => "unavailable",
                     Err(SaveProgressError::ServerMisbehaved(Some(_))) => "bad response",
                     Err(SaveProgressError::ServerMisbehaved(None)) => "misplaced",
+                    Ok(()) => "ok",
+                },
+            );
+        }
+        assert_eq!(
+            seen,
+            [
+                "not found",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "held",
+                "done",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "not claimed",
+                "expired",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced",
+                "misplaced"
+            ]
+        );
+    }
+
+    fn said() -> StatusSaid {
+        StatusSaid {
+            phase: Phase::Building,
+            line: Line::parse("Writing the job.").unwrap(),
+            issue: None,
+        }
+    }
+
+    #[test]
+    fn a_status_is_kept_for_a_held_item_and_not_as_a_note() {
+        let api = FakeBoardApi::new(UnixMillis::new(7));
+        let actions = BoardActions { api: &api };
+        let x = name("x");
+        block_on(actions.add(&draft("x"))).unwrap();
+        assert!(matches!(
+            block_on(actions.report_status(&x, &tawny(), &said())),
+            Err(ReportStatusError::NotClaimed)
+        ));
+        block_on(actions.claim(&x, &tawny())).unwrap();
+        block_on(actions.report_status(&x, &tawny(), &said())).unwrap();
+
+        assert_eq!(api.status_of(&x), Some(said()));
+        assert_eq!(block_on(actions.show(&x)).unwrap().progress.len(), 0);
+    }
+
+    #[test]
+    fn reporting_status_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let mut seen = Vec::new();
+        for error in every_api_error() {
+            api.fail_next(error);
+            seen.push(
+                match block_on(actions.report_status(&name("x"), &tawny(), &said())) {
+                    Err(ReportStatusError::NotFound) => "not found",
+                    Err(ReportStatusError::NotClaimed) => "not claimed",
+                    Err(ReportStatusError::ClaimedByOther { .. }) => "held",
+                    Err(ReportStatusError::LeaseExpired) => "expired",
+                    Err(ReportStatusError::AlreadyDone) => "done",
+                    Err(ReportStatusError::Contended) => "contended",
+                    Err(ReportStatusError::InvalidFields(_)) => "invalid",
+                    Err(ReportStatusError::ServerUnreachable(_)) => "unreachable",
+                    Err(ReportStatusError::BoardUnavailable) => "unavailable",
+                    Err(ReportStatusError::ServerMisbehaved(Some(_))) => "bad response",
+                    Err(ReportStatusError::ServerMisbehaved(None)) => "misplaced",
                     Ok(()) => "ok",
                 },
             );

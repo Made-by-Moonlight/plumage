@@ -11,9 +11,9 @@ mod board {
         EditItem, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard,
         ListBoardError, ListQuestions, ListQuestionsError, NewItem, NewThread, OfferAgain,
         OfferAgainError, OpenRework, OpenReworkError, RecordDecision, RepoWanted, ReportChecks,
-        ReportChecksError, RequestContext, RequestContextError, Revision, SaveProgress,
-        SaveProgressError, StartThread, Submission, SubmitItem, SubmitItemError, TakeError,
-        UpdateError, WithdrawQuestion, WithdrawQuestionError,
+        ReportChecksError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
+        Revision, SaveProgress, SaveProgressError, StartThread, Submission, SubmitItem,
+        SubmitItemError, TakeError, UpdateError, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -21,8 +21,9 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, ItemName, Line, Outcome, PlumeName, Prose, QuestionId,
-        ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict, VerifyWhen,
+        CheckCommand, Choices, CommitId, ItemName, Line, Outcome, Phase, PlumeName, Prose,
+        QuestionId, ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict,
+        VerifyWhen,
     };
 
     const LEASE: Lease = Lease {
@@ -158,6 +159,20 @@ mod board {
                 pause_limit: PauseLimit::default(),
             };
             block_on(act.run(&name(raw), &plume(who), action)).map(|_| ())
+        }
+
+        fn report_status(
+            &self,
+            raw: &str,
+            who: &str,
+            phase: Phase,
+        ) -> Result<(), ReportStatusError> {
+            let report = ReportStatus {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let line = Line::parse("Writing the job.").unwrap();
+            block_on(report.run(&name(raw), &plume(who), phase, &line, None))
         }
 
         fn save_progress(&self, raw: &str, who: &str) -> Result<(), SaveProgressError> {
@@ -942,6 +957,68 @@ mod board {
         assert_eq!(result.summary.as_str(), "Tokens now rotate.");
         assert!(result.final_commit.is_some());
         assert_eq!(result.checked, None);
+    }
+
+    #[test]
+    fn a_status_is_kept_apart_from_progress_and_changes_nothing_else() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+        let claimed = world.get("x").unwrap();
+        world.clock.advance(Duration::from_secs(10));
+
+        world.report_status("x", "tawny", Phase::Reading).unwrap();
+        world.store.lose_next_updates(2);
+        world.report_status("x", "tawny", Phase::Building).unwrap();
+
+        assert_eq!(world.get("x").unwrap().state, claimed.state);
+        let detail = block_on(world.store.detail(&name("x"))).unwrap().unwrap();
+        assert_eq!(detail.progress.len(), 0);
+        let status = detail.status.unwrap();
+        assert_eq!(status.phase, Phase::Building);
+        assert_eq!(status.by, plume("tawny"));
+        assert_eq!(status.at, UnixMillis::new(10_000));
+    }
+
+    #[test]
+    fn reporting_status_reports_every_refusal() {
+        let world = World::new();
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::NotFound)
+        ));
+        world.add("x", Task::Work).unwrap();
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::NotClaimed)
+        ));
+        world.claim("x", "tawny").unwrap();
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::Unavailable(_))
+        ));
+        world.store.set_unavailable(false);
+        world.clock.advance(Duration::from_secs(60));
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::LeaseExpired)
+        ));
+        world.claim("x", "snowy").unwrap();
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::ClaimedByOther { by }) if by == plume("snowy")
+        ));
+        world.build("x", "snowy");
+        assert!(matches!(
+            world.report_status("x", "tawny", Phase::Reading),
+            Err(ReportStatusError::AlreadyDone)
+        ));
     }
 
     #[test]

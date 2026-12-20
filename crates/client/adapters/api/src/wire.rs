@@ -3,7 +3,7 @@ use std::fmt::Display;
 
 use plumage_client_app::{
     Asking, Assignee, CheckReport, ItemChanges, ModelPrice, PriceChange, ProgressNote, Questions,
-    RunReport,
+    RunReport, StatusSaid,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
@@ -13,9 +13,10 @@ use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Craft, Decision, DecisionId, FieldChange, IssueRef, IssueRefError, ItemCost,
     ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening, Outcome,
-    PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText, Recorded,
-    ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag, TextError,
-    ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen, Withdrawal,
+    Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
+    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag,
+    TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen,
+    Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -820,6 +821,27 @@ pub fn save_progress_request(
     }
 }
 
+pub fn report_status_request(
+    name: &ItemName,
+    plume: &PlumeName,
+    said: &StatusSaid,
+) -> pb::ReportStatusRequest {
+    let phase = match said.phase {
+        Phase::Reading => pb::Phase::Reading,
+        Phase::Building => pb::Phase::Building,
+        Phase::Checking => pb::Phase::Checking,
+        Phase::Stuck => pb::Phase::Stuck,
+        Phase::Finishing => pb::Phase::Finishing,
+    };
+    pb::ReportStatusRequest {
+        name: name.to_string(),
+        plume: plume.to_string(),
+        phase: phase.into(),
+        line: said.line.to_string(),
+        issue: sent(said.issue.as_ref()),
+    }
+}
+
 pub fn brief_request(brief: &Brief) -> pb::Brief {
     pb::Brief {
         outcome: sent(brief.outcome.as_ref()),
@@ -1029,6 +1051,7 @@ mod tests {
             brief: None,
             links: None,
             progress: Vec::new(),
+            status: None,
             result: None,
             questions: Vec::new(),
             decision: None,
@@ -1173,6 +1196,7 @@ mod tests {
     fn rejects_details_it_cannot_read() {
         let full = || pb::GetItemResponse {
             now_ms: 9,
+            status: None,
             item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
             brief: Some(pb::Brief::default()),
             links: Some(pb::Links::default()),

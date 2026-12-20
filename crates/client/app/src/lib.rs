@@ -21,8 +21,9 @@ mod workspace;
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, DesignJob,
     FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job, OpenSessionError, Parent,
-    ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError, Seat, Standing,
-    SubmitWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
+    ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError, SayStatusError, Seat,
+    Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem,
+    WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,
@@ -31,8 +32,8 @@ pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
-    ReportChecksError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ReportChecksError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
+    ShowItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use crossing::{Crossing, crossings};
@@ -69,8 +70,8 @@ pub use port::{
     AcceptedProposal, Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction,
     DecidedQuestion, DesignApi, DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice,
     NewThread, PriceChange, PriceTextError, ProgressNote, ProposalAcceptance, Questions,
-    ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, Submission, Threads,
-    replaced_words,
+    ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, StatusSaid, Submission,
+    Threads, replaced_words,
 };
 pub use reason::full_reason;
 pub use roost::{

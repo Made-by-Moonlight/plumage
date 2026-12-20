@@ -7,12 +7,12 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
-    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, Step, Task, Term,
-    WorkResult,
+    ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
+    Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
-    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome,
+    HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
     ReworkReason, Ruling, SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict, VerifyWhen,
 };
@@ -347,6 +347,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         brief: Some(brief(&detail.item.brief)),
         links: Some(links(&detail.item.links)),
         progress: detail.progress.iter().map(progress).collect(),
+        status: detail.status.as_ref().map(status),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
         decision: view.decision.as_ref().map(decision),
@@ -542,6 +543,49 @@ pub fn edited_level(raw: i32) -> Result<Option<ItemLevel>, impl Display> {
         pb::ItemLevel::Standard => Some(ItemLevel::Standard),
         pb::ItemLevel::Deep => Some(ItemLevel::Deep),
     })
+}
+
+pub fn phase(raw: i32) -> Result<Phase, impl Display> {
+    enum Unsaid {
+        Phase,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Phase => {
+                    f.write_str("say the phase: reading, building, checking, stuck or finishing")
+                }
+            }
+        }
+    }
+    match pb::Phase::try_from(raw) {
+        Ok(pb::Phase::Reading) => Ok(Phase::Reading),
+        Ok(pb::Phase::Building) => Ok(Phase::Building),
+        Ok(pb::Phase::Checking) => Ok(Phase::Checking),
+        Ok(pb::Phase::Stuck) => Ok(Phase::Stuck),
+        Ok(pb::Phase::Finishing) => Ok(Phase::Finishing),
+        Ok(pb::Phase::Unspecified) | Err(_) => Err(Unsaid::Phase),
+    }
+}
+
+fn phase_wire(phase: Phase) -> pb::Phase {
+    match phase {
+        Phase::Reading => pb::Phase::Reading,
+        Phase::Building => pb::Phase::Building,
+        Phase::Checking => pb::Phase::Checking,
+        Phase::Stuck => pb::Phase::Stuck,
+        Phase::Finishing => pb::Phase::Finishing,
+    }
+}
+
+fn status(report: &StatusReport) -> pb::StatusReport {
+    pb::StatusReport {
+        plume: report.by.to_string(),
+        at_ms: report.at.get(),
+        phase: phase_wire(report.phase).into(),
+        line: report.line.to_string(),
+        issue: text(report.issue.as_ref()),
+    }
 }
 
 pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {

@@ -17,9 +17,9 @@ use crate::{
     ActOnClaimError, AskQuestionError, Asking, AssignItemError, Assignee, BoardActions, BoardApi,
     CheckoutError, ClaimAction, DesignApiError, JudgeItemError, Judgement, Leftovers,
     LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
-    ReadOrder, RepoSource, ResumeError, ReviewError, ReviewOrder, SaveError, SaveProgressError,
-    SavedKind, SavedWork, ShowItemError, StartFrom, Submission, SubmitItemError,
-    WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
+    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
+    SaveProgressError, SavedKind, SavedWork, ShowItemError, StartFrom, StatusSaid, Submission,
+    SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -251,6 +251,19 @@ pub enum SaveHandoffError {
     ClaimLost,
     #[error("the note was not saved")]
     NotSaved(#[source] SaveProgressError),
+}
+
+/// A status was not kept.
+#[derive(Debug, thiserror::Error)]
+pub enum SayStatusError {
+    #[error("this session has no item yet")]
+    NoItemYet,
+    #[error("this session's item is behind it")]
+    SessionOver,
+    #[error("the plume no longer holds the item")]
+    ClaimLost,
+    #[error("the status was not kept")]
+    NotKept(#[source] ReportStatusError),
 }
 
 /// Work was not submitted.
@@ -998,6 +1011,33 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
                 Err(SaveHandoffError::ClaimLost)
             }
             Err(error) => Err(SaveHandoffError::NotSaved(error)),
+        }
+    }
+
+    /// Tells the board how the work is going. It is kept apart from the progress log, nothing
+    /// is saved to a branch, and the claim is not renewed by it.
+    pub async fn say_status(&mut self, said: StatusSaid) -> Result<(), SayStatusError> {
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => SayStatusError::NoItemYet,
+            NoItem::Anymore => SayStatusError::SessionOver,
+        })?;
+        let item = assignment.item.card.name.clone();
+        let reported = BoardActions { api: &self.board }
+            .report_status(&item, &self.seat.plume, &said)
+            .await;
+        match reported {
+            Ok(()) => Ok(()),
+            Err(
+                ReportStatusError::NotFound
+                | ReportStatusError::NotClaimed
+                | ReportStatusError::ClaimedByOther { .. }
+                | ReportStatusError::LeaseExpired
+                | ReportStatusError::AlreadyDone,
+            ) => {
+                self.stage = Stage::Over(Standing::ClaimLost { item });
+                Err(SayStatusError::ClaimLost)
+            }
+            Err(error) => Err(SayStatusError::NotKept(error)),
         }
     }
 

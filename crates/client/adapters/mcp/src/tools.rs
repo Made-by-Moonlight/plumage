@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply};
+use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply, StatusSaid};
 use plumage_kernel::{
     AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
-    NameError, Outcome, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText, Remark,
-    RepoName, Ruling, Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError,
+    NameError, Outcome, Phase, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText,
+    Remark, RepoName, Ruling, Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError,
     Verdict,
 };
 use rmcp::model::Tool;
@@ -14,6 +14,8 @@ use serde_json::{Map, Value, json};
 
 const WHOAMI: &str = "whoami";
 const SAVE_HANDOFF: &str = "save_handoff";
+const STATUS: &str = "status";
+const PHASE: &str = "phase";
 const SUBMIT: &str = "submit";
 const ASK: &str = "ask";
 const WITHDRAW_QUESTION: &str = "withdraw_question";
@@ -34,7 +36,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `submit`, `ask`, `withdraw_question`, `release`, `read_repo`, `file_thread`, `answer_question` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, `ask`, `withdraw_question`, `release`, `read_repo`, `file_thread`, `answer_question` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -44,6 +46,8 @@ pub(crate) enum CallProblem {
         field: &'static str,
         problem: TextError,
     },
+    #[error("`phase` is wrong: `{0}` is none of reading, building, checking, stuck or finishing")]
+    Phase(String),
     #[error("`choices` is wrong: {0}")]
     Choices(#[source] ChoicesError),
     #[error("`{field}` is wrong: {problem}")]
@@ -66,6 +70,14 @@ struct HandoffArguments {
     done: String,
     learned: Option<String>,
     left: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusArguments {
+    phase: String,
+    line: String,
+    issue: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -318,6 +330,17 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 left: optional("left", left)?,
             }))
         }
+        STATUS => {
+            let StatusArguments { phase, line, issue } = read(arguments)?;
+            Ok(AgentCall::Status(StatusSaid {
+                phase: Phase::named(&phase).ok_or(CallProblem::Phase(phase))?,
+                line: text("line", Line::parse(&line))?,
+                issue: issue
+                    .filter(|raw| !raw.trim().is_empty())
+                    .map(|raw| text("issue", Line::parse(&raw)))
+                    .transpose()?,
+            }))
+        }
         SUBMIT => {
             let SubmitArguments { summary, verdict } = read(arguments)?;
             Ok(AgentCall::Submit {
@@ -411,6 +434,26 @@ fn optional(field: &'static str, raw: Option<String>) -> Result<Option<Prose>, C
         .transpose()
 }
 
+fn status_tool() -> Tool {
+    tool(
+        STATUS,
+        "Say how it is going, in a phase and one line, each time you start something new or \
+         something stops you. People read it next to the item. It does not renew your claim \
+         and is not a handoff note: nothing is saved with it.",
+        &[
+            (
+                PHASE,
+                "Where you are: reading, building, checking, stuck or finishing.",
+            ),
+            ("line", "What you are doing now, in one line."),
+        ],
+        &[(
+            "issue",
+            "What is in your way, in one line. Leave it out when nothing is.",
+        )],
+    )
+}
+
 pub(crate) fn definitions() -> Vec<Tool> {
     vec![
         tool(
@@ -433,6 +476,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
                 ("left", "What still has to be done."),
             ],
         ),
+        status_tool(),
         tool(
             SUBMIT,
             "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
@@ -602,6 +646,19 @@ fn reply_tool() -> Tool {
     )
 }
 
+fn choices_schema(meaning: &str) -> Value {
+    let items = json!({
+        "type": "object",
+        "properties": {
+            "choice": {"type": "string", "description": "A short answer."},
+            "leads_to": {"type": "string", "description": "What happens then."},
+        },
+        "required": ["choice", "leads_to"],
+        "additionalProperties": false,
+    });
+    json!({"type": "array", "items": items, "description": meaning})
+}
+
 fn tool(
     name: &'static str,
     description: &'static str,
@@ -616,21 +673,14 @@ fn tool(
                 TAGS | READS => {
                     json!({"type": "array", "items": {"type": "string"}, "description": meaning})
                 }
+                PHASE => {
+                    let phases: Vec<&str> = Phase::ALL.iter().map(|phase| phase.name()).collect();
+                    json!({"type": "string", "enum": phases, "description": meaning})
+                }
                 VERDICT => {
                     json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
                 }
-                CHOICES => {
-                    let items = json!({
-                        "type": "object",
-                        "properties": {
-                            "choice": {"type": "string", "description": "A short answer."},
-                            "leads_to": {"type": "string", "description": "What happens then."},
-                        },
-                        "required": ["choice", "leads_to"],
-                        "additionalProperties": false,
-                    });
-                    json!({"type": "array", "items": items, "description": meaning})
-                }
+                CHOICES => choices_schema(meaning),
                 DECISION => {
                     let lines = json!({"type": "array", "items": {"type": "string"}});
                     json!({
@@ -713,7 +763,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
-    use plumage_kernel::Verdict;
+    use plumage_kernel::{Phase, Verdict};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -726,7 +776,16 @@ mod tests {
             let needed = tool.input_schema["required"].as_array().unwrap();
             let arguments = needed
                 .iter()
-                .map(|field| (field.as_str().unwrap().to_owned(), json!("text")))
+                .map(|field| {
+                    let field = field.as_str().unwrap();
+                    let first = &tool.input_schema["properties"][field]["enum"][0];
+                    let value = if first.is_null() {
+                        json!("text")
+                    } else {
+                        first.clone()
+                    };
+                    (field.to_owned(), value)
+                })
                 .collect();
             parse(&tool.name, arguments).unwrap();
             if !needed.is_empty() {
@@ -736,6 +795,29 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn a_plume_reports_its_status_with_a_phase_a_line_and_maybe_an_issue() {
+        let said = |arguments| parse("status", object(arguments));
+        let AgentCall::Status(plain) =
+            said(json!({"phase": "building", "line": "Writing the job."})).unwrap()
+        else {
+            panic!("not a status");
+        };
+        assert_eq!((plain.phase, plain.issue), (Phase::Building, None));
+        let AgentCall::Status(stuck) = said(
+            json!({"phase": "stuck", "line": "Waiting on a fixture.", "issue": "It is gone."}),
+        )
+        .unwrap() else {
+            panic!("not a status");
+        };
+        assert_eq!(stuck.issue.unwrap().as_str(), "It is gone.");
+        assert!(matches!(
+            said(json!({"phase": "dozing", "line": "x"})),
+            Err(CallProblem::Phase(_))
+        ));
+        assert!(said(json!({"phase": "reading", "line": " "})).is_err());
     }
 
     #[test]
@@ -850,6 +932,7 @@ mod tests {
                 | CallProblem::Arguments(_)
                 | CallProblem::Text { .. }
                 | CallProblem::Choices(_)
+                | CallProblem::Phase(_)
                 | CallProblem::NoDecision(_) => "other",
             };
             assert_eq!(named, problem);

@@ -71,6 +71,7 @@ struct World {
     turns: HashMap<String, FakeTurn>,
     start_failures: VecDeque<StartSessionError>,
     missing: bool,
+    installed: Option<Vec<String>>,
     only_in: Option<PathBuf>,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
@@ -142,6 +143,10 @@ impl FakeHarnesses {
         lock(&self.0).missing = missing;
     }
 
+    pub fn install_only(&self, names: &[&str]) {
+        lock(&self.0).installed = Some(names.iter().map(|name| (*name).to_owned()).collect());
+    }
+
     pub fn install_only_in(&self, folder: &Path) {
         lock(&self.0).only_in = Some(folder.to_owned());
     }
@@ -156,7 +161,11 @@ impl FakeHarnesses {
             .only_in
             .as_ref()
             .is_some_and(|folder| !toolchain.folders().contains(folder));
-        if world.missing || elsewhere {
+        let uninstalled = world
+            .installed
+            .as_ref()
+            .is_some_and(|names| !names.contains(&harness.name));
+        if world.missing || elsewhere || uninstalled {
             Err(HarnessMissing {
                 harness: harness.name.clone(),
                 install: harness.install.clone(),

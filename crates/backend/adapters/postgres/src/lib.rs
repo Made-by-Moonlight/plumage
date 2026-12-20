@@ -10,18 +10,18 @@ use plumage_backend_app::{
     Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
     StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError,
 };
-use plumage_backend_domain::{Item, ProgressEntry, Question, WorkResult};
+use plumage_backend_domain::{Item, ProgressEntry, Question, StatusReport, WorkResult};
 use plumage_kernel::{
     BranchName, CheckOutput, CommitId, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence,
     Prose, QuestionId, Tag, ThreadId, UnixMillis,
 };
-use plumage_kernel::{EffortLevel, ItemEdit, ModelName, RepoName};
+use plumage_kernel::{EffortLevel, ItemEdit, Line, ModelName, RepoName};
 use sqlx::postgres::{PgArguments, PgPoolOptions};
 use sqlx::query::Query;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction, migrate::MigrateError};
 
 use edit::{EditColumns, EditRow, into_edits};
-use history::{CheckRunRow, ProgressRow, ResultRow};
+use history::{CheckRunRow, ProgressRow, ResultRow, StatusRow};
 use question::{TurnColumns, TurnRow, by_item, into_questions};
 use row::{Columns, CorruptRow, ItemRow, PresenceRow};
 use thread::{
@@ -240,6 +240,28 @@ async fn write_progress(
     .map(|_| ())
 }
 
+async fn write_status(
+    connection: &mut PgConnection,
+    name: &ItemName,
+    report: &StatusReport,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO item_status (item, plume, reported_at, phase, line, issue) \
+         VALUES ($1, $2, $3, $4, $5, $6) \
+         ON CONFLICT (item) DO UPDATE SET plume = excluded.plume, reported_at = excluded.reported_at, \
+         phase = excluded.phase, line = excluded.line, issue = excluded.issue",
+    )
+    .bind(name.as_str())
+    .bind(report.by.as_str())
+    .bind(report.at.get())
+    .bind(report.phase.name())
+    .bind(report.line.as_str())
+    .bind(report.issue.as_ref().map(Line::as_str))
+    .execute(connection)
+    .await
+    .map(|_| ())
+}
+
 async fn write_result(
     connection: &mut PgConnection,
     name: &ItemName,
@@ -361,6 +383,13 @@ impl ItemStore for PgItemStore {
         .fetch_all(&mut *snapshot)
         .await
         .map_err(unreadable)?;
+        let status: Option<StatusRow> = sqlx::query_as(
+            "SELECT item, plume, reported_at, phase, line, issue FROM item_status WHERE item = $1",
+        )
+        .bind(name.as_str())
+        .fetch_optional(&mut *snapshot)
+        .await
+        .map_err(unreadable)?;
         let result: Option<ResultRow> = sqlx::query_as(
             "SELECT name, result_by, result_summary, result_commit, result_checked_at \
              FROM items WHERE name = $1 AND result_summary IS NOT NULL",
@@ -397,6 +426,10 @@ impl ItemStore for PgItemStore {
                 .into_iter()
                 .map(ProgressRow::into_entry)
                 .collect::<Result<_, _>>()
+                .map_err(corrupt)?,
+            status: status
+                .map(StatusRow::into_report)
+                .transpose()
                 .map_err(corrupt)?,
             result: result
                 .map(|row| row.into_result(runs))
@@ -575,6 +608,11 @@ async fn apply_in(connection: &mut PgConnection, changes: &[Change]) -> Result<(
                 .await
                 .map_err(unwritable)?;
         }
+        if let Some(report) = &change.status {
+            write_status(connection, name, report)
+                .await
+                .map_err(unwritable)?;
+        }
         if let Some(question) = &change.question {
             write_question(connection, question)
                 .await
@@ -632,6 +670,7 @@ async fn delete_in(
         for statement in [
             "DELETE FROM item_edits WHERE item = $1",
             "DELETE FROM item_progress WHERE item = $1",
+            "DELETE FROM item_status WHERE item = $1",
             "DELETE FROM item_usage WHERE item = $1",
             "DELETE FROM item_check_runs WHERE item = $1",
             "DELETE FROM question_turns WHERE question IN (SELECT id FROM questions WHERE item = $1)",

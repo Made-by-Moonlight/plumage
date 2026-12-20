@@ -9,7 +9,7 @@ use std::time::Duration;
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Draft, Edited,
     ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote, Questions, RunReport, Snapshot,
-    Submission,
+    StatusSaid, Submission,
 };
 use plumage_client_domain::{Card, CheckRun, ItemDetail};
 use plumage_kernel::{
@@ -208,6 +208,20 @@ impl BoardApi for GrpcBoardApi {
             .save_progress(wire::save_progress_request(name, plume, note))
             .await
             .map(|_saved| ())
+            .map_err(status::into_api_error)
+    }
+
+    async fn report_status(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        said: &StatusSaid,
+    ) -> Result<(), BoardApiError> {
+        self.client
+            .clone()
+            .report_status(wire::report_status_request(name, plume, said))
+            .await
+            .map(|_reported| ())
             .map_err(status::into_api_error)
     }
 

@@ -7,8 +7,8 @@ pub use assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout}
 pub use reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 pub use session::{
     AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, OpenSessionError,
-    SaveHandoffError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
-    WorkspaceProblem,
+    SaveHandoffError, SayStatusError, Seat, Standing, SubmitWorkError, Whoami, WhoamiError,
+    WithdrawError, WorkspaceProblem,
 };
 pub use wording::{AgentAnswer, AgentCall};
 pub(crate) use wording::{

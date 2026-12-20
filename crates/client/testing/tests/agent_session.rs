@@ -6,10 +6,10 @@ mod agent_session {
         AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, CheckoutError,
         ClaimAction, Crossing, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job,
         JudgeItemError, LoadBoardError, OpenSessionError, Overlap, PrepareError, ProgressNote,
-        ReachError, RemoteAddress, RepoSource, ResumeError, ReviewError, SaveError,
-        SaveHandoffError, SaveProgressError, Seat, ShowItemError, Standing, Submission,
-        SubmitItemError, SubmitWorkError, Weight, Whoami, WhoamiError, WithdrawError,
-        WithdrawQuestionError, WorkspaceProblem,
+        ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError, ReviewError,
+        SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat, ShowItemError,
+        Standing, StatusSaid, Submission, SubmitItemError, SubmitWorkError, Weight, Whoami,
+        WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -18,8 +18,8 @@ mod agent_session {
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
         BranchName, CheckCommand, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName,
-        Outcome, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement, Title,
-        UnixMillis, Verdict,
+        Line, Outcome, Phase, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement,
+        Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -389,6 +389,83 @@ mod agent_session {
 
         world.add("late", None, Links::default());
         assert_eq!(assigned(&mut session).item.card.name, name("late"));
+    }
+
+    fn said(phase: Phase, line: &str, issue: Option<&str>) -> StatusSaid {
+        StatusSaid {
+            phase,
+            line: Line::parse(line).unwrap(),
+            issue: issue.map(|raw| Line::parse(raw).unwrap()),
+        }
+    }
+
+    #[test]
+    fn whoami_asks_for_status_updates() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+        let text = say(&mut session, AgentCall::Whoami).text;
+        assert!(
+            text.contains("Call `status` with your phase and one line"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_status_replaces_the_last_one_apart_from_notes_and_leaves_the_claim_alone() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        let claimed = world.item("a").card.state;
+        let renewals = world.count("renew");
+
+        let first = said(Phase::Reading, "Reading the job.", None);
+        let second = said(
+            Phase::Stuck,
+            "Waiting on a fixture.",
+            Some("The fixture is gone."),
+        );
+        assert!(!say(&mut session, AgentCall::Status(first)).failed);
+        assert!(!say(&mut session, AgentCall::Status(second.clone())).failed);
+
+        assert_eq!(world.board.status_of(&name("a")), Some(second));
+        assert_eq!(world.item("a").progress.len(), 0);
+        assert_eq!(world.item("a").card.state, claimed);
+        assert!(world.is_held("a", "tawny"));
+        assert_eq!(world.count("renew"), renewals);
+    }
+
+    #[test]
+    fn a_status_needs_an_item_and_can_fail_without_ending_the_session() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+        let reading = || said(Phase::Reading, "Reading.", None);
+        assert!(matches!(
+            block_on(session.say_status(reading())),
+            Err(SayStatusError::NoItemYet)
+        ));
+        assigned(&mut session);
+        world.board.fail_next(BoardApiError::Contended);
+        assert!(matches!(
+            block_on(session.say_status(reading())),
+            Err(SayStatusError::NotKept(ReportStatusError::Contended))
+        ));
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+        assert!(!say(&mut session, AgentCall::Status(reading())).failed);
+    }
+
+    #[test]
+    fn a_status_from_a_plume_that_lost_its_claim_ends_the_session() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+        world.board.fail_next(BoardApiError::LeaseExpired);
+        assert!(matches!(
+            block_on(session.say_status(said(Phase::Building, "Building.", None))),
+            Err(SayStatusError::ClaimLost)
+        ));
+        assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
+        assert!(matches!(
+            block_on(session.say_status(said(Phase::Building, "Building.", None))),
+            Err(SayStatusError::SessionOver)
+        ));
     }
 
     #[test]
