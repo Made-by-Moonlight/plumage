@@ -682,6 +682,34 @@ So prose is fixed and small, and enforced by `just check`:
 - The app has a rail with the sections that exist. What was typed is kept for each question
   until it is sent.
 
+### Designed: choosing a harness and model per item (#85)
+
+Not built. Decided after plume registration and usage-limit handling, whose shapes it uses.
+
+- Where the choice lives: on the item. An item may say which harness it wants and, optionally, which
+  model, such as a hard design on a stronger model. Saying nothing means any plume. A plume's own
+  harness and model stay as the roost's `PlumeSetup`, which is what a person set up and logged in to.
+  A repo does not choose: it cannot know which harnesses a roost has installed. A roost does not
+  choose per item either; it only offers the plumes it has.
+- Matching: the plume record the server keeps (id, role, last `harness` and `model`) is what
+  `Backlog` compares to an item's wish, as it already does for tags and repos. An item that names a
+  harness or model goes only to a plume whose record has it. The record is trusted as names are.
+- A plume whose record has no harness yet (an older roost) matches only items that name none.
+- Missing: if no plume has the wanted harness, the item waits, and `plumage show` and the item sheet
+  say which harness nobody offers, as they say which repo no roost asked about. It is never run on
+  another harness. A person can edit the item to change or drop the wish.
+- Limited: a plume that hit a usage limit is already Held, never faulty, and carries on after the
+  reset. An item that names a harness keeps waiting for it. An item that names none is released
+  while its plume is Held, so a plume on another harness can take it, and it is not taken back.
+- The wish shows on the board and in `whoami` ("asked for harness X, model Y"). The plume's own
+  record is unchanged by it.
+- Work items: `item-wants-harness-and-model` (kernel and backend domain fields, proto, migration,
+  `plumage add` and edit flags); `backlog-matches-plume-record` (`Backlog` and `AssignItem`
+  compare with the plume record, with tests for older roosts); `show-unserved-harness` (the waiting
+  reason in the CLI, TUI and app); `release-limited-items-without-a-wish` (keeper releases an
+  unpinned item on `Trouble::UsageLimit`, simulation test); `pick-harness-in-the-app` (item sheet
+  and thread draft fields).
+
 ### Built in the design threads slice
 
 - A thread is a record of its own in `kernel`: a title, tags, a repo, messages, decisions
