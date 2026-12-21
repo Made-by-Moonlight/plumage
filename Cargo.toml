@@ -15,6 +15,7 @@ members = [
   "crates/backend/adapters/brain-vectors",
   "crates/backend/adapters/linear",
   "crates/backend/adapters/github",
+  "crates/backend/adapters/gitlab",
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
@@ -73,6 +74,7 @@ plumage-backend-brain-git = { path = "crates/backend/adapters/brain-git" }
 plumage-backend-brain-s3 = { path = "crates/backend/adapters/brain-s3" }
 plumage-backend-linear = { path = "crates/backend/adapters/linear" }
 plumage-backend-github = { path = "crates/backend/adapters/github" }
+plumage-backend-gitlab = { path = "crates/backend/adapters/gitlab" }
 
 thiserror = "2.0.21"
 model2vec-rs = { version = "0.6.1", default-features = false, features = ["local-only"] }

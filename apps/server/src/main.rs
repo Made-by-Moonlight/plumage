@@ -11,8 +11,9 @@ use plumage_backend_brain_folder::FolderBrain;
 use plumage_backend_brain_vectors::FolderVectors;
 use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
 use plumage_backend_github::{GITHUB_API, GitHubTracker};
+use plumage_backend_gitlab::GitLabTracker;
 use plumage_server::{
-    AnyStore, BrainServices, OpenStoreError, OptionalEmbedder, SystemClock, UnconfiguredTracker,
+    AnyStore, BrainServices, IssueTrackers, OpenStoreError, OptionalEmbedder, SystemClock,
 };
 use repo_check::RepoCheck;
 use tonic::transport::server::TcpIncoming;
@@ -68,12 +69,22 @@ struct Args {
         help = "The token the server reads linked GitHub issues with"
     )]
     github_token: Option<String>,
+    #[arg(
+        long,
+        env = "PLUMAGE_GITLAB_TOKEN",
+        hide_env_values = true,
+        value_name = "TOKEN",
+        help = "The token the server reads linked GitLab issues with"
+    )]
+    gitlab_token: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
 enum ServeError {
     #[error("could not open the board database")]
     Open(#[source] OpenStoreError),
+    #[error("invalid GitLab tracker configuration")]
+    GitLab(#[source] plumage_backend_gitlab::ConfigError),
     #[error("could not start the async runtime")]
     Runtime(#[source] std::io::Error),
     #[error("could not listen on {addr}")]
@@ -108,7 +119,18 @@ fn report(error: &dyn std::error::Error) -> String {
     text
 }
 
+fn build_gitlab_tracker(token: Option<&str>) -> Result<Option<GitLabTracker>, ServeError> {
+    token
+        .map(GitLabTracker::new)
+        .transpose()
+        .map_err(ServeError::GitLab)
+}
+
 fn serve(args: &Args) -> Result<(), ServeError> {
+    let gitlab_tracker = build_gitlab_tracker(args.gitlab_token.as_deref())?;
+    if gitlab_tracker.is_some() {
+        eprintln!("plumage-server: reading linked GitLab issues with the configured token");
+    }
     let runtime = tokio::runtime::Runtime::new().map_err(ServeError::Runtime)?;
     runtime.block_on(async {
         let store = AnyStore::open(&args.database)
@@ -153,35 +175,24 @@ fn serve(args: &Args) -> Result<(), ServeError> {
             embedder,
             vectors: FolderVectors::new(vectors_file),
         };
-        let served = match &args.github_token {
-            Some(token) => {
+        let trackers = IssueTrackers {
+            github: args.github_token.as_ref().map(|token| {
                 eprintln!("plumage-server: reading linked GitHub issues with the configured token");
-                let tracker = GitHubTracker::new(GITHUB_API, token);
-                plumage_server::serve_with_brain(
-                    incoming,
-                    store,
-                    SystemClock,
-                    tracker,
-                    limits,
-                    default_checks,
-                    brain,
-                )
-                .await
-            }
-            None => {
-                plumage_server::serve_with_brain(
-                    incoming,
-                    store,
-                    SystemClock,
-                    UnconfiguredTracker,
-                    limits,
-                    default_checks,
-                    brain,
-                )
-                .await
-            }
+                GitHubTracker::new(GITHUB_API, token)
+            }),
+            gitlab: gitlab_tracker,
         };
-        served.map_err(ServeError::Transport)
+        plumage_server::serve_with_brain(
+            incoming,
+            store,
+            SystemClock,
+            trackers,
+            limits,
+            default_checks,
+            brain,
+        )
+        .await
+        .map_err(ServeError::Transport)
     })
 }
 

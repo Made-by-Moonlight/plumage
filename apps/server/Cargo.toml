@@ -17,6 +17,7 @@ plumage-backend-brain-embedder.workspace = true
 plumage-backend-brain-folder.workspace = true
 plumage-backend-brain-vectors.workspace = true
 plumage-backend-github.workspace = true
+plumage-backend-gitlab.workspace = true
 clap.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync", "time"] }
