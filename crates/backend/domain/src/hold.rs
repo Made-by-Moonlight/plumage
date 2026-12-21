@@ -1,9 +1,11 @@
 use plumage_kernel::{
-    Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question, QuestionId, QuestionText,
-    Remark, Statement, Step, UnixMillis,
+    AnswerText, Choice, Choices, CommitId, ItemName, Opening, PlumeName, Prose, Question,
+    QuestionId, QuestionText, Remark, Statement, Step, UnixMillis,
 };
 
-use crate::{Asking, HoldError, Item, ItemState, Noted, ProgressEntry, ProgressNote, Task};
+use crate::{
+    Asking, HoldError, Item, ItemState, Noted, ProgressEntry, ProgressNote, Task, WorkResult,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FailedVerdict<'a> {
@@ -70,6 +72,26 @@ impl Item {
         })
     }
 
+    pub fn accepted_unchanged(
+        &self,
+        question: &Question,
+        answer: &AnswerText,
+    ) -> Option<(WorkResult, Prose)> {
+        let statement = question.statement();
+        let commit = self.brief.base_commit.as_ref()?;
+        let handed_in = statement.question == QuestionText::handed_in_unchanged(commit);
+        if !handed_in || !answer.picks(&Choice::right_as_it_is()) {
+            return None;
+        }
+        let result = WorkResult {
+            by: None,
+            summary: statement.facts.clone(),
+            final_commit: Some(commit.clone()),
+            checked: None,
+        };
+        Some((result, Prose::accepted_unchanged(&question.id, commit)))
+    }
+
     pub fn hands_in_unchanged(&self, commit: Option<&CommitId>) -> bool {
         matches!(self.task, Task::Work)
             && self.links.reworks.is_some()
@@ -90,7 +112,7 @@ impl Item {
                 question: QuestionText::handed_in_unchanged(commit),
                 why_it_matters: Prose::rework_waits(),
                 facts: summary.clone(),
-                choices: Choices::default(),
+                choices: Choices::right_as_it_is(),
             },
             so_far: None,
             branch: None,
