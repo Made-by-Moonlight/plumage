@@ -158,10 +158,10 @@ pub(crate) fn statement(sent: &pb::Statement) -> Result<Statement, WireError> {
     });
     let choices = choices.collect::<Result<_, WireError>>()?;
     Ok(Statement {
-        question: text("question", QuestionText::parse)(&sent.question)?,
+        question: text("question", QuestionText::parse_stored)(&sent.question)?,
         why_it_matters: text("why_it_matters", Prose::parse)(&sent.why_it_matters)?,
         facts: text("facts", Prose::parse)(&sent.facts)?,
-        choices: Choices::new(choices).map_err(WireError::BadChoices)?,
+        choices: Choices::stored(choices).map_err(WireError::BadChoices)?,
     })
 }
 

@@ -324,12 +324,24 @@ mod board {
         }
 
         async fn ask(&self, name: &str, plume: &str) -> Result<Question, BoardApiError> {
-            self.put("Which one?\nAnd where?", None, name, plume).await
+            self.put("Which one, and where?", None, name, plume).await
         }
 
         async fn put(
             &self,
             asked: &str,
+            explains: Option<&QuestionId>,
+            name: &str,
+            plume: &str,
+        ) -> Result<Question, BoardApiError> {
+            self.put_with_facts(asked, "Both fit.", explains, name, plume)
+                .await
+        }
+
+        async fn put_with_facts(
+            &self,
+            asked: &str,
+            facts: &str,
             explains: Option<&QuestionId>,
             name: &str,
             plume: &str,
@@ -342,7 +354,7 @@ mod board {
                 statement: Statement {
                     question: asked.parse().unwrap(),
                     why_it_matters: "It names the page.".parse().unwrap(),
-                    facts: "Both fit.".parse().unwrap(),
+                    facts: facts.parse().unwrap(),
                     choices: Choices::new(vec![choice("This, \"here\""), choice("That")]).unwrap(),
                 },
                 explains: explains.cloned(),
@@ -1937,10 +1949,15 @@ mod board {
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
             ErrorReason::TooLong => {
                 world.claim("work", "tawny").await.unwrap();
-                let long = "Which one? ".repeat(40);
-                world.put(&long, None, "work", "tawny").await.map(|_| ())
+                too_many_facts(world).await
             }
         })
+    }
+
+    async fn too_many_facts(world: &World) -> Result<(), BoardApiError> {
+        let facts = "f".repeat(1_001);
+        let put = world.put_with_facts("Which one?", &facts, None, "work", "tawny");
+        put.await.map(|_| ())
     }
 
     fn said(tried: Result<(), BoardApiError>) -> String {
@@ -2074,7 +2091,7 @@ mod board {
                 "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
                 "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
-                "ERROR_REASON_TOO_LONG -> TooLong(400)",
+                "ERROR_REASON_TOO_LONG -> TooLong(1000)",
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
                 "ERROR_REASON_NOT_VERIFIED -> FailedPrecondition ERROR_REASON_NOT_VERIFIED",
                 "ERROR_REASON_SPLIT_REFUSED -> SplitRefused(a split makes at least one item)",

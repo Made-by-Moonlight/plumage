@@ -406,7 +406,7 @@ impl<'a> Backlog<'a> {
         if let Some(under_way) = under_way {
             return (under_way.clone(), entry);
         }
-        let (rework, first, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
+        let (rework, reworks_so_far) = self.next_rework(failed, judged.final_commit.clone());
         if reworks_so_far < REWORKS_WITHOUT_NEWS {
             return (rework, entry);
         }
@@ -417,11 +417,11 @@ impl<'a> Backlog<'a> {
             ),
             None => judged.summary.clone(),
         };
-        let waiting = rework.waiting_for_news(by, self.now, &first, verdicts);
+        let waiting = rework.waiting_for_news(by, self.now, verdicts);
         (waiting, entry)
     }
 
-    fn next_rework(&self, failed: &Item, base_commit: Option<CommitId>) -> (Item, ItemName, usize) {
+    fn next_rework(&self, failed: &Item, base_commit: Option<CommitId>) -> (Item, usize) {
         let known = self.items.get(&failed.name).copied();
         let chain: Vec<&Item> = known
             .into_iter()
@@ -453,7 +453,7 @@ impl<'a> Backlog<'a> {
             withdrawn: None,
             claimed_before: false,
         };
-        (rework, first.name.clone(), reworks_so_far)
+        (rework, reworks_so_far)
     }
 
     pub fn is_verified_and_not_reworked(&self, work: &ItemName) -> bool {
@@ -478,7 +478,7 @@ impl<'a> Backlog<'a> {
         reason: ReworkReason,
         by: &PlumeName,
     ) -> (Item, ProgressEntry) {
-        let (rework, _, _) = self.next_rework(verified, Some(commit.clone()));
+        let (rework, _) = self.next_rework(verified, Some(commit.clone()));
         let entry = ProgressEntry {
             by: by.clone(),
             at: self.now,

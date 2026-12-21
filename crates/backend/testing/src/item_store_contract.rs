@@ -1092,7 +1092,7 @@ fn statement(asked: &str) -> Result<Statement, Breach> {
         choice("Weekly", "Tokens live longer.")?,
     ];
     Ok(Statement {
-        question: text(QuestionText::parse(asked))?,
+        question: text(QuestionText::parse_stored(asked))?,
         why_it_matters: text(Prose::parse("It sets how long\na token lives."))?,
         facts: text(Prose::parse("Both fit the outcome."))?,
         choices: must(Choices::new(choices), "fixture choices are valid")?,
