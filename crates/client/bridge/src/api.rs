@@ -87,6 +87,7 @@ pub struct CardDto {
     pub subtitle: String,
     pub kind: CardKind,
     pub level: CardLevel,
+    pub priority: bool,
     pub status: CardStatus,
     pub holder: Option<String>,
     pub holder_craft: Option<String>,
@@ -585,6 +586,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             ItemKind::Verification => CardKind::Verification,
         },
         level: card_level(card.level),
+        priority: card.priority,
         status: match card.state {
             CardState::Open => CardStatus::Open,
             CardState::Waiting(_) => CardStatus::Waiting,

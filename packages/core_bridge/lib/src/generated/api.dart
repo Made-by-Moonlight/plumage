@@ -270,6 +270,7 @@ class CardDto {
   final String subtitle;
   final CardKind kind;
   final CardLevel level;
+  final bool priority;
   final CardStatus status;
   final String? holder;
   final String? holderCraft;
@@ -286,6 +287,7 @@ class CardDto {
     required this.subtitle,
     required this.kind,
     required this.level,
+    required this.priority,
     required this.status,
     this.holder,
     this.holderCraft,
@@ -304,6 +306,7 @@ class CardDto {
       subtitle.hashCode ^
       kind.hashCode ^
       level.hashCode ^
+      priority.hashCode ^
       status.hashCode ^
       holder.hashCode ^
       holderCraft.hashCode ^
@@ -324,6 +327,7 @@ class CardDto {
           subtitle == other.subtitle &&
           kind == other.kind &&
           level == other.level &&
+          priority == other.priority &&
           status == other.status &&
           holder == other.holder &&
           holderCraft == other.holderCraft &&
