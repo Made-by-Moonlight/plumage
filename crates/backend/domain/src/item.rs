@@ -114,6 +114,7 @@ pub struct Item {
     pub title: Title,
     pub task: Task,
     pub level: ItemLevel,
+    pub priority: bool,
     pub tags: BTreeSet<Tag>,
     pub brief: Brief,
     pub links: Links,
@@ -180,6 +181,7 @@ impl Item {
             title,
             task,
             level: ItemLevel::Standard,
+            priority: false,
             tags,
             brief,
             links,
@@ -197,6 +199,11 @@ impl Item {
     #[must_use]
     pub fn at_level(self, level: ItemLevel) -> Self {
         Self { level, ..self }
+    }
+
+    #[must_use]
+    pub fn at_priority(self, priority: bool) -> Self {
+        Self { priority, ..self }
     }
 
     pub fn state_at(&self, now: UnixMillis) -> ItemState {

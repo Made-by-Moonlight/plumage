@@ -22,8 +22,8 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, ItemName, Line, Outcome, Phase, PlumeName, Prose,
-        QuestionId, ReleaseReason, RepoName, ReworkReason, Ruling, StatusSource, Title, UnixMillis,
-        Verdict, VerifyWhen,
+        QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, StatusSource,
+        Title, UnixMillis, Verdict, VerifyWhen,
     };
 
     const LEASE: Lease = Lease {
@@ -285,7 +285,7 @@ mod board {
             };
             let asking = Asking {
                 statement: Statement {
-                    question: question.parse().unwrap(),
+                    question: QuestionText::parse_stored(question).unwrap(),
                     why_it_matters: Prose::parse("Everything is named after it.").unwrap(),
                     facts: Prose::parse("Both fit the outcome.").unwrap(),
                     choices: Choices::default(),

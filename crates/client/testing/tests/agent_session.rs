@@ -83,7 +83,7 @@ mod agent_session {
             leads_to: "a formal page".parse().unwrap(),
         };
         Statement {
-            question: asked.parse().unwrap(),
+            question: plumage_kernel::QuestionText::parse_stored(asked).unwrap(),
             why_it_matters: prose("Every page starts with it."),
             facts: prose("README.md uses both."),
             choices: Choices::new(vec![hello]).unwrap(),

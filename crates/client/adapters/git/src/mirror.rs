@@ -242,11 +242,68 @@ impl<'a> Mirror<'a> {
         let (Some(here), Some(there)) = (&saved, &published) else {
             return Ok(saved.or(published));
         };
-        let behind = self
+        Ok(if self.is_ancestor(here, there).await? {
+            published
+        } else {
+            saved
+        })
+    }
+
+    pub async fn is_ancestor(&self, older: &CommitId, newer: &CommitId) -> Result<bool, Trouble> {
+        let asked = self
             .git
-            .ask(self.call(&["merge-base", "--is-ancestor", here.as_str(), there.as_str()]))
+            .ask(self.call(&[
+                "merge-base",
+                "--is-ancestor",
+                older.as_str(),
+                newer.as_str(),
+            ]))
             .await?;
-        Ok(if behind.success { published } else { saved })
+        match asked.code {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            Some(_) | None => Err(asked.failure()),
+        }
+    }
+
+    pub async fn fork_point(
+        &self,
+        one: &CommitId,
+        other: &CommitId,
+    ) -> Result<Option<CommitId>, Trouble> {
+        let asked = self
+            .git
+            .ask(self.call(&["merge-base", one.as_str(), other.as_str()]))
+            .await?;
+        match asked.code {
+            Some(0) => commit_in(asked).map(Some),
+            Some(1) => Ok(None),
+            Some(_) | None => Err(asked.failure()),
+        }
+    }
+
+    pub async fn already_has_the_changes_of(
+        &self,
+        base: &CommitId,
+        work: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let merged = self
+            .git
+            .ask(
+                self.call(&["merge-tree", "--write-tree", "--no-messages"])
+                    .arg(base.as_str())
+                    .arg(work.as_str()),
+            )
+            .await?;
+        if !merged.success {
+            return Ok(false);
+        }
+        let wanted = format!("{base}^{{tree}}");
+        let tree = self
+            .git
+            .run(self.call(&["rev-parse", "--verify", &wanted]))
+            .await?;
+        Ok(merged.text().lines().next() == tree.text().lines().next())
     }
 
     pub async fn on_remote(&self, branch: &BranchName) -> Result<Option<CommitId>, Trouble> {

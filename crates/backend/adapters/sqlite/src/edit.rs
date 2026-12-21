@@ -32,6 +32,7 @@ pub fn field_column(field: ItemField) -> &'static str {
         ItemField::Reads => "reads",
         ItemField::Repo => "repo",
         ItemField::Level => "level",
+        ItemField::Priority => "priority",
     }
 }
 
@@ -46,6 +47,7 @@ fn field_of(row: &str, raw: &str) -> Result<ItemField, CorruptRow> {
         "reads" => Ok(ItemField::Reads),
         "repo" => Ok(ItemField::Repo),
         "level" => Ok(ItemField::Level),
+        "priority" => Ok(ItemField::Priority),
         other => Err(CorruptRow::EditField {
             row: row.to_owned(),
             field: other.to_owned(),
@@ -61,7 +63,10 @@ impl<'a> EditColumns<'a> {
                 position,
                 field: field_column(change.field),
                 was: match change.field {
-                    ItemField::Outcome | ItemField::Repo | ItemField::Level => change.was.concat(),
+                    ItemField::Outcome
+                    | ItemField::Repo
+                    | ItemField::Level
+                    | ItemField::Priority => change.was.concat(),
                     ItemField::Checks
                     | ItemField::Needs
                     | ItemField::Paths
@@ -80,7 +85,7 @@ fn was_of(field: ItemField, raw: String) -> Vec<String> {
         return Vec::new();
     }
     match field {
-        ItemField::Outcome | ItemField::Repo | ItemField::Level => vec![raw],
+        ItemField::Outcome | ItemField::Repo | ItemField::Level | ItemField::Priority => vec![raw],
         ItemField::Checks
         | ItemField::Needs
         | ItemField::Paths

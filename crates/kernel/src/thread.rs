@@ -191,6 +191,8 @@ pub struct DraftItem {
     pub needs: BTreeSet<ItemName>,
     /// Tracker issues the work is about, which stay the source of truth for what is asked.
     pub issues: BTreeSet<IssueRef>,
+    /// Whether the item is taken before others once sent.
+    pub priority: bool,
 }
 
 /// How a person files one proposed draft before accepting it: its tags, repo and the repos it

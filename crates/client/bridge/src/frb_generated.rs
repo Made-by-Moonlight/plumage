@@ -2086,6 +2086,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_subtitle = <String>::sse_decode(deserializer);
         let mut var_kind = <crate::api::CardKind>::sse_decode(deserializer);
         let mut var_level = <crate::api::CardLevel>::sse_decode(deserializer);
+        let mut var_priority = <bool>::sse_decode(deserializer);
         let mut var_status = <crate::api::CardStatus>::sse_decode(deserializer);
         let mut var_holder = <Option<String>>::sse_decode(deserializer);
         let mut var_holderCraft = <Option<String>>::sse_decode(deserializer);
@@ -2101,6 +2102,7 @@ impl SseDecode for crate::api::CardDto {
             subtitle: var_subtitle,
             kind: var_kind,
             level: var_level,
+            priority: var_priority,
             status: var_status,
             holder: var_holder,
             holder_craft: var_holderCraft,
@@ -3880,6 +3882,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
             self.subtitle.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.level.into_into_dart().into_dart(),
+            self.priority.into_into_dart().into_dart(),
             self.status.into_into_dart().into_dart(),
             self.holder.into_into_dart().into_dart(),
             self.holder_craft.into_into_dart().into_dart(),
@@ -5176,6 +5179,7 @@ impl SseEncode for crate::api::CardDto {
         <String>::sse_encode(self.subtitle, serializer);
         <crate::api::CardKind>::sse_encode(self.kind, serializer);
         <crate::api::CardLevel>::sse_encode(self.level, serializer);
+        <bool>::sse_encode(self.priority, serializer);
         <crate::api::CardStatus>::sse_encode(self.status, serializer);
         <Option<String>>::sse_encode(self.holder, serializer);
         <Option<String>>::sse_encode(self.holder_craft, serializer);

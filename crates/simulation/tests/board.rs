@@ -368,12 +368,24 @@ mod board {
         }
 
         async fn ask(&self, name: &str, plume: &str) -> Result<Question, BoardApiError> {
-            self.put("Which one?\nAnd where?", None, name, plume).await
+            self.put("Which one, and where?", None, name, plume).await
         }
 
         async fn put(
             &self,
             asked: &str,
+            explains: Option<&QuestionId>,
+            name: &str,
+            plume: &str,
+        ) -> Result<Question, BoardApiError> {
+            self.put_with_facts(asked, "Both fit.", explains, name, plume)
+                .await
+        }
+
+        async fn put_with_facts(
+            &self,
+            asked: &str,
+            facts: &str,
             explains: Option<&QuestionId>,
             name: &str,
             plume: &str,
@@ -386,7 +398,7 @@ mod board {
                 statement: Statement {
                     question: asked.parse().unwrap(),
                     why_it_matters: "It names the page.".parse().unwrap(),
-                    facts: "Both fit.".parse().unwrap(),
+                    facts: facts.parse().unwrap(),
                     choices: Choices::new(vec![choice("This, \"here\""), choice("That")]).unwrap(),
                 },
                 explains: explains.cloned(),
@@ -457,6 +469,7 @@ mod board {
                 reads: std::collections::BTreeSet::new(),
                 needs: needs.iter().map(|need| item(need)).collect(),
                 issues: std::collections::BTreeSet::default(),
+                priority: false,
             };
             self.api.draft(id, &drafted).await.unwrap();
             decision
@@ -1690,6 +1703,7 @@ mod board {
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
             issues: std::collections::BTreeSet::default(),
+            priority: false,
         };
         Reply {
             text: prose(text),
@@ -1754,6 +1768,7 @@ mod board {
             reads: BTreeSet::new(),
             needs: BTreeSet::new(),
             issues: std::collections::BTreeSet::default(),
+            priority: false,
         };
         world.api.draft(&big.id, &rotate).await.map(|_| ())
     }
@@ -2063,8 +2078,7 @@ mod board {
             }
             ErrorReason::TooLong => {
                 world.claim("work", "tawny").await.unwrap();
-                let long = "Which one? ".repeat(40);
-                world.put(&long, None, "work", "tawny").await.map(|_| ())
+                too_many_facts(world).await
             }
             ErrorReason::Unspecified
             | ErrorReason::NotVerified
@@ -2198,6 +2212,12 @@ mod board {
             ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
         })
+    }
+
+    async fn too_many_facts(world: &World) -> Result<(), BoardApiError> {
+        let facts = "f".repeat(1_001);
+        let put = world.put_with_facts("Which one?", &facts, None, "work", "tawny");
+        put.await.map(|_| ())
     }
 
     fn said(tried: Result<(), BoardApiError>) -> String {
@@ -2335,7 +2355,7 @@ mod board {
                 "ERROR_REASON_ITEM_NEEDED -> NeededBy(work, [ItemName(\"after\")])",
                 "ERROR_REASON_BIG_PICTURE -> Err(BigPicture)",
                 "ERROR_REASON_REPLACES_OTHER_DECISION -> Err(ReplacesOtherDecision([ReplacedDraft { name: ItemName(\"rotate\"), decision: DecisionId { thread: ThreadId(\"token-lives\"), number: 1 } }]))",
-                "ERROR_REASON_TOO_LONG -> TooLong(400)",
+                "ERROR_REASON_TOO_LONG -> TooLong(1000)",
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
                 "ERROR_REASON_NOT_VERIFIED -> FailedPrecondition ERROR_REASON_NOT_VERIFIED",
                 "ERROR_REASON_SPLIT_REFUSED -> SplitRefused(a split makes at least one item)",
@@ -3340,5 +3360,74 @@ mod board {
             .find(|card| card.name == item("default-item"))
             .unwrap();
         assert_eq!(found.level, plumage_kernel::ItemLevel::Light);
+    }
+
+    #[tokio::test]
+    async fn a_person_can_mark_an_item_priority_and_take_the_mark_off() {
+        let world = World::start();
+        let actions = BoardActions { api: &world.api };
+        let added = actions
+            .add(&Draft {
+                brief: Brief {
+                    repo: Some("plumage".parse().unwrap()),
+                    ..draft("rush-item", None).brief
+                },
+                ..draft("rush-item", None)
+            })
+            .await
+            .unwrap();
+        assert!(!added.priority);
+
+        let kit = PlumeName::parse("kit").unwrap();
+        let marked = actions
+            .edit(
+                &item("rush-item"),
+                &kit,
+                &ItemChanges {
+                    priority: Some(true),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(marked.card.priority);
+        let edit = marked.edit.unwrap();
+        assert_eq!(edit.changes[0].field, ItemField::Priority);
+        assert_eq!(edit.changes[0].was, ["ordinary"]);
+        assert!(
+            actions
+                .show(&item("rush-item"))
+                .await
+                .unwrap()
+                .card
+                .priority
+        );
+
+        let again = actions
+            .edit(
+                &item("rush-item"),
+                &kit,
+                &ItemChanges {
+                    priority: Some(true),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(again.edit, None);
+
+        let cleared = actions
+            .edit(
+                &item("rush-item"),
+                &kit,
+                &ItemChanges {
+                    priority: Some(false),
+                    ..ItemChanges::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!cleared.card.priority);
+        assert_eq!(cleared.edit.unwrap().changes[0].was, ["priority"]);
     }
 }

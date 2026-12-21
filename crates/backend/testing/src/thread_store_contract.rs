@@ -58,6 +58,7 @@ fn draft(name: &str, decision: &DecisionId) -> Result<DraftItem, Breach> {
         .into(),
         needs: [valid(ItemName::parse("alpha"))?].into(),
         issues: issue_refs()?,
+        priority: true,
     })
 }
 

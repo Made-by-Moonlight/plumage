@@ -1,6 +1,7 @@
 use plumage_kernel::{Prose, Statement, Thread};
 
 pub const SHORT_QUESTION: usize = 400;
+pub use plumage_kernel::MOST_FACTS;
 pub const SHORT_REPLY: usize = 1_200;
 pub const DETAILED: usize = 4_000;
 
@@ -42,7 +43,12 @@ pub fn question_fits(statement: &Statement, explaining: bool) -> Result<(), TooL
     let max = if explaining { DETAILED } else { SHORT_QUESTION };
     let length = statement.question.as_str().chars().count()
         + statement.why_it_matters.as_str().chars().count();
-    within(length, max)
+    within(length, max)?;
+    if explaining {
+        Ok(())
+    } else {
+        within(statement.facts.as_str().chars().count(), MOST_FACTS)
+    }
 }
 
 pub fn asks_for_detail(text: &str) -> bool {
@@ -70,23 +76,28 @@ mod tests {
     use crate::thread::{big_picture, big_picture_id};
 
     use super::{
-        DETAILED, SHORT_QUESTION, SHORT_REPLY, TooLong, asks_for_detail, question_fits, reply_fits,
+        DETAILED, MOST_FACTS, SHORT_QUESTION, SHORT_REPLY, TooLong, asks_for_detail, question_fits,
+        reply_fits,
     };
 
     fn statement(question: usize, why: usize) -> Statement {
+        with_facts(question, why, 1_000)
+    }
+
+    fn with_facts(question: usize, why: usize, facts: usize) -> Statement {
         Statement {
             question: QuestionText::parse(&"q".repeat(question)).unwrap(),
             why_it_matters: Prose::parse(&"w".repeat(why)).unwrap(),
-            facts: Prose::parse(&"f".repeat(5_000)).unwrap(),
+            facts: Prose::parse(&"f".repeat(facts)).unwrap(),
             choices: Choices::default(),
         }
     }
 
     #[test]
     fn a_question_and_why_it_matters_fit_in_four_hundred_characters() {
-        assert_eq!(question_fits(&statement(300, 100), false), Ok(()));
+        assert_eq!(question_fits(&statement(150, 250), false), Ok(()));
         assert_eq!(
-            question_fits(&statement(300, 101), false),
+            question_fits(&statement(150, 251), false),
             Err(TooLong {
                 max: SHORT_QUESTION
             })
@@ -95,10 +106,23 @@ mod tests {
 
     #[test]
     fn explaining_to_a_person_who_wanted_more_context_may_run_longer() {
-        assert_eq!(question_fits(&statement(1_500, 2_500), true), Ok(()));
+        assert_eq!(question_fits(&statement(150, 3_850), true), Ok(()));
         assert_eq!(
-            question_fits(&statement(1_500, 2_501), true),
+            question_fits(&statement(150, 3_851), true),
             Err(TooLong { max: DETAILED })
+        );
+        assert_eq!(question_fits(&with_facts(100, 100, 5_000), true), Ok(()));
+    }
+
+    #[test]
+    fn the_facts_that_come_with_a_question_are_short() {
+        assert_eq!(
+            question_fits(&with_facts(100, 100, MOST_FACTS), false),
+            Ok(())
+        );
+        assert_eq!(
+            question_fits(&with_facts(100, 100, MOST_FACTS + 1), false),
+            Err(TooLong { max: MOST_FACTS })
         );
     }
 

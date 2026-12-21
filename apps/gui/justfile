@@ -1,7 +1,9 @@
 check:
+    flutter pub get
     dart analyze --fatal-infos .
 
 test:
+    flutter pub get
     flutter test
 
 run:

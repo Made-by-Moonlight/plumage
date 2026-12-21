@@ -67,12 +67,46 @@ void main() {
     );
   });
 
+  testWidgets('a priority card carries a priority marker', (tester) async {
+    const urgent = CardDto(
+      name: 'token-renewal-frame',
+      subtitle: 'Rotate plume tokens daily',
+      kind: CardKind.work,
+      level: CardLevel.standard,
+      priority: true,
+      status: CardStatus.open,
+      when: 'added 2 min ago',
+      tags: [],
+      withdrawn: false,
+      linkLines: [],
+      chain: [],
+    );
+    await tester.pumpWidget(
+      app(
+        board: const BoardDto(
+          decisions: [],
+          waiting: ColumnDto(
+            id: ColumnId.waiting,
+            heading: 'Waiting on a design decision',
+            cards: [],
+          ),
+          columns: [
+            ColumnDto(id: ColumnId.open, heading: 'Open', cards: [urgent]),
+          ],
+        ),
+      ),
+    );
+
+    expect(find.text('priority'), findsOneWidget);
+  });
+
   testWidgets('a card shows the craft its holder worked with', (tester) async {
     const crafted = CardDto(
       name: 'token-rotation',
       subtitle: 'Rotate plume tokens daily',
       kind: CardKind.work,
       level: CardLevel.standard,
+      priority: false,
       status: CardStatus.inProgress,
       holder: 'ethan-tawny',
       holderCraft: 'claude opus (high)',
@@ -402,6 +436,7 @@ void main() {
                     subtitle: 'Withdrawn: The plan changed.',
                     kind: CardKind.work,
                     level: CardLevel.standard,
+                    priority: false,
                     status: CardStatus.open,
                     when: 'withdrawn by kit 1 min ago',
                     tags: [],
@@ -438,6 +473,7 @@ void main() {
                     subtitle: 'Small fix',
                     kind: CardKind.work,
                     level: CardLevel.light,
+                    priority: false,
                     status: CardStatus.open,
                     when: 'added 1 min ago',
                     tags: [],
@@ -450,6 +486,7 @@ void main() {
                     subtitle: 'Normal task',
                     kind: CardKind.work,
                     level: CardLevel.standard,
+                    priority: false,
                     status: CardStatus.open,
                     when: 'added 1 min ago',
                     tags: [],
@@ -462,6 +499,7 @@ void main() {
                     subtitle: 'Think it through',
                     kind: CardKind.work,
                     level: CardLevel.deep,
+                    priority: false,
                     status: CardStatus.open,
                     when: 'added 1 min ago',
                     tags: [],
@@ -487,6 +525,7 @@ void main() {
       subtitle: 'The forge port',
       kind: CardKind.work,
       level: CardLevel.standard,
+      priority: false,
       status: CardStatus.done,
       holder: 'wren',
       when: 'done 1 min ago',
@@ -500,6 +539,7 @@ void main() {
       subtitle: 'The forge adapter',
       kind: CardKind.work,
       level: CardLevel.standard,
+      priority: false,
       status: CardStatus.open,
       when: 'added 2 min ago',
       tags: [],
@@ -512,6 +552,7 @@ void main() {
       subtitle: 'The CI budget',
       kind: CardKind.work,
       level: CardLevel.standard,
+      priority: false,
       status: CardStatus.open,
       when: 'added 1 min ago',
       tags: [],
@@ -525,6 +566,7 @@ void main() {
       subtitle: 'Unrelated',
       kind: CardKind.work,
       level: CardLevel.standard,
+      priority: false,
       status: CardStatus.open,
       when: 'added 3 min ago',
       tags: [],

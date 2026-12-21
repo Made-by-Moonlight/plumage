@@ -152,14 +152,21 @@ fn card_lines(card: &Card, board: &BoardView) -> Vec<Line<'static>> {
         .collect::<Vec<_>>()
         .join(" ");
     let linked = board.links.get(&card.name).map(CardLinks::lines);
+    let mut heading = vec![
+        Span::styled(format!("{mark} "), Style::new().fg(colour)),
+        Span::styled(
+            card.name.to_string(),
+            Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if card.priority {
+        heading.push(Span::styled(
+            " priority",
+            Style::new().fg(theme::ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    }
     let mut lines = vec![
-        Line::from(vec![
-            Span::styled(format!("{mark} "), Style::new().fg(colour)),
-            Span::styled(
-                card.name.to_string(),
-                Style::new().fg(theme::TEXT).add_modifier(Modifier::BOLD),
-            ),
-        ]),
+        Line::from(heading),
         Line::from(Span::styled(
             format!("  {}", card.subtitle()),
             Style::new().fg(theme::TEXT_2),
@@ -223,6 +230,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            priority: false,
         }
     }
 
@@ -273,6 +281,26 @@ mod tests {
             board: Some(&board),
             status: Status::Loaded,
         }));
+    }
+
+    #[test]
+    fn marks_priority_cards_and_lists_them_first() {
+        let plain = card("plain-work", ItemKind::Work, CardState::Open);
+        let urgent = Card {
+            priority: true,
+            ..card("urgent-work", ItemKind::Work, CardState::Open)
+        };
+        let board = BoardView::arrange(UnixMillis::new(120_000), vec![plain, urgent]);
+
+        let text = render(&Screen {
+            server: "http://127.0.0.1:7457",
+            board: Some(&board),
+            status: Status::Loaded,
+        });
+
+        assert!(text.contains("urgent-work priority"), "{text}");
+        assert!(!text.contains("plain-work priority"), "{text}");
+        assert!(text.find("urgent-work") < text.find("plain-work"), "{text}");
     }
 
     #[test]

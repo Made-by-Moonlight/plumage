@@ -87,6 +87,7 @@ pub struct CardDto {
     pub subtitle: String,
     pub kind: CardKind,
     pub level: CardLevel,
+    pub priority: bool,
     pub status: CardStatus,
     pub holder: Option<String>,
     pub holder_craft: Option<String>,
@@ -379,9 +380,12 @@ fn bad_text(error: &TextError) -> AnswerFailure {
     not_answered(match error {
         TextError::Blank => AnswerProblem::Blank,
         TextError::TooLong { .. } => AnswerProblem::TooLong,
-        TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
-            AnswerProblem::Unreadable
-        }
+        TextError::Space
+        | TextError::ControlCharacter(_)
+        | TextError::NotABranch
+        | TextError::NotOneSentence
+        | TextError::NamesACommit
+        | TextError::NamesAnItem => AnswerProblem::Unreadable,
     })
 }
 
@@ -582,6 +586,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
             ItemKind::Verification => CardKind::Verification,
         },
         level: card_level(card.level),
+        priority: card.priority,
         status: match card.state {
             CardState::Open => CardStatus::Open,
             CardState::Waiting(_) => CardStatus::Waiting,
@@ -1003,6 +1008,7 @@ impl BoardClient {
                 .into_iter()
                 .collect(),
             issues: Default::default(),
+            priority: false,
         };
         let drafted =
             design_runtime()?.block_on(DesignActions { api: &self.api }.draft(&id, &draft));
@@ -1088,9 +1094,12 @@ fn text_problem(error: &TextError) -> DesignProblem {
     match error {
         TextError::Blank => DesignProblem::Blank,
         TextError::TooLong { .. } => DesignProblem::TooLong,
-        TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
-            DesignProblem::Unreadable
-        }
+        TextError::Space
+        | TextError::ControlCharacter(_)
+        | TextError::NotABranch
+        | TextError::NotOneSentence
+        | TextError::NamesACommit
+        | TextError::NamesAnItem => DesignProblem::Unreadable,
     }
 }
 
@@ -1821,6 +1830,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .map(|raw| RepoName::parse(raw.trim()).map_err(|error| unreadable("the repo", &error)))
             .transpose()?,
         level: input.level.map(item_level),
+        priority: None,
         give_back: input.give_back,
     })
 }
@@ -2055,6 +2065,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Reads => "repos to read were",
         ItemField::Repo => "repo was",
         ItemField::Level => "level was",
+        ItemField::Priority => "priority was",
     }
 }
 
@@ -2596,6 +2607,7 @@ mod tests {
                 given_up: Vec::new(),
                 after_merge: None,
                 level: plumage_kernel::ItemLevel::Standard,
+                priority: false,
             },
             brief: Brief::default(),
             links: Links::default(),

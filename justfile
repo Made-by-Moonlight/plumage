@@ -8,6 +8,7 @@ mod tui 'apps/tui/justfile'
 mod roost 'apps/roost/justfile'
 mod tray 'apps/tray/justfile'
 mod gui 'apps/gui/justfile'
+mod client-app 'crates/client/app/justfile'
 
 default:
     @just --list --list-submodules

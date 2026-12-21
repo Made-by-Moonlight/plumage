@@ -7,9 +7,9 @@ use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
     Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, PlumeName, RepoName};
 
@@ -85,6 +85,7 @@ struct World {
     mergeability_failures: VecDeque<MergeabilityError>,
     changes_found: Changes,
     delete_failures: VecDeque<DeleteBranchError>,
+    replay_failures: VecDeque<ReplayError>,
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
     checkout_failures: VecDeque<CheckoutError>,
@@ -521,6 +522,10 @@ impl FakeWorkspaces {
         self.world().delete_failures.push_back(error);
     }
 
+    pub fn fail_next_replay(&self, error: ReplayError) {
+        self.world().replay_failures.push_back(error);
+    }
+
     pub fn fail_next_review(&self, error: ReviewError) {
         self.world().review_failures.push_back(error);
     }
@@ -918,6 +923,93 @@ impl FakeWorkspaces {
         }
     }
 
+    fn replay_now(&self, order: &ReplayOrder) -> Result<Replayed, ReplayError> {
+        let mut world = self.world();
+        world.calls.push("replay");
+        if let Some(error) = world.replay_failures.pop_front() {
+            return Err(error);
+        }
+        let repo = &order.repo.name;
+        world.fetch(repo);
+        for commit in [&order.needed, &order.tip] {
+            if !world.knows(repo, commit) {
+                return Err(ReplayError::UnknownCommit(commit.clone()));
+            }
+        }
+        let default = world
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned()
+            .ok_or(ReplayError::NoDefaultBranch)?;
+        let (built_on, in_default) = (world.history(&order.needed), world.history(&default));
+        if !world.history(&order.tip).contains(&order.needed) {
+            return Err(ReplayError::Unrelated {
+                needed: order.needed.clone(),
+                tip: order.tip.clone(),
+            });
+        }
+        let own: Vec<CommitId> = world
+            .commits
+            .iter()
+            .map(|(id, _)| id.clone())
+            .filter(|id| world.history(&order.tip).contains(id))
+            .filter(|id| !built_on.contains(id) && !in_default.contains(id))
+            .filter(|id| {
+                world
+                    .commit(id)
+                    .is_some_and(|commit| commit.parents.len() == 1)
+            })
+            .collect();
+        let mut head = default;
+        for id in own {
+            let Some(commit) = world.commit(&id).cloned() else {
+                continue;
+            };
+            let before = commit
+                .parents
+                .first()
+                .map(|parent| world.files(parent))
+                .unwrap_or_default();
+            let mut files = world.files(&head);
+            let mut clashes = Vec::new();
+            let names: BTreeSet<&String> = before.keys().chain(commit.files.keys()).collect();
+            for name in names {
+                let (was, mine, there) =
+                    (before.get(name), commit.files.get(name), files.get(name));
+                if mine == was || mine == there {
+                    continue;
+                }
+                if there != was {
+                    clashes.push(PathBuf::from(name));
+                } else if let Some(text) = mine {
+                    files.insert(name.clone(), text.clone());
+                } else {
+                    files.remove(name);
+                }
+            }
+            if !clashes.is_empty() {
+                return Err(ReplayError::Conflict(clashes));
+            }
+            if files != world.files(&head) {
+                head = world
+                    .add(Commit {
+                        parents: vec![head],
+                        files,
+                        submitted: false,
+                    })
+                    .ok_or_else(|| ReplayError::Unavailable(Fault::new(InjectedFault)))?;
+            }
+        }
+        world
+            .repos
+            .entry(repo.clone())
+            .or_default()
+            .fetched
+            .insert(head.clone());
+        Ok(Replayed { commit: head })
+    }
+
     fn open_review_now(&self, order: &ReviewOrder) -> Result<Review, ReviewError> {
         let mut world = self.world();
         world.calls.push("open_review");
@@ -1240,6 +1332,13 @@ impl Workspaces for FakeWorkspaces {
         merged: &CommitId,
     ) -> impl Future<Output = Result<(), DeleteBranchError>> + Send {
         ready(self.delete_now(repo, item, merged))
+    }
+
+    fn replay_onto_default(
+        &self,
+        order: &ReplayOrder,
+    ) -> impl Future<Output = Result<Replayed, ReplayError>> + Send {
+        ready(self.replay_now(order))
     }
 
     fn open_review(

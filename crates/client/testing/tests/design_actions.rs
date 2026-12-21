@@ -83,6 +83,7 @@ mod design_actions {
             reads: std::collections::BTreeSet::new(),
             needs: std::collections::BTreeSet::new(),
             issues: std::collections::BTreeSet::default(),
+            priority: false,
         }
     }
 

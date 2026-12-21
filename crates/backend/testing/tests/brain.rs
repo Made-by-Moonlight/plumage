@@ -232,6 +232,7 @@ mod brain {
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: BTreeSet::new(),
+                priority: false,
             },
         ))
         .unwrap();

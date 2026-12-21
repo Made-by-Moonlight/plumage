@@ -19,13 +19,7 @@ impl Item {
     }
 
     #[must_use]
-    pub(crate) fn waiting_for_news(
-        self,
-        by: &PlumeName,
-        at: UnixMillis,
-        work: &ItemName,
-        verdicts: Prose,
-    ) -> Item {
+    pub(crate) fn waiting_for_news(self, by: &PlumeName, at: UnixMillis, verdicts: Prose) -> Item {
         let question = Question {
             id: QuestionId::of(&self.name, 1),
             item: self.name.clone(),
@@ -33,7 +27,7 @@ impl Item {
                 by: by.clone(),
                 at,
                 statement: Statement {
-                    question: QuestionText::failed_again(work),
+                    question: QuestionText::failed_again(),
                     why_it_matters: Prose::rework_waits(),
                     facts: verdicts,
                     choices: Choices::default(),
@@ -79,7 +73,7 @@ impl Item {
     ) -> Option<(WorkResult, Prose)> {
         let statement = question.statement();
         let commit = self.brief.base_commit.as_ref()?;
-        let handed_in = statement.question == QuestionText::handed_in_unchanged(commit);
+        let handed_in = statement.question == QuestionText::handed_in_unchanged();
         if !handed_in || !answer.picks(&Choice::right_as_it_is()) {
             return None;
         }
@@ -109,7 +103,7 @@ impl Item {
         let (commit, summary) = handed_in;
         let asking = Asking {
             statement: Statement {
-                question: QuestionText::handed_in_unchanged(commit),
+                question: QuestionText::handed_in_unchanged(),
                 why_it_matters: Prose::rework_waits(),
                 facts: summary.clone(),
                 choices: Choices::right_as_it_is(),

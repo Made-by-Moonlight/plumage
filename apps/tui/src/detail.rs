@@ -100,6 +100,7 @@ fn scope_text(card: &Card, brief: &plumage_client_app::Brief) -> String {
         "Scope",
         [
             row("level", Some(&card.level)),
+            row("priority", card.priority.then_some(&"yes")),
             row("repo", brief.repo.as_ref()),
             rows("reads", &brief.reads),
             row("base commit", brief.base_commit.as_ref()),
@@ -333,6 +334,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                priority: false,
             },
             brief: Brief::default(),
             links: Links::default(),

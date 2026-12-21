@@ -842,6 +842,7 @@ fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &Defa
         title: draft.title.clone(),
         task: Task::Work,
         level: ItemLevel::default(),
+        priority: draft.priority,
         tags,
         brief,
         links: Links {
@@ -1011,6 +1012,7 @@ mod tests {
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
             issues: linked_issues(),
+            priority: false,
         }
     }
 
@@ -1133,6 +1135,24 @@ mod tests {
             send(&nowhere, &ethan(), at(3), &board, &DefaultChecks::default()).map(|(t, _)| t),
             Err(SendError::NoRepo(name("unfiled")))
         );
+    }
+
+    #[test]
+    fn a_priority_draft_is_sent_as_a_priority_item() {
+        let (decided, _) = decide(&thread(), &ethan(), at(2), ruling("Daily"), None).unwrap();
+        let board = BTreeSet::new();
+        let urgent = DraftItem {
+            priority: true,
+            ..drafted("urgent", &decided, &[])
+        };
+        let one = draft(&decided, urgent, &board).unwrap();
+        let both = draft(&one, drafted("plain", &one, &[]), &board).unwrap();
+        let (_, items) = send(&both, &ethan(), at(3), &board, &DefaultChecks::default()).unwrap();
+        let priorities: Vec<_> = items
+            .iter()
+            .map(|item| (item.name.as_str(), item.priority))
+            .collect();
+        assert_eq!(priorities, [("urgent", true), ("plain", false)]);
     }
 
     #[test]

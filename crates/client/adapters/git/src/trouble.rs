@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use plumage_client_app::{
     CheckoutError, CleanError, DeleteBranchError, DiscardError, MergeabilityError, PrepareError,
-    PublishError, ReachError, ResumeError, ReviewError, SaveError,
+    PublishError, ReachError, ReplayError, ResumeError, ReviewError, SaveError,
 };
 use plumage_kernel::{BranchName, CommitId, Fault, ItemName};
 
@@ -54,6 +54,8 @@ pub enum Trouble {
     NotHeld(Option<ItemName>),
     NotSaved(Box<Trouble>),
     NotPackedUp,
+    Unrelated(CommitId, CommitId),
+    Conflicted(Vec<PathBuf>),
     Broken(Broken),
 }
 
@@ -81,7 +83,9 @@ pub fn saving(trouble: Trouble) -> SaveError {
         Trouble::Damaged(what) => SaveError::Damaged(what),
         Trouble::NotSaved(why) => saving(*why),
         Trouble::Broken(broken) => SaveError::Unavailable(fault(broken)),
-        other @ (Trouble::Remote(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Remote(_)
         | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
@@ -104,7 +108,9 @@ pub fn preparing(trouble: Trouble) -> PrepareError {
             PrepareError::NotSaved(saving(blocked))
         }
         Trouble::NotSaved(why) => PrepareError::NotSaved(saving(*why)),
-        other @ (Trouble::Refused(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => PrepareError::Unavailable(unexpected(&other)),
@@ -118,7 +124,9 @@ pub fn resuming(trouble: Trouble) -> ResumeError {
         Trouble::Damaged(what) => ResumeError::Damaged(what),
         Trouble::NotHeld(holds) => ResumeError::NotHeld { holds },
         Trouble::Broken(broken) => ResumeError::Unavailable(fault(broken)),
-        other @ (Trouble::Remote(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Remote(_)
         | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
@@ -139,7 +147,9 @@ pub fn publishing(trouble: Trouble) -> PublishError {
         Trouble::Refused(reason) => PublishError::Refused(reason),
         Trouble::Remote(reason) => PublishError::RemoteUnreachable(reason),
         Trouble::Broken(broken) => PublishError::Unavailable(fault(broken)),
-        other @ (Trouble::InUse(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::InUse(_)
         | Trouble::NotSaved(_)
         | Trouble::NotPackedUp
         | Trouble::NoDefaultBranch
@@ -154,7 +164,9 @@ pub fn deleting(trouble: Trouble) -> DeleteBranchError {
         Trouble::Refused(reason) => DeleteBranchError::Refused(reason),
         Trouble::Remote(reason) => DeleteBranchError::RemoteUnreachable(reason),
         Trouble::Broken(broken) => DeleteBranchError::Unavailable(fault(broken)),
-        other @ (Trouble::RemoteMoved(None)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::RemoteMoved(None)
         | Trouble::InUse(_)
         | Trouble::Damaged(_)
         | Trouble::NoDefaultBranch
@@ -176,7 +188,9 @@ pub fn reviewing(trouble: Trouble) -> ReviewError {
             ReviewError::NotSaved(saving(blocked))
         }
         Trouble::NotSaved(why) => ReviewError::NotSaved(saving(*why)),
-        other @ (Trouble::Refused(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
         | Trouble::UnknownBranch(_)
@@ -192,7 +206,9 @@ pub fn reaching(trouble: Trouble) -> ReachError {
         Trouble::Remote(reason) => ReachError::RemoteUnreachable(reason),
         Trouble::NotSaved(why) => reaching(*why),
         Trouble::Broken(broken) => ReachError::Unavailable(fault(broken)),
-        other @ (Trouble::InUse(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::InUse(_)
         | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
@@ -209,7 +225,9 @@ pub fn checking_out(trouble: Trouble) -> CheckoutError {
         Trouble::UnknownCommit(commit) => CheckoutError::UnknownCommit(commit),
         Trouble::Remote(reason) => CheckoutError::RemoteUnreachable(reason),
         Trouble::Broken(broken) => CheckoutError::Unavailable(fault(broken)),
-        other @ (Trouble::InUse(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::InUse(_)
         | Trouble::Damaged(_)
         | Trouble::NotSaved(_)
         | Trouble::Refused(_)
@@ -227,7 +245,9 @@ pub fn merging(trouble: Trouble) -> MergeabilityError {
         Trouble::UnknownCommit(commit) => MergeabilityError::UnknownCommit(commit),
         Trouble::Remote(reason) => MergeabilityError::RemoteUnreachable(reason),
         Trouble::Broken(broken) => MergeabilityError::Unavailable(fault(broken)),
-        other @ (Trouble::InUse(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::InUse(_)
         | Trouble::Damaged(_)
         | Trouble::NotSaved(_)
         | Trouble::Refused(_)
@@ -246,7 +266,9 @@ pub fn discarding(trouble: Trouble) -> DiscardError {
         Trouble::Damaged(what) => DiscardError::Damaged(what),
         Trouble::NotPackedUp => DiscardError::NotPackedUp,
         Trouble::Broken(broken) => DiscardError::Unavailable(fault(broken)),
-        other @ (Trouble::Remote(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Remote(_)
         | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
         | Trouble::NoDefaultBranch
@@ -262,7 +284,9 @@ pub fn cleaning(trouble: Trouble) -> CleanError {
         Trouble::Busy => CleanError::Busy,
         Trouble::InUse(pids) => CleanError::InUse(pids),
         Trouble::Broken(broken) => CleanError::Unavailable(fault(broken)),
-        other @ (Trouble::Damaged(_)
+        other @ (Trouble::Unrelated(..)
+        | Trouble::Conflicted(_)
+        | Trouble::Damaged(_)
         | Trouble::Remote(_)
         | Trouble::Refused(_)
         | Trouble::RemoteMoved(_)
@@ -272,5 +296,25 @@ pub fn cleaning(trouble: Trouble) -> CleanError {
         | Trouble::NotSaved(_)
         | Trouble::NotPackedUp
         | Trouble::NotHeld(_)) => CleanError::Unavailable(unexpected(&other)),
+    }
+}
+
+pub fn replaying(trouble: Trouble) -> ReplayError {
+    match trouble {
+        Trouble::Busy => ReplayError::Busy,
+        Trouble::UnknownCommit(commit) => ReplayError::UnknownCommit(commit),
+        Trouble::Unrelated(needed, tip) => ReplayError::Unrelated { needed, tip },
+        Trouble::Conflicted(files) => ReplayError::Conflict(files),
+        Trouble::Remote(reason) => ReplayError::RemoteUnreachable(reason),
+        Trouble::NoDefaultBranch => ReplayError::NoDefaultBranch,
+        Trouble::Broken(broken) => ReplayError::Unavailable(fault(broken)),
+        other @ (Trouble::InUse(_)
+        | Trouble::Damaged(_)
+        | Trouble::Refused(_)
+        | Trouble::RemoteMoved(_)
+        | Trouble::UnknownBranch(_)
+        | Trouble::NotSaved(_)
+        | Trouble::NotPackedUp
+        | Trouble::NotHeld(_)) => ReplayError::Unavailable(unexpected(&other)),
     }
 }

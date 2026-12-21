@@ -276,6 +276,7 @@ struct DraftArgument {
     out_of_scope: Option<Vec<String>>,
     reads: Option<Vec<String>>,
     needs: Option<Vec<String>>,
+    priority: Option<bool>,
 }
 
 fn name<T>(field: &'static str, parsed: Result<T, NameError>) -> Result<T, CallProblem> {
@@ -333,6 +334,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
             .collect(),
         needs: names("needs", draft.needs, ItemName::parse)?,
         issues: std::collections::BTreeSet::new(),
+        priority: draft.priority.unwrap_or(false),
     })
 }
 
@@ -703,7 +705,10 @@ pub(crate) fn definitions() -> Vec<Tool> {
              are saved and the item waits for the person. This ends your work: end your turn \
              afterwards.",
             &[
-                ("question", "What is to be decided, as one short question."),
+                (
+                    "question",
+                    "One plain sentence, at most 150 characters, with no commit hashes or item ids.",
+                ),
                 (
                     "why_it_matters",
                     "One sentence: what hangs on it for the item, as the person would notice it. \
@@ -711,15 +716,15 @@ pub(crate) fn definitions() -> Vec<Tool> {
                 ),
                 (
                     "facts",
-                    "What the person needs to choose, in plain words. Files, function names and API \
+                    "What the person needs to choose, in plain words, at most 1,000 characters. Files, function names and API \
                      detail only when you explain a question to a person who wanted more context.",
                 ),
             ],
             &[
                 (
                     CHOICES,
-                    "The answers you see, best first, each with what it would lead to. The person \
-                     can still answer something else.",
+                    "At most three answers you see, best first, each with what it would lead to. The \
+                     person can still answer something else.",
                 ),
                 (
                     "done",
@@ -1037,7 +1042,8 @@ fn reply_tool() -> Tool {
                  an `outcome` that can be checked, and may have `why`, `checks` (commands), \
                  `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each names \
                  in `repo` the one repo it changes, and in `reads` other repos to read beside \
-                 it. Work that crosses repos is one item per repo, linked \
+                 it. Set `priority` to true only when the person asked for the work to be \
+                 expedited: priority work is taken, verified and merged before the rest. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
                  `carries_out`. The big-picture thread takes no drafts.",
             ),
@@ -1136,6 +1142,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
                     "out_of_scope": lines,
                     "reads": lines,
                     "needs": lines,
+                    "priority": {"type": "boolean"},
                 },
                 "required": ["name", "title", "outcome"],
                 "additionalProperties": false,
@@ -1444,8 +1451,8 @@ mod tests {
             (
                 "ask",
                 json!({"question": "Which?", "why_it_matters": "x", "facts": "x",
-                    "choices": vec![json!({"choice": "y", "leads_to": "z"}); 9]}),
-                "at most 8 choices",
+                    "choices": vec![json!({"choice": "y", "leads_to": "z"}); 4]}),
+                "at most 3 choices",
             ),
             (
                 "ask",
