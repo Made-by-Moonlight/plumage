@@ -2681,6 +2681,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-backend-gitlab"
+version = "0.7.10"
+dependencies = [
+ "bytes",
+ "http",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "percent-encoding",
+ "plumage-backend-app",
+ "plumage-kernel",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-backend-linear"
 version = "0.7.10"
 dependencies = [
@@ -2950,6 +2969,7 @@ dependencies = [
  "plumage-backend-brain-vectors",
  "plumage-backend-domain",
  "plumage-backend-github",
+ "plumage-backend-gitlab",
  "plumage-backend-postgres",
  "plumage-backend-sqlite",
  "plumage-backend-testing",
