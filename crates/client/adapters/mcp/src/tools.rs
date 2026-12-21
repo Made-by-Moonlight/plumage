@@ -703,7 +703,10 @@ pub(crate) fn definitions() -> Vec<Tool> {
              are saved and the item waits for the person. This ends your work: end your turn \
              afterwards.",
             &[
-                ("question", "What is to be decided, as one short question."),
+                (
+                    "question",
+                    "One plain sentence, at most 150 characters, with no commit hashes or item ids.",
+                ),
                 (
                     "why_it_matters",
                     "One sentence: what hangs on it for the item, as the person would notice it. \
@@ -711,15 +714,15 @@ pub(crate) fn definitions() -> Vec<Tool> {
                 ),
                 (
                     "facts",
-                    "What the person needs to choose, in plain words. Files, function names and API \
+                    "What the person needs to choose, in plain words, at most 1,000 characters. Files, function names and API \
                      detail only when you explain a question to a person who wanted more context.",
                 ),
             ],
             &[
                 (
                     CHOICES,
-                    "The answers you see, best first, each with what it would lead to. The person \
-                     can still answer something else.",
+                    "At most three answers you see, best first, each with what it would lead to. The \
+                     person can still answer something else.",
                 ),
                 (
                     "done",
@@ -1444,8 +1447,8 @@ mod tests {
             (
                 "ask",
                 json!({"question": "Which?", "why_it_matters": "x", "facts": "x",
-                    "choices": vec![json!({"choice": "y", "leads_to": "z"}); 9]}),
-                "at most 8 choices",
+                    "choices": vec![json!({"choice": "y", "leads_to": "z"}); 4]}),
+                "at most 3 choices",
             ),
             (
                 "ask",

@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
+use crate::{DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -17,6 +17,12 @@ pub enum TextError {
     /// Git would refuse it, or could read it as an option or as something other than a branch.
     #[error("it is not a name git accepts for a branch")]
     NotABranch,
+    #[error("it has to be one sentence")]
+    NotOneSentence,
+    #[error("it cannot name a commit by its hash")]
+    NamesACommit,
+    #[error("it cannot name an item by its id")]
+    NamesAnItem,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -131,12 +137,87 @@ text_type!(
     Shape::Prose,
     10_000
 );
-text_type!(
-    /// What a plume asks a person, at most 2,000 characters.
-    QuestionText,
-    Shape::Prose,
-    2_000
-);
+
+/// What a plume asks a person. One sentence of at most 150 characters, without a commit hash or
+/// an item id, because a person reads it at a glance and has no use for either.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct QuestionText(String);
+
+/// The most characters a question may have.
+pub const MOST_QUESTION: usize = 150;
+/// The most characters the facts that come with a question may have.
+pub const MOST_FACTS: usize = 1_000;
+const MOST_STORED_QUESTION: usize = 2_000;
+const SHORTEST_HASH: usize = 7;
+const MOST_ITEM_WORDS: usize = 2;
+
+impl QuestionText {
+    pub fn parse(raw: &str) -> Result<Self, TextError> {
+        let question = clean(raw, Shape::Line, MOST_QUESTION)?;
+        if !is_one_sentence(&question) {
+            return Err(TextError::NotOneSentence);
+        }
+        if question
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(looks_like_hash)
+        {
+            return Err(TextError::NamesACommit);
+        }
+        if question.split_whitespace().any(looks_like_item_id) {
+            return Err(TextError::NamesAnItem);
+        }
+        Ok(Self(question))
+    }
+
+    /// Reads a question that was kept before the rules for what a person is asked were made.
+    pub fn parse_stored(raw: &str) -> Result<Self, TextError> {
+        clean(raw, Shape::Prose, MOST_STORED_QUESTION).map(Self)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+fn is_one_sentence(text: &str) -> bool {
+    let mut ended_then_space = false;
+    let mut ended = false;
+    for c in text.chars() {
+        if ended_then_space && !c.is_whitespace() {
+            return false;
+        }
+        ended_then_space = (ended || ended_then_space) && c.is_whitespace();
+        ended = matches!(c, '.' | '?' | '!');
+    }
+    true
+}
+
+fn looks_like_hash(word: &str) -> bool {
+    word.len() >= SHORTEST_HASH
+        && word.chars().all(|c| c.is_ascii_hexdigit())
+        && word.chars().any(|c| c.is_ascii_digit())
+        && word.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+fn looks_like_item_id(word: &str) -> bool {
+    let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    word.matches('-').count() >= MOST_ITEM_WORDS && ItemName::parse(word).is_ok()
+}
+
+impl FromStr for QuestionText {
+    type Err = TextError;
+
+    fn from_str(raw: &str) -> Result<Self, Self::Err> {
+        Self::parse(raw)
+    }
+}
+
+impl fmt::Display for QuestionText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 text_type!(
     /// What a person answered, at most 5,000 characters.
     AnswerText,
@@ -183,7 +264,10 @@ impl BranchName {
                 error @ (TextError::Blank
                 | TextError::TooLong { .. }
                 | TextError::Space
-                | TextError::ControlCharacter(_)),
+                | TextError::ControlCharacter(_)
+                | TextError::NotOneSentence
+                | TextError::NamesACommit
+                | TextError::NamesAnItem),
             ) => Err(error),
         }
     }
@@ -279,7 +363,7 @@ impl Prose {
     }
 }
 
-const MOST_OF_EACH_VERDICT: usize = 4_900;
+const MOST_OF_EACH_VERDICT: usize = 250;
 
 fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
@@ -339,19 +423,16 @@ impl Remark {
 
 impl QuestionText {
     /// Asked when the verification of a rework fails too.
-    pub fn failed_again(work: &ItemName) -> Self {
-        Self(format!(
-            "The verification of {work} failed, and so did the verification of its rework. \
-             What should the next rework do differently?"
-        ))
+    pub fn failed_again() -> Self {
+        Self(
+            "The rework failed verification too; what should the next one do differently?"
+                .to_owned(),
+        )
     }
 
     /// Asked when a rework is handed in at the commit it started from.
-    pub fn handed_in_unchanged(commit: &CommitId) -> Self {
-        Self(format!(
-            "This rework was handed in at {commit}, the commit it started from, unchanged. Is that \
-             work right as it is, or what should change?"
-        ))
+    pub fn handed_in_unchanged() -> Self {
+        Self("The rework came back unchanged; is the work right, or what should change?".to_owned())
     }
 }
 
@@ -362,7 +443,9 @@ pub enum ChoicesError {
     TooMany { max: usize },
 }
 
-const MOST_CHOICES: usize = 8;
+/// The most choices a question may offer.
+pub const MOST_CHOICES: usize = 3;
+const MOST_STORED_CHOICES: usize = 8;
 
 /// One answer a person can pick.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,6 +493,17 @@ impl Choices {
         }
     }
 
+    /// Reads choices that were kept before the rules for what a person is asked were made.
+    pub fn stored(choices: Vec<Choice>) -> Result<Self, ChoicesError> {
+        if choices.len() > MOST_STORED_CHOICES {
+            Err(ChoicesError::TooMany {
+                max: MOST_STORED_CHOICES,
+            })
+        } else {
+            Ok(Self(choices))
+        }
+    }
+
     pub fn as_slice(&self) -> &[Choice] {
         &self.0
     }
@@ -429,12 +523,12 @@ mod tests {
         AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, Line,
         Outcome, Prose, QuestionText, Remark, RepoName, TextError,
     };
-    use crate::{CommitId, DecisionId, ItemName, QuestionId};
+    use crate::{DecisionId, ItemName, QuestionId};
 
     #[test]
     fn the_longest_question_and_answer_still_fit_in_the_log() {
         let id = QuestionId::of(&ItemName::parse(&"a".repeat(64)).unwrap(), u32::MAX);
-        let question = QuestionText::parse(&"é".repeat(2_000)).unwrap();
+        let question = QuestionText::parse_stored(&"é".repeat(2_000)).unwrap();
         let answer = AnswerText::parse(&"é".repeat(5_000)).unwrap();
         let remark = Remark::parse(&"é".repeat(5_000)).unwrap();
         for logged in [
@@ -469,10 +563,9 @@ mod tests {
         let thread = crate::ThreadId::parse(&"t".repeat(64)).unwrap();
         let reworded = Remark::decision_reworded(&DecisionId::of(&thread, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
-        let commit = CommitId::parse(&"c".repeat(40)).unwrap();
         for asked in [
-            QuestionText::failed_again(&work),
-            QuestionText::handed_in_unchanged(&commit),
+            QuestionText::failed_again(),
+            QuestionText::handed_in_unchanged(),
         ] {
             assert_eq!(QuestionText::parse(asked.as_str()), Ok(asked));
         }
@@ -485,8 +578,61 @@ mod tests {
             leads_to: Line::parse("One more job a day.").unwrap(),
         };
         let some = |count| vec![daily.clone(); count];
-        assert_eq!(Choices::new(some(8)).unwrap().as_slice().len(), 8);
-        assert_eq!(Choices::new(some(9)), Err(ChoicesError::TooMany { max: 8 }));
+        assert_eq!(Choices::new(some(3)).unwrap().as_slice().len(), 3);
+        assert_eq!(Choices::new(some(4)), Err(ChoicesError::TooMany { max: 3 }));
+        assert_eq!(Choices::stored(some(8)).unwrap().as_slice().len(), 8);
+        assert_eq!(
+            Choices::stored(some(9)),
+            Err(ChoicesError::TooMany { max: 8 })
+        );
+    }
+
+    #[test]
+    fn a_question_is_one_plain_sentence_of_a_person_sized_length() {
+        for fine in [
+            "Which way should tokens rotate?",
+            "Should in-depth logs be kept, or dropped?",
+            "Is 3.5 seconds fine?",
+            "Which year is 2026 for?",
+            "Is defaced fine?",
+        ] {
+            assert!(QuestionText::parse(fine).is_ok(), "{fine}");
+        }
+        assert_eq!(
+            QuestionText::parse(&"x".repeat(151)),
+            Err(TextError::TooLong { max: 150 })
+        );
+        assert!(QuestionText::parse(&"x".repeat(150)).is_ok());
+        for two in ["Which one? And why?", "Use A. Or B?", "Fine! Go?"] {
+            assert_eq!(
+                QuestionText::parse(two),
+                Err(TextError::NotOneSentence),
+                "{two}"
+            );
+        }
+        assert_eq!(
+            QuestionText::parse("Is the work at 4dae80a right?"),
+            Err(TextError::NamesACommit)
+        );
+        assert_eq!(
+            QuestionText::parse("Is afb976b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7 right?"),
+            Err(TextError::NamesACommit)
+        );
+        assert_eq!(
+            QuestionText::parse("Is questions-say-the-ask-in-one-line done?"),
+            Err(TextError::NamesAnItem)
+        );
+        assert_eq!(
+            QuestionText::parse("Two\nlines?"),
+            Err(TextError::ControlCharacter('\n'))
+        );
+    }
+
+    #[test]
+    fn a_question_kept_before_the_rules_is_still_read() {
+        let old = format!("{} Then more. 4dae80a", "x".repeat(300));
+        assert!(QuestionText::parse(&old).is_err());
+        assert!(QuestionText::parse_stored(&old).is_ok());
     }
 
     #[test]

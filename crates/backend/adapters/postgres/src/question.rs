@@ -108,11 +108,11 @@ impl TurnRow {
             .map(|(text, leads_to)| Choice { text, leads_to })
             .collect();
         Ok(Statement {
-            question: QuestionText::parse(self.body()?).map_err(bad_text(row, "body"))?,
+            question: QuestionText::parse_stored(self.body()?).map_err(bad_text(row, "body"))?,
             why_it_matters: Prose::parse(&column(&self.why_it_matters, "why_it_matters")?)
                 .map_err(bad_text(row, "why_it_matters"))?,
             facts: Prose::parse(&column(&self.facts, "facts")?).map_err(bad_text(row, "facts"))?,
-            choices: Choices::new(choices).map_err(|source| CorruptRow::Choices {
+            choices: Choices::stored(choices).map_err(|source| CorruptRow::Choices {
                 row: row.to_owned(),
                 source,
             })?,

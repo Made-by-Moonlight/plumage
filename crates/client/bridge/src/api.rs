@@ -379,9 +379,12 @@ fn bad_text(error: &TextError) -> AnswerFailure {
     not_answered(match error {
         TextError::Blank => AnswerProblem::Blank,
         TextError::TooLong { .. } => AnswerProblem::TooLong,
-        TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
-            AnswerProblem::Unreadable
-        }
+        TextError::Space
+        | TextError::ControlCharacter(_)
+        | TextError::NotABranch
+        | TextError::NotOneSentence
+        | TextError::NamesACommit
+        | TextError::NamesAnItem => AnswerProblem::Unreadable,
     })
 }
 
@@ -1088,9 +1091,12 @@ fn text_problem(error: &TextError) -> DesignProblem {
     match error {
         TextError::Blank => DesignProblem::Blank,
         TextError::TooLong { .. } => DesignProblem::TooLong,
-        TextError::Space | TextError::ControlCharacter(_) | TextError::NotABranch => {
-            DesignProblem::Unreadable
-        }
+        TextError::Space
+        | TextError::ControlCharacter(_)
+        | TextError::NotABranch
+        | TextError::NotOneSentence
+        | TextError::NamesACommit
+        | TextError::NamesAnItem => DesignProblem::Unreadable,
     }
 }
 

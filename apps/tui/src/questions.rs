@@ -103,7 +103,7 @@ pub mod tests {
             leads_to: leads_to.parse().unwrap(),
         };
         Statement {
-            question: asked.parse().unwrap(),
+            question: plumage_kernel::QuestionText::parse_stored(asked).unwrap(),
             why_it_matters: "It decides when people are signed out.".parse().unwrap(),
             facts: "src/token.rs keeps no time zone.".parse().unwrap(),
             choices: Choices::new(vec![

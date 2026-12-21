@@ -514,7 +514,7 @@ mod tests {
                 by: tawny(),
                 at: UnixMillis::new(at),
                 statement: Statement {
-                    question: "Hello\nor hi?".parse().unwrap(),
+                    question: plumage_kernel::QuestionText::parse_stored("Hello\nor hi?").unwrap(),
                     why_it_matters: "Every page starts with it.".parse().unwrap(),
                     facts: "Both are used.".parse().unwrap(),
                     choices: Choices::default(),
