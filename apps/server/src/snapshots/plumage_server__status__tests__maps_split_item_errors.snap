@@ -1,0 +1,19 @@
+---
+source: apps/server/src/status.rs
+expression: "table(&[(\"SplitItemError::NotFound\", super::split(&SplitItemError::NotFound)),\n(\"SplitItemError::NotClaimed\", super::split(&SplitItemError::NotClaimed)),\n(\"SplitItemError::ClaimedByOther\",\nsuper::split(&SplitItemError::ClaimedByOther { by: tawny() })),\n(\"SplitItemError::LeaseExpired\", super::split(&SplitItemError::LeaseExpired)),\n(\"SplitItemError::AlreadyDone\", super::split(&SplitItemError::AlreadyDone)),\n(\"SplitItemError::NothingToSplitInto\",\nsuper::split(&SplitItemError::NothingToSplitInto)),\n(\"SplitItemError::DuplicateName\",\nsuper::split(&SplitItemError::DuplicateName(part()))),\n(\"SplitItemError::NameTaken\",\nsuper::split(&SplitItemError::NameTaken(part()))),\n(\"SplitItemError::NotWork\", super::split(&SplitItemError::NotWork(part()))),\n(\"SplitItemError::MissingOutcome\",\nsuper::split(&SplitItemError::MissingOutcome(part()))),\n(\"SplitItemError::MissingChecks\",\nsuper::split(&SplitItemError::MissingChecks(part()))),\n(\"SplitItemError::UnknownLinkedItem\",\nsuper::split(&SplitItemError::UnknownLinkedItem(part()))),\n(\"SplitItemError::Links\",\nsuper::split(&SplitItemError::Links(LinkError::ParentCycle\n{ chain: vec![part()] }))),\n(\"SplitItemError::Contended\", super::split(&SplitItemError::Contended)),\n(\"SplitItemError::Unavailable\",\nsuper::split(&SplitItemError::Unavailable(fault()))),])"
+---
+SplitItemError::NotFound               NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
+SplitItemError::NotClaimed             FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
+SplitItemError::ClaimedByOther         FailedPrecondition   ERROR_REASON_CLAIMED_BY_OTHER          [("plume", "tawny")]
+SplitItemError::LeaseExpired           FailedPrecondition   ERROR_REASON_LEASE_EXPIRED             []
+SplitItemError::AlreadyDone            FailedPrecondition   ERROR_REASON_ITEM_DONE                 []
+SplitItemError::NothingToSplitInto     InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::DuplicateName          InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::NameTaken              AlreadyExists        ERROR_REASON_ITEM_ALREADY_EXISTS       []
+SplitItemError::NotWork                InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::MissingOutcome         InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::MissingChecks          InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::UnknownLinkedItem      FailedPrecondition   ERROR_REASON_UNKNOWN_LINKED_ITEM       [("item", "part")]
+SplitItemError::Links                  InvalidArgument      ERROR_REASON_SPLIT_REFUSED             []
+SplitItemError::Contended              Aborted              ERROR_REASON_CONTENDED                 []
+SplitItemError::Unavailable            Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

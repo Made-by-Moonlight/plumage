@@ -4,20 +4,22 @@ use std::path::PathBuf;
 
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
-    AnswerText, CheckCommand, Decision, PlumeName, Proposal, Prose, Question, QuestionId, Remark,
-    RepoName, Stage, Statement, Step, Tag, Thread, ThreadFiling, ThreadKind, Turn, Verdict,
+    AnswerText, CheckCommand, Decision, ItemName, PlumeName, Proposal, Prose, Question, QuestionId,
+    Remark, RepoName, Stage, Statement, Step, Tag, Thread, ThreadFiling, ThreadKind, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
 use super::reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 use super::session::{
-    AgentSession, AskPersonError, FilesKept, GiveBackError, Handoff, Inquiry, SaveHandoffError,
-    SayStatusError, SubmitWorkError, Whoami, WhoamiError, WithdrawError,
+    AgentSession, AskPersonError, Division, FilesKept, GiveBackError, Handoff, Inquiry,
+    SaveHandoffError, SayStatusError, SplitWorkError, SubmitWorkError, SuggestWorkError, Whoami,
+    WhoamiError, WithdrawError,
 };
 use crate::check::last_of;
+use crate::full_reason;
 use crate::{
-    BoardApi, Crossing, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind, StatusSaid,
-    Workspaces,
+    BoardApi, Crossing, Draft, Leftovers, Needed, ProgressNote, Replies, Reply, SavedKind,
+    StatusSaid, Workspaces,
 };
 
 const MOST_NOTES: usize = 20;
@@ -57,6 +59,10 @@ pub enum AgentCall {
     Release {
         why: Prose,
     },
+    /// Breaks the item into smaller work items and waits for them.
+    Split(Division),
+    /// Puts an item on the board for a person to allow.
+    Suggest(Box<Draft>),
     /// A designer's answer in its thread, with what it proposes.
     Reply(Reply),
     /// A designer names and files its thread.
@@ -134,9 +140,35 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 | AgentCall::Submit { .. }
                 | AgentCall::Ask(_)
                 | AgentCall::WithdrawQuestion { .. }
-                | AgentCall::Release { .. } => AgentAnswer::failed(ONLY_REPLY),
+                | AgentCall::Release { .. }
+                | AgentCall::Split(_)
+                | AgentCall::Suggest(_) => AgentAnswer::failed(ONLY_REPLY),
             };
         }
+        let answer = self.answer_item_call(call).await;
+        self.reminded(answer)
+    }
+
+    fn reminded(&mut self, mut answer: AgentAnswer) -> AgentAnswer {
+        if !matches!(self.standing(), crate::Standing::Working { .. }) {
+            return answer;
+        }
+        if let Some(age) = self
+            .watch
+            .as_mut()
+            .and_then(super::session::StatusWatch::stale_for)
+        {
+            answer.text = format!(
+                "{}\n\nReminder: your last status is {} min old. Call `status` with your phase \
+                 and one line now, and again each time you start something new.",
+                answer.text,
+                age.as_secs() / 60
+            );
+        }
+        answer
+    }
+
+    async fn answer_item_call(&mut self, call: AgentCall) -> AgentAnswer {
         match call {
             AgentCall::Reply(_)
             | AgentCall::FileThread(_)
@@ -176,6 +208,21 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                     "{id} is withdrawn, and the item is still yours. Now do the item itself. {AGAIN}"
                 )),
                 Err(error) => AgentAnswer::failed(withdrawal_refused(&error)),
+            },
+            AgentCall::Split(division) => match self.split(division).await {
+                Ok(parts) => AgentAnswer::done(format!(
+                    "The item is split into {}, and given back. It waits for them, and goes on \
+                     from your saved work once they are done, perhaps with another plume. {END}",
+                    names(&parts)
+                )),
+                Err(error) => AgentAnswer::failed(split_refused(&error)),
+            },
+            AgentCall::Suggest(draft) => match self.suggest(*draft).await {
+                Ok(name) => AgentAnswer::done(format!(
+                    "{name} is on the board. No plume takes it until a person allows it. The item \
+                     you hold is still yours. {AGAIN}"
+                )),
+                Err(error) => AgentAnswer::failed(suggestion_refused(&error)),
             },
             AgentCall::Release { why } => match self.release(why).await {
                 Ok(_files) => AgentAnswer::done(format!("The item has been given back. {END}")),
@@ -339,6 +386,47 @@ fn withdrawal_refused(error: &WithdrawError) -> String {
         }
         WithdrawError::Settled { by } => settled_meanwhile(by),
         WithdrawError::NotWithdrawn(why) => because("The question was not withdrawn", why),
+    }
+}
+
+fn names(items: &[ItemName]) -> String {
+    items
+        .iter()
+        .map(ItemName::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn split_refused(error: &SplitWorkError) -> String {
+    match error {
+        SplitWorkError::NoItemYet => CALL_WHOAMI.to_owned(),
+        SplitWorkError::SessionOver => OVER.to_owned(),
+        SplitWorkError::ClaimLost => LOST.to_owned(),
+        SplitWorkError::Verifier => "Not split, because you are the verifier: you judge the work \
+             you were given and split nothing. Call `submit` with your verdict."
+            .to_owned(),
+        SplitWorkError::FilesNotSaved(why) => format!(
+            "Not split, because your files could not be saved: {why}. Make sure no git command is \
+             running, then call `split` again. If it fails three times in a row, call `release` \
+             and say why."
+        ),
+        SplitWorkError::Refused(why) => format!(
+            "Not split, and nothing changed: {}. Fix the parts and call `split` again.",
+            full_reason(why)
+        ),
+        SplitWorkError::NotSplit(why) => because("Not split, and nothing changed", why),
+    }
+}
+
+fn suggestion_refused(error: &SuggestWorkError) -> String {
+    match error {
+        SuggestWorkError::NoItemYet => CALL_WHOAMI.to_owned(),
+        SuggestWorkError::SessionOver => OVER.to_owned(),
+        SuggestWorkError::Refused(why) => format!(
+            "Not suggested: {}. Fix the item and call `suggest` again.",
+            full_reason(why)
+        ),
+        SuggestWorkError::NotSuggested(why) => because("Not suggested", why),
     }
 }
 

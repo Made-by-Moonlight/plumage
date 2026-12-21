@@ -10,7 +10,7 @@ use plumage_backend_app::{
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-    SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -291,6 +291,42 @@ pub fn report_status(error: &ReportStatusError) -> Status {
         }
         ReportStatusError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
         ReportStatusError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn split(error: &SplitItemError) -> Status {
+    let message = error.to_string();
+    match error {
+        SplitItemError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        SplitItemError::NotClaimed => {
+            status(Code::FailedPrecondition, ErrorReason::NotClaimed, message)
+        }
+        SplitItemError::ClaimedByOther { by } => claimed_by(by),
+        SplitItemError::LeaseExpired => {
+            status(Code::FailedPrecondition, ErrorReason::LeaseExpired, message)
+        }
+        SplitItemError::AlreadyDone => {
+            status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
+        }
+        SplitItemError::NothingToSplitInto
+        | SplitItemError::DuplicateName(_)
+        | SplitItemError::NotWork(_)
+        | SplitItemError::MissingOutcome(_)
+        | SplitItemError::MissingChecks(_)
+        | SplitItemError::Links(_) => {
+            status(Code::InvalidArgument, ErrorReason::SplitRefused, message)
+        }
+        SplitItemError::NameTaken(_) => {
+            status(Code::AlreadyExists, ErrorReason::ItemAlreadyExists, message)
+        }
+        SplitItemError::UnknownLinkedItem(item) => status_with(
+            Code::FailedPrecondition,
+            ErrorReason::UnknownLinkedItem,
+            message,
+            vec![("item".to_owned(), item.to_string())],
+        ),
+        SplitItemError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        SplitItemError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -955,9 +991,9 @@ mod tests {
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
         ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-        SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
     };
-    use plumage_backend_domain::Replaced;
+    use plumage_backend_domain::{LinkError, Replaced};
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
     use tonic_types::StatusExt;
@@ -1423,6 +1459,75 @@ mod tests {
             (
                 "ReportStatusError::Unavailable",
                 super::report_status(&ReportStatusError::Unavailable(fault()))
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_split_item_errors() {
+        let part = || ItemName::parse("part").unwrap();
+        insta::assert_snapshot!(table(&[
+            (
+                "SplitItemError::NotFound",
+                super::split(&SplitItemError::NotFound)
+            ),
+            (
+                "SplitItemError::NotClaimed",
+                super::split(&SplitItemError::NotClaimed)
+            ),
+            (
+                "SplitItemError::ClaimedByOther",
+                super::split(&SplitItemError::ClaimedByOther { by: tawny() })
+            ),
+            (
+                "SplitItemError::LeaseExpired",
+                super::split(&SplitItemError::LeaseExpired)
+            ),
+            (
+                "SplitItemError::AlreadyDone",
+                super::split(&SplitItemError::AlreadyDone)
+            ),
+            (
+                "SplitItemError::NothingToSplitInto",
+                super::split(&SplitItemError::NothingToSplitInto)
+            ),
+            (
+                "SplitItemError::DuplicateName",
+                super::split(&SplitItemError::DuplicateName(part()))
+            ),
+            (
+                "SplitItemError::NameTaken",
+                super::split(&SplitItemError::NameTaken(part()))
+            ),
+            (
+                "SplitItemError::NotWork",
+                super::split(&SplitItemError::NotWork(part()))
+            ),
+            (
+                "SplitItemError::MissingOutcome",
+                super::split(&SplitItemError::MissingOutcome(part()))
+            ),
+            (
+                "SplitItemError::MissingChecks",
+                super::split(&SplitItemError::MissingChecks(part()))
+            ),
+            (
+                "SplitItemError::UnknownLinkedItem",
+                super::split(&SplitItemError::UnknownLinkedItem(part()))
+            ),
+            (
+                "SplitItemError::Links",
+                super::split(&SplitItemError::Links(LinkError::ParentCycle {
+                    chain: vec![part()]
+                }))
+            ),
+            (
+                "SplitItemError::Contended",
+                super::split(&SplitItemError::Contended)
+            ),
+            (
+                "SplitItemError::Unavailable",
+                super::split(&SplitItemError::Unavailable(fault()))
             ),
         ]));
     }

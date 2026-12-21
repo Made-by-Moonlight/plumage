@@ -67,6 +67,9 @@ pub struct Detail {
     pub progress: Vec<ProgressEntry>,
     /// The last thing the holder said about how it is going, which is not in the progress log.
     pub status: Option<StatusReport>,
+    /// The last thing the roost running the holder said it saw, kept apart from `status` so
+    /// neither takes the other's place.
+    pub observed: Option<StatusReport>,
     pub result: Option<WorkResult>,
     /// Oldest first. Only the last one may be open.
     pub questions: Vec<Question>,
@@ -84,6 +87,8 @@ pub struct Change {
     pub progress: Option<ProgressEntry>,
     /// Takes the place of the item's status.
     pub status: Option<StatusReport>,
+    /// Takes the place of what the roost last saw of the item.
+    pub observed: Option<StatusReport>,
     /// Takes the place of the item's result.
     pub result: Option<WorkResult>,
     /// Takes the place of the item's question with this id, or is a new one. Turns are only ever
@@ -100,6 +105,7 @@ impl Change {
             expected,
             progress: None,
             status: None,
+            observed: None,
             result: None,
             question: None,
             edit: None,

@@ -6,15 +6,15 @@ use plumage_backend_app::{
     ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
     ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
     ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage, RequestContext,
-    SaveProgress, SetPrice, Submission, SubmitItem, ThreadStore, Tracker, UsageStore, WithdrawItem,
-    WithdrawQuestion,
+    SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem, ThreadStore, Tracker,
+    UsageStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CommitId, ItemName, Line, Phase, PlumeName, Prose, QuestionId, Remark,
-    Tag, Title, UnixMillis,
+    StatusSource, Tag, Title, UnixMillis,
 };
 use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_server::BoardService;
@@ -115,26 +115,78 @@ struct Progress {
     note: ProgressNote,
 }
 
+fn note(
+    reader: &mut Reader,
+    done: &str,
+    learned: &str,
+    left: &str,
+    branch: &str,
+    commit: &str,
+) -> Option<ProgressNote> {
+    let done = reader.one("done", Prose::parse(done));
+    let learned = reader.optional("learned", learned, Prose::parse);
+    let left = reader.optional("left", left, Prose::parse);
+    let branch = reader.optional("branch", branch, BranchName::parse);
+    let commit = reader.optional("commit", commit, CommitId::parse);
+    done.map(|done| ProgressNote {
+        done,
+        learned,
+        left,
+        branch,
+        commit,
+    })
+}
+
 fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
     let mut reader = Reader::default();
     let item = reader.one("name", ItemName::parse(&request.name));
     let plume = reader.one("plume", PlumeName::parse(&request.plume));
-    let done = reader.one("done", Prose::parse(&request.done));
-    let learned = reader.optional("learned", &request.learned, Prose::parse);
-    let left = reader.optional("left", &request.left, Prose::parse);
-    let branch = reader.optional("branch", &request.branch, BranchName::parse);
-    let commit = reader.optional("commit", &request.commit, CommitId::parse);
-    match (item, plume, done) {
-        (Some(item), Some(plume), Some(done)) if reader.violations.is_empty() => Ok(Progress {
+    let note = note(
+        &mut reader,
+        &request.done,
+        &request.learned,
+        &request.left,
+        &request.branch,
+        &request.commit,
+    );
+    match (item, plume, note) {
+        (Some(item), Some(plume), Some(note)) if reader.violations.is_empty() => {
+            Ok(Progress { item, plume, note })
+        }
+        _ => Err(status::invalid(&reader.violations)),
+    }
+}
+
+struct Splitting {
+    item: ItemName,
+    plume: PlumeName,
+    parts: Vec<NewItem>,
+    note: ProgressNote,
+}
+
+fn splitting(request: &pb::SplitItemRequest) -> Result<Splitting, Status> {
+    let mut reader = Reader::default();
+    let item = reader.one("name", ItemName::parse(&request.name));
+    let plume = reader.one("plume", PlumeName::parse(&request.plume));
+    let note = note(
+        &mut reader,
+        &request.done,
+        &request.learned,
+        &request.left,
+        &request.branch,
+        &request.commit,
+    );
+    let parts = request
+        .parts
+        .iter()
+        .map(new_item)
+        .collect::<Result<Vec<_>, _>>()?;
+    match (item, plume, note) {
+        (Some(item), Some(plume), Some(note)) if reader.violations.is_empty() => Ok(Splitting {
             item,
             plume,
-            note: ProgressNote {
-                done,
-                learned,
-                left,
-                branch,
-                commit,
-            },
+            parts,
+            note,
         }),
         _ => Err(status::invalid(&reader.violations)),
     }
@@ -143,6 +195,7 @@ fn progress(request: &pb::SaveProgressRequest) -> Result<Progress, Status> {
 struct Reported {
     item: ItemName,
     plume: PlumeName,
+    source: StatusSource,
     phase: Phase,
     line: Line,
     issue: Option<Line>,
@@ -155,11 +208,15 @@ fn reported(request: &pb::ReportStatusRequest) -> Result<Reported, Status> {
     let line = reader.one("line", Line::parse(&request.line));
     let issue = reader.optional("issue", &request.issue, Line::parse);
     let phase = reader.one("phase", wire::phase(request.phase));
-    match (item, plume, line, phase) {
-        (Some(item), Some(plume), Some(line), Some(phase)) if reader.violations.is_empty() => {
+    let source = reader.one("source", wire::status_source(request.source));
+    match (item, plume, line, phase, source) {
+        (Some(item), Some(plume), Some(line), Some(phase), Some(source))
+            if reader.violations.is_empty() =>
+        {
             Ok(Reported {
                 item,
                 plume,
+                source,
                 phase,
                 line,
                 issue,
@@ -407,6 +464,48 @@ where
         }))
     }
 
+    async fn suggest_item(
+        &self,
+        request: Request<pb::SuggestItemRequest>,
+    ) -> Result<Response<pb::SuggestItemResponse>, Status> {
+        let new = new_item(&request.into_inner().item.unwrap_or_default())?;
+        let item = SuggestItem {
+            store: &*self.store,
+            clock: &*self.clock,
+            default_checks: &self.default_checks,
+        }
+        .run(new)
+        .await
+        .map_err(|error| status::add(&error))?;
+        Ok(Response::new(pb::SuggestItemResponse {
+            item: Some(wire::item(&item)),
+        }))
+    }
+
+    async fn split_item(
+        &self,
+        request: Request<pb::SplitItemRequest>,
+    ) -> Result<Response<pb::SplitItemResponse>, Status> {
+        let Splitting {
+            item,
+            plume,
+            parts,
+            note,
+        } = splitting(request.get_ref())?;
+        let split = SplitItem {
+            store: &*self.store,
+            clock: &*self.clock,
+            default_checks: &self.default_checks,
+        }
+        .run(&item, &plume, parts, &note)
+        .await
+        .map_err(|error| status::split(&error))?;
+        Ok(Response::new(pb::SplitItemResponse {
+            parent: Some(wire::item(&split.parent)),
+            parts: split.parts.iter().map(wire::item).collect(),
+        }))
+    }
+
     async fn claim_item(
         &self,
         request: Request<pb::ClaimItemRequest>,
@@ -543,6 +642,7 @@ where
         let Reported {
             item,
             plume,
+            source,
             phase,
             line,
             issue,
@@ -551,7 +651,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&item, &plume, phase, &line, issue.as_ref())
+        .run(&item, &plume, source, phase, &line, issue.as_ref())
         .await
         .map_err(|error| status::report_status(&error))?;
         Ok(Response::new(pb::ReportStatusResponse {}))

@@ -26,6 +26,7 @@ struct Entry {
     item: Item,
     progress: Vec<ProgressEntry>,
     status: Option<StatusReport>,
+    observed: Option<StatusReport>,
     result: Option<WorkResult>,
     questions: Vec<Question>,
     edits: Vec<ItemEdit>,
@@ -44,6 +45,7 @@ impl Entry {
             item: self.item.clone(),
             progress: self.progress.clone(),
             status: self.status.clone(),
+            observed: self.observed.clone(),
             result: self.result.clone(),
             questions: self.questions.clone(),
             edits: self.edits.clone(),
@@ -166,6 +168,7 @@ impl InMemoryItemStore {
                 item: item.clone(),
                 progress: Vec::new(),
                 status: None,
+                observed: None,
                 result: None,
                 questions: Vec::new(),
                 edits: Vec::new(),
@@ -295,11 +298,12 @@ fn applied(
         if before.as_ref().map(|entry| entry.revision) != change.expected {
             return Err(UpdateError::Stale);
         }
-        let (progress, status, result, mut questions, edits) =
+        let (progress, status, observed, result, mut questions, edits) =
             before.map_or_else(Default::default, |entry| {
                 (
                     entry.progress,
                     entry.status,
+                    entry.observed,
                     entry.result,
                     entry.questions,
                     entry.edits,
@@ -320,6 +324,7 @@ fn applied(
                     .chain(change.progress.clone())
                     .collect(),
                 status: change.status.clone().or(status),
+                observed: change.observed.clone().or(observed),
                 result: change.result.clone().or(result),
                 questions,
                 edits: edits.into_iter().chain(change.edit.clone()).collect(),

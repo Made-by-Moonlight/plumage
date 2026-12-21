@@ -22,7 +22,7 @@ pub use cost::{
 pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
-    SharedDesign, WorkResult,
+    SharedDesign, ShownStatus, StatusRow, WorkResult,
 };
 pub use guarded::Guarded;
 pub use lineage::{

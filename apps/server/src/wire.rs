@@ -14,7 +14,8 @@ use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
-    ReworkReason, Ruling, SessionCost, Tag, ThreadId, TokenUsage, UnixMillis, Verdict, VerifyWhen,
+    ReworkReason, Ruling, SessionCost, StatusSource, Tag, ThreadId, TokenUsage, UnixMillis,
+    Verdict, VerifyWhen,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -348,6 +349,7 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
         links: Some(links(&detail.item.links)),
         progress: detail.progress.iter().map(progress).collect(),
         status: detail.status.as_ref().map(status),
+        observed: detail.observed.as_ref().map(status),
         result: detail.result.as_ref().map(result),
         questions: detail.questions.iter().map(question).collect(),
         decision: view.decision.as_ref().map(decision),
@@ -543,6 +545,26 @@ pub fn edited_level(raw: i32) -> Result<Option<ItemLevel>, impl Display> {
         pb::ItemLevel::Standard => Some(ItemLevel::Standard),
         pb::ItemLevel::Deep => Some(ItemLevel::Deep),
     })
+}
+
+pub fn status_source(raw: i32) -> Result<StatusSource, impl Display> {
+    enum Unsaid {
+        Source,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Source => f.write_str("say the source: reported or observed"),
+            }
+        }
+    }
+    match pb::StatusSource::try_from(raw) {
+        Ok(pb::StatusSource::Unspecified | pb::StatusSource::Reported) => {
+            Ok(StatusSource::Reported)
+        }
+        Ok(pb::StatusSource::Observed) => Ok(StatusSource::Observed),
+        Err(_) => Err(Unsaid::Source),
+    }
 }
 
 pub fn phase(raw: i32) -> Result<Phase, impl Display> {

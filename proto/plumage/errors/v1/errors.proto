@@ -114,4 +114,7 @@ enum ErrorReason {
   // A rework was asked for work that is not built, did not pass its verification, or was reworked
   // since.
   ERROR_REASON_NOT_VERIFIED = 51;
+  // A split was refused for what it asks: nothing to split into, a name given twice, a part that is
+  // not work or has no checks or outcome, or links that loop. The status message says which.
+  ERROR_REASON_SPLIT_REFUSED = 52;
 }
