@@ -84,6 +84,8 @@ jobs:
           cache: false
       - run: just package aarch64-apple-darwin
       - run: just package-app
+      - name: Run the tray for 10 seconds
+        run: tools/release/run-tray-on-mac.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: macos
