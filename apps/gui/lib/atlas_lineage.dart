@@ -176,6 +176,8 @@ class LineageLayout {
   final List<PositionedItem> verifications;
   final List<LineageEdge> edges;
 
+  double get plumeColumnX => width * 0.92;
+
   static const double minCanvasWidth = 620;
   static const double headerOffsetY = 58;
   static const double rowPitch = 76;
@@ -189,8 +191,8 @@ class LineageLayout {
   }) {
     final width = math.max(availableWidth, minCanvasWidth);
     final decisionX = width * 0.17;
-    final workX = width * 0.50;
-    final verificationX = width * 0.83;
+    final workX = width * 0.43;
+    final verificationX = width * 0.72;
 
     final workByName = {for (final item in lineage.work) item.name: item};
     final verificationByName = {
@@ -425,9 +427,11 @@ class LineageGraphCanvas extends StatefulWidget {
     required this.lineage,
     required this.selection,
     required this.onSelect,
+    this.holders = const {},
   });
 
   final LineageDto lineage;
+  final Map<String, String> holders;
   final LineageSelection? selection;
   final ValueChanged<LineageSelection> onSelect;
 
@@ -575,6 +579,23 @@ class _LineageGraphCanvasState extends State<LineageGraphCanvas> {
                                 centerX: layout.verificationColumnX,
                                 width: labelWidth,
                               ),
+                              _ColumnHeading(
+                                label: 'Plumes',
+                                centerX: layout.plumeColumnX,
+                                width: labelWidth * 0.6,
+                              ),
+                              for (final entry in layout.work)
+                                if (widget.holders[entry.node.name] != null)
+                                  _PlumeMark(
+                                    key: Key(
+                                      'lineage-plume-${entry.node.name}',
+                                    ),
+                                    plume: widget.holders[entry.node.name]!,
+                                    from: entry.center.dx,
+                                    to: layout.plumeColumnX,
+                                    y: entry.center.dy,
+                                    colors: colors,
+                                  ),
                               for (final entry in layout.decisions)
                                 _DecisionNodeWidget(
                                   key: Key('lineage-decision-${entry.node.id}'),
@@ -746,6 +767,63 @@ class LineageEdgesPainter extends CustomPainter {
       edges != oldDelegate.edges ||
       colors != oldDelegate.colors ||
       highlightedIds != oldDelegate.highlightedIds;
+}
+
+class _PlumeMark extends StatelessWidget {
+  const _PlumeMark({
+    super.key,
+    required this.plume,
+    required this.from,
+    required this.to,
+    required this.y,
+    required this.colors,
+  });
+
+  final String plume;
+  final double from;
+  final double to;
+  final double y;
+  final PlumageColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = colors.areaColor(
+      plume.codeUnits.fold(0, (sum, unit) => sum + unit),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: from,
+          top: y,
+          width: to - from,
+          height: 1,
+          child: ColoredBox(color: colors.edge.withValues(alpha: 0.6)),
+        ),
+        Positioned(
+          left: to - 40,
+          top: y - 24,
+          width: 80,
+          child: Text(
+            plume,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: colors.textMuted, fontSize: 11),
+          ),
+        ),
+        Positioned(
+          left: to - 5,
+          top: y - 5,
+          width: 10,
+          height: 10,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _ColumnHeading extends StatelessWidget {

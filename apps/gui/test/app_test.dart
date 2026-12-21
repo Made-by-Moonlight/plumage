@@ -1614,7 +1614,7 @@ void main() {
 
       await tester.tap(find.text('Focus'));
       await tester.pumpAndSettle();
-      expect(desk.calls, ['focus auth']);
+      expect(desk.calls, ['focus auth', 'lineage']);
       expect(
         find.text('Everything one area touches, two steps out'),
         findsOneWidget,
@@ -1623,7 +1623,7 @@ void main() {
 
       await tester.tap(find.text('Lineage'));
       await tester.pumpAndSettle();
-      expect(desk.calls, ['focus auth', 'lineage']);
+      expect(desk.calls, ['focus auth', 'lineage', 'lineage']);
       expect(find.text('From decisions to verified work'), findsOneWidget);
       expect(find.text('Decisions'), findsOneWidget);
       expect(find.text('Work'), findsOneWidget);

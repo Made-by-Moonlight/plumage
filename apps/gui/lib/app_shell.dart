@@ -163,6 +163,8 @@ class _AppShellState extends State<AppShell> {
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
                       board: widget.board,
                       onDiscuss: discuss,
+                      onShowItems: () =>
+                          setState(() => section = Section.board),
                       desk: widget.atlasDesk,
                       design: widget.design,
                       onOpenDesign: openDesign,
