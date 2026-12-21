@@ -16,8 +16,8 @@ use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::remote::Repository;
 use crate::wire::{
-    CheckRunsResponse, CombinedStatus, MergeResponse, PullRequestSummary, RepositoryInfo,
-    aggregate_ci, decode_json,
+    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, MergeResponse, PullRequestSummary,
+    RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
 
 #[derive(Debug, Clone)]
@@ -74,6 +74,70 @@ impl GithubForge {
             .await
             .map_err(|failure| map_ci_failure(failure, commit))?;
         decode_json(&endpoint, &stdout).map_err(ci_unavailable)
+    }
+
+    async fn is_stranded(
+        &self,
+        parsed: &Repository,
+        run: &CheckRun,
+        commit: &CommitId,
+    ) -> Result<bool, ReadCiError> {
+        let Some(id) = run.id.filter(|_| run.cancelled()) else {
+            return Ok(false);
+        };
+        let endpoint = format!("{}/check-runs/{id}/annotations", parsed.api_prefix());
+        let stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &endpoint,
+                ["-X", "GET", endpoint.as_str(), "-f", "per_page=100"],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let annotations: Vec<Annotation> =
+            decode_json(&endpoint, &stdout).map_err(ci_unavailable)?;
+        Ok(has_no_runner_annotation(&annotations))
+    }
+
+    async fn rerun_stranded(
+        &self,
+        parsed: &Repository,
+        runs: Vec<CheckRun>,
+        commit: &CommitId,
+    ) -> Result<Vec<CheckRun>, ReadCiError> {
+        let mut kept = Vec::new();
+        let mut workflow_runs: Vec<u64> = Vec::new();
+        for run in runs {
+            if self.is_stranded(parsed, &run, commit).await? {
+                workflow_runs.extend(run.workflow_run());
+            } else {
+                kept.push(run);
+            }
+        }
+        workflow_runs.sort_unstable();
+        workflow_runs.dedup();
+        for workflow_run in &workflow_runs {
+            let endpoint = format!(
+                "{}/actions/runs/{workflow_run}/rerun-failed-jobs",
+                parsed.api_prefix()
+            );
+            match self
+                .gh
+                .api(&parsed.host, &endpoint, ["-X", "POST", endpoint.as_str()])
+                .await
+            {
+                Ok(_)
+                | Err(GhFailure::Api {
+                    status: 403 | 409, ..
+                }) => {}
+                Err(failure) => return Err(map_ci_failure(failure, commit)),
+            }
+        }
+        if !workflow_runs.is_empty() {
+            kept.push(CheckRun::queued());
+        }
+        Ok(kept)
     }
 
     async fn find_existing_pull(
@@ -272,7 +336,8 @@ impl Forge for GithubForge {
 
     async fn ci_at(&self, repo: &RepoSource, commit: &CommitId) -> Result<CiState, ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
-        let check_runs = self.read_check_runs(&parsed, commit).await?;
+        let check_runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let check_runs = self.rerun_stranded(&parsed, check_runs, commit).await?;
 
         let status_endpoint = format!("{}/commits/{}/status", parsed.api_prefix(), commit);
         let status_stdout = self
@@ -287,7 +352,7 @@ impl Forge for GithubForge {
         let combined: CombinedStatus =
             decode_json(&status_endpoint, &status_stdout).map_err(ci_unavailable)?;
 
-        Ok(aggregate_ci(&check_runs.into_runs(), &combined))
+        Ok(aggregate_ci(&check_runs, &combined))
     }
 
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {

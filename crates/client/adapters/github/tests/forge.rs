@@ -563,6 +563,53 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn ci_at_reruns_jobs_cancelled_for_want_of_a_runner_and_keeps_waiting() {
+        let runs = r#"[{"total_count":2,"check_runs":[{"id":5,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1"},{"id":6,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/2"}]}]"#;
+        let stranded = r#"[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(stranded),
+            RecordedReply::ok(stranded),
+            RecordedReply::ok("{}"),
+            RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
+        ]);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Pending
+        );
+
+        let calls = gh.calls();
+        assert_eq!(
+            calls[3],
+            vec![
+                "api".to_owned(),
+                "--hostname".to_owned(),
+                "github.com".to_owned(),
+                "-X".to_owned(),
+                "POST".to_owned(),
+                "repos/plumage-dev/plumage/actions/runs/900/rerun-failed-jobs".to_owned(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn ci_at_counts_a_job_cancelled_for_another_reason_as_failed() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"id":5,"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1"}]}]"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(r#"[{"message":"Canceling since a higher priority run exists"}]"#),
+            RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
+        ]);
+
+        assert_eq!(
+            gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
+            CiState::Failed
+        );
+        assert_eq!(gh.calls().len(), 3);
+    }
+
+    #[tokio::test]
     async fn rerun_failed_requests_each_failed_check_suite_once() {
         let runs = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"success","check_suite":{"id":78}},{"status":"completed","conclusion":"timed_out","check_suite":{"id":79}}]}]"#;
         let gh = FakeGh::replaying(&[
