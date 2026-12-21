@@ -253,6 +253,72 @@ impl GithubForge {
             message,
         })
     }
+
+    async fn require_clean(
+        &self,
+        repo: &Repository,
+        number: u64,
+        expected_head: &CommitId,
+    ) -> Result<(), MergeError> {
+        let pull = self.fetch_pull_for_merge(repo, number).await?;
+        if pull.is_merged() {
+            return Err(MergeError::AlreadyMerged);
+        }
+        let actual_head = pull.head_commit().map_err(merge_unavailable)?;
+        if actual_head != *expected_head {
+            return Err(MergeError::HeadMoved {
+                now_at: actual_head,
+            });
+        }
+        if !pull.is_open() {
+            return Err(MergeError::NotClean {
+                state: pull.state.clone(),
+            });
+        }
+        match pull.mergeable_state.as_deref() {
+            Some(state) if state.eq_ignore_ascii_case("clean") => Ok(()),
+            Some(state) if state.eq_ignore_ascii_case("behind") => {
+                self.update_branch(repo, number, expected_head).await?;
+                Err(MergeError::Behind)
+            }
+            Some(state) if state.eq_ignore_ascii_case("dirty") => Err(MergeError::Conflict),
+            None => Err(MergeError::Computing),
+            Some(state) if state.eq_ignore_ascii_case("unknown") => Err(MergeError::Computing),
+            Some(state) => Err(MergeError::NotClean {
+                state: state.to_owned(),
+            }),
+        }
+    }
+
+    async fn update_branch(
+        &self,
+        repo: &Repository,
+        number: u64,
+        expected_head: &CommitId,
+    ) -> Result<(), MergeError> {
+        let endpoint = format!("{}/pulls/{number}/update-branch", repo.api_prefix());
+        let head_field = format!("expected_head_sha={expected_head}");
+        let updated = self
+            .gh
+            .api(
+                &repo.host,
+                &endpoint,
+                ["-X", "PUT", endpoint.as_str(), "-f", head_field.as_str()],
+            )
+            .await;
+        match updated {
+            Ok(_) => Ok(()),
+            Err(GhFailure::Api {
+                status: 422,
+                endpoint,
+                message,
+                errors: _,
+            }) => Err(self
+                .diagnose_merge_refusal(repo, number, expected_head, 422, endpoint, message)
+                .await),
+            Err(failure) => Err(map_merge_failure(failure)),
+        }
+    }
 }
 
 impl Forge for GithubForge {
@@ -322,6 +388,7 @@ impl Forge for GithubForge {
             MergeMethod::Squash => "merge_method=squash",
         };
         let parsed = Repository::parse(&repo.remote).map_err(merge_unavailable)?;
+        self.require_clean(&parsed, number, head).await?;
         let endpoint = format!("{}/pulls/{number}/merge", parsed.api_prefix());
         let sha_field = format!("sha={head}");
         let merged = self
