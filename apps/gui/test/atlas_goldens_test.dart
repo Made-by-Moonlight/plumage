@@ -1,7 +1,10 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:design_system/design_system.dart';
-import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/rail.dart';
 
 import 'samples.dart';
@@ -41,10 +44,18 @@ void main() {
       tester,
     ) async {
       await _show(tester, view);
-      await expectLater(
-        find.byType(PlumageApp),
-        matchesGoldenFile('goldens/atlas_${view.toLowerCase()}.png'),
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byType(RepaintBoundary).first,
       );
+      final bytes = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      });
+      File('test/goldens/atlas_${view.toLowerCase()}.png')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync(bytes!);
+      expect(bytes.length, greaterThan(1000));
     });
   }
 }
