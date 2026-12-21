@@ -1101,6 +1101,70 @@ void main() {
       expect(composed(tester), '');
     });
 
+    testWidgets('Enter sends, Shift+Enter adds a line, IME composition holds', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeDesk();
+      await tester.pumpWidget(
+        app(
+          design: designWith([
+            thread(),
+            thread(
+              id: 'big-picture',
+              title: 'The big picture',
+              drafts: const [],
+              bigPicture: true,
+            ),
+          ]),
+          desk: desk,
+        ),
+      );
+      await openDesign(tester);
+      expect(
+        find.text('Enter sends. Shift+Enter adds a line.'),
+        findsOneWidget,
+      );
+      await tester.enterText(composer, 'First line');
+      await tester.showKeyboard(composer);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(desk.calls.where((one) => one.startsWith('say')), isEmpty);
+
+      final controller = tester.widget<TextField>(composer).controller!;
+      controller.value = const TextEditingValue(
+        text: 'nihon',
+        selection: TextSelection.collapsed(offset: 5),
+        composing: TextRange(start: 0, end: 5),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(desk.calls.where((one) => one.startsWith('say')), isEmpty);
+
+      controller.value = const TextEditingValue(
+        text: 'Sent by enter',
+        selection: TextSelection.collapsed(offset: 13),
+      );
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(desk.calls.last, 'say plume-identity Sent by enter');
+      expect(composed(tester), '');
+
+      await tester.tap(find.text('The big picture').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(composer, 'Big one');
+      await tester.showKeyboard(composer);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(desk.calls.last, 'say big-picture Big one');
+    });
+
     testWidgets(
       'a decision is worded anew and its earlier wording stays visible',
       (tester) async {

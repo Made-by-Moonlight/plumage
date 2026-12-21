@@ -1298,10 +1298,25 @@ class Composer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    void sendUnlessComposing() {
+      if (text.value.composing.isValid && !text.value.composing.isCollapsed) {
+        return;
+      }
+      if (isBusy || text.text.trim().isEmpty) {
+        return;
+      }
+      onSay();
+    }
+
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.enter, control: true): onSay,
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true): onSay,
+        const SingleActivator(LogicalKeyboardKey.enter): sendUnlessComposing,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter):
+            sendUnlessComposing,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true):
+            sendUnlessComposing,
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true):
+            sendUnlessComposing,
       },
       child: Container(
         margin: const EdgeInsets.fromLTRB(28, 0, 28, 20),
@@ -1329,6 +1344,10 @@ class Composer extends StatelessWidget {
                   hintStyle: TextStyle(color: colors.textMuted),
                   border: InputBorder.none,
                 ),
+              ),
+              Text(
+                'Enter sends. Shift+Enter adds a line.',
+                style: TextStyle(color: colors.textMuted, fontSize: 12),
               ),
               const SizedBox(height: 8),
               Wrap(
