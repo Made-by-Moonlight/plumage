@@ -32,6 +32,13 @@ impl Phase {
     }
 }
 
+/// Who a status line comes from: the plume that holds the item, or the roost watching it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusSource {
+    Reported,
+    Observed,
+}
+
 #[cfg(test)]
 mod tests {
     use super::Phase;

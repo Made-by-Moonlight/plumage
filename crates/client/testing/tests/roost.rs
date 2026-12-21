@@ -414,6 +414,156 @@ mod roost {
         assert_eq!(world.0.harnesses.launches()[0].harness.name, "codex");
     }
 
+    fn built_on_claude(world: &World) {
+        let workspaces = &world.0.workspaces;
+        let commit = workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+            .unwrap();
+        let barn = plume("barn");
+        let submission = Submission {
+            summary: prose("Done."),
+            final_commit: Some(commit),
+        };
+        block_on(world.0.board.claim(&name("a"), &barn)).unwrap();
+        block_on(world.0.board.submit(&name("a"), &barn, &submission)).unwrap();
+        let built = plumage_client_app::RunReport {
+            session: "built".to_owned(),
+            started_at: plumage_kernel::UnixMillis::new(1),
+            harness: "claude".to_owned(),
+            model: Some("sonnet".to_owned()),
+            tokens: None,
+        };
+        block_on(world.0.board.report_usage(&name("a"), &barn, &built)).unwrap();
+        world.0.board.finish(&name("a"));
+        world.add_verification("verify-a", Some("a"));
+    }
+
+    #[test]
+    fn a_verification_never_runs_on_a_harness_that_built_the_work() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.every_agent(builder());
+
+        world.doing_after(HOUR);
+
+        let launches = world.0.harnesses.launches();
+        let names: Vec<_> = launches
+            .iter()
+            .map(|one| one.harness.name.as_str())
+            .collect();
+        assert!(names.contains(&"antigravity"), "{names:?}");
+        assert!(!names.contains(&"claude"), "{names:?}");
+    }
+
+    #[test]
+    fn a_verification_always_starts_a_fresh_session() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.every_agent(builder());
+        let mut record = world.record();
+        record.conversation = Some(plumage_client_app::Conversation {
+            session: plumage_client_app::SessionId::new("earlier"),
+            item: name("verify-a"),
+            submitted: false,
+        });
+        plumage_client_app::PlumeRecords::store(&world.0.records, &record).unwrap();
+
+        world.doing_after(HOUR);
+
+        let launches = world.0.harnesses.launches();
+        assert_ne!(launches.len(), 0);
+        assert!(launches.iter().all(|one| one.resume.is_none()));
+    }
+
+    #[test]
+    fn a_verification_of_a_rework_never_runs_on_the_harness_that_built_the_first_attempt() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        let draft = Draft {
+            name: name("a-rework-1"),
+            title: Title::parse("Rotate plume tokens daily").unwrap(),
+            verifies: None,
+            level: plumage_kernel::ItemLevel::Standard,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some("It works.".parse().unwrap()),
+                repo: Some(repo()),
+                ..Brief::default()
+            },
+            links: Links {
+                reworks: Some(name("a")),
+                ..Links::default()
+            },
+        };
+        block_on(world.0.board.add(&draft)).unwrap();
+        let barn = plume("barn");
+        let commit = world
+            .0
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "again", "done")
+            .unwrap();
+        block_on(world.0.board.claim(&name("a-rework-1"), &barn)).unwrap();
+        let submission = Submission {
+            summary: prose("Done."),
+            final_commit: Some(commit),
+        };
+        block_on(
+            world
+                .0
+                .board
+                .submit(&name("a-rework-1"), &barn, &submission),
+        )
+        .unwrap();
+        let built = plumage_client_app::RunReport {
+            session: "again".to_owned(),
+            started_at: plumage_kernel::UnixMillis::new(2),
+            harness: "codex".to_owned(),
+            model: None,
+            tokens: None,
+        };
+        block_on(
+            world
+                .0
+                .board
+                .report_usage(&name("a-rework-1"), &barn, &built),
+        )
+        .unwrap();
+        world.0.board.finish(&name("a-rework-1"));
+        world.add_verification("verify-a-rework-1", Some("a-rework-1"));
+        world.0.harnesses.every_agent(builder());
+
+        world.doing_after(HOUR);
+
+        let launches = world.0.harnesses.launches();
+        let names: Vec<_> = launches
+            .iter()
+            .filter(|one| !one.builds)
+            .map(|one| one.harness.name.as_str())
+            .collect();
+        assert!(names.contains(&"antigravity"), "{names:?}");
+        assert!(
+            !names.contains(&"claude") && !names.contains(&"codex"),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn a_verification_waits_with_a_reason_when_only_the_builders_harness_is_installed() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.install_only(&["claude"]);
+        world.0.harnesses.every_agent(builder());
+
+        let status = world.doing_after(SECOND);
+
+        assert_eq!(world.sessions(), 0);
+        assert!(
+            held_because(&status).contains("did not build the work"),
+            "{status:?}"
+        );
+        assert_eq!(world.item("verify-a").card.state, CardState::Open);
+    }
+
     #[test]
     fn a_session_tells_the_board_what_its_harness_reported_for_the_item() {
         let world = World::with_item("a");

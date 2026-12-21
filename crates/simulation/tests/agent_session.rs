@@ -8,14 +8,14 @@ mod agent_session {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentSession, Beginning, BoardActions, BoardApi, Draft, FilesKept, Handoff, Inquiry, Job,
-        RemoteAddress, RepoSource, Seat, Standing, SubmitWorkError, Whoami,
+        AgentSession, Beginning, BoardActions, BoardApi, Division, Draft, FilesKept, Handoff,
+        Inquiry, Job, RemoteAddress, RepoSource, Seat, Standing, SubmitWorkError, Whoami,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
-        Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question, RepoName,
-        Statement, Step, Title, UnixMillis, Verdict,
+        CheckCommand, Choice, Choices, CommitId, ItemName, Outcome, PlumeName, Prose, Question,
+        RepoName, Statement, Step, Title, UnixMillis, Verdict,
     };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -336,6 +336,93 @@ mod agent_session {
         session.submit(reasons, Some(verdict)).await.unwrap();
         assert!(matches!(session.standing(), Standing::Judged { .. }));
         (commit, greeting)
+    }
+
+    fn piece(raw: &str, needs: &[&str]) -> Draft {
+        Draft {
+            name: name(raw),
+            title: Title::parse("A piece of the greeting").unwrap(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("The piece exists.").unwrap()),
+                repo: Some(RepoName::parse("greeter").unwrap()),
+                checks: vec![CheckCommand::parse("true").unwrap()],
+                ..Brief::default()
+            },
+            links: Links {
+                needs: needs.iter().map(|need| name(need)).collect(),
+                ..Links::default()
+            },
+            level: plumage_kernel::ItemLevel::Standard,
+        }
+    }
+
+    async fn assigned(session: &mut Session) -> ItemName {
+        match session.whoami().await.unwrap() {
+            Whoami::Assigned(assignment) => assignment.item.card.name,
+            other @ (Whoami::NoWork
+            | Whoami::WorkspaceFailed(_)
+            | Whoami::RemoteUnreachable(_)
+            | Whoami::Done
+            | Whoami::Design(_)) => panic!("expected an item, got {other:?}"),
+        }
+    }
+
+    async fn finish_piece(world: &World, builder: &str, verifier: &str, expected: &str) {
+        let (mut built, folder) = world.session(builder).await;
+        assert_eq!(assigned(&mut built).await, name(expected));
+        std::fs::write(folder.join(expected), expected).unwrap();
+        git(&folder, &["add", "."]);
+        git(&folder, &["commit", "-qm", expected]);
+        built.submit(prose("It is there."), None).await.unwrap();
+        let verification = world.checks_pass(expected, builder).await;
+        let (mut checking, _folder) = world.session(verifier).await;
+        assert_eq!(assigned(&mut checking).await, name(&verification));
+        let verdict = checking.submit(prose("It is there."), Some(Verdict::Pass));
+        verdict.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_split_keeps_the_files_and_the_item_resumes_from_them_once_its_parts_are_done() {
+        let world = World::start();
+        world.add("greeting", None).await;
+        let (mut tawny, folder) = world.session("tawny").await;
+        job(&mut tawny).await;
+        std::fs::write(folder.join("greeting"), "hel").unwrap();
+        let division = Division {
+            parts: vec![
+                piece("greeting-word", &[]),
+                piece("greeting-page", &["greeting-word"]),
+            ],
+            note: Handoff {
+                done: prose("Started the word."),
+                learned: None,
+                left: Some(prose("Put the pieces together.")),
+            },
+        };
+        let made = tawny.split(division).await.unwrap();
+        assert_eq!(made, [name("greeting-word"), name("greeting-page")]);
+        assert!(matches!(tawny.standing(), Standing::Split { .. }));
+        let split = world.item("greeting").await;
+        assert_eq!(split.card.state, CardState::Open);
+        assert_eq!(split.progress.len(), 1);
+        assert!(split.progress[0].branch.is_some());
+        let first_part = world.item("greeting-word").await;
+        assert_eq!(first_part.links.parent, Some(name("greeting")));
+
+        finish_piece(&world, "snowy", "barn", "greeting-word").await;
+        finish_piece(&world, "owl", "wren", "greeting-page").await;
+
+        let (mut resumed, folder) = world.session("kite").await;
+        assert!(matches!(
+            job(&mut resumed).await,
+            Job::Build {
+                beginning: Beginning::Continued(_),
+                ..
+            }
+        ));
+        assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hel");
     }
 
     async fn has_no_work(world: &World, who: &str) -> bool {

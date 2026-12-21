@@ -10,6 +10,15 @@ service BoardService {
   // One item in full, so a plume can pick it up cold.
   rpc GetItem(GetItemRequest) returns (GetItemResponse);
   rpc AddItem(AddItemRequest) returns (AddItemResponse);
+  // A plume puts an item on the board that no plume may take until a person allows it. It has to
+  // meet everything AddItem asks of a new item.
+  rpc SuggestItem(SuggestItemRequest) returns (SuggestItemResponse);
+  // A plume breaks the item it holds into smaller work items, saves its progress note and gives the
+  // item back to wait for them, all in one step: either every part is on the board, the note is in
+  // the log and the claim is released, or nothing changed. Every part is linked to the item as its
+  // parent, and needs an outcome and checks, its own or its repo's default ones. Parts over the
+  // split limits wait for a person to allow them.
+  rpc SplitItem(SplitItemRequest) returns (SplitItemResponse);
   // Picks an item for a plume and claims it. The roost calls this on the plume's behalf when a
   // fresh agent session asks `whoami`; agents never ask for work themselves. A plume that already
   // holds an item gets that one back, its lease left as it was. One session works on one item, which
@@ -393,6 +402,8 @@ message GetItemResponse {
   repeated SharedDesign shared_design = 13;
   // Not set until the plume holding the item reports one.
   StatusReport status = 14;
+  // What the roost running the plume sees it doing. Not set until a roost reports one.
+  StatusReport observed = 15;
 }
 
 // A design thread that sent several items, and what its designers cost altogether.
@@ -493,6 +504,35 @@ message AddItemRequest {
 
 message AddItemResponse {
   Item item = 1;
+}
+
+message SuggestItemRequest {
+  AddItemRequest item = 1;
+}
+
+message SuggestItemResponse {
+  Item item = 1;
+}
+
+message SplitItemRequest {
+  string name = 1;
+  string plume = 2;
+  // The parts, in order. Each is work: `verifies` stays empty, and `links.parent` is set by the server.
+  repeated AddItemRequest parts = 3;
+  // What has been done so far. The only part that must be given.
+  string done = 4;
+  string learned = 5;
+  string left = 6;
+  // Where the unfinished work is kept.
+  string branch = 7;
+  string commit = 8;
+}
+
+message SplitItemResponse {
+  // The item that was split, now waiting for its parts.
+  Item parent = 1;
+  // The parts, in the order given.
+  repeated Item parts = 2;
 }
 
 message ClaimItemRequest {
@@ -640,6 +680,14 @@ message ReportStatusRequest {
   string line = 4;
   // One line on what is in the way. Left out when nothing is.
   string issue = 5;
+  // Left out by plumes reporting for themselves.
+  StatusSource source = 6;
+}
+
+enum StatusSource {
+  STATUS_SOURCE_UNSPECIFIED = 0;
+  STATUS_SOURCE_REPORTED = 1;
+  STATUS_SOURCE_OBSERVED = 2;
 }
 
 message ReportStatusResponse {}

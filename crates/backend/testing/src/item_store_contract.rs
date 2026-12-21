@@ -249,7 +249,7 @@ async fn keeps_the_last_status<S: ItemStore>(
     store: &S,
     item: &Item,
     from: Revision,
-) -> Result<StatusReport, Breach> {
+) -> Result<(StatusReport, StatusReport), Breach> {
     let said = |phase, line: &str, issue: Option<&str>, at| -> Result<StatusReport, Breach> {
         Ok(StatusReport {
             by: plume("tawny")?,
@@ -279,7 +279,17 @@ async fn keeps_the_last_status<S: ItemStore>(
             "keeps a status",
         )?;
     }
-    Ok(last)
+    let seen = said(Phase::Building, "Editing a file.", None, 40)?;
+    must(
+        store
+            .apply(&[Change {
+                observed: Some(seen.clone()),
+                ..Change::to(item.clone(), Some(from.next().next()))
+            }])
+            .await,
+        "keeps what the roost saw",
+    )?;
+    Ok((last, seen))
 }
 
 async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
@@ -298,6 +308,7 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         item: gamma.clone(),
         progress: Vec::new(),
         status: None,
+        observed: None,
         result: None,
         questions: Vec::new(),
         edits: Vec::new(),
@@ -367,12 +378,14 @@ async fn keeps_history<S: ItemStore>(store: &S) -> Result<(), Breach> {
         "updates at the expected revision",
     )?;
 
-    let last_status = Box::pin(keeps_the_last_status(store, &released, at.next())).await?;
+    let (last_status, last_observed) =
+        Box::pin(keeps_the_last_status(store, &released, at.next())).await?;
     let full = detail_of(store, &released, "keeps progress and the result").await?;
     let expected = Detail {
         item: released,
         progress: vec![first_entry, last_entry],
         status: Some(last_status),
+        observed: Some(last_observed),
         result: Some(result),
         questions: Vec::new(),
         edits: Vec::new(),
@@ -781,6 +794,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
             },
             progress: Vec::new(),
             status: None,
+            observed: None,
             result: None,
             questions: Vec::new(),
             edits: Vec::new(),

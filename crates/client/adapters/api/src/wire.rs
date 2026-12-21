@@ -2,21 +2,21 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Asking, Assignee, CheckReport, ItemChanges, ModelPrice, PriceChange, ProgressNote, Questions,
-    RunReport, StatusSaid,
+    Asking, Assignee, CheckReport, Draft, ItemChanges, ModelPrice, PriceChange, ProgressNote,
+    Questions, RunReport, Splitting, StatusSaid,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, WorkResult,
+    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Craft, Decision, DecisionId, FieldChange, IssueRef, IssueRefError, ItemCost,
     ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening, Outcome,
     Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag,
-    TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen,
-    Withdrawal,
+    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
+    Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyWhen, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -48,6 +48,8 @@ pub enum WireError {
     },
     #[error("a session of the item has no price or word that it has none")]
     MissingPrice,
+    #[error("a status has no phase")]
+    MissingPhase,
     #[error("the response has no model price")]
     MissingModelPrice,
     #[error("`{field}` holds an invalid issue link")]
@@ -571,6 +573,8 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(progress)
             .collect::<Result<_, _>>()?,
+        reported: response.status.as_ref().map(shown_status).transpose()?,
+        observed: response.observed.as_ref().map(shown_status).transpose()?,
         result: response.result.as_ref().map(result).transpose()?,
         questions: response
             .questions
@@ -606,6 +610,27 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 })
             })
             .collect::<Result<_, WireError>>()?,
+    })
+}
+
+fn shown_status(sent: &pb::StatusReport) -> Result<ShownStatus, WireError> {
+    let phase = match pb::Phase::try_from(sent.phase) {
+        Ok(pb::Phase::Reading) => Phase::Reading,
+        Ok(pb::Phase::Building) => Phase::Building,
+        Ok(pb::Phase::Checking) => Phase::Checking,
+        Ok(pb::Phase::Stuck) => Phase::Stuck,
+        Ok(pb::Phase::Finishing) => Phase::Finishing,
+        Ok(pb::Phase::Unspecified) | Err(_) => return Err(WireError::MissingPhase),
+    };
+    Ok(ShownStatus {
+        plume: PlumeName::parse(&sent.plume).map_err(|source| WireError::BadName {
+            field: "status.plume",
+            source,
+        })?,
+        at: UnixMillis::new(sent.at_ms),
+        phase,
+        line: text("status.line", Line::parse)(&sent.line)?,
+        issue: given(&sent.issue, text("status.issue", Line::parse))?,
     })
 }
 
@@ -805,6 +830,40 @@ pub fn release_reason(reason: ReleaseReason) -> pb::ReleaseReason {
     }
 }
 
+pub fn add_item_request(draft: &Draft) -> pb::AddItemRequest {
+    pb::AddItemRequest {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        verifies: draft
+            .verifies
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
+        tags: draft.tags.iter().map(ToString::to_string).collect(),
+        brief: Some(brief_request(&draft.brief)),
+        links: Some(links_request(&draft.links)),
+        level: item_level(draft.level).into(),
+    }
+}
+
+pub fn split_item_request(
+    name: &ItemName,
+    plume: &PlumeName,
+    splitting: &Splitting,
+) -> pb::SplitItemRequest {
+    let note = &splitting.note;
+    pb::SplitItemRequest {
+        name: name.to_string(),
+        plume: plume.to_string(),
+        parts: splitting.parts.iter().map(add_item_request).collect(),
+        done: note.done.to_string(),
+        learned: sent(note.learned.as_ref()),
+        left: sent(note.left.as_ref()),
+        branch: sent(note.branch.as_ref()),
+        commit: sent(note.commit.as_ref()),
+    }
+}
+
 pub fn save_progress_request(
     name: &ItemName,
     plume: &PlumeName,
@@ -839,6 +898,11 @@ pub fn report_status_request(
         phase: phase.into(),
         line: said.line.to_string(),
         issue: sent(said.issue.as_ref()),
+        source: match said.source {
+            StatusSource::Reported => pb::StatusSource::Reported,
+            StatusSource::Observed => pb::StatusSource::Observed,
+        }
+        .into(),
     }
 }
 
@@ -1052,6 +1116,7 @@ mod tests {
             links: None,
             progress: Vec::new(),
             status: None,
+            observed: None,
             result: None,
             questions: Vec::new(),
             decision: None,
@@ -1197,6 +1262,7 @@ mod tests {
         let full = || pb::GetItemResponse {
             now_ms: 9,
             status: None,
+            observed: None,
             item: Some(item(Some(pb::item::State::Open(pb::Open {})))),
             brief: Some(pb::Brief::default()),
             links: Some(pb::Links::default()),

@@ -191,6 +191,7 @@ pub fn into_design_error(status: Status) -> DesignApiError {
         | ErrorReason::ChecksDiffer
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired
+        | ErrorReason::SplitRefused
         | ErrorReason::NotVerified => design_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -268,6 +269,7 @@ pub fn into_api_error(status: Status) -> BoardApiError {
         ErrorReason::ChecksOnVerification => BoardApiError::ChecksOnVerification,
         ErrorReason::NotSubmitted => BoardApiError::NotSubmitted,
         ErrorReason::ChecksDiffer => BoardApiError::ChecksDiffer,
+        ErrorReason::SplitRefused => BoardApiError::SplitRefused(status.message().to_owned()),
         ErrorReason::NotClaimed => BoardApiError::NotClaimed,
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
         ErrorReason::Contended => BoardApiError::Contended,

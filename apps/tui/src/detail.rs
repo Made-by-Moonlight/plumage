@@ -117,6 +117,8 @@ pub fn item_text(item: &ItemDetail) -> String {
         brief,
         links: _,
         progress,
+        reported: _,
+        observed: _,
         result,
         questions,
         decision,
@@ -135,6 +137,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
         withdrawn_text(card),
         waiting_text(item),
+        status_text(item),
         section(
             "Goal",
             [
@@ -232,6 +235,21 @@ fn cost_text(item: &ItemDetail) -> String {
     section("Cost", runs.chain(total).chain(shared))
 }
 
+fn status_text(item: &ItemDetail) -> String {
+    section(
+        "Status",
+        item.status_rows().into_iter().flat_map(|status| {
+            [
+                Some(format!(
+                    "  {:<14} {}, {} ago\n",
+                    status.label, status.line, status.age
+                )),
+                row("problem", status.problem.as_ref()),
+            ]
+        }),
+    )
+}
+
 fn waiting_text(item: &ItemDetail) -> String {
     let waits = item.waits_for_repos();
     section(
@@ -283,6 +301,9 @@ mod tests {
         UnixMillis, VerifyWhen, Withdrawal,
     };
 
+    use plumage_client_app::ShownStatus;
+    use plumage_kernel::{Line, Phase};
+
     use super::item_text;
     use crate::questions::tests::answered;
 
@@ -316,6 +337,8 @@ mod tests {
             brief: Brief::default(),
             links: Links::default(),
             progress: Vec::new(),
+            reported: None,
+            observed: None,
             result: None,
             questions: Vec::new(),
             decision: None,
@@ -330,6 +353,42 @@ mod tests {
             passed,
             output: Some("2 tests\nran".parse().unwrap()),
         }
+    }
+
+    fn said(phase: Phase, line: &str, issue: Option<&str>, seconds_ago: i64) -> ShownStatus {
+        ShownStatus {
+            plume: PlumeName::parse("tawny").unwrap(),
+            at: UnixMillis::new(120_000 - seconds_ago * 1000),
+            phase,
+            line: Line::parse(line).unwrap(),
+            issue: issue.map(|raw| Line::parse(raw).unwrap()),
+        }
+    }
+
+    #[test]
+    fn shows_the_reported_and_observed_lines_with_ages_and_problems() {
+        let mut item = bare();
+        item.reported = Some(said(Phase::Building, "Writing the job.", None, 90));
+        item.observed = Some(said(Phase::Stuck, "in a tool", Some("gone quiet"), 5));
+
+        let text = item_text(&item);
+
+        assert!(text.contains("Status\n"));
+        assert!(text.contains("reported       building: Writing the job., 1 min ago"));
+        assert!(text.contains("observed       stuck: in a tool, 5 s ago"));
+        assert!(text.contains("problem        gone quiet"));
+    }
+
+    #[test]
+    fn shows_only_the_observed_line_when_the_plume_said_nothing() {
+        let mut item = bare();
+        item.observed = Some(said(Phase::Reading, "between tool calls", None, 2));
+
+        let text = item_text(&item);
+
+        assert!(text.contains("observed       reading: between tool calls, 2 s ago"));
+        assert!(!text.contains("reported"));
+        assert!(!item_text(&bare()).contains("Status"));
     }
 
     #[test]

@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, BoardApi, BoardApiError, CheckReport, ClaimAction, Clock as _,
     DesignApiError, Draft, Edited, ItemChanges, Judgement, ModelPrice, PriceChange, ProgressNote,
-    Questions, Replies, Reply, RunReport, Snapshot, StatusSaid, Submission,
+    Questions, Replies, Reply, RunReport, Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing,
@@ -121,6 +121,66 @@ struct State {
 }
 
 impl State {
+    fn insert(&mut self, draft: &Draft, needs_person: bool) -> Result<Card, BoardApiError> {
+        if draft.verifies.is_none() && draft.brief.outcome.is_none() {
+            return Err(BoardApiError::MissingOutcome);
+        }
+        if self.items.iter().any(|item| item.card.name == draft.name) {
+            return Err(BoardApiError::AlreadyExists);
+        }
+        let card = Card {
+            name: draft.name.clone(),
+            title: draft.title.clone(),
+            kind: match draft.verifies {
+                Some(_) => ItemKind::Verification,
+                None => ItemKind::Work,
+            },
+            level: draft.level,
+            verifies: draft.verifies.clone(),
+            tags: draft.tags.clone(),
+            added_at: self.clock.now(),
+            state: CardState::Open,
+            needs_person,
+            to_explain: None,
+            withdrawn: None,
+            waits_on_withdrawn: Vec::new(),
+            needs: Vec::new(),
+            reworks: None,
+            decided_in: None,
+            decision: None,
+            claimed_before: false,
+            given_up: Vec::new(),
+            after_merge: draft
+                .brief
+                .verify
+                .reason()
+                .cloned()
+                .map(|reason| AfterMerge {
+                    reason,
+                    verified: false,
+                }),
+        };
+        let now = self.clock.now();
+        self.items.push(ItemDetail {
+            sessions: Vec::new(),
+            cost: plumage_kernel::ItemCost::default(),
+            shared_design: Vec::new(),
+            now,
+            card: card.clone(),
+            brief: draft.brief.clone(),
+            links: draft.links.clone(),
+            progress: Vec::new(),
+            reported: None,
+            observed: None,
+            result: None,
+            questions: Vec::new(),
+            decision: None,
+            edits: Vec::new(),
+            repos: Vec::new(),
+        });
+        Ok(card)
+    }
+
     fn has_lapsed(&self, card: &Card) -> bool {
         match (&card.state, self.lease) {
             (
@@ -372,8 +432,23 @@ impl FakeBoardApi {
                 repo,
             })
             .collect();
+        let sessions = state
+            .usage
+            .iter()
+            .filter(|(reported, _, _)| reported == name)
+            .map(|(reported, plume, run)| plumage_client_domain::RunCost {
+                item: Some(reported.clone()),
+                thread: None,
+                plume: plume.clone(),
+                harness: run.harness.clone(),
+                model: run.model.clone(),
+                started_at: run.started_at,
+                tokens: run.tokens,
+                cost: plumage_kernel::SessionCost::NotReported,
+            })
+            .collect();
         Ok(ItemDetail {
-            sessions: Vec::new(),
+            sessions,
             cost: plumage_kernel::ItemCost::default(),
             now,
             card: state.as_seen(&item.card),
@@ -385,61 +460,75 @@ impl FakeBoardApi {
     fn add_now(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         let mut state = self.state();
         state.called("add")?;
-        if draft.verifies.is_none() && draft.brief.outcome.is_none() {
-            return Err(BoardApiError::MissingOutcome);
+        state.insert(draft, false)
+    }
+
+    fn suggest_now(&self, draft: &Draft) -> Result<Card, BoardApiError> {
+        let mut state = self.state();
+        state.called("suggest")?;
+        state.insert(draft, true)
+    }
+
+    fn split_now(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        splitting: &Splitting,
+    ) -> Result<SplitMade, BoardApiError> {
+        let mut state = self.state();
+        state.called("split")?;
+        state.check_hold(name, plume)?;
+        if splitting.parts.is_empty() {
+            return Err(BoardApiError::SplitRefused(
+                "a split makes at least one item".to_owned(),
+            ));
         }
-        if state.items.iter().any(|item| item.card.name == draft.name) {
-            return Err(BoardApiError::AlreadyExists);
+        let mut named = BTreeSet::new();
+        for part in &splitting.parts {
+            if part.verifies.is_some() {
+                return Err(BoardApiError::SplitRefused(format!(
+                    "{} is not work; a split makes work items",
+                    part.name
+                )));
+            }
+            if part.brief.outcome.is_none() {
+                return Err(BoardApiError::SplitRefused(format!(
+                    "{} needs an outcome",
+                    part.name
+                )));
+            }
+            if !named.insert(&part.name)
+                || state.items.iter().any(|item| item.card.name == part.name)
+            {
+                return Err(BoardApiError::AlreadyExists);
+            }
         }
-        let card = Card {
-            name: draft.name.clone(),
-            title: draft.title.clone(),
-            kind: match draft.verifies {
-                Some(_) => ItemKind::Verification,
-                None => ItemKind::Work,
-            },
-            level: draft.level,
-            verifies: draft.verifies.clone(),
-            tags: draft.tags.clone(),
-            added_at: state.clock.now(),
-            state: CardState::Open,
-            needs_person: false,
-            to_explain: None,
-            withdrawn: None,
-            waits_on_withdrawn: Vec::new(),
-            needs: Vec::new(),
-            reworks: None,
-            decided_in: None,
-            decision: None,
-            claimed_before: false,
-            given_up: Vec::new(),
-            after_merge: draft
-                .brief
-                .verify
-                .reason()
-                .cloned()
-                .map(|reason| AfterMerge {
-                    reason,
-                    verified: false,
-                }),
-        };
+        let mut parts = Vec::with_capacity(splitting.parts.len());
+        for part in &splitting.parts {
+            let mut part = part.clone();
+            part.links.parent = Some(name.clone());
+            parts.push(state.insert(&part, false)?);
+        }
         let now = state.clock.now();
-        state.items.push(ItemDetail {
-            sessions: Vec::new(),
-            cost: plumage_kernel::ItemCost::default(),
-            shared_design: Vec::new(),
-            now,
-            card: card.clone(),
-            brief: draft.brief.clone(),
-            links: draft.links.clone(),
-            progress: Vec::new(),
-            result: None,
-            questions: Vec::new(),
-            decision: None,
-            edits: Vec::new(),
-            repos: Vec::new(),
+        let parent = state
+            .items
+            .iter_mut()
+            .find(|item| &item.card.name == name)
+            .ok_or(BoardApiError::NotFound)?;
+        parent.progress.push(ProgressEntry {
+            plume: plume.clone(),
+            at: now,
+            done: splitting.note.done.clone(),
+            learned: splitting.note.learned.clone(),
+            left: splitting.note.left.clone(),
+            branch: splitting.note.branch.clone(),
+            commit: splitting.note.commit.clone(),
         });
-        Ok(card)
+        parent.card.state = CardState::Open;
+        Ok(SplitMade {
+            parent: parent.card.clone(),
+            parts,
+        })
     }
 
     fn unheld(state: &State, name: &ItemName) -> Result<(), BoardApiError> {
@@ -1304,6 +1393,21 @@ impl BoardApi for FakeBoardApi {
     async fn add(&self, draft: &Draft) -> Result<Card, BoardApiError> {
         self.answering().await;
         self.add_now(draft)
+    }
+
+    async fn suggest(&self, draft: &Draft) -> Result<Card, BoardApiError> {
+        self.answering().await;
+        self.suggest_now(draft)
+    }
+
+    async fn split(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        splitting: &Splitting,
+    ) -> Result<SplitMade, BoardApiError> {
+        self.answering().await;
+        self.split_now(name, plume, splitting)
     }
 
     async fn claim(&self, name: &ItemName, plume: &PlumeName) -> Result<Card, BoardApiError> {
