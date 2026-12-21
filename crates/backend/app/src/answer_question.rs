@@ -21,7 +21,10 @@ pub enum AnswerQuestionError {
 }
 
 /// A person answers a question. The answer, its note in the item's progress log and the opening
-/// of the item are one write. A question is answered once; sending the very same answer again, as
+/// of the item are one write. An answer that picks "right as it is" on a rework handed in unchanged
+/// also records that work as submitted by nobody, so its checks can be reported and verification
+/// follows, instead of the same question being asked again. A question is answered once; sending
+/// the very same answer again, as
 /// after a lost reply, is fine. A person who asked for more context may answer before they get it:
 /// a plume that is explaining keeps the item and goes on with the answer.
 pub struct AnswerQuestion<'a, S, C> {
@@ -51,7 +54,14 @@ impl<S: ItemStore, C: Clock> AnswerQuestion<'_, S, C> {
                 .item
                 .answer(&question, by, self.clock.now(), answer)
                 .map_err(refused)?;
-            match self.store.apply(&[noted.change(stored.revision)]).await {
+            let mut change = noted.change(stored.revision);
+            if let Some((result, accepted)) = stored.item.accepted_unchanged(&question, answer) {
+                change.result = Some(result);
+                let mut entry = noted.entry.clone();
+                entry.note.learned = Some(accepted);
+                change.progress = Some(entry);
+            }
+            match self.store.apply(&[change]).await {
                 Ok(()) => return Ok(noted.question),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {

@@ -1552,6 +1552,89 @@ mod board {
     }
 
     #[test]
+    fn an_unchanged_rework_a_person_accepts_goes_on_to_verification() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let rework = world.fail("x", "tawny", "snowy");
+        world.claim(rework.as_str(), "heron").unwrap();
+        world
+            .hand_in(
+                rework.as_str(),
+                "heron",
+                "It meets the outcome.",
+                Some("a"),
+                None,
+            )
+            .unwrap();
+        let question = world
+            .get(rework.as_str())
+            .unwrap()
+            .open_question()
+            .unwrap()
+            .id
+            .clone();
+        world
+            .answer(question.as_str(), "ethan", "Right as it is")
+            .unwrap();
+
+        let accepted = world.get(rework.as_str()).unwrap();
+        assert_eq!(accepted.state, ItemState::Open);
+        assert!(accepted.is_allowed());
+        let detail = world.detail(rework.as_str());
+        let result = detail.result.unwrap();
+        assert_eq!(result.by, None);
+        assert_eq!(result.final_commit, Some(commit("a")));
+        assert!(
+            detail
+                .progress
+                .last()
+                .unwrap()
+                .note
+                .learned
+                .as_ref()
+                .unwrap()
+                .as_str()
+                .contains("Accepted unchanged")
+        );
+
+        assert_eq!(
+            world.assign("barn").unwrap().as_deref(),
+            Some(rework.as_str())
+        );
+        let report = world.report(rework.as_str(), "barn", "a", &[]).unwrap();
+        assert!(report.passed);
+        assert!(report.verification.is_some());
+    }
+
+    #[test]
+    fn an_unchanged_rework_a_person_answers_otherwise_stays_unsubmitted() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        let rework = world.fail("x", "tawny", "snowy");
+        world.claim(rework.as_str(), "heron").unwrap();
+        world
+            .hand_in(
+                rework.as_str(),
+                "heron",
+                "It meets the outcome.",
+                Some("a"),
+                None,
+            )
+            .unwrap();
+        let question = world
+            .get(rework.as_str())
+            .unwrap()
+            .open_question()
+            .unwrap()
+            .id
+            .clone();
+        world
+            .answer(question.as_str(), "ethan", "Change the name.")
+            .unwrap();
+        assert!(world.detail(rework.as_str()).result.is_none());
+    }
+
+    #[test]
     fn a_person_offers_an_item_again_to_the_plume_that_gave_it_back() {
         let world = World::new();
         world.add_here("x", Task::Work);

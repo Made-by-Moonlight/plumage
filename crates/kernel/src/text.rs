@@ -246,6 +246,13 @@ impl Prose {
         Self(format!("Withdrew {id}, which needs no answer: {reason}"))
     }
 
+    /// For the progress log of a rework a person accepted as it was handed in.
+    pub fn accepted_unchanged(id: &QuestionId, commit: &CommitId) -> Self {
+        Self(format!(
+            "Accepted unchanged at {commit}, answering {id}: it goes on to its checks and verification."
+        ))
+    }
+
     /// For the progress log of an item whose question was answered.
     pub fn answered(id: &QuestionId, question: &QuestionText, answer: &AnswerText) -> Self {
         Self(format!("Answered {id}: {question}\nThe answer: {answer}"))
@@ -362,7 +369,32 @@ pub struct Choice {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Choices(Vec<Choice>);
 
+impl Choice {
+    /// The answer that lets a rework handed in unchanged go on to its checks and verification.
+    pub fn right_as_it_is() -> Self {
+        Self {
+            text: Line("Right as it is".to_owned()),
+            leads_to: Line(
+                "The work goes on to its checks and verification, noted as accepted unchanged."
+                    .to_owned(),
+            ),
+        }
+    }
+}
+
+impl AnswerText {
+    /// Whether this answer picks the choice, word for word.
+    pub fn picks(&self, choice: &Choice) -> bool {
+        self.as_str() == choice.text.as_str()
+    }
+}
+
 impl Choices {
+    /// The one choice a person has on a rework handed in unchanged, besides saying what to change.
+    pub fn right_as_it_is() -> Self {
+        Self(vec![Choice::right_as_it_is()])
+    }
+
     pub fn new(choices: Vec<Choice>) -> Result<Self, ChoicesError> {
         if choices.len() > MOST_CHOICES {
             Err(ChoicesError::TooMany { max: MOST_CHOICES })
