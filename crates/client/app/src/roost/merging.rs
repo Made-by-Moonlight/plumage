@@ -199,6 +199,16 @@ impl<P: RoostPorts> Keeper<P> {
                  merge"
                     .to_owned(),
             )),
+            Err(MergeError::Behind) => Ok(Landing::Blocked(format!(
+                "pull request #{} was behind the default branch, so its branch was updated and \
+                 its checks must run again",
+                pull.number
+            ))),
+            Err(MergeError::Computing) => Ok(Landing::Waiting),
+            Err(MergeError::NotClean { state }) => Ok(Landing::Blocked(format!(
+                "pull request #{} is not clean: {state}",
+                pull.number
+            ))),
             Err(MergeError::ForgeUnreachable(why)) => Err(Trouble::Remote(why)),
             Err(error @ MergeError::Unavailable(_)) => Err(Trouble::Checks(full_reason(&error))),
         }
