@@ -3,14 +3,14 @@ mod agent_session {
     use futures_executor::block_on;
     use plumage_client_app::{
         ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AskPersonError, AskQuestionError,
-        AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, CheckoutError,
-        ClaimAction, Crossing, Division, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job,
-        JudgeItemError, LoadBoardError, OpenSessionError, Overlap, PrepareError, ProgressNote,
-        ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError, ReviewError,
-        SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat, ShowItemError,
-        SplitItemError, SplitWorkError, Standing, StatusSaid, Submission, SubmitItemError,
-        SubmitWorkError, SuggestWorkError, Weight, Whoami, WhoamiError, WithdrawError,
-        WithdrawQuestionError, WorkspaceProblem,
+        AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, BrainApiError,
+        BrainCallError, BrainLearn, CheckoutError, ClaimAction, Crossing, Division, Draft,
+        FilesKept, GiveBackError, Handoff, Inquiry, Job, JudgeItemError, LoadBoardError,
+        OpenSessionError, Overlap, PrepareError, ProgressNote, ReachError, RemoteAddress,
+        RepoSource, ReportStatusError, ResumeError, ReviewError, SaveError, SaveHandoffError,
+        SaveProgressError, SayStatusError, Seat, ShowItemError, SplitItemError, SplitWorkError,
+        Standing, StatusSaid, Submission, SubmitItemError, SubmitWorkError, SuggestWorkError,
+        Weight, Whoami, WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -18,9 +18,10 @@ mod agent_session {
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
     use plumage_client_testing::{FakeBoardApi, FakeClock, FakeWorkspaces, InjectedFault};
     use plumage_kernel::{
-        BranchName, CheckCommand, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName,
-        Line, Outcome, Phase, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement,
-        StatusSource, Title, UnixMillis, Verdict,
+        BrainEntry, BrainFreshness, BranchName, CheckCommand, Choice, Choices, CommitId, Decision,
+        DecisionId, EntryKind, EntryName, Fault, ItemName, Line, Outcome, Phase, PlumeName, Prose,
+        Recorded, Remark, RepoName, Ruling, Statement, StatusSource, Tag, Title, UnixMillis,
+        Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -209,6 +210,7 @@ mod agent_session {
                 tags: Vec::new(),
                 repo: source(&self.repo),
                 repos: vec![source(&self.repo), source(&design())],
+                model: None,
             }
         }
 
@@ -2568,5 +2570,303 @@ mod agent_session {
             verdict: Some(Verdict::Fail),
         };
         assert!(!say(&mut session, fail).failed);
+    }
+
+    fn brain_entry(
+        raw_name: &str,
+        kind: EntryKind,
+        text: &str,
+        repo: &str,
+        path: &str,
+        tag: &str,
+        stale: bool,
+    ) -> BrainEntry {
+        BrainEntry {
+            name: EntryName::parse(raw_name).unwrap(),
+            kind,
+            text: prose(text),
+            repos: vec![RepoName::parse(repo).unwrap()],
+            paths: if path.is_empty() {
+                Vec::new()
+            } else {
+                vec![Line::parse(path).unwrap()]
+            },
+            tags: if tag.is_empty() {
+                Vec::new()
+            } else {
+                vec![Tag::parse(tag).unwrap()]
+            },
+            links: Vec::new(),
+            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            stale,
+            over_limit: false,
+            retired: false,
+        }
+    }
+
+    fn seed_stale_brain(world: &World) {
+        for (raw, kind, text, repo, path, tag, stale) in [
+            (
+                "auth-stale",
+                EntryKind::Lesson,
+                "Tokens expire hourly.",
+                "made-by-moonlight/plumage",
+                "crates/auth",
+                "auth",
+                true,
+            ),
+            (
+                "auth-old",
+                EntryKind::Lesson,
+                "Legacy cookie path.",
+                "made-by-moonlight/plumage",
+                "crates/auth",
+                "auth",
+                true,
+            ),
+            (
+                "repo-note",
+                EntryKind::Repo,
+                "Plumage backend lives here.",
+                "made-by-moonlight/plumage",
+                "",
+                "",
+                false,
+            ),
+            (
+                "unrelated",
+                EntryKind::Lesson,
+                "Other repo note.",
+                "other/repo",
+                "src/z",
+                "other",
+                true,
+            ),
+        ] {
+            world
+                .board
+                .put_brain_entry(brain_entry(raw, kind, text, repo, path, tag, stale));
+        }
+        world
+            .board
+            .set_brain_freshness(BrainFreshness::Synced(UnixMillis::new(42_000)));
+        let mut draft = world.draft("rotate", None, Links::default());
+        draft.tags = vec![Tag::parse("auth").unwrap()];
+        draft.brief.paths = vec![Line::parse("crates/auth/tokens.rs").unwrap()];
+        block_on(world.board.add(&draft)).unwrap();
+    }
+
+    #[test]
+    fn briefs_flag_stale_entries_and_plumes_confirm_fix_or_retire_them() {
+        let world = World::new();
+        seed_stale_brain(&world);
+
+        let mut session = world.open("tawny");
+        let text = say(&mut session, AgentCall::Whoami).text;
+        for part in [
+            "From the brain (local copy, last synced at 42000 ms):",
+            "- auth-stale (lesson) [STALE] [touches this item's paths]",
+            "Tokens expire hourly.",
+            "- auth-old (lesson) [STALE] [touches this item's paths]",
+            "- repo-note (repo)",
+            "confirm it is still true with `confirm_entry`, fix it with `learn`, or retire it with `retire_entry`",
+            "The verifier checks that you handled them.",
+        ] {
+            assert!(text.contains(part), "{part:?} missing from {text}");
+        }
+        assert!(!text.contains("unrelated"));
+
+        let recalled = say(
+            &mut session,
+            AgentCall::Recall {
+                query: prose("cookie"),
+                limit: 5,
+            },
+        );
+        assert!(
+            !recalled.failed && recalled.text.contains("| - auth-old (lesson) [STALE]"),
+            "{}",
+            recalled.text
+        );
+
+        let confirmed = say(
+            &mut session,
+            AgentCall::ConfirmEntry {
+                name: EntryName::parse("auth-stale").unwrap(),
+                confirmed_by: None,
+            },
+        );
+        assert!(!confirmed.failed, "{}", confirmed.text);
+        assert!(
+            !world
+                .board
+                .brain_entry(&EntryName::parse("auth-stale").unwrap())
+                .unwrap()
+                .stale
+        );
+
+        let retired = say(
+            &mut session,
+            AgentCall::RetireEntry {
+                name: EntryName::parse("auth-old").unwrap(),
+                confirmed_by: None,
+            },
+        );
+        assert!(!retired.failed, "{}", retired.text);
+        assert!(
+            world
+                .board
+                .brain_entry(&EntryName::parse("auth-old").unwrap())
+                .unwrap()
+                .retired
+        );
+
+        let learned = say(
+            &mut session,
+            AgentCall::Learn(BrainLearn {
+                name: EntryName::parse("new-lesson").unwrap(),
+                kind: EntryKind::Lesson,
+                text: prose("Always check leases before writing."),
+                repos: Vec::new(),
+                paths: vec![Line::parse("crates/auth").unwrap()],
+                tags: vec![Tag::parse("auth").unwrap()],
+                links: vec![Line::parse("auth-stale").unwrap()],
+                confirmed_by: None,
+            }),
+        );
+        assert!(!learned.failed, "{}", learned.text);
+        let stored = world
+            .board
+            .brain_entry(&EntryName::parse("new-lesson").unwrap())
+            .unwrap();
+        assert_eq!(stored.repos, std::slice::from_ref(&world.repo));
+
+        let refreshed = say(&mut session, AgentCall::Whoami).text;
+        assert!(!refreshed.contains("auth-old"));
+        assert!(!refreshed.contains("[STALE]"));
+    }
+
+    #[test]
+    fn verifier_brief_flags_unhandled_stale_entries() {
+        let world = World::new();
+        let mut work = world.draft("rotate", None, Links::default());
+        work.brief.paths = vec![Line::parse("crates/auth").unwrap()];
+        block_on(world.board.add(&work)).unwrap();
+        let reviewed = world.land("auth", "done");
+        world.finish("rotate", "Done.", Some(reviewed));
+        world.add("verify-rotate", Some("rotate"), Links::default());
+        world.board.put_brain_entry(brain_entry(
+            "auth-stale",
+            EntryKind::Lesson,
+            "Old rule.",
+            "plumage",
+            "crates/auth",
+            "auth",
+            true,
+        ));
+
+        let mut session = world.open("tawny");
+        let text = say(&mut session, AgentCall::Whoami).text;
+        assert!(
+            text.contains("Some brain entries below are still marked `[STALE]`")
+                && text.contains("fail the work if stale entries it touched were left unhandled")
+                && text.contains("auth-stale (lesson) [STALE]"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn brain_calls_report_every_error_variant() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::NoItemYet)
+        ));
+
+        world.board.fail_next_brain(BrainApiError::Unimplemented);
+        assert_eq!(
+            assigned(&mut session).brain.entries,
+            [] as [plumage_client_app::MatchedBrainEntry; 0]
+        );
+
+        world.board.fail_next_brain(BrainApiError::BrainUnavailable);
+        assert!(matches!(
+            block_on(session.whoami()),
+            Err(WhoamiError::Brain(BrainApiError::BrainUnavailable))
+        ));
+
+        let sample_learn = |text: &str| BrainLearn {
+            name: EntryName::parse("tokens").unwrap(),
+            kind: EntryKind::Lesson,
+            text: prose(text),
+            repos: Vec::new(),
+            paths: Vec::new(),
+            tags: Vec::new(),
+            links: Vec::new(),
+            confirmed_by: Some(CommitId::parse(&"b".repeat(40)).unwrap()),
+        };
+
+        assert!(matches!(
+            block_on(session.learn(sample_learn(&"x".repeat(601)))),
+            Err(BrainCallError::TooLong {
+                length: 601,
+                max: 600
+            })
+        ));
+        world.board.fail_next_brain(BrainApiError::NoRepo);
+        assert!(matches!(
+            block_on(session.learn(sample_learn("short"))),
+            Err(BrainCallError::NoRepo)
+        ));
+        assert!(matches!(
+            block_on(session.confirm_entry(&EntryName::parse("missing").unwrap(), None)),
+            Err(BrainCallError::NotFound(_))
+        ));
+        world.board.fail_next_brain(BrainApiError::BrokenPage(
+            EntryName::parse("broken").unwrap(),
+        ));
+        assert!(matches!(
+            block_on(session.retire_entry(&EntryName::parse("broken").unwrap(), None)),
+            Err(BrainCallError::BrokenPage(_))
+        ));
+        world
+            .board
+            .fail_next_brain(BrainApiError::InvalidFields(vec!["name".to_owned()]));
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::Refused(BrainApiError::InvalidFields(_)))
+        ));
+        world.board.fail_next_brain(BrainApiError::BrainUnreachable);
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::Failed(BrainApiError::BrainUnreachable))
+        ));
+        world
+            .board
+            .fail_next_brain(BrainApiError::BadResponse(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::Failed(BrainApiError::BadResponse(_)))
+        ));
+        world
+            .board
+            .fail_next_brain(BrainApiError::Unreachable(Fault::new(InjectedFault)));
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::Failed(BrainApiError::Unreachable(_)))
+        ));
+
+        world.files.fail_next_save(SaveError::Busy);
+        assert!(matches!(
+            block_on(session.confirm_entry(&EntryName::parse("tokens").unwrap(), None)),
+            Err(BrainCallError::FilesNotSaved(SaveError::Busy))
+        ));
+
+        block_on(session.release(prose("done"))).unwrap();
+        assert!(matches!(
+            block_on(session.recall("x", 5)),
+            Err(BrainCallError::SessionOver)
+        ));
     }
 }

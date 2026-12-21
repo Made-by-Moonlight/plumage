@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-use plumage_backend_domain::{Candidate, Entry, Hit, cosine, embedding_text, rank};
-use plumage_kernel::{EntryName, Fault};
+use plumage_backend_domain::{Candidate, Entry, Hit, Match, cosine, embedding_text, rank};
+use plumage_kernel::{BrainEntry, EntryName, Fault};
 
 use crate::{BrainStore, BrainStoreError, Freshness};
 
@@ -60,6 +60,22 @@ pub struct Found {
     pub freshness: Freshness,
 }
 
+/// One search match together with the full entry it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundEntry {
+    pub entry: BrainEntry,
+    pub matched: Match,
+    pub score: f32,
+}
+
+/// Search hits with their full entries, ready for callers that display them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundEntries {
+    pub hits: Vec<FoundEntry>,
+    pub ranking: Ranking,
+    pub freshness: Freshness,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SearchBrainError {
     #[error("the brain is unavailable")]
@@ -76,20 +92,43 @@ pub struct SearchBrain<'a, B, E, V> {
 
 impl<B: BrainStore, E: Embedder, V: VectorCache> SearchBrain<'_, B, E, V> {
     pub async fn run(&self, query: &str, limit: usize) -> Result<Found, SearchBrainError> {
+        let found = self.run_entries(query, limit).await?;
+        let hits = found
+            .hits
+            .into_iter()
+            .map(|hit| Hit {
+                name: hit.entry.name,
+                matched: hit.matched,
+                score: hit.score,
+            })
+            .collect();
+        Ok(Found {
+            hits,
+            ranking: found.ranking,
+            freshness: found.freshness,
+        })
+    }
+
+    /// Searches the local copy of the brain and returns each hit with its full entry.
+    pub async fn run_entries(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<FoundEntries, SearchBrainError> {
         let brain = self.brain.brain().await.map_err(unavailable)?;
         let entries: Vec<(&EntryName, &Entry)> = brain
             .entries
             .iter()
             .filter_map(|kept| match &kept.entry {
-                Ok(entry) => Some((&kept.name, entry)),
-                Err(_) => None,
+                Ok(entry) if !entry.retired => Some((&kept.name, entry)),
+                Ok(_) | Err(_) => None,
             })
             .collect();
         let candidates: Vec<Candidate> = entries
             .iter()
             .map(|(name, entry)| Candidate { name, entry })
             .collect();
-        let similarities = self.similarities(&entries, query).await;
+        let similarities = similarities(self.embedder, self.vectors, &entries, query).await;
         let ranking = if similarities.is_some() {
             Ranking::Blended
         } else {
@@ -97,70 +136,83 @@ impl<B: BrainStore, E: Embedder, V: VectorCache> SearchBrain<'_, B, E, V> {
         };
         let mut hits = rank(&candidates, query, similarities.as_deref());
         hits.truncate(limit);
-        Ok(Found {
+        let by_name: BTreeMap<&EntryName, &Entry> = entries.into_iter().collect();
+        let hits = hits
+            .into_iter()
+            .filter_map(|hit| {
+                let entry = by_name.get(&hit.name)?;
+                Some(FoundEntry {
+                    entry: (*entry).clone().into_brain_entry(hit.name),
+                    matched: hit.matched,
+                    score: hit.score,
+                })
+            })
+            .collect();
+        Ok(FoundEntries {
             hits,
             ranking,
             freshness: brain.freshness,
         })
     }
+}
 
-    async fn similarities(
-        &self,
-        entries: &[(&EntryName, &Entry)],
-        query: &str,
-    ) -> Option<Vec<f32>> {
-        let held: Vec<Cached> = self.vectors.load().await.unwrap_or_default();
-        let held: BTreeMap<&EntryName, &Cached> =
-            held.iter().map(|cached| (&cached.name, cached)).collect();
-        let texts: Vec<String> = entries
-            .iter()
-            .map(|(_, entry)| embedding_text(entry))
-            .collect();
-        let missing: Vec<usize> = (0..entries.len())
-            .filter(|&i| {
-                let fresh = entries
-                    .get(i)
-                    .zip(texts.get(i))
-                    .and_then(|((name, _), text)| held.get(*name).map(|c| &c.text == text));
-                fresh != Some(true)
-            })
-            .collect();
-        let mut to_embed: Vec<String> = missing
-            .iter()
-            .filter_map(|&i| texts.get(i).cloned())
-            .collect();
-        to_embed.push(query.to_owned());
-        let mut made = match self.embedder.embed(&to_embed).await {
-            Ok(made) if made.len() == to_embed.len() => made,
-            Ok(_) | Err(EmbedderError::Unavailable(_)) => return None,
+pub(crate) async fn similarities<E: Embedder, V: VectorCache>(
+    embedder: &E,
+    vectors: &V,
+    entries: &[(&EntryName, &Entry)],
+    query: &str,
+) -> Option<Vec<f32>> {
+    let held: Vec<Cached> = vectors.load().await.unwrap_or_default();
+    let held: BTreeMap<&EntryName, &Cached> =
+        held.iter().map(|cached| (&cached.name, cached)).collect();
+    let texts: Vec<String> = entries
+        .iter()
+        .map(|(_, entry)| embedding_text(entry))
+        .collect();
+    let missing: Vec<usize> = (0..entries.len())
+        .filter(|&i| {
+            let fresh = entries
+                .get(i)
+                .zip(texts.get(i))
+                .and_then(|((name, _), text)| held.get(*name).map(|c| &c.text == text));
+            fresh != Some(true)
+        })
+        .collect();
+    let mut to_embed: Vec<String> = missing
+        .iter()
+        .filter_map(|&i| texts.get(i).cloned())
+        .collect();
+    to_embed.push(query.to_owned());
+    let mut made = match embedder.embed(&to_embed).await {
+        Ok(made) if made.len() == to_embed.len() => made,
+        Ok(_) | Err(EmbedderError::Unavailable(_)) => return None,
+    };
+    let query_vector = made.pop()?;
+    let mut made = made.into_iter();
+    let mut all = Vec::with_capacity(entries.len());
+    for (i, (name, _)) in entries.iter().enumerate() {
+        let text = texts.get(i)?.clone();
+        let vector = if missing.contains(&i) {
+            made.next()?
+        } else {
+            held.get(*name)?.vector.clone()
         };
-        let query_vector = made.pop()?;
-        let mut made = made.into_iter();
-        let mut all = Vec::with_capacity(entries.len());
-        for (i, (name, _)) in entries.iter().enumerate() {
-            let text = texts.get(i)?.clone();
-            let vector = if missing.contains(&i) {
-                made.next()?
-            } else {
-                held.get(*name)?.vector.clone()
-            };
-            all.push(Cached {
-                name: (*name).clone(),
-                text,
-                vector,
-            });
-        }
-        if !missing.is_empty() {
-            match self.vectors.save(&all).await {
-                Ok(()) | Err(VectorCacheError::Unavailable(_)) => {}
-            }
-        }
-        Some(
-            all.iter()
-                .map(|cached| cosine(&cached.vector, &query_vector))
-                .collect(),
-        )
+        all.push(Cached {
+            name: (*name).clone(),
+            text,
+            vector,
+        });
     }
+    if !missing.is_empty() {
+        match vectors.save(&all).await {
+            Ok(()) | Err(VectorCacheError::Unavailable(_)) => {}
+        }
+    }
+    Some(
+        all.iter()
+            .map(|cached| cosine(&cached.vector, &query_vector))
+            .collect(),
+    )
 }
 
 fn unavailable(error: BrainStoreError) -> SearchBrainError {

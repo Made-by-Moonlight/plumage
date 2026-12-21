@@ -1,14 +1,8 @@
-use plumage_kernel::{CommitId, Line, Prose, RepoName, Tag};
+use plumage_kernel::{BrainEntry, CommitId, EntryName, Line, Prose, RepoName, Tag};
+
+pub use plumage_kernel::{EntryDraft, EntryKind};
 
 pub const ENTRY_LIMIT: usize = 600;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum EntryKind {
-    Decision,
-    Feature,
-    Lesson,
-    Repo,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EntryError {
@@ -22,17 +16,6 @@ pub enum EntryError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntryDraft {
-    pub kind: EntryKind,
-    pub text: Prose,
-    pub repos: Vec<RepoName>,
-    pub paths: Vec<Line>,
-    pub tags: Vec<Tag>,
-    pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub kind: EntryKind,
     pub text: Prose,
@@ -43,6 +26,7 @@ pub struct Entry {
     pub confirmed_by: CommitId,
     pub stale: bool,
     pub over_limit: bool,
+    pub retired: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,11 +74,63 @@ impl Entry {
             confirmed_by: draft.confirmed_by,
             stale: false,
             over_limit,
+            retired: false,
         })
     }
 
+    #[must_use]
+    pub fn confirm(mut self, commit: CommitId) -> Self {
+        self.confirmed_by = commit;
+        self.stale = false;
+        self.retired = false;
+        self
+    }
+
+    #[must_use]
+    pub fn retire(mut self, commit: CommitId) -> Self {
+        self.confirmed_by = commit;
+        self.stale = false;
+        self.retired = true;
+        self
+    }
+
+    #[must_use]
+    pub fn into_brain_entry(self, name: EntryName) -> BrainEntry {
+        BrainEntry {
+            name,
+            kind: self.kind,
+            text: self.text,
+            repos: self.repos,
+            paths: self.paths,
+            tags: self.tags,
+            links: self.links,
+            confirmed_by: self.confirmed_by,
+            stale: self.stale,
+            over_limit: self.over_limit,
+            retired: self.retired,
+        }
+    }
+
+    #[must_use]
+    pub fn from_brain_entry(entry: &BrainEntry) -> Self {
+        Self {
+            kind: entry.kind,
+            text: entry.text.clone(),
+            repos: entry.repos.clone(),
+            paths: entry.paths.clone(),
+            tags: entry.tags.clone(),
+            links: entry.links.clone(),
+            confirmed_by: entry.confirmed_by.clone(),
+            stale: entry.stale,
+            over_limit: entry.over_limit,
+            retired: entry.retired,
+        }
+    }
+
     pub fn touched_by(&self, merge: &Merge) -> bool {
-        self.repos.contains(&merge.repo)
+        self.repos
+            .iter()
+            .any(|repo| repo_matches(repo, &merge.repo))
             && self.paths.iter().any(|path| {
                 merge
                     .changed_paths
@@ -105,15 +141,33 @@ impl Entry {
 
     #[must_use]
     pub fn after_merge(mut self, merge: &Merge) -> Self {
-        if self.touched_by(merge) {
+        if !self.retired && self.touched_by(merge) {
             self.stale = true;
         }
         self
     }
 }
 
+pub fn repo_matches(first: &RepoName, second: &RepoName) -> bool {
+    let a = first.as_str().to_lowercase();
+    let b = second.as_str().to_lowercase();
+    if a == b {
+        return true;
+    }
+    match (a.contains('/'), b.contains('/')) {
+        (true, false) => a.rsplit('/').next() == Some(b.as_str()),
+        (false, true) => b.rsplit('/').next() == Some(a.as_str()),
+        (true, true) | (false, false) => false,
+    }
+}
+
+pub fn paths_overlap(first: &str, second: &str) -> bool {
+    covers(first, second) || covers(second, first)
+}
+
 fn covers(entry_path: &str, changed: &str) -> bool {
     let entry_path = entry_path.trim_end_matches('/');
+    let changed = changed.trim_end_matches('/');
     changed == entry_path
         || changed
             .strip_prefix(entry_path)
@@ -235,5 +289,35 @@ mod tests {
         );
         let again = mark_stale(marked, &merge("made-by-moonlight/plumage", &["docs/x"]));
         assert!(again.iter().all(|e| e.stale));
+    }
+
+    #[test]
+    fn confirming_and_retiring_clear_staleness_and_update_commit() {
+        let new_commit = CommitId::parse(&"b".repeat(40)).unwrap();
+        let merged = merge("plumage", &["crates/backend/x.rs"]);
+        let stale = Entry::write(draft("short")).unwrap().after_merge(&merged);
+        assert!(stale.stale);
+
+        let confirmed = stale.clone().confirm(new_commit.clone());
+        assert!(!confirmed.stale && !confirmed.retired);
+        assert_eq!(confirmed.confirmed_by, new_commit);
+
+        let retired = stale.retire(new_commit.clone());
+        assert!(!retired.stale && retired.retired);
+        assert_eq!(retired.confirmed_by, new_commit);
+        assert!(!retired.after_merge(&merged).stale);
+    }
+
+    #[test]
+    fn repo_and_path_matching_handle_short_names_and_both_directions() {
+        let full = RepoName::parse("made-by-moonlight/plumage").unwrap();
+        let short = RepoName::parse("plumage").unwrap();
+        let other_org = RepoName::parse("someone/plumage").unwrap();
+        assert!(repo_matches(&full, &short));
+        assert!(repo_matches(&short, &full));
+        assert!(!repo_matches(&full, &other_org));
+        assert!(paths_overlap("crates/backend", "crates/backend/app/x.rs"));
+        assert!(paths_overlap("crates/backend/app/x.rs", "crates/backend"));
+        assert!(!paths_overlap("crates/backend", "crates/backend2/x.rs"));
     }
 }

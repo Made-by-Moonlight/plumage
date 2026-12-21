@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use plumage_kernel::EntryName;
+use plumage_kernel::{EntryName, Line, RepoName, Tag};
 
-use crate::brain::Entry;
+use crate::brain::{Entry, paths_overlap, repo_matches};
 
 const KEYWORD_WEIGHT: f32 = 0.4;
 const SIMILARITY_WEIGHT: f32 = 0.6;
@@ -29,6 +29,22 @@ pub enum Match {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     pub name: EntryName,
+    pub matched: Match,
+    pub score: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BriefQuery {
+    pub repos: Vec<RepoName>,
+    pub paths: Vec<Line>,
+    pub tags: Vec<Tag>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BriefHit {
+    pub name: EntryName,
+    pub touches_paths: bool,
     pub matched: Match,
     pub score: f32,
 }
@@ -124,6 +140,9 @@ pub fn rank(candidates: &[Candidate], query: &str, similarities: Option<&[f32]>)
     let mut exact = Vec::new();
     let mut ranked = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
+        if candidate.entry.retired {
+            continue;
+        }
         let keyword = keywords.get(index).copied().unwrap_or(0.0);
         let similar = similarities
             .and_then(|all| all.get(index))
@@ -141,6 +160,85 @@ pub fn rank(candidates: &[Candidate], query: &str, similarities: Option<&[f32]>)
         if matches > 0 {
             exact.push((matches, hit(Match::Exact)));
         } else if keyword > KEYWORD_FLOOR || similar.is_some_and(|s| s > SIMILARITY_FLOOR) {
+            ranked.push(hit(Match::Ranked));
+        }
+    }
+    exact.sort_by(|(a, first), (b, second)| {
+        b.cmp(a)
+            .then(second.score.total_cmp(&first.score))
+            .then(first.name.cmp(&second.name))
+    });
+    ranked.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.name.cmp(&b.name)));
+    exact
+        .into_iter()
+        .map(|(_, hit)| hit)
+        .chain(ranked)
+        .collect()
+}
+
+pub fn rank_for_brief(
+    candidates: &[Candidate],
+    query: &BriefQuery,
+    similarities: Option<&[f32]>,
+) -> Vec<BriefHit> {
+    let has_text = !query.text.trim().is_empty();
+    let keywords = if has_text {
+        keyword_scores(candidates, &query.text)
+    } else {
+        vec![0.0; candidates.len()]
+    };
+    let mut exact = Vec::new();
+    let mut ranked = Vec::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        let entry = candidate.entry;
+        if entry.retired {
+            continue;
+        }
+        let repo_hits = query
+            .repos
+            .iter()
+            .filter(|wanted| entry.repos.iter().any(|repo| repo_matches(repo, wanted)))
+            .count();
+        let matches_repo = query.repos.is_empty() || repo_hits > 0;
+        let path_hits = if matches_repo {
+            query
+                .paths
+                .iter()
+                .filter(|wanted| {
+                    entry
+                        .paths
+                        .iter()
+                        .any(|path| paths_overlap(path.as_str(), wanted.as_str()))
+                })
+                .count()
+        } else {
+            0
+        };
+        let tag_hits = query
+            .tags
+            .iter()
+            .filter(|wanted| entry.tags.contains(wanted))
+            .count();
+        let touches_paths = path_hits > 0;
+        let keyword = keywords.get(index).copied().unwrap_or(0.0);
+        let similar = similarities
+            .and_then(|all| all.get(index))
+            .map(|cosine| cosine.clamp(0.0, 1.0));
+        let blended = match similar {
+            Some(similar) => KEYWORD_WEIGHT * keyword + SIMILARITY_WEIGHT * similar,
+            None => keyword,
+        };
+        let hit = |matched| BriefHit {
+            name: candidate.name.clone(),
+            touches_paths,
+            matched,
+            score: blended,
+        };
+        if path_hits > 0 || tag_hits > 0 || repo_hits > 0 {
+            exact.push(((path_hits, tag_hits, repo_hits), hit(Match::Exact)));
+        } else if has_text
+            && (keyword > KEYWORD_FLOOR || similar.is_some_and(|s| s > SIMILARITY_FLOOR))
+        {
             ranked.push(hit(Match::Ranked));
         }
     }
@@ -251,5 +349,81 @@ mod tests {
     fn the_embedding_text_holds_the_text_and_the_tags() {
         let text = embedding_text(&sample()[0].1);
         assert_eq!(text, "Tokens rotate weekly.\nauth");
+    }
+
+    #[test]
+    fn retired_entries_are_left_out_of_search_and_briefs() {
+        let mut entries = sample();
+        entries[0].1 = entries[0]
+            .1
+            .clone()
+            .retire(CommitId::parse(&"b".repeat(40)).unwrap());
+        assert_eq!(names(&run(&entries, "tokens auth", None)), [] as [&str; 0]);
+
+        let query = BriefQuery {
+            repos: vec![RepoName::parse("web").unwrap()],
+            paths: vec![Line::parse("src/auth/login.rs").unwrap()],
+            tags: vec![Tag::parse("auth").unwrap()],
+            text: "tokens".to_owned(),
+        };
+        let names_list: Vec<EntryName> = entries
+            .iter()
+            .map(|(name, _)| EntryName::parse(name).unwrap())
+            .collect();
+        let candidates: Vec<Candidate> = names_list
+            .iter()
+            .zip(&entries)
+            .map(|(name, (_, entry))| Candidate { name, entry })
+            .collect();
+        assert_eq!(
+            rank_for_brief(&candidates, &query, None),
+            [] as [BriefHit; 0]
+        );
+    }
+
+    #[test]
+    fn brief_ranking_puts_path_then_tag_then_repo_matches_first() {
+        let entries = vec![
+            (
+                "repo-only",
+                entry("General note.", "acme/plumage", "docs", "other"),
+            ),
+            (
+                "tag-hit",
+                entry("Auth rule.", "acme/other", "src/x", "auth"),
+            ),
+            (
+                "path-hit",
+                entry("Backend detail.", "acme/plumage", "crates/backend", "other"),
+            ),
+            (
+                "unrelated",
+                entry("Zebra facts.", "acme/zoo", "animals", "zoo"),
+            ),
+        ];
+        let query = BriefQuery {
+            repos: vec![RepoName::parse("plumage").unwrap()],
+            paths: vec![Line::parse("crates/backend/app/src/lib.rs").unwrap()],
+            tags: vec![Tag::parse("auth").unwrap()],
+            text: "rotate tokens".to_owned(),
+        };
+        let names_list: Vec<EntryName> = entries
+            .iter()
+            .map(|(name, _)| EntryName::parse(name).unwrap())
+            .collect();
+        let candidates: Vec<Candidate> = names_list
+            .iter()
+            .zip(&entries)
+            .map(|(name, (_, entry))| Candidate { name, entry })
+            .collect();
+        let hits = rank_for_brief(&candidates, &query, None);
+        let found: Vec<(&str, bool)> = hits
+            .iter()
+            .map(|hit| (hit.name.as_str(), hit.touches_paths))
+            .collect();
+        assert_eq!(
+            found,
+            [("path-hit", true), ("tag-hit", false), ("repo-only", false)]
+        );
     }
 }

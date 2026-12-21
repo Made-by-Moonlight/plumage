@@ -2,34 +2,39 @@
 mod board {
     use std::collections::BTreeSet;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision,
-        Stored, StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker,
-        TrackerError, UpdateError, UsageStore, WorkAsked,
+        Brain, BrainStore, BrainStoreError, Change, Clock, Detail, Edit, Freshness, InsertError,
+        ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread, TakeError,
+        ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore,
+        WorkAsked, Written,
     };
     use plumage_backend_domain::{
-        ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PauseLimit, ProgressNote,
-        SessionUsage,
+        ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PageError, PauseLimit,
+        ProgressNote, SessionUsage,
     };
-    use plumage_backend_testing::{FixedClock, InMemoryItemStore, InMemoryTracker};
+    use plumage_backend_testing::{
+        ConceptEmbedder, FixedClock, InMemoryBrainStore, InMemoryItemStore, InMemoryTracker,
+        InMemoryVectorCache, InjectedFault,
+    };
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
-        ClaimAction, DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft,
-        EditItemError, ItemChanges, Judgement, NewThread, ProposalAcceptance, ProposalActionError,
-        ReplacedDraft, Replies, Reply, RunReport, ShowItemError, SplitMade, Splitting,
-        StartThreadError, Submission, WithdrawItemError,
+        AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, BrainApi,
+        BrainApiError, BrainAuthor, CheckReport, ClaimAction, DeleteItemsError, DesignActions,
+        DesignApi, DesignApiError, Draft, EditItemError, ItemChanges, Judgement, NewThread,
+        ProposalAcceptance, ProposalActionError, ReplacedDraft, Replies, Reply, RunReport,
+        ShowItemError, SplitMade, Splitting, StartThreadError, Submission, WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
-        DraftLabels, IssueRef, ItemField, ItemName, Line, Micros, Outcome, PlumeName,
-        PlumePresence, PlumeRole, ProposalId, ProposedThread, Prose, Question, QuestionId,
-        ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, Step, Tag,
-        ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis, Verdict, VerifyWhen,
+        DraftLabels, EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line,
+        Micros, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, ProposedThread, Prose,
+        Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage,
+        Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis,
+        Verdict, VerifyWhen,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -205,8 +210,37 @@ mod board {
         }
     }
 
+    struct FaultableBrain {
+        inner: InMemoryBrainStore<Shared<FixedClock>>,
+        unavailable: AtomicBool,
+    }
+
+    impl BrainStore for Shared<FaultableBrain> {
+        async fn brain(&self) -> Result<Brain, BrainStoreError> {
+            if self.0.unavailable.load(Ordering::SeqCst) {
+                return Err(BrainStoreError::Unavailable(Fault::new(InjectedFault)));
+            }
+            self.0.inner.brain().await
+        }
+
+        async fn sync(&self) -> Result<Freshness, BrainStoreError> {
+            if self.0.unavailable.load(Ordering::SeqCst) {
+                return Err(BrainStoreError::Unavailable(Fault::new(InjectedFault)));
+            }
+            self.0.inner.sync().await
+        }
+
+        async fn write(&self, edit: &Edit) -> Result<Written, BrainStoreError> {
+            if self.0.unavailable.load(Ordering::SeqCst) {
+                return Err(BrainStoreError::Unavailable(Fault::new(InjectedFault)));
+            }
+            self.0.inner.write(edit).await
+        }
+    }
+
     struct World {
         store: Arc<InMemoryItemStore>,
+        brain: Arc<FaultableBrain>,
         clock: Arc<FixedClock>,
         tracker: Arc<InMemoryTracker>,
         race: Arc<Race>,
@@ -275,6 +309,10 @@ mod board {
             let store = Arc::new(InMemoryItemStore::new());
             let clock = Arc::new(FixedClock::at(UnixMillis::new(1_000_000)));
             let tracker = Arc::new(InMemoryTracker::new());
+            let brain = Arc::new(FaultableBrain {
+                inner: InMemoryBrainStore::new(Shared(Arc::clone(&clock))),
+                unavailable: AtomicBool::new(false),
+            });
             let race = Arc::new(Race::of_two());
             let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
             let url = format!("http://{}", incoming.local_addr().unwrap());
@@ -282,7 +320,7 @@ mod board {
             for check in ["just check", "just test"] {
                 default_checks.add("plumage".parse().unwrap(), check.parse().unwrap());
             }
-            tokio::spawn(plumage_server::serve(
+            tokio::spawn(plumage_server::serve_with_brain(
                 incoming,
                 SharedStore {
                     store: Arc::clone(&store),
@@ -297,10 +335,16 @@ mod board {
                     pause: PauseLimit::default(),
                 },
                 default_checks,
+                plumage_server::BrainServices {
+                    store: Shared(Arc::clone(&brain)),
+                    embedder: ConceptEmbedder::new(&[]),
+                    vectors: InMemoryVectorCache::default(),
+                },
             ));
             let api = GrpcBoardApi::new(&url).unwrap();
             Self {
                 store,
+                brain,
                 clock,
                 tracker,
                 race,
@@ -1514,6 +1558,85 @@ mod board {
         Board(Result<(), BoardApiError>),
         Design(Result<(), DesignApiError>),
         Raw(String),
+        Brain(Result<(), BrainApiError>),
+    }
+
+    #[derive(Clone, Copy)]
+    enum InBrain {
+        Unavailable,
+        Unreachable,
+        NotFound,
+        TooLong,
+        NoRepo,
+        BrokenPage,
+    }
+
+    async fn trigger_in_brain(world: &World, reason: InBrain) -> Result<(), BrainApiError> {
+        let entry = EntryName::parse("tokens").unwrap();
+        let author = BrainAuthor {
+            plume: PlumeName::parse("tawny").unwrap(),
+            item: item("work"),
+            model: Line::parse("claude").unwrap(),
+        };
+        let draft = |text: &str, repos: Vec<RepoName>| EntryDraft {
+            kind: EntryKind::Lesson,
+            text: prose(text),
+            repos,
+            paths: Vec::new(),
+            tags: Vec::new(),
+            links: Vec::new(),
+            confirmed_by: commit("aa"),
+        };
+        match reason {
+            InBrain::Unavailable => {
+                world.brain.unavailable.store(true, Ordering::SeqCst);
+                world.api.search_brain("tokens", 5).await.map(|_| ())
+            }
+            InBrain::Unreachable => {
+                world.brain.inner.set_unreachable(true);
+                world
+                    .api
+                    .write_entry(
+                        &entry,
+                        &draft("Short.", vec![RepoName::parse("plumage").unwrap()]),
+                        None,
+                        &author,
+                    )
+                    .await
+                    .map(|_| ())
+            }
+            InBrain::NotFound => world
+                .api
+                .confirm_entry(&entry, &commit("bb"), &author)
+                .await
+                .map(|_| ()),
+            InBrain::TooLong => world
+                .api
+                .write_entry(
+                    &entry,
+                    &draft(&"x".repeat(601), vec![RepoName::parse("plumage").unwrap()]),
+                    None,
+                    &author,
+                )
+                .await
+                .map(|_| ()),
+            InBrain::NoRepo => world
+                .api
+                .write_entry(&entry, &draft("Short.", Vec::new()), None, &author)
+                .await
+                .map(|_| ()),
+            InBrain::BrokenPage => {
+                world
+                    .brain
+                    .inner
+                    .put_broken(entry.clone(), PageError::MissingFrontMatter);
+                world
+                    .api
+                    .retire_entry(&entry, &commit("bb"), &author)
+                    .await
+                    .map(|_| ())
+            }
+        }
     }
 
     async fn rework_unverified_work(world: &World) -> String {
@@ -1855,7 +1978,163 @@ mod board {
         world.split("work", "tawny", Vec::new()).await.map(|_| ())
     }
 
+    fn as_brain_reason(reason: ErrorReason) -> Option<InBrain> {
+        match reason {
+            ErrorReason::BrainUnavailable => Some(InBrain::Unavailable),
+            ErrorReason::BrainUnreachable => Some(InBrain::Unreachable),
+            ErrorReason::BrainEntryNotFound => Some(InBrain::NotFound),
+            ErrorReason::BrainEntryTooLong => Some(InBrain::TooLong),
+            ErrorReason::BrainNoRepo => Some(InBrain::NoRepo),
+            ErrorReason::BrainBrokenPage => Some(InBrain::BrokenPage),
+            ErrorReason::Unspecified
+            | ErrorReason::NotVerified
+            | ErrorReason::InvalidField
+            | ErrorReason::ItemNotFound
+            | ErrorReason::ItemAlreadyExists
+            | ErrorReason::UnknownVerifiedItem
+            | ErrorReason::VerifiesAVerification
+            | ErrorReason::ClaimedByOther
+            | ErrorReason::ItemDone
+            | ErrorReason::OwnWork
+            | ErrorReason::NotClaimed
+            | ErrorReason::LeaseExpired
+            | ErrorReason::Contended
+            | ErrorReason::BoardUnavailable
+            | ErrorReason::MissingOutcome
+            | ErrorReason::UnknownLinkedItem
+            | ErrorReason::NeedsPerson
+            | ErrorReason::MissingVerdict
+            | ErrorReason::VerdictOnWork
+            | ErrorReason::MissingCommit
+            | ErrorReason::WorkNotBuilt
+            | ErrorReason::OtherCommit
+            | ErrorReason::ChecksOnVerification
+            | ErrorReason::NotSubmitted
+            | ErrorReason::ChecksDiffer
+            | ErrorReason::QuestionNotFound
+            | ErrorReason::AlreadyAnswered
+            | ErrorReason::QuestionWithdrawn
+            | ErrorReason::ContextAlreadyWanted
+            | ErrorReason::QuestionOpen
+            | ErrorReason::ThreadNotFound
+            | ErrorReason::ThreadClosed
+            | ErrorReason::DecisionNotFound
+            | ErrorReason::DraftNotFound
+            | ErrorReason::DraftSent
+            | ErrorReason::NothingToSend
+            | ErrorReason::NotFromAThread
+            | ErrorReason::ProposalNotFound
+            | ErrorReason::ProposalHandled
+            | ErrorReason::OnlyProposes
+            | ErrorReason::ReplyNotAwaited
+            | ErrorReason::DraftedTwice
+            | ErrorReason::ItemWithdrawn
+            | ErrorReason::NeedsItself
+            | ErrorReason::OutcomeOnVerification
+            | ErrorReason::ItemHasHistory
+            | ErrorReason::ItemNeeded
+            | ErrorReason::BigPicture
+            | ErrorReason::ReplacesOtherDecision
+            | ErrorReason::TooLong
+            | ErrorReason::NoRepo
+            | ErrorReason::SplitRefused => None,
+        }
+    }
+
+    async fn trigger_board_edge(world: &World, reason: ErrorReason) -> Result<(), BoardApiError> {
+        match reason {
+            ErrorReason::MissingOutcome => {
+                let new = Draft {
+                    brief: Brief::default(),
+                    ..draft("vague", None)
+                };
+                world.api.add(&new).await.map(|_| ())
+            }
+            ErrorReason::UnknownLinkedItem => {
+                let mut new = draft("orphan", None);
+                new.links.parent = Some(ItemName::parse("missing").unwrap());
+                world.api.add(&new).await.map(|_| ())
+            }
+            ErrorReason::VerifiesAVerification => {
+                world.add("verify-work", Some("work")).await.unwrap();
+                world.add("verify-verify-work", Some("verify-work")).await
+            }
+            ErrorReason::ClaimedByOther => {
+                world.claim("work", "tawny").await.unwrap();
+                world.claim("work", "snowy").await
+            }
+            ErrorReason::OwnWork => {
+                world.add("verify-work", Some("work")).await.unwrap();
+                world.claim("work", "tawny").await.unwrap();
+                world.claim("verify-work", "tawny").await
+            }
+            ErrorReason::LeaseExpired => {
+                world.claim("work", "tawny").await.unwrap();
+                world.clock.advance(Duration::from_secs(61));
+                world.act("work", "tawny", ClaimAction::Renew).await
+            }
+            ErrorReason::TooLong => {
+                world.claim("work", "tawny").await.unwrap();
+                too_many_facts(world).await
+            }
+            ErrorReason::Unspecified
+            | ErrorReason::NotVerified
+            | ErrorReason::InvalidField
+            | ErrorReason::ItemNotFound
+            | ErrorReason::ItemAlreadyExists
+            | ErrorReason::UnknownVerifiedItem
+            | ErrorReason::ItemDone
+            | ErrorReason::NotClaimed
+            | ErrorReason::Contended
+            | ErrorReason::BoardUnavailable
+            | ErrorReason::NeedsPerson
+            | ErrorReason::MissingVerdict
+            | ErrorReason::VerdictOnWork
+            | ErrorReason::MissingCommit
+            | ErrorReason::WorkNotBuilt
+            | ErrorReason::OtherCommit
+            | ErrorReason::ChecksOnVerification
+            | ErrorReason::NotSubmitted
+            | ErrorReason::ChecksDiffer
+            | ErrorReason::QuestionNotFound
+            | ErrorReason::AlreadyAnswered
+            | ErrorReason::QuestionWithdrawn
+            | ErrorReason::ContextAlreadyWanted
+            | ErrorReason::QuestionOpen
+            | ErrorReason::ThreadNotFound
+            | ErrorReason::ThreadClosed
+            | ErrorReason::DecisionNotFound
+            | ErrorReason::DraftNotFound
+            | ErrorReason::DraftSent
+            | ErrorReason::NothingToSend
+            | ErrorReason::NotFromAThread
+            | ErrorReason::ProposalNotFound
+            | ErrorReason::ProposalHandled
+            | ErrorReason::OnlyProposes
+            | ErrorReason::ReplyNotAwaited
+            | ErrorReason::DraftedTwice
+            | ErrorReason::ItemWithdrawn
+            | ErrorReason::NeedsItself
+            | ErrorReason::OutcomeOnVerification
+            | ErrorReason::ItemHasHistory
+            | ErrorReason::ItemNeeded
+            | ErrorReason::BigPicture
+            | ErrorReason::ReplacesOtherDecision
+            | ErrorReason::NoRepo
+            | ErrorReason::BrainUnavailable
+            | ErrorReason::BrainUnreachable
+            | ErrorReason::BrainEntryNotFound
+            | ErrorReason::BrainEntryTooLong
+            | ErrorReason::BrainNoRepo
+            | ErrorReason::BrainBrokenPage
+            | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
+        }
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Tried {
+        if let Some(brain) = as_brain_reason(reason) {
+            return Tried::Brain(trigger_in_brain(world, brain).await);
+        }
         let later = |reason| trigger_while_finishing(world, reason);
         let in_thread = async |reason| Tried::Design(trigger_in_a_thread(world, reason).await);
         world.add("work", None).await.unwrap_or(());
@@ -1879,46 +2158,28 @@ mod board {
             }
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
             ErrorReason::SplitRefused => split_into_nothing(world).await,
-            ErrorReason::Unspecified => Err(BoardApiError::NotFound),
+            ErrorReason::BrainUnavailable
+            | ErrorReason::BrainUnreachable
+            | ErrorReason::BrainEntryNotFound
+            | ErrorReason::BrainEntryTooLong
+            | ErrorReason::BrainNoRepo
+            | ErrorReason::BrainBrokenPage
+            | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
             ErrorReason::ItemAlreadyExists => world.add("work", None).await,
             ErrorReason::UnknownVerifiedItem => world.add("verify-missing", Some("missing")).await,
-            ErrorReason::MissingOutcome => {
-                let new = Draft {
-                    brief: Brief::default(),
-                    ..draft("vague", None)
-                };
-                world.api.add(&new).await.map(|_| ())
-            }
-            ErrorReason::UnknownLinkedItem => {
-                let mut new = draft("orphan", None);
-                new.links.parent = Some(ItemName::parse("missing").unwrap());
-                world.api.add(&new).await.map(|_| ())
-            }
-            ErrorReason::VerifiesAVerification => {
-                world.add("verify-work", Some("work")).await.unwrap();
-                world.add("verify-verify-work", Some("verify-work")).await
-            }
-            ErrorReason::ClaimedByOther => {
-                world.claim("work", "tawny").await.unwrap();
-                world.claim("work", "snowy").await
-            }
+            ErrorReason::MissingOutcome
+            | ErrorReason::UnknownLinkedItem
+            | ErrorReason::VerifiesAVerification
+            | ErrorReason::ClaimedByOther
+            | ErrorReason::OwnWork
+            | ErrorReason::LeaseExpired
+            | ErrorReason::TooLong => trigger_board_edge(world, reason).await,
             ErrorReason::ItemDone => later(FinishingReason::ItemDone).await,
-            ErrorReason::OwnWork => {
-                world.add("verify-work", Some("work")).await.unwrap();
-                world.claim("work", "tawny").await.unwrap();
-                world.claim("verify-work", "tawny").await
-            }
             ErrorReason::NotClaimed => {
-                world
-                    .act("work", "tawny", ClaimAction::Release(ReleaseReason::GaveUp))
-                    .await
-            }
-            ErrorReason::LeaseExpired => {
-                world.claim("work", "tawny").await.unwrap();
-                world.clock.advance(Duration::from_secs(61));
-                world.act("work", "tawny", ClaimAction::Renew).await
+                let release = ClaimAction::Release(ReleaseReason::GaveUp);
+                world.act("work", "tawny", release).await
             }
             ErrorReason::Contended => {
                 world.store.lose_next_updates(3);
@@ -1947,10 +2208,6 @@ mod board {
             ErrorReason::OutcomeOnVerification => curating(world, Curating::Outcome).await,
             ErrorReason::ItemHasHistory => curating(world, Curating::HasHistory).await,
             ErrorReason::ItemNeeded => curating(world, Curating::Needed).await,
-            ErrorReason::TooLong => {
-                world.claim("work", "tawny").await.unwrap();
-                too_many_facts(world).await
-            }
         })
     }
 
@@ -2036,6 +2293,10 @@ mod board {
                     outcomes.push(format!("{} -> {said}", reason.as_str_name()));
                     continue;
                 }
+                Tried::Brain(tried) => {
+                    outcomes.push(format!("{} -> {tried:?}", reason.as_str_name()));
+                    continue;
+                }
             };
             let outcome = said(tried);
             outcomes.push(format!("{} -> {outcome}", reason.as_str_name()));
@@ -2095,6 +2356,12 @@ mod board {
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
                 "ERROR_REASON_NOT_VERIFIED -> FailedPrecondition ERROR_REASON_NOT_VERIFIED",
                 "ERROR_REASON_SPLIT_REFUSED -> SplitRefused(a split makes at least one item)",
+                "ERROR_REASON_BRAIN_UNAVAILABLE -> Err(BrainUnavailable)",
+                "ERROR_REASON_BRAIN_UNREACHABLE -> Err(BrainUnreachable)",
+                "ERROR_REASON_BRAIN_ENTRY_NOT_FOUND -> Err(NotFound(EntryName(\"tokens\")))",
+                "ERROR_REASON_BRAIN_ENTRY_TOO_LONG -> Err(TooLong { length: 601, max: 600 })",
+                "ERROR_REASON_BRAIN_NO_REPO -> Err(NoRepo)",
+                "ERROR_REASON_BRAIN_BROKEN_PAGE -> Err(BrokenPage(EntryName(\"tokens\")))",
             ]
         );
     }

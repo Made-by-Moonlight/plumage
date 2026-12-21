@@ -11,9 +11,9 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, FieldChange, IssueRef, IssueRefError, ItemCost,
-    ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening, Outcome,
-    Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
+    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, IssueRef, IssueRefError,
+    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
+    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
     Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
     Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
     VerifyWhen, Withdrawal,
@@ -94,6 +94,40 @@ pub enum WireError {
     UnknownThreadKind(i32),
     #[error("`{field}` holds {raw:?}, which is not a count")]
     BadCount { field: &'static str, raw: String },
+    #[error("the response has no brain entry")]
+    MissingBrainEntry,
+    #[error("entry kind {0} is not one this client knows")]
+    UnknownEntryKind(i32),
+    #[error("brain freshness {0} is not one this client knows")]
+    UnknownFreshness(i32),
+    #[error("brain field {0} is not one this client knows")]
+    UnknownBrainField(i32),
+    #[error("feature item state {0} is not one this client knows")]
+    UnknownFeatureItemState(i32),
+}
+
+pub fn entry_name(field: &'static str, raw: &str) -> Result<EntryName, WireError> {
+    EntryName::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+pub fn prose(field: &'static str, raw: &str) -> Result<Prose, WireError> {
+    text(field, Prose::parse)(raw)
+}
+
+pub fn line(field: &'static str, raw: &str) -> Result<Line, WireError> {
+    text(field, Line::parse)(raw)
+}
+
+pub fn tag(field: &'static str, raw: &str) -> Result<Tag, WireError> {
+    Tag::parse(raw).map_err(|source| WireError::BadName { field, source })
+}
+
+pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> {
+    CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
+}
+
+pub fn required_decision(sent: Option<&pb::Decision>) -> Result<Decision, WireError> {
+    decision(sent.ok_or(WireError::MissingDecision)?)
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -137,6 +171,11 @@ pub fn item_level(level: ItemLevel) -> pb::ItemLevel {
         ItemLevel::Deep => pb::ItemLevel::Deep,
     }
 }
+
+pub fn repo(field: &'static str, raw: &str) -> Result<RepoName, WireError> {
+    text(field, RepoName::parse)(raw)
+}
+
 pub fn count(field: &'static str, raw: &str) -> Result<usize, WireError> {
     raw.parse()
         .map_err(|_bad: std::num::ParseIntError| WireError::BadCount {

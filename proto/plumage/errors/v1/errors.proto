@@ -117,4 +117,18 @@ enum ErrorReason {
   // A split was refused for what it asks: nothing to split into, a name given twice, a part that is
   // not work or has no checks or outcome, or links that loop. The status message says which.
   ERROR_REASON_SPLIT_REFUSED = 52;
+  // The brain store on the server is unavailable.
+  ERROR_REASON_BRAIN_UNAVAILABLE = 53;
+  // The brain's remote cannot be reached for a write.
+  ERROR_REASON_BRAIN_UNREACHABLE = 54;
+  // No brain entry has this name. ErrorInfo.metadata["entry"] names it.
+  ERROR_REASON_BRAIN_ENTRY_NOT_FOUND = 55;
+  // A brain entry is over the character limit. ErrorInfo.metadata["length"] and
+  // metadata["max"] give its length and the limit.
+  ERROR_REASON_BRAIN_ENTRY_TOO_LONG = 56;
+  // A brain entry names no repo.
+  ERROR_REASON_BRAIN_NO_REPO = 57;
+  // A brain entry's page on disk is broken and cannot be updated automatically.
+  // ErrorInfo.metadata["entry"] names it.
+  ERROR_REASON_BRAIN_BROKEN_PAGE = 58;
 }

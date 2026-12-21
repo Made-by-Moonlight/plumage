@@ -1,4 +1,5 @@
 mod board;
+mod brain;
 mod clock;
 mod design;
 mod status;
@@ -9,19 +10,27 @@ mod wire;
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    Clock, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError, PresenceStore, ThreadStore,
-    Tracker, UsageStore,
+    BrainStore, Clock, Embedder, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError,
+    PresenceStore, ThreadStore, Tracker, UsageStore, VectorCache,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
+use plumage_protocol::brain::v1::brain_service_server::BrainServiceServer;
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
 use tonic::transport::server::TcpIncoming;
 
 pub use board::BoardHandler;
+pub use brain::{BrainHandler, MemoryBrain, NoVectorCache, OptionalEmbedder};
 pub use clock::SystemClock;
 pub use design::DesignHandler;
 pub use store::{AnyStore, OpenStoreError};
 pub use tracker::UnconfiguredTracker;
+
+pub struct BrainServices<B, E, V> {
+    pub store: B,
+    pub embedder: E,
+    pub vectors: V,
+}
 
 pub async fn serve<S, C, T>(
     incoming: TcpIncoming,
@@ -35,6 +44,39 @@ where
     S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
+{
+    serve_with_brain(
+        incoming,
+        store,
+        clock,
+        tracker,
+        limits,
+        default_checks,
+        BrainServices {
+            store: MemoryBrain::default(),
+            embedder: OptionalEmbedder::Unavailable,
+            vectors: NoVectorCache,
+        },
+    )
+    .await
+}
+
+pub async fn serve_with_brain<S, C, T, B, E, V>(
+    incoming: TcpIncoming,
+    store: S,
+    clock: C,
+    tracker: T,
+    limits: ClaimLimits,
+    default_checks: DefaultChecks,
+    brain: BrainServices<B, E, V>,
+) -> Result<(), tonic::transport::Error>
+where
+    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    C: Clock + 'static,
+    T: Tracker + 'static,
+    B: BrainStore + 'static,
+    E: Embedder + 'static,
+    V: VectorCache + 'static,
 {
     let (store, clock, tracker) = (Arc::new(store), Arc::new(clock), Arc::new(tracker));
     let gathering = OpenQuestionThreads {
@@ -60,6 +102,13 @@ where
         default_checks.clone(),
         limits.lease,
     );
+    let brain_handler = BrainHandler::new(
+        Arc::clone(&store),
+        Arc::clone(&clock),
+        Arc::new(brain.store),
+        Arc::new(brain.embedder),
+        Arc::new(brain.vectors),
+    );
     tonic::transport::Server::builder()
         .add_service(BoardServiceServer::new(BoardHandler::new(
             store,
@@ -69,6 +118,7 @@ where
             default_checks,
         )))
         .add_service(DesignServiceServer::new(design))
+        .add_service(BrainServiceServer::new(brain_handler))
         .serve_with_incoming(incoming)
         .await
 }
