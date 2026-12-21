@@ -185,7 +185,7 @@ void main() {
         await tester.ensureVisible(find.text('Focus on auth'));
         await tester.tap(find.text('Focus on auth'));
         await tester.pumpAndSettle();
-        expect(desk.calls, ['focus auth']);
+        expect(desk.calls, ['focus auth', 'lineage']);
         expect(tester.takeException(), isNull);
       },
     );
