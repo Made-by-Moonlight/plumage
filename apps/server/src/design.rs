@@ -63,6 +63,7 @@ fn draft_item(draft: &DraftItem) -> pb::DraftItem {
         needs: texts(&draft.needs),
         reads: texts(&draft.reads),
         issues: texts(&draft.issues),
+        priority: draft.priority,
     }
 }
 
@@ -289,6 +290,7 @@ fn proposed_draft(
         reads,
         needs,
         issues,
+        priority: raw.priority,
     })
 }
 

@@ -54,6 +54,7 @@ pub struct Card {
     pub title: Title,
     pub kind: ItemKind,
     pub level: ItemLevel,
+    pub priority: bool,
     pub verifies: Option<ItemName>,
     pub tags: Vec<Tag>,
     pub added_at: UnixMillis,
@@ -357,6 +358,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            priority: false,
         }
     }
 

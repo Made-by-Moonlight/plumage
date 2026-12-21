@@ -102,6 +102,7 @@ pub fn item(item: &Item) -> pb::Item {
             })
             .collect(),
         level: item_level(item.level).into(),
+        priority: item.priority,
     }
 }
 
@@ -140,6 +141,7 @@ fn field(field: ItemField) -> pb::ItemField {
         ItemField::Reads => pb::ItemField::Reads,
         ItemField::Repo => pb::ItemField::Repo,
         ItemField::Level => pb::ItemField::Level,
+        ItemField::Priority => pb::ItemField::Priority,
     }
 }
 
@@ -747,6 +749,7 @@ impl Reader {
                 .as_deref()
                 .and_then(|raw| self.one("repo", RepoName::parse(raw))),
             level: self.one("level", edited_level(request.level)).flatten(),
+            priority: request.priority,
             gives_back: request.give_back,
         }
     }

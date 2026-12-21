@@ -58,6 +58,7 @@ pub struct ItemRow {
     effort: Option<String>,
     issues: String,
     level: String,
+    priority: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -193,6 +194,7 @@ pub struct Columns<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub level: &'static str,
+    pub priority: bool,
 }
 
 pub fn revision_column(revision: Revision) -> i64 {
@@ -252,6 +254,7 @@ impl<'a> Columns<'a> {
             model: None,
             effort: None,
             level: item.level.as_str(),
+            priority: item.priority,
         };
         match &item.state {
             ItemState::Open | ItemState::Waiting(_) => base,
@@ -436,6 +439,7 @@ impl ItemRow {
                 title,
                 task,
                 level,
+                priority: self.priority,
                 tags,
                 brief: self.brief()?,
                 links: self.links()?,

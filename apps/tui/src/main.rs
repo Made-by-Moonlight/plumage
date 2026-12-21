@@ -385,6 +385,8 @@ struct DraftArgs {
         help = "An item on the board, or another draft of the thread, to finish first"
     )]
     needs: Vec<ItemName>,
+    #[arg(long, help = "Take it, verify it and merge it before other work")]
+    priority: bool,
 }
 
 const AS_PERSON: &str = "The name to write under; made from your login name if left out";
@@ -772,6 +774,14 @@ struct EditArgs {
         help = "How hard the item is: light, standard or deep"
     )]
     level: Option<LevelArg>,
+    #[arg(
+        long,
+        conflicts_with = "no_priority",
+        help = "Take it, verify it and merge it before other work"
+    )]
+    priority: bool,
+    #[arg(long, help = "Take it in its turn again, like other work")]
+    no_priority: bool,
     #[arg(
         long,
         help = "If a plume holds it, give it back so it starts again as changed; without it, \

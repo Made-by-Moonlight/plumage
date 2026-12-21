@@ -353,6 +353,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
             None => ItemKind::Work,
         },
         level: level(item.level)?,
+        priority: item.priority,
         verifies,
         tags: item
             .tags
@@ -417,6 +418,7 @@ fn field(raw: i32) -> Result<ItemField, WireError> {
         Ok(pb::ItemField::Reads) => Ok(ItemField::Reads),
         Ok(pb::ItemField::Repo) => Ok(ItemField::Repo),
         Ok(pb::ItemField::Level) => Ok(ItemField::Level),
+        Ok(pb::ItemField::Priority) => Ok(ItemField::Priority),
         Ok(pb::ItemField::Unspecified) | Err(_) => Err(WireError::UnknownField(raw)),
     }
 }
@@ -495,6 +497,7 @@ pub fn edit_request(name: &ItemName, by: &PlumeName, changes: &ItemChanges) -> p
         reads: changes.reads.as_deref().map(all_sent).map(entries),
         repo: changes.repo.as_ref().map(ToString::to_string),
         give_back: changes.give_back,
+        priority: changes.priority,
         level: changes
             .level
             .map_or(pb::ItemLevel::Unspecified, item_level)
@@ -1027,6 +1030,7 @@ mod tests {
             after_merge_verified: false,
             given_up: Vec::new(),
             level: pb::ItemLevel::Unspecified.into(),
+            priority: false,
         }
     }
 

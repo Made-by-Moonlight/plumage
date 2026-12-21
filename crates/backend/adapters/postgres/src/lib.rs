@@ -50,7 +50,7 @@ macro_rules! select {
              judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
              expires_at, done_at, revision, given_up_by, paused_at, built_by, \
              needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level FROM items ",
+             withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority FROM items ",
             $rest
         )
     };
@@ -164,6 +164,7 @@ fn bind<'q>(
         .bind(c.issues)
         .bind(c.verify_after_merge)
         .bind(c.level)
+        .bind(c.priority)
 }
 
 fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> {
@@ -175,7 +176,7 @@ fn replace(item: &Item, expected: Revision) -> Query<'_, Postgres, PgArguments> 
                  renewed_at = $21, expires_at = $22, done_at = $23, given_up_by = $25, paused_at = $26, \
                  built_by = $27, needs_person = $28, failed_tries = $29, verdict = $30, decided_in = $31, \
                  withdrawn_by = $32, withdrawn_at = $33, withdrawn_reason = $34, claimed_before = $35, reads = $36, harness = $37, model = $38, effort = $39, issues = $40, verify_after_merge = $41, \
-                 level = $42, revision = revision + 1 \
+                 level = $42, priority = $43, revision = revision + 1 \
                  WHERE name = $1 AND revision = $24",
         ),
         item,
@@ -190,9 +191,9 @@ fn add(item: &Item) -> Query<'_, Postgres, PgArguments> {
                  judge, parent, needs, reworks, decision, added_at, state, plume, claimed_at, renewed_at, \
                  expires_at, done_at, revision, given_up_by, paused_at, \
                  built_by, needs_person, failed_tries, verdict, decided_in, withdrawn_by, withdrawn_at, \
-                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level) \
+                 withdrawn_reason, claimed_before, reads, harness, model, effort, issues, verify_after_merge, level, priority) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, \
-                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42)",
+                 $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43)",
         ),
         item,
         Revision::FIRST,
@@ -823,8 +824,8 @@ async fn write_thread_parts(
     for (position, c) in (0_i64..).zip(drafts.chain(sent)) {
         sqlx::query(
             "INSERT INTO thread_drafts (thread, name, position, title, decision, tags, outcome, why, repo, \
-             checks, paths, out_of_scope, needs, sent_by, sent_at, reads, issues) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+             checks, paths, out_of_scope, needs, sent_by, sent_at, reads, issues, priority) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
         )
         .bind(id)
         .bind(c.name)
@@ -843,6 +844,7 @@ async fn write_thread_parts(
         .bind(c.sent_at)
         .bind(c.reads)
         .bind(c.issues)
+        .bind(c.priority)
         .execute(&mut *connection)
         .await?;
     }
@@ -885,8 +887,8 @@ async fn write_proposals(
             let d = DraftColumns::of(draft, None);
             sqlx::query(
                 "INSERT INTO proposed_drafts (thread, proposal, name, position, title, decision, tags, \
-                 outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) \
+                 outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues, priority) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) \
                  ON CONFLICT (thread, proposal, name) DO NOTHING",
             )
             .bind(id)
@@ -905,6 +907,7 @@ async fn write_proposals(
             .bind(d.needs)
             .bind(d.reads)
             .bind(d.issues)
+            .bind(d.priority)
             .execute(&mut *connection)
             .await?;
         }
@@ -962,7 +965,7 @@ async fn read_thread(
     .map_err(unreadable)?;
     let drafts = sqlx::query_as(
         "SELECT name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, needs, \
-         sent_by, sent_at, reads, issues FROM thread_drafts WHERE thread = $1 ORDER BY position",
+         sent_by, sent_at, reads, issues, priority FROM thread_drafts WHERE thread = $1 ORDER BY position",
     )
     .bind(id)
     .fetch_all(&mut *connection)
@@ -978,7 +981,7 @@ async fn read_thread(
     .map_err(unreadable)?;
     let proposed: Vec<ProposedDraftRow> = sqlx::query_as(
         "SELECT proposal, name, title, decision, tags, outcome, why, repo, checks, paths, out_of_scope, \
-         needs, NULL::TEXT AS sent_by, NULL::BIGINT AS sent_at, reads, issues FROM proposed_drafts WHERE thread = $1 \
+         needs, NULL::TEXT AS sent_by, NULL::BIGINT AS sent_at, reads, issues, priority FROM proposed_drafts WHERE thread = $1 \
          ORDER BY proposal, position",
     )
     .bind(id)

@@ -163,6 +163,8 @@ message DraftItem {
   repeated string reads = 12;
   // Tracker issues the work is about, as issue URLs. The item keeps them once it is sent.
   repeated string issues = 13;
+  // True when the item is taken before others once it is sent.
+  bool priority = 14;
 }
 
 message SentItem {

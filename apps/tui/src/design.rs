@@ -41,6 +41,7 @@ fn draft(args: DraftArgs, title: Title) -> DraftItem {
         reads: args.reads.into_iter().collect(),
         needs: args.needs.into_iter().collect(),
         issues: std::collections::BTreeSet::default(),
+        priority: args.priority,
     }
 }
 
@@ -755,6 +756,7 @@ mod tests {
             reads: BTreeSet::from(["design".parse().unwrap()]),
             needs: BTreeSet::from(["clock-port".parse().unwrap()]),
             issues: std::collections::BTreeSet::default(),
+            priority: false,
         }
     }
 
