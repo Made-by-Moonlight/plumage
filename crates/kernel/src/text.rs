@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
+use crate::{CommitId, DecisionId, ItemName, PlumeName, QuestionId, ReworkReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

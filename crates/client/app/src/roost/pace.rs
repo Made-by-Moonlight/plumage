@@ -43,6 +43,9 @@ pub struct Pace {
     pub removal: Duration,
     /// Sessions in a row that may end without calling `whoami`.
     pub never_asked: u32,
+    /// Turns in a row that may end without a new commit or note, each answered by asking the agent
+    /// to carry on, before its session is let go with its item still open.
+    pub carry_on: u32,
     /// Sessions in a row that may end without submitting or releasing their item.
     pub unfinished: u32,
     /// Submissions of one item whose checks may fail.
@@ -97,6 +100,7 @@ impl Default for Pace {
             pull_poll: Duration::from_secs(30),
             removal: Duration::from_secs(15),
             never_asked: 2,
+            carry_on: 3,
             unfinished: 3,
             failed_checks: 3,
             broken_off: 10,
