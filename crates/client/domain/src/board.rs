@@ -264,11 +264,21 @@ impl BoardView {
                 CardState::Done { .. } => {}
             }
         }
-        waiting.sort_by_key(|card| card.question().map(|question| question.opening.at));
-        in_progress.sort_by(|a, b| a.name.cmp(&b.name));
+        waiting.sort_by_key(|card| {
+            (
+                !card.priority,
+                card.question().map(|question| question.opening.at),
+            )
+        });
+        in_progress.sort_by(|a, b| {
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| a.name.cmp(&b.name))
+        });
         open.sort_by(|a, b| {
-            b.added_at
-                .cmp(&a.added_at)
+            b.priority
+                .cmp(&a.priority)
+                .then_with(|| b.added_at.cmp(&a.added_at))
                 .then_with(|| a.name.cmp(&b.name))
         });
         done.sort_by_key(|card| std::cmp::Reverse(done_at(card)));
@@ -439,6 +449,28 @@ mod tests {
             .iter()
             .map(|card| card.name.as_str())
             .collect()
+    }
+
+    #[test]
+    fn priority_cards_come_first_in_their_column() {
+        let priority = |name: &str, added_at: i64| Card {
+            priority: true,
+            ..card(name, added_at, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(HOUR),
+            vec![
+                card("newest", 3, CardState::Open),
+                priority("urgent-old", 1),
+                card("newer", 2, CardState::Open),
+                priority("urgent-new", 2),
+            ],
+        );
+
+        assert_eq!(
+            names(&view, 1),
+            ["urgent-new", "urgent-old", "newest", "newer"]
+        );
     }
 
     #[test]
