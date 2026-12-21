@@ -133,6 +133,8 @@ pub struct ItemChanges {
     pub repo: Option<RepoName>,
     /// How hard the item is: light, standard or deep.
     pub level: Option<ItemLevel>,
+    /// Whether the item is taken before others.
+    pub priority: Option<bool>,
     /// The person was told a plume holds the item and goes on: it is given back, unfinished,
     /// and starts again as changed.
     pub give_back: bool,

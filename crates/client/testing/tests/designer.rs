@@ -115,6 +115,7 @@ mod designer {
                 reads: BTreeSet::new(),
                 needs: BTreeSet::new(),
                 issues: std::collections::BTreeSet::default(),
+                priority: false,
             }],
             threads: Vec::new(),
             repos: Vec::new(),
@@ -861,6 +862,7 @@ mod designer {
             reads: BTreeSet::new(),
             needs: BTreeSet::new(),
             issues: BTreeSet::new(),
+            priority: false,
         };
         block_on(board.add(&Draft {
             name: sent_draft.name.clone(),

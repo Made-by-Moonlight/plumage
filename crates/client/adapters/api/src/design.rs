@@ -51,6 +51,7 @@ fn draft(sent: &pb::DraftItem) -> Result<DraftItem, WireError> {
             .into_iter()
             .collect(),
         issues: issues("draft.issues", &sent.issues)?,
+        priority: sent.priority,
     })
 }
 
@@ -69,6 +70,7 @@ fn draft_request(draft: &DraftItem) -> pb::DraftItem {
         needs: draft.needs.iter().map(ToString::to_string).collect(),
         reads: draft.reads.iter().map(ToString::to_string).collect(),
         issues: draft.issues.iter().map(ToString::to_string).collect(),
+        priority: draft.priority,
     }
 }
 

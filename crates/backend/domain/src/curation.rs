@@ -18,6 +18,7 @@ pub struct ItemChanges {
     pub reads: Option<BTreeSet<RepoName>>,
     pub repo: Option<RepoName>,
     pub level: Option<ItemLevel>,
+    pub priority: Option<bool>,
     pub gives_back: bool,
 }
 
@@ -57,6 +58,10 @@ fn needing(items: &[ItemName]) -> String {
     let named: Vec<&str> = items.iter().map(ItemName::as_str).collect();
     let verb = if named.len() == 1 { "needs" } else { "need" };
     format!("{} {verb}", named.join(", "))
+}
+
+pub fn priority_word(priority: bool) -> &'static str {
+    if priority { "priority" } else { "ordinary" }
 }
 
 impl Item {
@@ -170,6 +175,10 @@ impl Item {
         if let Some(level) = changes.level.filter(|new| *new != item.level) {
             let was = std::mem::replace(&mut item.level, level);
             note(ItemField::Level, vec![was.as_str().to_owned()]);
+        }
+        if let Some(priority) = changes.priority.filter(|new| *new != item.priority) {
+            let was = std::mem::replace(&mut item.priority, priority);
+            note(ItemField::Priority, vec![priority_word(was).to_owned()]);
         }
         if made.is_empty() {
             return Ok((self.clone(), None));
@@ -502,6 +511,7 @@ mod tests {
             repo: Some("notes".parse().unwrap()),
             level: Some(plumage_kernel::ItemLevel::Deep),
             gives_back: false,
+            priority: Some(true),
         };
         let (edited, edit) = item.edit(&plume("kit"), at(5), &changes).unwrap();
         let edit = edit.unwrap();
@@ -522,9 +532,11 @@ mod tests {
                 was(ItemField::Reads, &[]),
                 was(ItemField::Repo, &["plumage"]),
                 was(ItemField::Level, &["standard"]),
+                was(ItemField::Priority, &["ordinary"]),
             ]
         );
         assert_eq!(edited.level, plumage_kernel::ItemLevel::Deep);
+        assert!(edited.priority);
         assert_eq!(edited.brief.reads, changes.reads.clone().unwrap());
         assert_eq!(edited.brief.checks, changes.checks.clone().unwrap());
         assert_eq!(edited.links.needs, BTreeSet::new());

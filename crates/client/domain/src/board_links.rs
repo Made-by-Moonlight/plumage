@@ -289,6 +289,7 @@ mod tests {
             claimed_before: false,
             given_up: Vec::new(),
             after_merge: None,
+            priority: false,
         }
     }
 

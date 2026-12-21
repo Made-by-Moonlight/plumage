@@ -152,6 +152,8 @@ message Item {
   bool after_merge_verified = 20;
   // How hard the item is: light, standard or deep. Unspecified reads as standard.
   ItemLevel level = 21;
+  // True when the item is taken before others, and its verification with it.
+  bool priority = 22;
 }
 
 enum ItemLevel {
@@ -483,6 +485,7 @@ enum ItemField {
   ITEM_FIELD_READS = 7;
   ITEM_FIELD_REPO = 8;
   ITEM_FIELD_LEVEL = 9;
+  ITEM_FIELD_PRIORITY = 10;
 }
 
 message FieldChange {
@@ -848,6 +851,8 @@ message EditItemRequest {
   bool give_back = 11;
   // Unspecified leaves the level as it is.
   ItemLevel level = 12;
+  // Absent leaves the priority as it is.
+  optional bool priority = 13;
 }
 
 message EditItemResponse {

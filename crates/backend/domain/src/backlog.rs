@@ -25,6 +25,12 @@ pub struct Assignee {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Urgency {
+    Priority,
+    Ordinary,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum TagMatch {
     Shared,
     Unshared,
@@ -45,6 +51,7 @@ enum ExplainOrder {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Rank {
+    urgency: Urgency,
     explain: ExplainOrder,
     tags: TagMatch,
     task: TaskOrder,
@@ -53,8 +60,13 @@ pub struct Rank {
 }
 
 impl Rank {
-    fn of(item: &Item, assignee: &Assignee) -> Self {
+    fn of(item: &Item, assignee: &Assignee, priority: bool) -> Self {
         Self {
+            urgency: if priority {
+                Urgency::Priority
+            } else {
+                Urgency::Ordinary
+            },
             explain: match &item.to_explain {
                 None => ExplainOrder::Nothing,
                 Some(question) if question.asked_by() == &assignee.plume => ExplainOrder::Own,
@@ -131,7 +143,7 @@ impl<'a> Backlog<'a> {
         let builders = self.builders_of_verified(item);
         match item.claim(&assignee.plume, self.now, lease, &builders) {
             Ok(claimed) => Some(Offer {
-                rank: Rank::of(item, assignee),
+                rank: Rank::of(item, assignee, self.is_priority(item)),
                 claimed: claimed.crafted_with(assignee.craft.as_ref()),
             }),
             Err(
@@ -142,6 +154,15 @@ impl<'a> Backlog<'a> {
                 | ClaimError::Withdrawn { .. }
                 | ClaimError::ClaimedByOther { .. },
             ) => None,
+        }
+    }
+
+    fn is_priority(&self, item: &Item) -> bool {
+        match &item.task {
+            Task::Work => item.priority,
+            Task::Verify(work) => {
+                item.priority || self.items.get(work).is_some_and(|work| work.priority)
+            }
         }
     }
 
@@ -351,6 +372,7 @@ impl<'a> Backlog<'a> {
             title: titled("Verify: ", &built.title),
             task: Task::Verify(built.name.clone()),
             level: built.level,
+            priority: false,
             tags: built.tags.clone(),
             brief: Brief {
                 repo: built.brief.repo.clone(),
@@ -435,6 +457,7 @@ impl<'a> Backlog<'a> {
             title: titled("Rework: ", &first.title),
             task: Task::Work,
             level: failed.level,
+            priority: failed.priority,
             tags: failed.tags.clone(),
             brief: Brief {
                 base_commit,
@@ -687,6 +710,62 @@ mod tests {
                 "work-new-b",
             ]
         );
+    }
+
+    #[test]
+    fn priority_work_and_the_verification_of_it_come_before_everything_else() {
+        let built = done(&work("built", 0), "snowy");
+        let urgent = done(&work("urgent", 0), "snowy").at_priority(true);
+        let items = [
+            built,
+            urgent,
+            work("plain", 1),
+            tagged(work("tagged", 1), &["auth"]),
+            check_of("check-plain", "built", 2),
+            check_of("check-urgent", "urgent", 9),
+            work("work-urgent", 9).at_priority(true),
+        ];
+
+        assert_eq!(
+            offered(&items, &assignee(&["auth"])),
+            [
+                "check-urgent",
+                "work-urgent",
+                "tagged",
+                "check-plain",
+                "plain"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_plume_holding_work_keeps_it_when_priority_work_appears() {
+        let items = [
+            held(&work("under-way", 5), "tawny", NOW.get()),
+            work("urgent", 9).at_priority(true),
+        ];
+
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(
+            backlog.held_by(&plume("tawny")).map(|item| &item.name),
+            Some(&name("under-way"))
+        );
+    }
+
+    #[test]
+    fn reworks_keep_their_works_priority() {
+        let urgent = work("urgent", 0).at_priority(true);
+        let backlog = Backlog::new([&urgent], NOW);
+        let verification = backlog.verification_for(&urgent, None);
+        let judged = crate::WorkResult {
+            by: Some(plume("snowy")),
+            summary: Prose::parse("Missed a case.").unwrap(),
+            final_commit: None,
+            checked: None,
+        };
+        let (rework, _) =
+            backlog.rework_for(&urgent, &verification.name, None, &judged, &plume("snowy"));
+        assert!(rework.priority);
     }
 
     #[test]

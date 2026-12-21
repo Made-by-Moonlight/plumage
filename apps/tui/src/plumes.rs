@@ -632,6 +632,7 @@ mod tests {
                 until: UnixMillis::new(60_000),
             }],
             after_merge: None,
+            priority: false,
         };
         let board = BoardView::arrange(now, vec![card("a"), card("b")]);
         let idle = |name: &str| PlumeStatus {

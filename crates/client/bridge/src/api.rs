@@ -981,6 +981,7 @@ impl BoardClient {
                 .into_iter()
                 .collect(),
             issues: Default::default(),
+            priority: false,
         };
         let drafted =
             design_runtime()?.block_on(DesignActions { api: &self.api }.draft(&id, &draft));
@@ -1799,6 +1800,7 @@ fn changes_in(input: &EditInput) -> Result<ItemChanges, CurateFailure> {
             .map(|raw| RepoName::parse(raw.trim()).map_err(|error| unreadable("the repo", &error)))
             .transpose()?,
         level: input.level.map(item_level),
+        priority: None,
         give_back: input.give_back,
     })
 }
@@ -2033,6 +2035,7 @@ fn field_label(field: ItemField) -> &'static str {
         ItemField::Reads => "repos to read were",
         ItemField::Repo => "repo was",
         ItemField::Level => "level was",
+        ItemField::Priority => "priority was",
     }
 }
 
@@ -2574,6 +2577,7 @@ mod tests {
                 given_up: Vec::new(),
                 after_merge: None,
                 level: plumage_kernel::ItemLevel::Standard,
+                priority: false,
             },
             brief: Brief::default(),
             links: Links::default(),

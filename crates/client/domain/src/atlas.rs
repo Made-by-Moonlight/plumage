@@ -198,6 +198,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            priority: false,
         }
     }
 

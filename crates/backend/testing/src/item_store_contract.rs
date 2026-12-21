@@ -987,13 +987,19 @@ fn edit(by: &str, at: i64, was: &[&str]) -> Result<ItemEdit, Breach> {
                 field: ItemField::Level,
                 was: vec!["standard".to_owned()],
             },
+            FieldChange {
+                field: ItemField::Priority,
+                was: vec!["ordinary".to_owned()],
+            },
         ],
     })
 }
 
 async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let (epsilon, zeta) = (
-        item("epsilon", Task::Work, UnixMillis::new(1))?.at_level(plumage_kernel::ItemLevel::Light),
+        item("epsilon", Task::Work, UnixMillis::new(1))?
+            .at_level(plumage_kernel::ItemLevel::Light)
+            .at_priority(true),
         Item {
             level: plumage_kernel::ItemLevel::Deep,
             links: Links {
@@ -1005,7 +1011,7 @@ async fn withdraws_edits_and_deletes<S: ItemStore>(store: &S) -> Result<(), Brea
     );
     must(store.insert(&epsilon).await, "inserts")?;
     must(store.insert(&zeta).await, "inserts")?;
-    read_back(store, &epsilon, "keeps light level").await?;
+    read_back(store, &epsilon, "keeps light level and priority").await?;
     read_back(store, &zeta, "keeps deep level").await?;
     let reason = text(Remark::parse(
         "Its checks cannot run on this machine.\nSee #87.",

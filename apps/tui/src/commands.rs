@@ -398,6 +398,7 @@ pub fn field_word(field: ItemField) -> &'static str {
         ItemField::Reads => "repos to read",
         ItemField::Repo => "repo",
         ItemField::Level => "level",
+        ItemField::Priority => "priority",
     }
 }
 
@@ -416,6 +417,11 @@ fn changes(args: EditArgs) -> (ItemName, Option<PlumeName>, ItemChanges) {
         reads: replaced(args.reads, &args.clear, Listed::Reads),
         repo: args.repo,
         level: args.level.map(Into::into),
+        priority: match (args.priority, args.no_priority) {
+            (true, _) => Some(true),
+            (false, true) => Some(false),
+            (false, false) => None,
+        },
         give_back: args.give_back,
     };
     (args.name, args.person, changes)

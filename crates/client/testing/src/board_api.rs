@@ -143,6 +143,7 @@ impl State {
                 None => ItemKind::Work,
             },
             level: draft.level,
+            priority: false,
             verifies: draft.verifies.clone(),
             tags: draft.tags.clone(),
             added_at: self.clock.now(),

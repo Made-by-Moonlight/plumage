@@ -276,6 +276,7 @@ struct DraftArgument {
     out_of_scope: Option<Vec<String>>,
     reads: Option<Vec<String>>,
     needs: Option<Vec<String>>,
+    priority: Option<bool>,
 }
 
 fn name<T>(field: &'static str, parsed: Result<T, NameError>) -> Result<T, CallProblem> {
@@ -333,6 +334,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
             .collect(),
         needs: names("needs", draft.needs, ItemName::parse)?,
         issues: std::collections::BTreeSet::new(),
+        priority: draft.priority.unwrap_or(false),
     })
 }
 
@@ -1037,7 +1039,8 @@ fn reply_tool() -> Tool {
                  an `outcome` that can be checked, and may have `why`, `checks` (commands), \
                  `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each names \
                  in `repo` the one repo it changes, and in `reads` other repos to read beside \
-                 it. Work that crosses repos is one item per repo, linked \
+                 it. Set `priority` to true only when the person asked for the work to be \
+                 expedited: priority work is taken, verified and merged before the rest. Work that crosses repos is one item per repo, linked \
                  with `needs`. Without a `decision`, each names the decision it carries out in \
                  `carries_out`. The big-picture thread takes no drafts.",
             ),
@@ -1136,6 +1139,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
                     "out_of_scope": lines,
                     "reads": lines,
                     "needs": lines,
+                    "priority": {"type": "boolean"},
                 },
                 "required": ["name", "title", "outcome"],
                 "additionalProperties": false,

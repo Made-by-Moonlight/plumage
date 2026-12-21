@@ -20,6 +20,7 @@ pub enum ItemField {
     Reads,
     Repo,
     Level,
+    Priority,
 }
 
 /// One field a person changed, with what it held before.

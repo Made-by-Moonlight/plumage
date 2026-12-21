@@ -109,6 +109,7 @@ pub struct DraftRow {
     out_of_scope: String,
     reads: String,
     issues: String,
+    priority: bool,
     needs: String,
     sent_by: Option<String>,
     sent_at: Option<i64>,
@@ -290,6 +291,7 @@ pub struct DraftColumns<'a> {
     pub out_of_scope: String,
     pub reads: String,
     pub issues: String,
+    pub priority: bool,
     pub needs: String,
     pub sent_by: Option<&'a str>,
     pub sent_at: Option<i64>,
@@ -310,6 +312,7 @@ impl<'a> DraftColumns<'a> {
             out_of_scope: joined(draft.out_of_scope.iter().map(Line::as_str), "\n"),
             reads: joined(draft.reads.iter().map(RepoName::as_str), "\n"),
             issues: issue_lines(&draft.issues),
+            priority: draft.priority,
             needs: joined(draft.needs.iter().map(ItemName::as_str), " "),
             sent_by: sent.map(|sent| sent.by.as_str()),
             sent_at: sent.map(|sent| sent.at.get()),
@@ -410,6 +413,7 @@ impl DraftRow {
                 .collect::<Result<_, _>>()
                 .map_err(bad_name(row, "needs"))?,
             issues: issues(row, "issues", &self.issues)?,
+            priority: self.priority,
         };
         let sent = match (self.sent_by, self.sent_at) {
             (Some(by), Some(at)) => Some(SentItem {

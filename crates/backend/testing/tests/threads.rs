@@ -337,6 +337,7 @@ mod threads {
             reads: BTreeSet::new(),
             needs: needs.iter().map(|raw| name(raw)).collect(),
             issues: std::collections::BTreeSet::default(),
+            priority: false,
         }
     }
 
