@@ -1091,6 +1091,19 @@ mod roost {
     }
 
     #[test]
+    fn retry_starts_a_session_although_a_usage_limit_is_stored() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("Individual quota reached. Resets in 20h.".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.doing_after(HOUR);
+        world.0.harnesses.every_agent(builder());
+        let status = world.during(HOUR, |roost| roost.retry(&plume("tawny")).unwrap());
+        world.has_finished("a", &status.doing);
+    }
+
+    #[test]
     fn antigravitys_quota_message_holds_the_plume_until_the_reset_and_it_goes_on_after() {
         let world = World::with_item("a");
         world.0.harnesses.every_agent(FakeAgent {
