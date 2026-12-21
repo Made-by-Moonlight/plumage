@@ -5,8 +5,8 @@ mod design_actions {
         AddProposedReposError, CloseThreadError, DecideQuestionError, DesignActions,
         DesignApiError, DiscardDraftError, DraftWorkError, EditDecisionError, LoadThreadsError,
         NewThread, ProposalAcceptance, ProposalActionError, RecordDecisionError, ReplacedDraft,
-        RoostControl, SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
-        add_proposed_repos,
+        RoostControl, RoostControlError, SayInThreadError, SendDraftsError, StartThreadError,
+        SwitchDesignAgentError, add_proposed_repos,
     };
     use plumage_client_domain::AskedQuestion;
     use plumage_client_testing::{FakeClock, FakeDesignApi, FakeRoostControl, InjectedFault};
@@ -300,6 +300,13 @@ mod design_actions {
         let held = block_on(roost.status()).unwrap().repos;
         assert_eq!(held[0].remote.shown(), billing.remote.as_str());
         waiting.repos[0].remote = Line::parse("git@example.com:other/billing.git").unwrap();
+        assert_eq!(
+            block_on(add_proposed_repos(&roost, &waiting)).unwrap(),
+            std::slice::from_ref(&billing.name)
+        );
+        let moved = block_on(roost.status()).unwrap().repos;
+        assert_eq!(moved[0].remote.shown(), waiting.repos[0].remote.as_str());
+        roost.refuse_next(RoostControlError::Unavailable(fault()));
         assert!(matches!(
             block_on(add_proposed_repos(&roost, &waiting)),
             Err(AddProposedReposError::NotAdded { repo, .. }) if repo == billing.name
