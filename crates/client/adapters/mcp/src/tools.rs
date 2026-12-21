@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use plumage_client_app::{AgentCall, Handoff, Inquiry, Reply, StatusSaid};
+use plumage_client_app::{AgentCall, Division, Draft, Handoff, Inquiry, Reply, StatusSaid};
+use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
     AnswerText, CheckCommand, Choice, Choices, ChoicesError, DecisionId, DraftItem, ItemName, Line,
     NameError, Outcome, Phase, ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText,
-    Remark, RepoName, Ruling, Statement, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError,
-    Verdict,
+    Remark, RepoName, Ruling, Statement, StatusSource, Tag, TextError, ThreadFiling, ThreadId,
+    Title, TitleError, Verdict,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -20,6 +21,13 @@ const SUBMIT: &str = "submit";
 const ASK: &str = "ask";
 const WITHDRAW_QUESTION: &str = "withdraw_question";
 const RELEASE: &str = "release";
+const SPLIT: &str = "split";
+const SUGGEST: &str = "suggest";
+const PARTS: &str = "parts";
+const CHECKS: &str = "checks";
+const PATHS: &str = "paths";
+const OUT_OF_SCOPE: &str = "out_of_scope";
+const NEEDS: &str = "needs";
 const REPLY: &str = "reply";
 const FILE_THREAD: &str = "file_thread";
 const ANSWER_QUESTION: &str = "answer_question";
@@ -36,7 +44,7 @@ const CHOICES: &str = "choices";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CallProblem {
     #[error(
-        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, `ask`, `withdraw_question`, `release`, `read_repo`, `file_thread`, `answer_question` and `reply`"
+        "there is no tool called `{0}`. The tools are `whoami`, `save_handoff`, `status`, `submit`, `ask`, `withdraw_question`, `release`, `split`, `suggest`, `read_repo`, `file_thread`, `answer_question` and `reply`"
     )]
     UnknownTool(String),
     #[error("the arguments are wrong: {0}")]
@@ -121,6 +129,31 @@ struct WithdrawArguments {
 #[serde(deny_unknown_fields)]
 struct ReleaseArguments {
     why: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SplitArguments {
+    parts: Vec<ItemArgument>,
+    done: String,
+    learned: Option<String>,
+    left: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ItemArgument {
+    name: String,
+    title: String,
+    outcome: String,
+    why: Option<String>,
+    repo: Option<String>,
+    tags: Option<Vec<String>>,
+    checks: Option<Vec<String>>,
+    paths: Option<Vec<String>>,
+    out_of_scope: Option<Vec<String>>,
+    reads: Option<Vec<String>>,
+    needs: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -251,6 +284,53 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
     })
 }
 
+fn new_work(item: ItemArgument) -> Result<Draft, CallProblem> {
+    Ok(Draft {
+        name: name("name", ItemName::parse(&item.name))?,
+        title: Title::parse(&item.title).map_err(CallProblem::Title)?,
+        verifies: None,
+        tags: names("tags", item.tags, Tag::parse)?.into_iter().collect(),
+        brief: Brief {
+            outcome: Some(text("outcome", Outcome::parse(&item.outcome))?),
+            why: optional("why", item.why)?,
+            repo: item
+                .repo
+                .filter(|repo| !repo.trim().is_empty())
+                .map(|repo| text("repo", RepoName::parse(&repo)))
+                .transpose()?,
+            checks: lines("checks", item.checks, CheckCommand::parse)?,
+            paths: lines("paths", item.paths, Line::parse)?,
+            out_of_scope: lines("out_of_scope", item.out_of_scope, Line::parse)?,
+            reads: lines("reads", item.reads, RepoName::parse)?,
+            ..Brief::default()
+        },
+        links: Links {
+            needs: names("needs", item.needs, ItemName::parse)?
+                .into_iter()
+                .collect(),
+            ..Links::default()
+        },
+        level: plumage_kernel::ItemLevel::Standard,
+    })
+}
+
+fn division(arguments: SplitArguments) -> Result<Division, CallProblem> {
+    let SplitArguments {
+        parts,
+        done,
+        learned,
+        left,
+    } = arguments;
+    Ok(Division {
+        parts: parts.into_iter().map(new_work).collect::<Result<_, _>>()?,
+        note: Handoff {
+            done: prose("done", &done)?,
+            learned: optional("learned", learned)?,
+            left: optional("left", left)?,
+        },
+    })
+}
+
 fn filing(arguments: FilingArguments) -> Result<ThreadFiling, CallProblem> {
     Ok(ThreadFiling {
         title: arguments
@@ -315,6 +395,19 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
     })
 }
 
+fn reported(arguments: StatusArguments) -> Result<StatusSaid, CallProblem> {
+    let StatusArguments { phase, line, issue } = arguments;
+    Ok(StatusSaid {
+        source: StatusSource::Reported,
+        phase: Phase::named(&phase).ok_or(CallProblem::Phase(phase))?,
+        line: text("line", Line::parse(&line))?,
+        issue: issue
+            .filter(|raw| !raw.trim().is_empty())
+            .map(|raw| text("issue", Line::parse(&raw)))
+            .transpose()?,
+    })
+}
+
 pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCall, CallProblem> {
     match tool {
         WHOAMI => Ok(AgentCall::Whoami),
@@ -330,17 +423,7 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 left: optional("left", left)?,
             }))
         }
-        STATUS => {
-            let StatusArguments { phase, line, issue } = read(arguments)?;
-            Ok(AgentCall::Status(StatusSaid {
-                phase: Phase::named(&phase).ok_or(CallProblem::Phase(phase))?,
-                line: text("line", Line::parse(&line))?,
-                issue: issue
-                    .filter(|raw| !raw.trim().is_empty())
-                    .map(|raw| text("issue", Line::parse(&raw)))
-                    .transpose()?,
-            }))
-        }
+        STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
         SUBMIT => {
             let SubmitArguments { summary, verdict } = read(arguments)?;
             Ok(AgentCall::Submit {
@@ -391,6 +474,8 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 why: prose("why", &why)?,
             })
         }
+        SPLIT => Ok(AgentCall::Split(division(read(arguments)?)?)),
+        SUGGEST => Ok(AgentCall::Suggest(Box::new(new_work(read(arguments)?)?))),
         REPLY => Ok(AgentCall::Reply(reply(read(arguments)?)?)),
         FILE_THREAD => Ok(AgentCall::FileThread(filing(read(arguments)?)?)),
         READ_REPO => {
@@ -541,11 +626,73 @@ pub(crate) fn definitions() -> Vec<Tool> {
             )],
             &[],
         ),
+        split_tool(),
+        suggest_tool(),
         read_repo_tool(),
         file_thread_tool(),
         answer_question_tool(),
         reply_tool(),
     ]
+}
+
+fn split_tool() -> Tool {
+    tool(
+        SPLIT,
+        "Break the item into smaller work items when it is too big to do well in one go, and wait \
+         for them. Either all of it happens or nothing does: the parts are put on the board, your \
+         note is saved, your files are saved and the item is given back. It comes back to a plume \
+         once its parts are done, and goes on from your files. Each part has a `name` \
+         (lowercase-with-dashes), a `title`, an `outcome` that can be checked, and `checks`, unless \
+         its repo has default ones; it may name other parts or any item on the board in `needs`. \
+         This ends your work: end your turn afterwards.",
+        &[
+            (
+                PARTS,
+                "The work items to split into, in the order to do them. Each has a `name`, a \
+                 `title`, an `outcome`, and may have `why`, `checks`, `paths`, `out_of_scope`, \
+                 `needs`, `repo`, `reads` and `tags`.",
+            ),
+            ("done", "What is finished so far."),
+        ],
+        &[
+            (
+                "learned",
+                "What whoever carries on should know and could not see from the files.",
+            ),
+            ("left", "What still has to be done once the parts are done."),
+        ],
+    )
+}
+
+fn suggest_tool() -> Tool {
+    tool(
+        SUGGEST,
+        "Propose one more work item you saw is needed but that is not yours to do. It is put on the \
+         board, and no plume takes it until a person allows it. You keep your item and go on with it. \
+         Give a `name` (lowercase-with-dashes), a `title`, an `outcome` that can be checked, and \
+         `checks`, unless its repo has default ones.",
+        &[
+            ("name", "Lowercase words joined by hyphens."),
+            ("title", "One line saying what it is."),
+            (
+                "outcome",
+                "One sentence saying what is true once it is done.",
+            ),
+        ],
+        &[
+            ("why", "Why it is needed."),
+            (CHECKS, "Commands that pass once it is done."),
+            (PATHS, "Files or folders it is about."),
+            (OUT_OF_SCOPE, "What it must leave alone."),
+            (NEEDS, "Names of items that must be done first."),
+            ("repo", "The one repo it changes."),
+            (READS, "Other repos to read beside its own."),
+            (
+                TAGS,
+                "Lowercase words joined by hyphens that say what it touches.",
+            ),
+        ],
+    )
 }
 
 fn answer_question_tool() -> Tool {
@@ -646,17 +793,119 @@ fn reply_tool() -> Tool {
     )
 }
 
-fn choices_schema(meaning: &str) -> Value {
+fn parts_schema(meaning: &str) -> Value {
+    let lines = json!({"type": "array", "items": {"type": "string"}});
     let items = json!({
         "type": "object",
         "properties": {
-            "choice": {"type": "string", "description": "A short answer."},
-            "leads_to": {"type": "string", "description": "What happens then."},
+            "name": {"type": "string"},
+            "title": {"type": "string"},
+            "outcome": {"type": "string"},
+            "why": {"type": "string"},
+            "repo": {"type": "string"},
+            "tags": lines,
+            "checks": lines,
+            "paths": lines,
+            "out_of_scope": lines,
+            "reads": lines,
+            "needs": lines,
         },
-        "required": ["choice", "leads_to"],
+        "required": ["name", "title", "outcome"],
         "additionalProperties": false,
     });
     json!({"type": "array", "items": items, "description": meaning})
+}
+
+fn field_schema(field: &str, meaning: &str) -> Value {
+    match field {
+        TAGS | READS | CHECKS | PATHS | OUT_OF_SCOPE | NEEDS => {
+            json!({"type": "array", "items": {"type": "string"}, "description": meaning})
+        }
+        PHASE => {
+            let phases: Vec<&str> = Phase::ALL.iter().map(|phase| phase.name()).collect();
+            json!({"type": "string", "enum": phases, "description": meaning})
+        }
+        VERDICT => {
+            json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
+        }
+        CHOICES => {
+            let items = json!({
+                "type": "object",
+                "properties": {
+                    "choice": {"type": "string", "description": "A short answer."},
+                    "leads_to": {"type": "string", "description": "What happens then."},
+                },
+                "required": ["choice", "leads_to"],
+                "additionalProperties": false,
+            });
+            json!({"type": "array", "items": items, "description": meaning})
+        }
+        PARTS => parts_schema(meaning),
+        DECISION => {
+            let lines = json!({"type": "array", "items": {"type": "string"}});
+            json!({
+                "type": "object",
+                "properties": {
+                    "decided": {"type": "string"},
+                    "why": {"type": "string"},
+                    "considered": lines,
+                },
+                "required": ["decided", "why"],
+                "additionalProperties": false,
+                "description": meaning,
+            })
+        }
+        DRAFTS => {
+            let lines = json!({"type": "array", "items": {"type": "string"}});
+            let items = json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "title": {"type": "string"},
+                    "outcome": {"type": "string"},
+                    "why": {"type": "string"},
+                    "carries_out": {"type": "string"},
+                    "repo": {"type": "string"},
+                    "tags": lines,
+                    "checks": lines,
+                    "paths": lines,
+                    "out_of_scope": lines,
+                    "reads": lines,
+                    "needs": lines,
+                },
+                "required": ["name", "title", "outcome"],
+                "additionalProperties": false,
+            });
+            json!({"type": "array", "items": items, "description": meaning})
+        }
+        REPOS => {
+            let items = json!({
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "remote": {"type": "string"},
+                },
+                "required": ["name", "remote"],
+                "additionalProperties": false,
+            });
+            json!({"type": "array", "items": items, "description": meaning})
+        }
+        THREADS => {
+            let lines = json!({"type": "array", "items": {"type": "string"}});
+            let items = json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "about": {"type": "string"},
+                    "follows": lines,
+                },
+                "required": ["title", "about"],
+                "additionalProperties": false,
+            });
+            json!({"type": "array", "items": items, "description": meaning})
+        }
+        _ => json!({"type": "string", "description": meaning}),
+    }
 }
 
 fn tool(
@@ -669,83 +918,7 @@ fn tool(
         .iter()
         .chain(optional)
         .map(|(field, meaning)| {
-            let schema = match *field {
-                TAGS | READS => {
-                    json!({"type": "array", "items": {"type": "string"}, "description": meaning})
-                }
-                PHASE => {
-                    let phases: Vec<&str> = Phase::ALL.iter().map(|phase| phase.name()).collect();
-                    json!({"type": "string", "enum": phases, "description": meaning})
-                }
-                VERDICT => {
-                    json!({"type": "string", "enum": ["pass", "fail"], "description": meaning})
-                }
-                CHOICES => choices_schema(meaning),
-                DECISION => {
-                    let lines = json!({"type": "array", "items": {"type": "string"}});
-                    json!({
-                        "type": "object",
-                        "properties": {
-                            "decided": {"type": "string"},
-                            "why": {"type": "string"},
-                            "considered": lines,
-                        },
-                        "required": ["decided", "why"],
-                        "additionalProperties": false,
-                        "description": meaning,
-                    })
-                }
-                DRAFTS => {
-                    let lines = json!({"type": "array", "items": {"type": "string"}});
-                    let items = json!({
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "title": {"type": "string"},
-                            "outcome": {"type": "string"},
-                            "why": {"type": "string"},
-                            "carries_out": {"type": "string"},
-                            "repo": {"type": "string"},
-                            "tags": lines,
-                            "checks": lines,
-                            "paths": lines,
-                            "out_of_scope": lines,
-                            "reads": lines,
-                            "needs": lines,
-                        },
-                        "required": ["name", "title", "outcome"],
-                        "additionalProperties": false,
-                    });
-                    json!({"type": "array", "items": items, "description": meaning})
-                }
-                REPOS => {
-                    let items = json!({
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "remote": {"type": "string"},
-                        },
-                        "required": ["name", "remote"],
-                        "additionalProperties": false,
-                    });
-                    json!({"type": "array", "items": items, "description": meaning})
-                }
-                THREADS => {
-                    let lines = json!({"type": "array", "items": {"type": "string"}});
-                    let items = json!({
-                        "type": "object",
-                        "properties": {
-                            "title": {"type": "string"},
-                            "about": {"type": "string"},
-                            "follows": lines,
-                        },
-                        "required": ["title", "about"],
-                        "additionalProperties": false,
-                    });
-                    json!({"type": "array", "items": items, "description": meaning})
-                }
-                _ => json!({"type": "string", "description": meaning}),
-            };
+            let schema = field_schema(field, meaning);
             ((*field).to_owned(), schema)
         })
         .collect();
@@ -774,15 +947,16 @@ mod tests {
     fn every_tool_accepts_its_required_fields() {
         for tool in definitions() {
             let needed = tool.input_schema["required"].as_array().unwrap();
+            let properties = tool.input_schema["properties"].as_object().unwrap();
             let arguments = needed
                 .iter()
                 .map(|field| {
                     let field = field.as_str().unwrap();
-                    let first = &tool.input_schema["properties"][field]["enum"][0];
-                    let value = if first.is_null() {
-                        json!("text")
-                    } else {
-                        first.clone()
+                    let first = &properties[field]["enum"][0];
+                    let value = match properties[field]["type"].as_str() {
+                        _ if !first.is_null() => first.clone(),
+                        Some("array") => json!([]),
+                        _ => json!("text"),
                     };
                     (field.to_owned(), value)
                 })

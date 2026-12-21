@@ -22,8 +22,8 @@ mod board {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, ItemName, Line, Outcome, Phase, PlumeName, Prose,
-        QuestionId, ReleaseReason, RepoName, ReworkReason, Ruling, Title, UnixMillis, Verdict,
-        VerifyWhen,
+        QuestionId, ReleaseReason, RepoName, ReworkReason, Ruling, StatusSource, Title, UnixMillis,
+        Verdict, VerifyWhen,
     };
 
     const LEASE: Lease = Lease {
@@ -167,12 +167,22 @@ mod board {
             who: &str,
             phase: Phase,
         ) -> Result<(), ReportStatusError> {
+            self.say_status(raw, who, StatusSource::Reported, phase)
+        }
+
+        fn say_status(
+            &self,
+            raw: &str,
+            who: &str,
+            source: StatusSource,
+            phase: Phase,
+        ) -> Result<(), ReportStatusError> {
             let report = ReportStatus {
                 store: &self.store,
                 clock: &self.clock,
             };
             let line = Line::parse("Writing the job.").unwrap();
-            block_on(report.run(&name(raw), &plume(who), phase, &line, None))
+            block_on(report.run(&name(raw), &plume(who), source, phase, &line, None))
         }
 
         fn save_progress(&self, raw: &str, who: &str) -> Result<(), SaveProgressError> {
@@ -978,6 +988,25 @@ mod board {
         assert_eq!(status.phase, Phase::Building);
         assert_eq!(status.by, plume("tawny"));
         assert_eq!(status.at, UnixMillis::new(10_000));
+    }
+
+    #[test]
+    fn what_the_roost_sees_is_kept_apart_from_what_the_plume_says() {
+        let world = World::new();
+        world.add("x", Task::Work).unwrap();
+        world.claim("x", "tawny").unwrap();
+
+        world.report_status("x", "tawny", Phase::Reading).unwrap();
+        world.clock.advance(Duration::from_secs(5));
+        world
+            .say_status("x", "tawny", StatusSource::Observed, Phase::Checking)
+            .unwrap();
+
+        let detail = block_on(world.store.detail(&name("x"))).unwrap().unwrap();
+        assert_eq!(detail.status.unwrap().phase, Phase::Reading);
+        let observed = detail.observed.unwrap();
+        assert_eq!(observed.phase, Phase::Checking);
+        assert_eq!(observed.at, UnixMillis::new(5_000));
     }
 
     #[test]

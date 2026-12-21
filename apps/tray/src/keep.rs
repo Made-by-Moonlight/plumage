@@ -113,7 +113,10 @@ pub async fn keep<R, B, C, M>(
     loop {
         tokio::select! {
             choice = choices.recv() => {
-                let Some(choice) = choice else { return };
+                let Some(choice) = choice else {
+                    eprintln!("plumage-tray: leaving, nothing can send a choice any more");
+                    return;
+                };
                 if screen.bar.accept(choice) {
                     screen.refresh();
                     let here = Arc::clone(&screen);
@@ -123,7 +126,10 @@ pub async fn keep<R, B, C, M>(
             Some(done) = doing.join_next() => match done {
                 Ok(Next::Stay) => {}
                 Ok(Next::Report(line)) => log(Some(line)),
-                Ok(Next::Leave) => return,
+                Ok(Next::Leave) => {
+                    eprintln!("plumage-tray: leaving, as asked");
+                    return;
+                }
                 Ok(Next::Open) => {
                     let here = Arc::clone(&screen);
                     doing.spawn(async move { here.open(false).await });

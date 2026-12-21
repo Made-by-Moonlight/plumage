@@ -87,6 +87,7 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::OtherCommit
         | BoardApiError::ChecksOnVerification
         | BoardApiError::NotSubmitted
+        | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound

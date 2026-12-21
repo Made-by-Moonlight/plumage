@@ -20,8 +20,8 @@ mod board {
         AllowItemError, Asking, Assignee, BoardActions, BoardApi, BoardApiError, CheckReport,
         ClaimAction, DeleteItemsError, DesignActions, DesignApi, DesignApiError, Draft,
         EditItemError, ItemChanges, Judgement, NewThread, ProposalAcceptance, ProposalActionError,
-        ReplacedDraft, Replies, Reply, RunReport, ShowItemError, StartThreadError, Submission,
-        WithdrawItemError,
+        ReplacedDraft, Replies, Reply, RunReport, ShowItemError, SplitMade, Splitting,
+        StartThreadError, Submission, WithdrawItemError,
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
@@ -227,6 +227,13 @@ mod board {
             },
             links: Links::default(),
         }
+    }
+
+    fn part(name: &str, needs: &[&str]) -> Draft {
+        let mut part = draft(name, None);
+        part.brief.repo = Some(RepoName::parse("plumage").unwrap());
+        part.links.needs = needs.iter().map(|need| item(need)).collect();
+        part
     }
 
     fn item(raw: &str) -> ItemName {
@@ -516,6 +523,47 @@ mod board {
             self.submit(name, plume, None).await.unwrap();
             let report = self.report(name, plume, None, &[]).await.unwrap();
             report.verification.unwrap().to_string()
+        }
+
+        async fn split(
+            &self,
+            name: &str,
+            plume: &str,
+            parts: Vec<Draft>,
+        ) -> Result<SplitMade, BoardApiError> {
+            let splitting = Splitting {
+                parts,
+                note: plumage_client_app::ProgressNote {
+                    done: prose("Cut it into pieces."),
+                    learned: None,
+                    left: Some(prose("Put the pieces together.")),
+                    branch: None,
+                    commit: None,
+                },
+            };
+            let plume = PlumeName::parse(plume).unwrap();
+            self.api.split(&item(name), &plume, &splitting).await
+        }
+
+        async fn build_in_repo(&self, name: &str, plume: &str) -> String {
+            self.build_in_repo_at(name, plume, commit("a1")).await
+        }
+
+        async fn build_in_repo_at(&self, name: &str, plume: &str, built_at: CommitId) -> String {
+            self.claim(name, plume).await.unwrap();
+            self.submit(name, plume, Some(built_at.clone()))
+                .await
+                .unwrap();
+            let runs = [run("just check", true), run("just test", true)];
+            let report = self.report(name, plume, Some(built_at), &runs).await;
+            report.unwrap().verification.unwrap().to_string()
+        }
+
+        async fn finish(&self, name: &str, builder: &str, verifier: &str) {
+            let verification = self.build_in_repo_at(name, builder, commit("b2")).await;
+            self.claim(&verification, verifier).await.unwrap();
+            let judged = self.judge(&verification, verifier, Verdict::Pass);
+            assert_eq!(judged.await.unwrap(), None);
         }
 
         async fn held(&self) -> Vec<String> {
@@ -1790,6 +1838,11 @@ mod board {
         }
     }
 
+    async fn split_into_nothing(world: &World) -> Result<(), BoardApiError> {
+        world.claim("work", "tawny").await.unwrap();
+        world.split("work", "tawny", Vec::new()).await.map(|_| ())
+    }
+
     async fn trigger(world: &World, reason: ErrorReason) -> Tried {
         let later = |reason| trigger_while_finishing(world, reason);
         let in_thread = async |reason| Tried::Design(trigger_in_a_thread(world, reason).await);
@@ -1813,6 +1866,7 @@ mod board {
                 return in_thread(InThread::ReplacesOtherDecision).await;
             }
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
+            ErrorReason::SplitRefused => split_into_nothing(world).await,
             ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
@@ -1934,6 +1988,7 @@ mod board {
             Err(BoardApiError::HasHistory { item }) => format!("HasHistory({item})"),
             Err(BoardApiError::NeededBy { item, by }) => format!("NeededBy({item}, {by:?})"),
             Err(BoardApiError::TooLong { max }) => format!("TooLong({max})"),
+            Err(BoardApiError::SplitRefused(why)) => format!("SplitRefused({why})"),
             Ok(()) => "Ok".to_owned(),
         }
     }
@@ -2022,8 +2077,122 @@ mod board {
                 "ERROR_REASON_TOO_LONG -> TooLong(400)",
                 "ERROR_REASON_NO_REPO -> Err(NoRepo(ItemName(\"rotate\")))",
                 "ERROR_REASON_NOT_VERIFIED -> FailedPrecondition ERROR_REASON_NOT_VERIFIED",
+                "ERROR_REASON_SPLIT_REFUSED -> SplitRefused(a split makes at least one item)",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_split_item_is_resumed_once_every_part_is_finished() {
+        let world = World::start();
+        world.add_here("big").await;
+        world.claim("big", "tawny").await.unwrap();
+        let made = world
+            .split(
+                "big",
+                "tawny",
+                vec![part("part-one", &[]), part("part-two", &["part-one"])],
+            )
+            .await
+            .unwrap();
+        assert_eq!(made.parts.len(), 2);
+        assert_eq!(made.parts[0].name.as_str(), "part-one");
+        assert_eq!(world.held().await, Vec::<String>::new());
+        let detail = world.api.detail(&item("big")).await.unwrap();
+        assert_eq!(detail.progress.len(), 1);
+        assert_eq!(detail.progress[0].done, prose("Cut it into pieces."));
+        let part_one = world.api.detail(&item("part-one")).await.unwrap();
+        assert_eq!(part_one.links.parent, Some(item("big")));
+        assert_eq!(part_one.brief.checks.len(), 2);
+
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("part-one"));
+        assert_eq!(world.assign("barn").await, None);
+        world.finish("part-one", "snowy", "barn").await;
+
+        assert_eq!(world.assign("owl").await.as_deref(), Some("part-two"));
+        assert_eq!(world.assign("wren").await, None);
+        world.finish("part-two", "owl", "wren").await;
+
+        assert_eq!(world.assign("kite").await.as_deref(), Some("big"));
+    }
+
+    #[tokio::test]
+    async fn a_failed_part_holds_the_split_item_back_until_its_rework_is_finished() {
+        let world = World::start();
+        world.add_here("big").await;
+        world.claim("big", "tawny").await.unwrap();
+        world
+            .split("big", "tawny", vec![part("part-one", &[])])
+            .await
+            .unwrap();
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("part-one"));
+        let verification = world.build_in_repo("part-one", "snowy").await;
+        world.claim(&verification, "barn").await.unwrap();
+        let rework = world
+            .judge(&verification, "barn", Verdict::Fail)
+            .await
+            .unwrap();
+        assert_eq!(rework.as_deref(), Some("part-one-rework-1"));
+
+        assert_eq!(
+            world.assign("owl").await.as_deref(),
+            Some("part-one-rework-1")
+        );
+        assert_eq!(world.assign("wren").await, None);
+        assert!(matches!(world.card("big").await.state, CardState::Open));
+
+        world.finish("part-one-rework-1", "owl", "wren").await;
+        assert_eq!(world.assign("kite").await.as_deref(), Some("big"));
+    }
+
+    #[tokio::test]
+    async fn a_refused_split_changes_nothing() {
+        let world = World::start();
+        world.add_here("big").await;
+        world.claim("big", "tawny").await.unwrap();
+        let vague = Draft {
+            brief: Brief {
+                repo: Some(RepoName::parse("plumage").unwrap()),
+                ..Brief::default()
+            },
+            ..part("part-two", &[])
+        };
+        let refused = world
+            .split("big", "tawny", vec![part("part-one", &[]), vague])
+            .await;
+        assert!(matches!(
+            refused,
+            Err(BoardApiError::SplitRefused(why)) if why.contains("part-two needs an outcome")
+        ));
+        assert_eq!(world.held().await, ["big"]);
+        let cards = world.api.snapshot().await.unwrap().cards;
+        assert_eq!(cards.len(), 1);
+        let detail = world.api.detail(&item("big")).await.unwrap();
+        assert_eq!(detail.progress.len(), 0);
+        assert_eq!(detail.links.needs.len(), 0);
+
+        let taken = world
+            .split("big", "snowy", vec![part("part-one", &[])])
+            .await;
+        assert!(matches!(
+            taken,
+            Err(BoardApiError::ClaimedByOther { by }) if by.as_str() == "tawny"
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_suggested_item_waits_for_a_person_to_allow_it() {
+        let world = World::start();
+        let suggested = world.api.suggest(&part("idea", &[])).await.unwrap();
+        assert!(suggested.needs_person);
+        assert_eq!(world.assign("snowy").await, None);
+        assert_eq!(
+            world.claim("idea", "snowy").await.unwrap_err().to_string(),
+            "this item waits for a person to allow it"
+        );
+
+        world.api.allow(&item("idea")).await.unwrap();
+        assert_eq!(world.assign("snowy").await.as_deref(), Some("idea"));
     }
 
     #[tokio::test]

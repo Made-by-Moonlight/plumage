@@ -27,7 +27,7 @@ pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
 pub use name::{DecisionId, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId};
-pub use phase::Phase;
+pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;

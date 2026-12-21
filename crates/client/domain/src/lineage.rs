@@ -410,6 +410,8 @@ mod tests {
                 ..Links::default()
             },
             progress: Vec::new(),
+            reported: None,
+            observed: None,
             result: None,
             questions,
             decision: linked_decision,

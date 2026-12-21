@@ -8,8 +8,8 @@ use plumage_kernel::{
     AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
     DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName, PlumePresence,
     ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
-    RepoName, Ruling, Statement, Tag, Thread, ThreadFiling, ThreadId, Title, TokenUsage,
-    UnixMillis, Verdict,
+    RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling, ThreadId, Title,
+    TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -172,6 +172,8 @@ pub enum ClaimAction {
 /// How a plume says it is going with the item it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusSaid {
+    /// The plume itself, or the roost watching it.
+    pub source: StatusSource,
     pub phase: Phase,
     /// What the plume is doing now.
     pub line: Line,
@@ -188,6 +190,21 @@ pub struct ProgressNote {
     /// Where the unfinished work is kept.
     pub branch: Option<BranchName>,
     pub commit: Option<CommitId>,
+}
+
+/// How a plume breaks the item it holds into parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Splitting {
+    /// Work items, each linked to the split item as its parent by the server.
+    pub parts: Vec<Draft>,
+    pub note: ProgressNote,
+}
+
+/// What a split did: the item that now waits, and its parts in the order given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SplitMade {
+    pub parent: Card,
+    pub parts: Vec<Card>,
 }
 
 /// What a plume asks a person, and its unfinished work for whoever carries on with the answer.
@@ -296,6 +313,9 @@ pub enum BoardApiError {
     NotSubmitted,
     #[error("the results are not for exactly the checks this item names")]
     ChecksDiffer,
+    /// The message is the server's, which names the part and what is wrong with it.
+    #[error("the split was refused: {0}")]
+    SplitRefused(String),
     #[error("{by} withdrew this item")]
     Withdrawn { by: PlumeName },
     #[error("an item cannot need itself")]
@@ -332,6 +352,18 @@ pub trait BoardApi: Send + Sync {
     ) -> impl Future<Output = Result<ItemDetail, BoardApiError>> + Send;
 
     fn add(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// Puts an item on the board that no plume takes until a person allows it.
+    fn suggest(&self, draft: &Draft) -> impl Future<Output = Result<Card, BoardApiError>> + Send;
+
+    /// Breaks the item the plume holds into parts, saves the note and gives the item back to wait
+    /// for them, all or nothing.
+    fn split(
+        &self,
+        name: &ItemName,
+        plume: &PlumeName,
+        splitting: &Splitting,
+    ) -> impl Future<Output = Result<SplitMade, BoardApiError>> + Send;
 
     fn claim(
         &self,

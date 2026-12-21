@@ -8,6 +8,7 @@ use plumage_client_mcp::Door;
 use plumage_client_records::RecordFiles;
 use plumage_kernel::UnixMillis;
 
+#[derive(Clone)]
 pub struct SystemClock;
 
 impl Clock for SystemClock {

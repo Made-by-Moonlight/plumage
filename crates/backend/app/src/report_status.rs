@@ -1,5 +1,5 @@
 use plumage_backend_domain::HoldError;
-use plumage_kernel::{Fault, ItemName, Line, Phase, PlumeName};
+use plumage_kernel::{Fault, ItemName, Line, Phase, PlumeName, StatusSource};
 
 use crate::{Change, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
@@ -22,8 +22,9 @@ pub enum ReportStatusError {
     Unavailable(#[source] Fault),
 }
 
-/// A plume says how it is going with the item it holds. The item keeps the last thing said,
-/// apart from the progress log, and the lease is left as it was.
+/// A plume says how it is going with the item it holds, or its roost says what it sees. The item
+/// keeps the last thing said from each source, apart from the progress log and from each other,
+/// and the lease is left as it was.
 pub struct ReportStatus<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -34,6 +35,7 @@ impl<S: ItemStore, C: Clock> ReportStatus<'_, S, C> {
         &self,
         name: &ItemName,
         plume: &PlumeName,
+        source: StatusSource,
         phase: Phase,
         line: &Line,
         issue: Option<&Line>,
@@ -56,9 +58,15 @@ impl<S: ItemStore, C: Clock> ReportStatus<'_, S, C> {
                     HoldError::LeaseExpired => ReportStatusError::LeaseExpired,
                     HoldError::AlreadyDone => ReportStatusError::AlreadyDone,
                 })?;
-            let change = Change {
-                status: Some(report),
-                ..Change::to(stored.item, Some(stored.revision))
+            let change = match source {
+                StatusSource::Reported => Change {
+                    status: Some(report),
+                    ..Change::to(stored.item, Some(stored.revision))
+                },
+                StatusSource::Observed => Change {
+                    observed: Some(report),
+                    ..Change::to(stored.item, Some(stored.revision))
+                },
             };
             match self.store.apply(&[change]).await {
                 Ok(()) => return Ok(()),

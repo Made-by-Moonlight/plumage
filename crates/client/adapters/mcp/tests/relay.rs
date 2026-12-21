@@ -241,6 +241,8 @@ mod relay {
                 "ask",
                 "withdraw_question",
                 "release",
+                "split",
+                "suggest",
                 "read_repo",
                 "file_thread",
                 "answer_question",

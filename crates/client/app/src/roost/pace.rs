@@ -10,6 +10,14 @@ pub struct Pace {
     pub look: Duration,
     /// Between renewals of a claim. Keep it well below the server's lease.
     pub renew: Duration,
+    /// Between summaries of what a working agent is observed doing, sent to the board.
+    pub observe: Duration,
+    /// Calls to one tool with one title in a row before the agent counts as looping. A looping
+    /// agent's claim is no longer renewed.
+    pub looping_after: u32,
+    /// Failures of one command in a row, with nothing in between that made it pass, before the
+    /// agent counts as stuck on it.
+    pub failing_after: u32,
     /// Between asking for work, doubling from the first to the second while there is none.
     pub ask: (Duration, Duration),
     /// Between tries after something went wrong, doubling from the first to the second.
@@ -74,6 +82,9 @@ impl Default for Pace {
         Self {
             look: Duration::from_secs(1),
             renew: Duration::from_secs(15),
+            observe: Duration::from_secs(5),
+            looping_after: 20,
+            failing_after: 3,
             ask: (Duration::from_secs(2), Duration::from_secs(30)),
             retry: (Duration::from_secs(5), Duration::from_mins(10)),
             look_while_paused: Duration::from_mins(5),

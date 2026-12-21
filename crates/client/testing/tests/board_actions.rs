@@ -11,14 +11,15 @@ mod board_actions {
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
         OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
         ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-        StatusSaid, Submission, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, WithdrawItemError,
+        WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
         Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
-        RepoName, Statement, Tag, Title, UnixMillis, Verdict,
+        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -792,6 +793,7 @@ mod board_actions {
 
     fn said() -> StatusSaid {
         StatusSaid {
+            source: StatusSource::Reported,
             phase: Phase::Building,
             line: Line::parse("Writing the job.").unwrap(),
             issue: None,
@@ -1174,6 +1176,66 @@ mod board_actions {
             reported(&[]),
             (true, vec![run("just check", true), run("just test", true)])
         );
+    }
+
+    #[test]
+    fn splitting_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let splitting = Splitting {
+            parts: vec![draft("one")],
+            note: ProgressNote {
+                done: Prose::parse("Cut it up.").unwrap(),
+                learned: None,
+                left: None,
+                branch: None,
+                commit: None,
+            },
+        };
+        let mut placed = Vec::new();
+        for error in all_api_errors()
+            .into_iter()
+            .chain([BoardApiError::SplitRefused("one needs checks".to_owned())])
+        {
+            api.fail_next(error);
+            match block_on(actions.split(&name("x"), &tawny(), &splitting)) {
+                Err(SplitItemError::NotFound) => placed.push("not found"),
+                Err(SplitItemError::NotClaimed) => placed.push("not claimed"),
+                Err(SplitItemError::ClaimedByOther { .. }) => placed.push("held"),
+                Err(SplitItemError::LeaseExpired) => placed.push("lapsed"),
+                Err(SplitItemError::AlreadyDone) => placed.push("done"),
+                Err(SplitItemError::Refused(why)) => {
+                    assert_eq!(why, "one needs checks");
+                    placed.push("refused");
+                }
+                Err(SplitItemError::NameTaken) => placed.push("name taken"),
+                Err(SplitItemError::UnknownLinkedItem(_)) => placed.push("unknown link"),
+                Err(SplitItemError::Contended) => placed.push("contended"),
+                Err(SplitItemError::InvalidFields(_)) => placed.push("invalid"),
+                Err(SplitItemError::BoardUnavailable) => placed.push("unavailable"),
+                Err(SplitItemError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(SplitItemError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(SplitItemError::ServerMisbehaved(None)) => placed.push("misbehaved"),
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(placed.len(), all_api_errors().len() + 1);
+        assert!(!placed.contains(&"ok"));
+        for expected in [
+            "not found",
+            "held",
+            "done",
+            "name taken",
+            "unknown link",
+            "refused",
+            "contended",
+            "invalid",
+            "unavailable",
+            "unreachable",
+            "bad response",
+        ] {
+            assert!(placed.contains(&expected), "{expected} in {placed:?}");
+        }
     }
 
     #[test]

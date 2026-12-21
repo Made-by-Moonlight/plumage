@@ -4,12 +4,13 @@ mod agent_session {
     use plumage_client_app::{
         ActOnClaimError, AgentAnswer, AgentCall, AgentSession, AskPersonError, AskQuestionError,
         AssignItemError, Assignee, Assignment, Beginning, BoardApi, BoardApiError, CheckoutError,
-        ClaimAction, Crossing, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job,
+        ClaimAction, Crossing, Division, Draft, FilesKept, GiveBackError, Handoff, Inquiry, Job,
         JudgeItemError, LoadBoardError, OpenSessionError, Overlap, PrepareError, ProgressNote,
         ReachError, RemoteAddress, RepoSource, ReportStatusError, ResumeError, ReviewError,
         SaveError, SaveHandoffError, SaveProgressError, SayStatusError, Seat, ShowItemError,
-        Standing, StatusSaid, Submission, SubmitItemError, SubmitWorkError, Weight, Whoami,
-        WhoamiError, WithdrawError, WithdrawQuestionError, WorkspaceProblem,
+        SplitItemError, SplitWorkError, Standing, StatusSaid, Submission, SubmitItemError,
+        SubmitWorkError, SuggestWorkError, Weight, Whoami, WhoamiError, WithdrawError,
+        WithdrawQuestionError, WorkspaceProblem,
     };
     use std::time::Duration;
 
@@ -19,7 +20,7 @@ mod agent_session {
     use plumage_kernel::{
         BranchName, CheckCommand, Choice, Choices, CommitId, Decision, DecisionId, Fault, ItemName,
         Line, Outcome, Phase, PlumeName, Prose, Recorded, Remark, RepoName, Ruling, Statement,
-        Title, UnixMillis, Verdict,
+        StatusSource, Title, UnixMillis, Verdict,
     };
 
     type Session = AgentSession<FakeBoardApi, FakeWorkspaces>;
@@ -49,6 +50,29 @@ mod agent_session {
             done: prose(done),
             learned: Some(prose("The clock is injected.")),
             left: None,
+        }
+    }
+
+    fn piece(raw: &str) -> Draft {
+        Draft {
+            name: name(raw),
+            title: Title::parse("A piece of the greeting").unwrap(),
+            verifies: None,
+            tags: Vec::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("The piece exists.").unwrap()),
+                checks: vec![CheckCommand::parse("true").unwrap()],
+                ..Brief::default()
+            },
+            links: Links::default(),
+            level: plumage_kernel::ItemLevel::Standard,
+        }
+    }
+
+    fn division(parts: &[&str]) -> Division {
+        Division {
+            parts: parts.iter().map(|part| piece(part)).collect(),
+            note: handoff("Cut it into pieces."),
         }
     }
 
@@ -271,6 +295,14 @@ mod agent_session {
             block_on(session.release(prose("x"))),
             Err(GiveBackError::SessionOver)
         ));
+        assert!(matches!(
+            block_on(session.split(division(&[]))),
+            Err(SplitWorkError::SessionOver)
+        ));
+        assert!(matches!(
+            block_on(session.suggest(piece("idea"))),
+            Err(SuggestWorkError::SessionOver)
+        ));
         for call in [
             AgentCall::Whoami,
             AgentCall::SaveHandoff(handoff("x")),
@@ -281,6 +313,8 @@ mod agent_session {
             AgentCall::Ask(inquiry()),
             withdrawal(),
             AgentCall::Release { why: prose("x") },
+            AgentCall::Split(division(&[])),
+            AgentCall::Suggest(Box::new(piece("idea"))),
         ] {
             assert!(say(session, call).text.ends_with("End your turn now."));
         }
@@ -393,6 +427,7 @@ mod agent_session {
 
     fn said(phase: Phase, line: &str, issue: Option<&str>) -> StatusSaid {
         StatusSaid {
+            source: StatusSource::Reported,
             phase,
             line: Line::parse(line).unwrap(),
             issue: issue.map(|raw| Line::parse(raw).unwrap()),
@@ -431,6 +466,39 @@ mod agent_session {
         assert_eq!(world.item("a").card.state, claimed);
         assert!(world.is_held("a", "tawny"));
         assert_eq!(world.count("renew"), renewals);
+    }
+
+    #[test]
+    fn a_stale_status_adds_a_reminder_to_the_next_answer_and_a_missing_one_adds_none() {
+        let world = World::with_item("a");
+        let clock = FakeClock::default();
+        let mut session = world
+            .working("tawny")
+            .reminding_after(clock.clone(), Duration::from_secs(600));
+        let note = || AgentCall::SaveHandoff(handoff("Reading."));
+
+        clock.set(UnixMillis::new(3_600_000));
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
+
+        assert!(
+            !say(
+                &mut session,
+                AgentCall::Status(said(Phase::Reading, "Reading.", None))
+            )
+            .failed
+        );
+        clock.set(UnixMillis::new(3_600_000 + 600_000));
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
+
+        clock.set(UnixMillis::new(3_600_000 + 601_000));
+        let reminded = say(&mut session, note());
+        assert!(
+            reminded
+                .text
+                .contains("Reminder: your last status is 10 min old")
+        );
+        assert!(!reminded.failed);
+        assert!(!say(&mut session, note()).text.contains("Reminder"));
     }
 
     #[test]
@@ -1946,6 +2014,137 @@ mod agent_session {
             Err(AskPersonError::ClaimLost)
         ));
         assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
+    }
+
+    #[test]
+    fn a_plume_splits_its_item_and_its_session_is_over() {
+        let world = World::with_item("greeting");
+        let mut session = world.working("tawny");
+        world.files.write(session.folder(), "draft", "half");
+        let said = say(
+            &mut session,
+            AgentCall::Split(division(&["greeting-one", "greeting-two"])),
+        );
+        assert!(!said.failed, "{}", said.text);
+        assert!(said.text.contains("greeting-one, greeting-two"));
+        assert!(matches!(session.standing(), Standing::Split { .. }));
+        let split = world.item("greeting");
+        assert_eq!(split.card.state, CardState::Open);
+        assert_eq!(split.progress.len(), 1);
+        assert!(split.progress[0].branch.is_some());
+        assert_eq!(
+            world.item("greeting-one").links.parent,
+            Some(name("greeting"))
+        );
+        assert_over(&mut session);
+    }
+
+    #[test]
+    fn nothing_is_split_without_an_item_or_when_the_board_refuses() {
+        let world = World::with_item("greeting");
+        let mut session = world.open("tawny");
+        assert!(matches!(
+            block_on(session.split(division(&["one"]))),
+            Err(SplitWorkError::NoItemYet)
+        ));
+        assigned(&mut session);
+        world.files.fail_next_save(SaveError::Busy);
+        assert!(matches!(
+            block_on(session.split(division(&["one"]))),
+            Err(SplitWorkError::FilesNotSaved(SaveError::Busy))
+        ));
+        assert_eq!(world.count("split"), 0);
+        world.board.fail_next(BoardApiError::Contended);
+        assert!(matches!(
+            block_on(session.split(division(&["one"]))),
+            Err(SplitWorkError::NotSplit(SplitItemError::Contended))
+        ));
+        world
+            .board
+            .fail_next(BoardApiError::SplitRefused("one has no checks".to_owned()));
+        let said = say(&mut session, AgentCall::Split(division(&["one"])));
+        assert!(
+            said.failed
+                && said.text.contains("one has no checks")
+                && said.text.contains("nothing changed"),
+            "{}",
+            said.text
+        );
+        world
+            .board
+            .fail_next(BoardApiError::SplitRefused("one has no checks".to_owned()));
+        assert!(matches!(
+            block_on(session.split(division(&["one"]))),
+            Err(SplitWorkError::Refused(SplitItemError::Refused(_)))
+        ));
+        assert_eq!(world.item("greeting").progress.len(), 0);
+        world.board.fail_next(BoardApiError::LeaseExpired);
+        assert!(matches!(
+            block_on(session.split(division(&["one"]))),
+            Err(SplitWorkError::ClaimLost)
+        ));
+        assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
+    }
+
+    #[test]
+    fn a_verifier_splits_nothing() {
+        let world = World::with_item("work");
+        let commit = world.land("greeting", "Hello");
+        world.finish("work", "It greets.", Some(commit));
+        world.add("verify-work", Some("work"), Links::default());
+        let mut verifier = world.working("snowy");
+        assert!(matches!(
+            block_on(verifier.split(division(&["one"]))),
+            Err(SplitWorkError::Verifier)
+        ));
+        let said = say(&mut verifier, AgentCall::Split(division(&["one"])));
+        assert!(
+            said.failed && said.text.contains("verifier"),
+            "{}",
+            said.text
+        );
+    }
+
+    #[test]
+    fn a_plume_suggests_an_item_and_keeps_its_own() {
+        let world = World::with_item("greeting");
+        let mut session = world.working("tawny");
+        let said = say(&mut session, AgentCall::Suggest(Box::new(piece("idea"))));
+        assert!(!said.failed, "{}", said.text);
+        assert!(said.text.contains("idea is on the board"));
+        assert!(world.item("idea").card.needs_person);
+        assert!(matches!(session.standing(), Standing::Working { .. }));
+        assert!(world.is_held("greeting", "tawny"));
+    }
+
+    #[test]
+    fn nothing_is_suggested_without_an_item_or_when_the_board_refuses() {
+        let world = World::with_item("greeting");
+        let mut session = world.open("tawny");
+        assert!(matches!(
+            block_on(session.suggest(piece("idea"))),
+            Err(SuggestWorkError::NoItemYet)
+        ));
+        assigned(&mut session);
+        world.board.fail_next(BoardApiError::AlreadyExists);
+        let said = say(&mut session, AgentCall::Suggest(Box::new(piece("idea"))));
+        assert!(
+            said.failed && said.text.contains("Not suggested"),
+            "{}",
+            said.text
+        );
+        world.board.fail_next(BoardApiError::MissingOutcome);
+        assert!(matches!(
+            block_on(session.suggest(piece("idea"))),
+            Err(SuggestWorkError::Refused(_))
+        ));
+        world.board.fail_next(BoardApiError::BoardUnavailable);
+        assert!(matches!(
+            block_on(session.suggest(piece("idea"))),
+            Err(SuggestWorkError::NotSuggested(_))
+        ));
+        let said = say(&mut session, AgentCall::Suggest(Box::new(piece("idea"))));
+        assert!(!said.failed, "{}", said.text);
     }
 
     #[test]

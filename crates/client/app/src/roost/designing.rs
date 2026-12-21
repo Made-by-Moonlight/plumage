@@ -195,6 +195,7 @@ impl<P: RoostPorts> Keeper<P> {
             | Standing::Judged { .. }
             | Standing::GaveUp { .. }
             | Standing::Asked { .. }
+            | Standing::Split { .. }
             | Standing::WorkspaceFailed { .. }
             | Standing::RemoteUnreachable { .. } => return Ok(Rest::No),
         };
