@@ -44,7 +44,12 @@ pub fn has_extension(file: &str, extension: &str) -> bool {
 
 impl Repo {
     pub fn load() -> Result<Self, RepoError> {
-        let root = PathBuf::from(run("git", &["rev-parse", "--show-toplevel"], None)?.trim());
+        Self::at(PathBuf::from(
+            run("git", &["rev-parse", "--show-toplevel"], None)?.trim(),
+        ))
+    }
+
+    pub fn at(root: PathBuf) -> Result<Self, RepoError> {
         let rules_path = root.join(RULES_PATH);
         let rules = toml::from_str(&read(&rules_path)?).map_err(|source| RepoError::Toml {
             path: rules_path,
