@@ -1,11 +1,9 @@
-import 'package:core_bridge/core_bridge.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/rail.dart';
 
-import 'auth_fixtures.dart';
 import 'samples.dart';
 
 Future<void> _show(WidgetTester tester, String view) async {
