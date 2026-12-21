@@ -571,7 +571,7 @@ fn work_left_unchecked_by_an_earlier_roost_is_checked() {
 }
 
 #[test]
-fn an_agent_that_just_stops_is_asked_once_in_the_same_session() {
+fn an_agent_that_just_stops_is_asked_to_carry_on_in_the_same_session() {
     let world = World::with_item("a");
     world.0.harnesses.next_agent(agent([WHOAMI]));
     world.0.harnesses.next_agent(agent([
@@ -593,9 +593,26 @@ fn an_agent_that_just_stops_is_asked_once_in_the_same_session() {
     world.doing_after(HOUR * 5);
     assert_eq!(
         (world.sessions(), world.0.harnesses.prompts().len()),
-        (3, 6)
+        (3, 13)
     );
     assert_eq!(world.item("a").card.state, CardState::Open);
+}
+
+#[test]
+fn a_turn_that_changed_the_files_does_not_count_toward_giving_up() {
+    let world = World::with_item("a");
+    world.0.harnesses.next_agent(agent([WHOAMI]));
+    for text in ["one", "two", "three", "four", "five", "six"] {
+        world
+            .0
+            .harnesses
+            .next_agent(agent([FakeStep::Write("feature", text)]));
+    }
+    world.0.harnesses.next_agent(agent([submit()]));
+    let status = world.doing_after(MINUTE);
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.sessions(), 1);
+    assert_eq!(world.0.harnesses.prompts().len(), 8);
 }
 
 #[test]
