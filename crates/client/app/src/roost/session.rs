@@ -3,27 +3,28 @@ use std::future::ready;
 use std::pin::pin;
 use std::time::Duration;
 
-use plumage_kernel::{ItemName, Line, Phase, StatusSource, TextError, UnixMillis};
+use plumage_kernel::{CommitId, ItemName, Line, Phase, StatusSource, TextError, UnixMillis};
 
 use super::keeper::{Hold, Keeper};
 use super::pace::{Pace, Watch};
 use super::signal::{First, race};
 use crate::{
     Admittance, Clock, Conversation, Doing, Duty, HarnessEvent, HarnessSession, LoginNeeded,
-    PermissionPolicy, PromptError, RoostPorts, SessionId, Standing, StatusSaid, ToolCall, ToolKind,
-    ToolStatus, TurnEnd, full_reason,
+    PermissionPolicy, Place, PromptError, RoostPorts, SessionId, Standing, StatusSaid, ToolCall,
+    ToolKind, ToolStatus, TurnEnd, Workspaces as _, full_reason,
 };
 
 /// For a session that was cut short and is carried on.
 pub const PROMPT_AGAIN: &str = "You were interrupted. Every command you had running was stopped, and your files are as you \
      left them. Call `whoami` again before anything else, because your tools were started anew. \
      Then carry on with the item it returns.";
-/// For an agent that ended its turn with its item still open. It is asked once.
+/// For an agent that ended its turn with its item still open. It is asked again while the agent
+/// keeps making progress, and a few times more when it does not.
 pub const ASK: &str = "You ended your turn, but your item is still open. Do one of these now. If it is done, call \
      `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
      `save_handoff`. If only a person can decide how to go on, call `ask`. If you cannot do it, \
      call `release` and say why. Then end your turn.";
-/// For a designer's agent that ended its turn without replying. It is asked once.
+/// For a designer's agent that ended its turn without replying.
 pub const ASK_REPLY: &str = "You ended your turn, but you have not replied in the thread. Call `reply` now with your \
      answer, then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
@@ -183,6 +184,11 @@ impl Seen {
     }
 }
 
+struct Idle {
+    turns: u32,
+    mark: (Option<CommitId>, usize),
+}
+
 fn said_usage_limit(words: &str) -> bool {
     words.to_lowercase().contains("individual quota reached")
 }
@@ -271,7 +277,10 @@ impl<P: RoostPorts> Keeper<P> {
         let (clock, pace) = (self.ports.clock(), self.ports.pace());
         self.ledger.begin_transcript();
         let mut turn = Box::pin(running.prompt(prompt));
-        let mut asked = false;
+        let mut idle = Idle {
+            turns: 0,
+            mark: self.progress().await,
+        };
         let mut watch = Watch::start(clock.now(), running.last_activity(), pace.look);
         let mut seen = Seen::default();
         let mut renewed: Option<UnixMillis> = None;
@@ -293,11 +302,12 @@ impl<P: RoostPorts> Keeper<P> {
                     if said_usage_limit(&said) {
                         return Ending::UsageLimited(said);
                     }
-                    if !asked
-                        && can_go_on(end)
+                    if can_go_on(end)
                         && let Some(reminder) = reminder(&admitted.standing())
                     {
-                        asked = true;
+                        if !self.progressed(&mut idle).await {
+                            return Ending::Turn(said);
+                        }
                         seen.open_tools.clear();
                         turn = Box::pin(running.prompt(reminder));
                         continue;
@@ -358,6 +368,38 @@ impl<P: RoostPorts> Keeper<P> {
                 }
             }
         }
+    }
+
+    /// Whether the agent may be asked to carry on after a turn that left its item open.
+    async fn progressed(&self, idle: &mut Idle) -> bool {
+        let now = self.progress().await;
+        if now == idle.mark {
+            idle.turns += 1;
+        } else {
+            idle.turns = 0;
+            idle.mark = now;
+        }
+        idle.turns <= self.ports.pace().carry_on
+    }
+
+    async fn progress(&self) -> (Option<CommitId>, usize) {
+        let record = self.ledger.record();
+        let Some((item, repo)) = record.duty.holding() else {
+            return (None, 0);
+        };
+        let place = Place {
+            plume: record.setup.plume.clone(),
+            repo: repo.clone(),
+        };
+        let commit = match self.ports.workspaces().save(&place).await {
+            Ok(saved) => saved.commit,
+            Err(_) => None,
+        };
+        let notes = match self.read(item).await {
+            Ok(detail) => detail.progress.len(),
+            Err(_) => 0,
+        };
+        (commit, notes)
     }
 
     async fn read_events<S: HarnessSession>(&self, running: &S, seen: &mut Seen) {
