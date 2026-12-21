@@ -73,7 +73,7 @@ impl Item {
     ) -> Option<(WorkResult, Prose)> {
         let statement = question.statement();
         let commit = self.brief.base_commit.as_ref()?;
-        let handed_in = statement.question == QuestionText::handed_in_unchanged(commit);
+        let handed_in = statement.question == QuestionText::handed_in_unchanged();
         if !handed_in || !answer.picks(&Choice::right_as_it_is()) {
             return None;
         }
