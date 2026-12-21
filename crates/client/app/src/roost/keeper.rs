@@ -426,9 +426,8 @@ impl<P: RoostPorts> Keeper<P> {
         let built_on = self.built_on(work).await?;
         Ok(match self.first_usable_link(level, &built_on) {
             Ok((harness, model)) => Linked::To(Box::new(harness), model),
-            Err(trouble) if built_on.is_empty() || matches!(trouble, Trouble::UsageLimit(_)) => {
-                return Err(trouble);
-            }
+            Err(Trouble::UsageLimit(said)) if !built_on.is_empty() => Linked::OnlyLimited(said),
+            Err(trouble) if built_on.is_empty() => return Err(trouble),
             Err(_) => Linked::OnlyBuilders(built_on),
         })
     }
@@ -492,8 +491,28 @@ impl<P: RoostPorts> Keeper<P> {
     /// Carries on with the next link of the item's chain, or waits if the chain has none left.
     async fn hand_on_after_limit(&mut self, item: &ItemName) -> Result<Rest, Trouble> {
         let detail = self.read(item).await?;
-        self.link_for(&detail).await?;
+        if let Linked::OnlyLimited(said) = self.link_for(&detail).await? {
+            return self.give_back_while_limited(&detail, &said).await;
+        }
         self.ledger.change(|record| record.conversation = None)?;
+        Ok(Rest::No)
+    }
+
+    /// Gives a verification up because every harness that may verify it is at its usage limit,
+    /// and looks for other work at once. It is offered to this plume again after `plumage retry`,
+    /// and meanwhile to plumes on other machines.
+    async fn give_back_while_limited(
+        &mut self,
+        item: &ItemDetail,
+        said: &str,
+    ) -> Result<Rest, Trouble> {
+        let why = format!(
+            "every harness that did not build the work is at its usage limit, so it waits for \
+             `plumage retry` or another plume: {said}"
+        );
+        self.hand_over(item, &why, None, Files::Saved(None), ReleaseReason::GaveUp)
+            .await?;
+        self.finished()?;
         Ok(Rest::No)
     }
 
@@ -831,6 +850,10 @@ impl<P: RoostPorts> Keeper<P> {
             Linked::OnlyBuilders(built_on) => {
                 drop(session);
                 return self.wait_for_other_harness(&detail, &built_on).await;
+            }
+            Linked::OnlyLimited(said) => {
+                drop(session);
+                return self.give_back_while_limited(&detail, &said).await;
             }
         };
         self.use_craft(&setup, &harness, model.as_deref());
@@ -1217,6 +1240,7 @@ impl<P: RoostPorts> Keeper<P> {
 enum Linked {
     To(Box<HarnessDefinition>, Option<String>),
     OnlyBuilders(Vec<String>),
+    OnlyLimited(String),
 }
 
 #[derive(Debug, thiserror::Error)]
