@@ -2,6 +2,9 @@ use plumage_client_app::{
     BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit,
     BrainWriteOutcome, BriefBrain, DesignerBrain, MatchedBrainEntry,
 };
+use plumage_client_domain::{
+    BrainEntry as ViewEntry, BrainView, BrokenPage, Freshness as ViewFreshness,
+};
 use plumage_kernel::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, CommitId, EntryDraft, EntryKind,
     EntryName, Fault, FeatureItem, FeatureItemState, FeatureSummary, Line, RepoName, Tag,
@@ -228,7 +231,57 @@ fn limit_u32(limit: usize) -> u32 {
     u32::try_from(limit).unwrap_or(u32::MAX)
 }
 
+fn view_entry(raw: &pb::BrainEntry) -> Result<ViewEntry, WireError> {
+    ViewEntry::of(&parse_entry(raw)?).map_err(|source| WireError::BadName {
+        field: "links",
+        source,
+    })
+}
+
+fn view_freshness(response: &pb::ListBrainResponse) -> Result<ViewFreshness, WireError> {
+    Ok(match parse_freshness(response.freshness)? {
+        BrainFreshness::Local => ViewFreshness::Local,
+        BrainFreshness::NeverSynced => ViewFreshness::NeverSynced,
+        BrainFreshness::Synced(at) => ViewFreshness::Synced {
+            ago: UnixMillis::new(response.now_ms).since(at),
+        },
+    })
+}
+
+fn view(response: &pb::ListBrainResponse) -> Result<BrainView, WireError> {
+    Ok(BrainView {
+        entries: response
+            .entries
+            .iter()
+            .map(view_entry)
+            .collect::<Result<_, _>>()?,
+        broken: response
+            .broken
+            .iter()
+            .map(|page| {
+                Ok(BrokenPage {
+                    name: wire::entry_name("broken.name", &page.name)?,
+                    problem: page.problem.clone(),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+        freshness: view_freshness(response)?,
+        limit: usize::try_from(response.entry_limit).unwrap_or(usize::MAX),
+    })
+}
+
 impl BrainApi for GrpcBoardApi {
+    async fn list_brain(&self) -> Result<BrainView, BrainApiError> {
+        let response = self
+            .brain
+            .clone()
+            .list_brain(pb::ListBrainRequest {})
+            .await
+            .map_err(into_brain_error)?
+            .into_inner();
+        view(&response).map_err(unreadable)
+    }
+
     async fn search_brain(&self, query: &str, limit: usize) -> Result<BrainSearch, BrainApiError> {
         let response = self
             .brain
@@ -255,6 +308,7 @@ impl BrainApi for GrpcBoardApi {
         Ok(BrainSearch {
             hits,
             freshness: parse_freshness(response.freshness).map_err(unreadable)?,
+            by_meaning: response.by_meaning,
         })
     }
 

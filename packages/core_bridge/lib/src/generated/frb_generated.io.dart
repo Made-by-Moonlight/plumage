@@ -4,6 +4,7 @@
 // ignore_for_file: unused_import, unused_element, unnecessary_import, duplicate_ignore, invalid_use_of_internal_member, annotate_overrides, non_constant_identifier_names, curly_braces_in_flow_control_structures, prefer_const_literals_to_create_immutables, unused_field
 
 import 'api.dart';
+import 'api/brain.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -110,13 +111,52 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionDto dco_decode_box_autoadd_question_dto(dynamic raw);
 
   @protected
+  RowHow dco_decode_box_autoadd_row_how(dynamic raw);
+
+  @protected
   RulingInput dco_decode_box_autoadd_ruling_input(dynamic raw);
 
   @protected
   StatementDto dco_decode_box_autoadd_statement_dto(dynamic raw);
 
   @protected
+  int dco_decode_box_autoadd_u_32(dynamic raw);
+
+  @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw);
+
+  @protected
+  BrainCountDto dco_decode_brain_count_dto(dynamic raw);
+
+  @protected
+  BrainDto dco_decode_brain_dto(dynamic raw);
+
+  @protected
+  BrainEntryDto dco_decode_brain_entry_dto(dynamic raw);
+
+  @protected
+  BrainFailure dco_decode_brain_failure(dynamic raw);
+
+  @protected
+  BrainFilterChoice dco_decode_brain_filter_choice(dynamic raw);
+
+  @protected
+  BrainKind dco_decode_brain_kind(dynamic raw);
+
+  @protected
+  BrainLinkDto dco_decode_brain_link_dto(dynamic raw);
+
+  @protected
+  BrainListDto dco_decode_brain_list_dto(dynamic raw);
+
+  @protected
+  BrainProblem dco_decode_brain_problem(dynamic raw);
+
+  @protected
+  BrainRowDto dco_decode_brain_row_dto(dynamic raw);
+
+  @protected
+  BrokenPageDto dco_decode_broken_page_dto(dynamic raw);
 
   @protected
   CardDto dco_decode_card_dto(dynamic raw);
@@ -179,10 +219,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryKind dco_decode_entry_kind(dynamic raw);
 
   @protected
+  double dco_decode_f_32(dynamic raw);
+
+  @protected
   FilingInput dco_decode_filing_input(dynamic raw);
 
   @protected
   FocusDto dco_decode_focus_dto(dynamic raw);
+
+  @protected
+  GraphClusterBy dco_decode_graph_cluster_by(dynamic raw);
+
+  @protected
+  GraphDto dco_decode_graph_dto(dynamic raw);
+
+  @protected
+  GraphEdgeDto dco_decode_graph_edge_dto(dynamic raw);
+
+  @protected
+  GraphFrameDto dco_decode_graph_frame_dto(dynamic raw);
+
+  @protected
+  GraphNodeDto dco_decode_graph_node_dto(dynamic raw);
+
+  @protected
+  GraphScope dco_decode_graph_scope(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -218,6 +279,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AreaLinkDto> dco_decode_list_area_link_dto(dynamic raw);
 
   @protected
+  List<BrainCountDto> dco_decode_list_brain_count_dto(dynamic raw);
+
+  @protected
+  List<BrainEntryDto> dco_decode_list_brain_entry_dto(dynamic raw);
+
+  @protected
+  List<BrainLinkDto> dco_decode_list_brain_link_dto(dynamic raw);
+
+  @protected
+  List<BrainRowDto> dco_decode_list_brain_row_dto(dynamic raw);
+
+  @protected
+  List<BrokenPageDto> dco_decode_list_broken_page_dto(dynamic raw);
+
+  @protected
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
@@ -237,6 +313,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> dco_decode_list_entry_dto(dynamic raw);
+
+  @protected
+  List<GraphEdgeDto> dco_decode_list_graph_edge_dto(dynamic raw);
+
+  @protected
+  List<GraphNodeDto> dco_decode_list_graph_node_dto(dynamic raw);
 
   @protected
   List<LabelsInput> dco_decode_list_labels_input(dynamic raw);
@@ -261,6 +343,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PriceDto> dco_decode_list_price_dto(dynamic raw);
+
+  @protected
+  Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
@@ -326,10 +411,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionDto? dco_decode_opt_box_autoadd_question_dto(dynamic raw);
 
   @protected
+  RowHow? dco_decode_opt_box_autoadd_row_how(dynamic raw);
+
+  @protected
   RulingInput? dco_decode_opt_box_autoadd_ruling_input(dynamic raw);
 
   @protected
   StatementDto? dco_decode_opt_box_autoadd_statement_dto(dynamic raw);
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
   WithdrawnDto? dco_decode_opt_box_autoadd_withdrawn_dto(dynamic raw);
@@ -384,6 +475,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowDto dco_decode_row_dto(dynamic raw);
+
+  @protected
+  RowHow dco_decode_row_how(dynamic raw);
 
   @protected
   RulingInput dco_decode_ruling_input(dynamic raw);
@@ -520,6 +614,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   QuestionDto sse_decode_box_autoadd_question_dto(SseDeserializer deserializer);
 
   @protected
+  RowHow sse_decode_box_autoadd_row_how(SseDeserializer deserializer);
+
+  @protected
   RulingInput sse_decode_box_autoadd_ruling_input(SseDeserializer deserializer);
 
   @protected
@@ -528,9 +625,47 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
+
+  @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  BrainCountDto sse_decode_brain_count_dto(SseDeserializer deserializer);
+
+  @protected
+  BrainDto sse_decode_brain_dto(SseDeserializer deserializer);
+
+  @protected
+  BrainEntryDto sse_decode_brain_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  BrainFailure sse_decode_brain_failure(SseDeserializer deserializer);
+
+  @protected
+  BrainFilterChoice sse_decode_brain_filter_choice(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  BrainKind sse_decode_brain_kind(SseDeserializer deserializer);
+
+  @protected
+  BrainLinkDto sse_decode_brain_link_dto(SseDeserializer deserializer);
+
+  @protected
+  BrainListDto sse_decode_brain_list_dto(SseDeserializer deserializer);
+
+  @protected
+  BrainProblem sse_decode_brain_problem(SseDeserializer deserializer);
+
+  @protected
+  BrainRowDto sse_decode_brain_row_dto(SseDeserializer deserializer);
+
+  @protected
+  BrokenPageDto sse_decode_broken_page_dto(SseDeserializer deserializer);
 
   @protected
   CardDto sse_decode_card_dto(SseDeserializer deserializer);
@@ -593,10 +728,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryKind sse_decode_entry_kind(SseDeserializer deserializer);
 
   @protected
+  double sse_decode_f_32(SseDeserializer deserializer);
+
+  @protected
   FilingInput sse_decode_filing_input(SseDeserializer deserializer);
 
   @protected
   FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
+
+  @protected
+  GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer);
+
+  @protected
+  GraphDto sse_decode_graph_dto(SseDeserializer deserializer);
+
+  @protected
+  GraphEdgeDto sse_decode_graph_edge_dto(SseDeserializer deserializer);
+
+  @protected
+  GraphFrameDto sse_decode_graph_frame_dto(SseDeserializer deserializer);
+
+  @protected
+  GraphNodeDto sse_decode_graph_node_dto(SseDeserializer deserializer);
+
+  @protected
+  GraphScope sse_decode_graph_scope(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -636,6 +792,29 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<AreaLinkDto> sse_decode_list_area_link_dto(SseDeserializer deserializer);
 
   @protected
+  List<BrainCountDto> sse_decode_list_brain_count_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BrainEntryDto> sse_decode_list_brain_entry_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BrainLinkDto> sse_decode_list_brain_link_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<BrainRowDto> sse_decode_list_brain_row_dto(SseDeserializer deserializer);
+
+  @protected
+  List<BrokenPageDto> sse_decode_list_broken_page_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
@@ -657,6 +836,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> sse_decode_list_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  List<GraphEdgeDto> sse_decode_list_graph_edge_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<GraphNodeDto> sse_decode_list_graph_node_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<LabelsInput> sse_decode_list_labels_input(SseDeserializer deserializer);
@@ -691,6 +880,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<PriceDto> sse_decode_list_price_dto(SseDeserializer deserializer);
+
+  @protected
+  Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
@@ -770,6 +962,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RowHow? sse_decode_opt_box_autoadd_row_how(SseDeserializer deserializer);
+
+  @protected
   RulingInput? sse_decode_opt_box_autoadd_ruling_input(
     SseDeserializer deserializer,
   );
@@ -778,6 +973,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatementDto? sse_decode_opt_box_autoadd_statement_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
   WithdrawnDto? sse_decode_opt_box_autoadd_withdrawn_dto(
@@ -838,6 +1036,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RowDto sse_decode_row_dto(SseDeserializer deserializer);
+
+  @protected
+  RowHow sse_decode_row_how(SseDeserializer deserializer);
 
   @protected
   RulingInput sse_decode_ruling_input(SseDeserializer deserializer);
@@ -1008,6 +1209,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_row_how(RowHow self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_ruling_input(
     RulingInput self,
     SseSerializer serializer,
@@ -1020,10 +1224,49 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_withdrawn_dto(
     WithdrawnDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_brain_count_dto(BrainCountDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_dto(BrainDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_entry_dto(BrainEntryDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_failure(BrainFailure self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_filter_choice(
+    BrainFilterChoice self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_brain_kind(BrainKind self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_link_dto(BrainLinkDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_list_dto(BrainListDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_problem(BrainProblem self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_brain_row_dto(BrainRowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_broken_page_dto(BrokenPageDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_card_dto(CardDto self, SseSerializer serializer);
@@ -1089,10 +1332,34 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_entry_kind(EntryKind self, SseSerializer serializer);
 
   @protected
+  void sse_encode_f_32(double self, SseSerializer serializer);
+
+  @protected
   void sse_encode_filing_input(FilingInput self, SseSerializer serializer);
 
   @protected
   void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_graph_cluster_by(
+    GraphClusterBy self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_graph_dto(GraphDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_graph_edge_dto(GraphEdgeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_graph_frame_dto(GraphFrameDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_graph_node_dto(GraphNodeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_graph_scope(GraphScope self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -1140,6 +1407,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_brain_count_dto(
+    List<BrainCountDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_brain_entry_dto(
+    List<BrainEntryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_brain_link_dto(
+    List<BrainLinkDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_brain_row_dto(
+    List<BrainRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_broken_page_dto(
+    List<BrokenPageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
 
   @protected
@@ -1171,6 +1468,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_entry_dto(List<EntryDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_graph_edge_dto(
+    List<GraphEdgeDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_graph_node_dto(
+    List<GraphNodeDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_labels_input(
@@ -1216,6 +1525,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_price_dto(List<PriceDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_prim_f_32_strict(
+    Float32List self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_prim_u_8_strict(
@@ -1326,6 +1641,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_row_how(
+    RowHow? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_ruling_input(
     RulingInput? self,
     SseSerializer serializer,
@@ -1336,6 +1657,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     StatementDto? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_withdrawn_dto(
@@ -1405,6 +1729,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_row_dto(RowDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_row_how(RowHow self, SseSerializer serializer);
 
   @protected
   void sse_encode_ruling_input(RulingInput self, SseSerializer serializer);

@@ -37,8 +37,9 @@ pub use board::{
     ShowItemError, SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 pub use brain::{
-    BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch, BrainSearchHit,
-    BrainWriteOutcome, BriefBrain, DesignerBrain, MatchedBrainEntry,
+    BrainActions, BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch,
+    BrainSearchHit, BrainWriteOutcome, BriefBrain, DesignerBrain, LoadBrainError, MOST_FOUND,
+    MatchedBrainEntry, SearchEntriesError,
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use crossing::{Crossing, crossings};
@@ -62,13 +63,16 @@ pub use machine::{
     StartPlumageError,
 };
 pub use plumage_client_domain::{
-    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, Brief, Card, CardLinks, CardState,
-    CheckRun, Checked, Column, ColumnKind, DESIGNER_AROUND, DecisionGroup, DecisionNode,
-    DesignView, Designing, FOCUS_REACH, Focus, Footprint, GaveUp, ItemDetail, LineageGraph, Links,
-    MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode,
-    QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, RunCost, SharedDesign, ShownStatus,
-    StatusRow, ThreadView, VerificationNode, Weight, WorkNode, WorkResult, age_label, date_label,
-    dollars, overlap, parse_dollars, price_dollars, tokens_label, total_text,
+    Area, AreaGraph, AreaLink, AskedQuestion, BoardView, BrainEntry, BrainView, Brief, BrokenPage,
+    Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
+    DESIGNER_AROUND, DecisionGroup, DecisionNode, DesignView, Designing, EntryKind, FOCUS_REACH,
+    Filter as BrainFilter, Focus, Footprint, Found as BrainFound, Freshness as BrainFreshness,
+    GaveUp, Graph as BrainGraph, How as BrainHow, ItemDetail, Layout as BrainLayout, LineageGraph,
+    Links, MOST_HOPS, MoneyError, Neighbour, Overlap, PLUME_PRESENT, Pausing, ProgressEntry,
+    QuestionNode, QuestionsView, ROOST_SILENT, RepoWanted, ReworkLink, Row as BrainRow, RunCost,
+    Scope as BrainScope, SharedDesign, ShownStatus, StatusRow, ThreadView, VerificationNode,
+    Weight, WorkNode, WorkResult, age_label, build_graph, date_label, dollars, overlap,
+    parse_dollars, price_dollars, tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

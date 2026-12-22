@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1983941500;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 90375641;
 
 // Section: executor
 
@@ -305,6 +305,380 @@ fn wire__crate__api__BoardClient_atlas_lineage_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::BoardClient::atlas_lineage(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::brain::BrainFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::brain(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_graph_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_graph",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_scope = <crate::api::brain::GraphScope>::sse_decode(&mut deserializer);
+            let api_by = <crate::api::brain::GraphClusterBy>::sse_decode(&mut deserializer);
+            let api_focus = <Option<String>>::sse_decode(&mut deserializer);
+            let api_hops = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>(crate::api::BoardClient::brain_graph(
+                        &*api_that_guard,
+                        api_scope,
+                        api_by,
+                        api_focus,
+                        api_hops,
+                    ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_graph_pin_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_graph_pin",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_index = <u32>::sse_decode(&mut deserializer);
+            let api_x = <f32>::sse_decode(&mut deserializer);
+            let api_y = <f32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::BoardClient::brain_graph_pin(
+                            &*api_that_guard,
+                            api_index,
+                            api_x,
+                            api_y,
+                        );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_graph_reheat_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_graph_reheat",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::BoardClient::brain_graph_reheat(&*api_that_guard);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_graph_release_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_graph_release",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::BoardClient::brain_graph_release(&*api_that_guard);
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_graph_step_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_graph_step",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        Ok::<_, ()>(crate::api::BoardClient::brain_graph_step(&*api_that_guard))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_brain_list_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_brain_list",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_filter = <crate::api::brain::BrainFilterChoice>::sse_decode(&mut deserializer);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::brain::BrainFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::brain_list(
+                        &*api_that_guard,
+                        api_filter,
+                        &api_query,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -2079,6 +2453,186 @@ impl SseDecode for bool {
     }
 }
 
+impl SseDecode for crate::api::brain::BrainCountDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_filter = <crate::api::brain::BrainFilterChoice>::sse_decode(deserializer);
+        let mut var_count = <u32>::sse_decode(deserializer);
+        return crate::api::brain::BrainCountDto {
+            filter: var_filter,
+            count: var_count,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_entries = <Vec<crate::api::brain::BrainEntryDto>>::sse_decode(deserializer);
+        let mut var_broken = <Vec<crate::api::brain::BrokenPageDto>>::sse_decode(deserializer);
+        let mut var_counts = <Vec<crate::api::brain::BrainCountDto>>::sse_decode(deserializer);
+        let mut var_repos = <u32>::sse_decode(deserializer);
+        let mut var_stale = <u32>::sse_decode(deserializer);
+        let mut var_flagged = <u32>::sse_decode(deserializer);
+        let mut var_freshness = <String>::sse_decode(deserializer);
+        let mut var_limit = <u32>::sse_decode(deserializer);
+        let mut var_changed = <bool>::sse_decode(deserializer);
+        return crate::api::brain::BrainDto {
+            entries: var_entries,
+            broken: var_broken,
+            counts: var_counts,
+            repos: var_repos,
+            stale: var_stale,
+            flagged: var_flagged,
+            freshness: var_freshness,
+            limit: var_limit,
+            changed: var_changed,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainEntryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::brain::BrainKind>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_size = <u32>::sse_decode(deserializer);
+        let mut var_repos = <Vec<String>>::sse_decode(deserializer);
+        let mut var_paths = <Vec<String>>::sse_decode(deserializer);
+        let mut var_tags = <Vec<String>>::sse_decode(deserializer);
+        let mut var_links = <Vec<crate::api::brain::BrainLinkDto>>::sse_decode(deserializer);
+        let mut var_confirmedAt = <String>::sse_decode(deserializer);
+        let mut var_stale = <bool>::sse_decode(deserializer);
+        let mut var_flag = <Option<String>>::sse_decode(deserializer);
+        return crate::api::brain::BrainEntryDto {
+            name: var_name,
+            title: var_title,
+            kind: var_kind,
+            text: var_text,
+            size: var_size,
+            repos: var_repos,
+            paths: var_paths,
+            tags: var_tags,
+            links: var_links,
+            confirmed_at: var_confirmedAt,
+            stale: var_stale,
+            flag: var_flag,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_problem = <crate::api::brain::BrainProblem>::sse_decode(deserializer);
+        return crate::api::brain::BrainFailure {
+            problem: var_problem,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainFilterChoice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::BrainFilterChoice::All,
+            1 => crate::api::brain::BrainFilterChoice::Decisions,
+            2 => crate::api::brain::BrainFilterChoice::Features,
+            3 => crate::api::brain::BrainFilterChoice::Lessons,
+            4 => crate::api::brain::BrainFilterChoice::Repos,
+            5 => crate::api::brain::BrainFilterChoice::Stale,
+            6 => crate::api::brain::BrainFilterChoice::Flagged,
+            _ => unreachable!("Invalid variant for BrainFilterChoice: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::BrainKind::Decision,
+            1 => crate::api::brain::BrainKind::Feature,
+            2 => crate::api::brain::BrainKind::Lesson,
+            3 => crate::api::brain::BrainKind::Repo,
+            _ => unreachable!("Invalid variant for BrainKind: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainLinkDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_held = <bool>::sse_decode(deserializer);
+        return crate::api::brain::BrainLinkDto {
+            name: var_name,
+            title: var_title,
+            held: var_held,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainListDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_rows = <Vec<crate::api::brain::BrainRowDto>>::sse_decode(deserializer);
+        let mut var_byMeaning = <bool>::sse_decode(deserializer);
+        return crate::api::brain::BrainListDto {
+            rows: var_rows,
+            by_meaning: var_byMeaning,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::BrainProblem::NoBrain,
+            1 => crate::api::brain::BrainProblem::RuntimeUnavailable,
+            2 => crate::api::brain::BrainProblem::ServerUnreachable,
+            3 => crate::api::brain::BrainProblem::BrainUnavailable,
+            4 => crate::api::brain::BrainProblem::ServerMisbehaved,
+            _ => unreachable!("Invalid variant for BrainProblem: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrainRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_how = <Option<crate::api::brain::RowHow>>::sse_decode(deserializer);
+        let mut var_broken = <bool>::sse_decode(deserializer);
+        return crate::api::brain::BrainRowDto {
+            name: var_name,
+            how: var_how,
+            broken: var_broken,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::BrokenPageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_problem = <String>::sse_decode(deserializer);
+        return crate::api::brain::BrokenPageDto {
+            name: var_name,
+            title: var_title,
+            problem: var_problem,
+        };
+    }
+}
+
 impl SseDecode for crate::api::CardDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2460,6 +3014,13 @@ impl SseDecode for crate::api::EntryKind {
     }
 }
 
+impl SseDecode for f32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_f32::<NativeEndian>().unwrap()
+    }
+}
+
 impl SseDecode for crate::api::FilingInput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2482,6 +3043,97 @@ impl SseDecode for crate::api::FocusDto {
             area: var_area,
             neighbours: var_neighbours,
             links: var_links,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphClusterBy {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::GraphClusterBy::Repo,
+            1 => crate::api::brain::GraphClusterBy::Tag,
+            _ => unreachable!("Invalid variant for GraphClusterBy: {}", inner),
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_nodes = <Vec<crate::api::brain::GraphNodeDto>>::sse_decode(deserializer);
+        let mut var_edges = <Vec<crate::api::brain::GraphEdgeDto>>::sse_decode(deserializer);
+        let mut var_groups = <Vec<String>>::sse_decode(deserializer);
+        let mut var_width = <f32>::sse_decode(deserializer);
+        let mut var_height = <f32>::sse_decode(deserializer);
+        let mut var_positions = <Vec<f32>>::sse_decode(deserializer);
+        return crate::api::brain::GraphDto {
+            nodes: var_nodes,
+            edges: var_edges,
+            groups: var_groups,
+            width: var_width,
+            height: var_height,
+            positions: var_positions,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphEdgeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_from = <u32>::sse_decode(deserializer);
+        let mut var_to = <u32>::sse_decode(deserializer);
+        let mut var_shared = <bool>::sse_decode(deserializer);
+        return crate::api::brain::GraphEdgeDto {
+            from: var_from,
+            to: var_to,
+            shared: var_shared,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphFrameDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_positions = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_settled = <bool>::sse_decode(deserializer);
+        return crate::api::brain::GraphFrameDto {
+            positions: var_positions,
+            settled: var_settled,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphNodeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_kind = <crate::api::brain::BrainKind>::sse_decode(deserializer);
+        let mut var_radius = <f32>::sse_decode(deserializer);
+        let mut var_links = <u32>::sse_decode(deserializer);
+        let mut var_group = <Option<u32>>::sse_decode(deserializer);
+        return crate::api::brain::GraphNodeDto {
+            name: var_name,
+            title: var_title,
+            kind: var_kind,
+            radius: var_radius,
+            links: var_links,
+            group: var_group,
+        };
+    }
+}
+
+impl SseDecode for crate::api::brain::GraphScope {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::GraphScope::Neighbourhood,
+            1 => crate::api::brain::GraphScope::Clusters,
+            2 => crate::api::brain::GraphScope::Everything,
+            _ => unreachable!("Invalid variant for GraphScope: {}", inner),
         };
     }
 }
@@ -2669,6 +3321,66 @@ impl SseDecode for Vec<crate::api::AreaLinkDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::brain::BrainCountDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::BrainCountDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::BrainEntryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::BrainEntryDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::BrainLinkDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::BrainLinkDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::BrainRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::BrainRowDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::BrokenPageDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::BrokenPageDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::CardDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2748,6 +3460,30 @@ impl SseDecode for Vec<crate::api::EntryDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::EntryDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::GraphEdgeDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::GraphEdgeDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::brain::GraphNodeDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::brain::GraphNodeDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -2844,6 +3580,18 @@ impl SseDecode for Vec<crate::api::PriceDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::PriceDto>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<f32>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -3099,6 +3847,17 @@ impl SseDecode for Option<crate::api::QuestionDto> {
     }
 }
 
+impl SseDecode for Option<crate::api::brain::RowHow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::brain::RowHow>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::RulingInput> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3115,6 +3874,17 @@ impl SseDecode for Option<crate::api::StatementDto> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<crate::api::StatementDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<u32>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -3395,6 +4165,18 @@ impl SseDecode for crate::api::RowDto {
     }
 }
 
+impl SseDecode for crate::api::brain::RowHow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::brain::RowHow::NamesTheSearch,
+            1 => crate::api::brain::RowHow::Related,
+            _ => unreachable!("Invalid variant for RowHow: {}", inner),
+        };
+    }
+}
+
 impl SseDecode for crate::api::RulingInput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3639,46 +4421,62 @@ fn pde_ffi_dispatcher_primary_impl(
         3 => wire__crate__api__BoardClient_atlas_clusters_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__BoardClient_atlas_focus_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__BoardClient_atlas_lineage_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__BoardClient_close_thread_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__BoardClient_connect_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__BoardClient_decide_question_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__BoardClient_delete_items_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__BoardClient_design_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__BoardClient_discard_draft_impl(port, ptr, rust_vec_len, data_len),
-        12 => {
-            wire__crate__api__BoardClient_discard_proposal_impl(port, ptr, rust_vec_len, data_len)
+        6 => wire__crate__api__BoardClient_brain_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__BoardClient_brain_graph_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__BoardClient_brain_graph_pin_impl(port, ptr, rust_vec_len, data_len),
+        9 => {
+            wire__crate__api__BoardClient_brain_graph_reheat_impl(port, ptr, rust_vec_len, data_len)
         }
-        13 => wire__crate__api__BoardClient_draft_work_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__BoardClient_edit_decision_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__BoardClient_file_thread_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
-        19 => {
-            wire__crate__api__BoardClient_open_big_picture_impl(port, ptr, rust_vec_len, data_len)
-        }
-        20 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__BoardClient_switch_design_agent_impl(
+        10 => wire__crate__api__BoardClient_brain_graph_release_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        33 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        11 => {
+            wire__crate__api__BoardClient_brain_graph_step_impl(port, ptr, rust_vec_len, data_len)
+        }
+        12 => wire__crate__api__BoardClient_brain_list_impl(port, ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__BoardClient_close_thread_impl(port, ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__BoardClient_connect_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__BoardClient_decide_question_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__BoardClient_delete_items_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__BoardClient_design_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__BoardClient_discard_draft_impl(port, ptr, rust_vec_len, data_len),
+        19 => {
+            wire__crate__api__BoardClient_discard_proposal_impl(port, ptr, rust_vec_len, data_len)
+        }
+        20 => wire__crate__api__BoardClient_draft_work_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__BoardClient_edit_decision_impl(port, ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__BoardClient_file_thread_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
+        26 => {
+            wire__crate__api__BoardClient_open_big_picture_impl(port, ptr, rust_vec_len, data_len)
+        }
+        27 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__BoardClient_switch_design_agent_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        40 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3871,6 +4669,257 @@ impl flutter_rust_bridge::IntoDart for crate::api::BoardPulse {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::BoardPulse {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::BoardPulse> for crate::api::BoardPulse {
     fn into_into_dart(self) -> crate::api::BoardPulse {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainCountDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.filter.into_into_dart().into_dart(),
+            self.count.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainCountDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainCountDto>
+    for crate::api::brain::BrainCountDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainCountDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.entries.into_into_dart().into_dart(),
+            self.broken.into_into_dart().into_dart(),
+            self.counts.into_into_dart().into_dart(),
+            self.repos.into_into_dart().into_dart(),
+            self.stale.into_into_dart().into_dart(),
+            self.flagged.into_into_dart().into_dart(),
+            self.freshness.into_into_dart().into_dart(),
+            self.limit.into_into_dart().into_dart(),
+            self.changed.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::brain::BrainDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainDto>
+    for crate::api::brain::BrainDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainEntryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+            self.size.into_into_dart().into_dart(),
+            self.repos.into_into_dart().into_dart(),
+            self.paths.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
+            self.links.into_into_dart().into_dart(),
+            self.confirmed_at.into_into_dart().into_dart(),
+            self.stale.into_into_dart().into_dart(),
+            self.flag.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainEntryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainEntryDto>
+    for crate::api::brain::BrainEntryDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainEntryDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.problem.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainFailure
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainFailure>
+    for crate::api::brain::BrainFailure
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainFailure {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainFilterChoice {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::All => 0.into_dart(),
+            Self::Decisions => 1.into_dart(),
+            Self::Features => 2.into_dart(),
+            Self::Lessons => 3.into_dart(),
+            Self::Repos => 4.into_dart(),
+            Self::Stale => 5.into_dart(),
+            Self::Flagged => 6.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainFilterChoice
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainFilterChoice>
+    for crate::api::brain::BrainFilterChoice
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainFilterChoice {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainKind {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Decision => 0.into_dart(),
+            Self::Feature => 1.into_dart(),
+            Self::Lesson => 2.into_dart(),
+            Self::Repo => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::brain::BrainKind {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainKind>
+    for crate::api::brain::BrainKind
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainKind {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainLinkDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.held.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainLinkDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainLinkDto>
+    for crate::api::brain::BrainLinkDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainLinkDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainListDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.rows.into_into_dart().into_dart(),
+            self.by_meaning.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainListDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainListDto>
+    for crate::api::brain::BrainListDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainListDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainProblem {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::NoBrain => 0.into_dart(),
+            Self::RuntimeUnavailable => 1.into_dart(),
+            Self::ServerUnreachable => 2.into_dart(),
+            Self::BrainUnavailable => 3.into_dart(),
+            Self::ServerMisbehaved => 4.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainProblem
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainProblem>
+    for crate::api::brain::BrainProblem
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainProblem {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrainRowDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.how.into_into_dart().into_dart(),
+            self.broken.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrainRowDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrainRowDto>
+    for crate::api::brain::BrainRowDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrainRowDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::BrokenPageDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.problem.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::BrokenPageDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::BrokenPageDto>
+    for crate::api::brain::BrokenPageDto
+{
+    fn into_into_dart(self) -> crate::api::brain::BrokenPageDto {
         self
     }
 }
@@ -4315,6 +5364,136 @@ impl flutter_rust_bridge::IntoDart for crate::api::FocusDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FocusDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::FocusDto> for crate::api::FocusDto {
     fn into_into_dart(self) -> crate::api::FocusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphClusterBy {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Repo => 0.into_dart(),
+            Self::Tag => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::GraphClusterBy
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphClusterBy>
+    for crate::api::brain::GraphClusterBy
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphClusterBy {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.nodes.into_into_dart().into_dart(),
+            self.edges.into_into_dart().into_dart(),
+            self.groups.into_into_dart().into_dart(),
+            self.width.into_into_dart().into_dart(),
+            self.height.into_into_dart().into_dart(),
+            self.positions.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::brain::GraphDto {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphDto>
+    for crate::api::brain::GraphDto
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphEdgeDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.from.into_into_dart().into_dart(),
+            self.to.into_into_dart().into_dart(),
+            self.shared.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::GraphEdgeDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphEdgeDto>
+    for crate::api::brain::GraphEdgeDto
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphEdgeDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphFrameDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.positions.into_into_dart().into_dart(),
+            self.settled.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::GraphFrameDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphFrameDto>
+    for crate::api::brain::GraphFrameDto
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphFrameDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphNodeDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.kind.into_into_dart().into_dart(),
+            self.radius.into_into_dart().into_dart(),
+            self.links.into_into_dart().into_dart(),
+            self.group.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::brain::GraphNodeDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphNodeDto>
+    for crate::api::brain::GraphNodeDto
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphNodeDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::GraphScope {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Neighbourhood => 0.into_dart(),
+            Self::Clusters => 1.into_dart(),
+            Self::Everything => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::brain::GraphScope {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::GraphScope>
+    for crate::api::brain::GraphScope
+{
+    fn into_into_dart(self) -> crate::api::brain::GraphScope {
         self
     }
 }
@@ -4777,6 +5956,22 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::RowDto> for crate::api::RowDt
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::brain::RowHow {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::NamesTheSearch => 0.into_dart(),
+            Self::Related => 1.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::brain::RowHow {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::brain::RowHow> for crate::api::brain::RowHow {
+    fn into_into_dart(self) -> crate::api::brain::RowHow {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::RulingInput {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5172,6 +6367,147 @@ impl SseEncode for bool {
     }
 }
 
+impl SseEncode for crate::api::brain::BrainCountDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::brain::BrainFilterChoice>::sse_encode(self.filter, serializer);
+        <u32>::sse_encode(self.count, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::brain::BrainEntryDto>>::sse_encode(self.entries, serializer);
+        <Vec<crate::api::brain::BrokenPageDto>>::sse_encode(self.broken, serializer);
+        <Vec<crate::api::brain::BrainCountDto>>::sse_encode(self.counts, serializer);
+        <u32>::sse_encode(self.repos, serializer);
+        <u32>::sse_encode(self.stale, serializer);
+        <u32>::sse_encode(self.flagged, serializer);
+        <String>::sse_encode(self.freshness, serializer);
+        <u32>::sse_encode(self.limit, serializer);
+        <bool>::sse_encode(self.changed, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainEntryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <crate::api::brain::BrainKind>::sse_encode(self.kind, serializer);
+        <String>::sse_encode(self.text, serializer);
+        <u32>::sse_encode(self.size, serializer);
+        <Vec<String>>::sse_encode(self.repos, serializer);
+        <Vec<String>>::sse_encode(self.paths, serializer);
+        <Vec<String>>::sse_encode(self.tags, serializer);
+        <Vec<crate::api::brain::BrainLinkDto>>::sse_encode(self.links, serializer);
+        <String>::sse_encode(self.confirmed_at, serializer);
+        <bool>::sse_encode(self.stale, serializer);
+        <Option<String>>::sse_encode(self.flag, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <crate::api::brain::BrainProblem>::sse_encode(self.problem, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainFilterChoice {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::BrainFilterChoice::All => 0,
+                crate::api::brain::BrainFilterChoice::Decisions => 1,
+                crate::api::brain::BrainFilterChoice::Features => 2,
+                crate::api::brain::BrainFilterChoice::Lessons => 3,
+                crate::api::brain::BrainFilterChoice::Repos => 4,
+                crate::api::brain::BrainFilterChoice::Stale => 5,
+                crate::api::brain::BrainFilterChoice::Flagged => 6,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainKind {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::BrainKind::Decision => 0,
+                crate::api::brain::BrainKind::Feature => 1,
+                crate::api::brain::BrainKind::Lesson => 2,
+                crate::api::brain::BrainKind::Repo => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainLinkDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <bool>::sse_encode(self.held, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainListDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::brain::BrainRowDto>>::sse_encode(self.rows, serializer);
+        <bool>::sse_encode(self.by_meaning, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainProblem {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::BrainProblem::NoBrain => 0,
+                crate::api::brain::BrainProblem::RuntimeUnavailable => 1,
+                crate::api::brain::BrainProblem::ServerUnreachable => 2,
+                crate::api::brain::BrainProblem::BrainUnavailable => 3,
+                crate::api::brain::BrainProblem::ServerMisbehaved => 4,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::brain::BrainRowDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <Option<crate::api::brain::RowHow>>::sse_encode(self.how, serializer);
+        <bool>::sse_encode(self.broken, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::BrokenPageDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.problem, serializer);
+    }
+}
+
 impl SseEncode for crate::api::CardDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5477,6 +6813,13 @@ impl SseEncode for crate::api::EntryKind {
     }
 }
 
+impl SseEncode for f32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_f32::<NativeEndian>(self).unwrap();
+    }
+}
+
 impl SseEncode for crate::api::FilingInput {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5491,6 +6834,80 @@ impl SseEncode for crate::api::FocusDto {
         <crate::api::AreaDto>::sse_encode(self.area, serializer);
         <Vec<crate::api::NeighbourDto>>::sse_encode(self.neighbours, serializer);
         <Vec<crate::api::AreaLinkDto>>::sse_encode(self.links, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphClusterBy {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::GraphClusterBy::Repo => 0,
+                crate::api::brain::GraphClusterBy::Tag => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::brain::GraphNodeDto>>::sse_encode(self.nodes, serializer);
+        <Vec<crate::api::brain::GraphEdgeDto>>::sse_encode(self.edges, serializer);
+        <Vec<String>>::sse_encode(self.groups, serializer);
+        <f32>::sse_encode(self.width, serializer);
+        <f32>::sse_encode(self.height, serializer);
+        <Vec<f32>>::sse_encode(self.positions, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphEdgeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u32>::sse_encode(self.from, serializer);
+        <u32>::sse_encode(self.to, serializer);
+        <bool>::sse_encode(self.shared, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphFrameDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<f32>>::sse_encode(self.positions, serializer);
+        <bool>::sse_encode(self.settled, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphNodeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <crate::api::brain::BrainKind>::sse_encode(self.kind, serializer);
+        <f32>::sse_encode(self.radius, serializer);
+        <u32>::sse_encode(self.links, serializer);
+        <Option<u32>>::sse_encode(self.group, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::GraphScope {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::GraphScope::Neighbourhood => 0,
+                crate::api::brain::GraphScope::Clusters => 1,
+                crate::api::brain::GraphScope::Everything => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -5616,6 +7033,56 @@ impl SseEncode for Vec<crate::api::AreaLinkDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::brain::BrainCountDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::BrainCountDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::BrainEntryDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::BrainEntryDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::BrainLinkDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::BrainLinkDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::BrainRowDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::BrainRowDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::BrokenPageDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::BrokenPageDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::CardDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5682,6 +7149,26 @@ impl SseEncode for Vec<crate::api::EntryDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::EntryDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::GraphEdgeDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::GraphEdgeDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::brain::GraphNodeDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::brain::GraphNodeDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -5762,6 +7249,16 @@ impl SseEncode for Vec<crate::api::PriceDto> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::PriceDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<f32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <f32>::sse_encode(item, serializer);
         }
     }
 }
@@ -5974,6 +7471,16 @@ impl SseEncode for Option<crate::api::QuestionDto> {
     }
 }
 
+impl SseEncode for Option<crate::api::brain::RowHow> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::brain::RowHow>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::RulingInput> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5990,6 +7497,16 @@ impl SseEncode for Option<crate::api::StatementDto> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <crate::api::StatementDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<u32> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <u32>::sse_encode(value, serializer);
         }
     }
 }
@@ -6190,6 +7707,22 @@ impl SseEncode for crate::api::RowDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.label, serializer);
         <String>::sse_encode(self.value, serializer);
+    }
+}
+
+impl SseEncode for crate::api::brain::RowHow {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::brain::RowHow::NamesTheSearch => 0,
+                crate::api::brain::RowHow::Related => 1,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
