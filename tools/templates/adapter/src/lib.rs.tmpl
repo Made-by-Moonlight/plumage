@@ -1,0 +1,29 @@
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum {{Name}}Error {
+    #[error("{{name}} is not implemented yet")]
+    NotImplemented,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct {{Name}};
+
+impl {{Name}} {
+    pub fn new() -> Self {
+        Self
+    }
+
+    pub fn connect(&self) -> Result<(), {{Name}}Error> {
+        Err({{Name}}Error::NotImplemented)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{{{Name}}, {{Name}}Error};
+
+    #[test]
+    fn is_not_implemented_until_it_is() {
+        let adapter = {{Name}}::new();
+        assert_eq!(adapter.connect(), Err({{Name}}Error::NotImplemented));
+    }
+}

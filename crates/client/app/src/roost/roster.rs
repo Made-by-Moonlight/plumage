@@ -492,6 +492,7 @@ impl<P: RoostPorts> Roost<P> {
                 record.notices.clear();
             })
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
+        self.known().limited.clear();
         ledger.asks.try_again();
         Ok(())
     }

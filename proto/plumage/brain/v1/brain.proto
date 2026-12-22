@@ -7,6 +7,9 @@ import "plumage/design/v1/design.proto";
 
 // Lasting project knowledge shared across plumes and designers.
 service BrainService {
+  // Every page of the brain's local copy, ordered by name, with the pages that will not read.
+  // Never waits for the brain's remote.
+  rpc ListBrain(ListBrainRequest) returns (ListBrainResponse);
   // Searches the local copy of the brain: exact repo, tag and path matches first, then keywords
   // blended with similarity of meaning.
   rpc SearchBrain(SearchBrainRequest) returns (SearchBrainResponse);
@@ -136,6 +139,26 @@ message SearchBrainRequest {
 message SearchBrainResponse {
   repeated SearchHit hits = 1;
   BrainFreshness freshness = 2;
+  // False when the embedding model could not be used and only keywords and exact matches ranked.
+  bool by_meaning = 3;
+}
+
+message ListBrainRequest {}
+
+// A page a person broke by hand: it is shown with what is wrong, so it can be fixed.
+message BrokenPage {
+  string name = 1;
+  string problem = 2;
+}
+
+message ListBrainResponse {
+  repeated BrainEntry entries = 1;
+  repeated BrokenPage broken = 2;
+  BrainFreshness freshness = 3;
+  // The server's own clock, to say how long ago the brain was synced.
+  int64 now_ms = 4;
+  // The most characters an entry's text may have before it is flagged.
+  uint32 entry_limit = 5;
 }
 
 message BriefBrainRequest {

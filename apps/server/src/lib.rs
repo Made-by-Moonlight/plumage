@@ -27,7 +27,7 @@ pub use brain::{BrainHandler, MemoryBrain, NoVectorCache, OptionalEmbedder};
 pub use clock::SystemClock;
 pub use design::DesignHandler;
 pub use store::{AnyStore, OpenStoreError};
-pub use tracker::UnconfiguredTracker;
+pub use tracker::{IssueTrackers, UnconfiguredTracker};
 
 pub struct BrainServices<B, E, V> {
     pub store: B,

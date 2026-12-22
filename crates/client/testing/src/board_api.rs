@@ -10,8 +10,9 @@ use plumage_client_app::{
     Snapshot, SplitMade, Splitting, StatusSaid, Submission,
 };
 use plumage_client_domain::{
-    AfterMerge, AskedQuestion, Card, CardState, CheckRun, Checked, ItemDetail, Pausing,
-    ProgressEntry, RepoWanted, WorkResult,
+    AfterMerge, AskedQuestion, BrainEntry as BrainViewEntry, BrainView, BrokenPage, Card,
+    CardState, CheckRun, Checked, Freshness, ItemDetail, Pausing, ProgressEntry, RepoWanted,
+    WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
@@ -126,6 +127,7 @@ struct State {
     brain: BTreeMap<EntryName, BrainEntry>,
     brain_freshness: Option<BrainFreshness>,
     brain_failures: VecDeque<BrainApiError>,
+    brain_broken: Vec<BrokenPage>,
 }
 
 impl State {
@@ -1740,6 +1742,13 @@ impl FakeBoardApi {
         self.state().brain.get(name).cloned()
     }
 
+    pub fn put_broken_brain_page(&self, name: EntryName, problem: &str) {
+        self.state().brain_broken.push(BrokenPage {
+            name,
+            problem: problem.to_owned(),
+        });
+    }
+
     pub fn fail_next_brain(&self, error: BrainApiError) {
         self.state().brain_failures.push_back(error);
     }
@@ -1800,6 +1809,35 @@ fn fake_item_state(item: &ItemDetail) -> FeatureItemState {
 }
 
 impl BrainApi for FakeBoardApi {
+    async fn list_brain(&self) -> Result<BrainView, BrainApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.calls.push("list_brain");
+        state.take_brain_failure()?;
+        let entries = state
+            .brain
+            .values()
+            .filter(|entry| !entry.retired)
+            .map(|entry| {
+                BrainViewEntry::of(entry)
+                    .map_err(|source| BrainApiError::BadResponse(Fault::new(source)))
+            })
+            .collect::<Result<_, _>>()?;
+        let freshness = match state.brain_freshness.unwrap_or(BrainFreshness::Local) {
+            BrainFreshness::Local => Freshness::Local,
+            BrainFreshness::NeverSynced => Freshness::NeverSynced,
+            BrainFreshness::Synced(at) => Freshness::Synced {
+                ago: state.clock.now().since(at),
+            },
+        };
+        Ok(BrainView {
+            entries,
+            broken: state.brain_broken.clone(),
+            freshness,
+            limit: 600,
+        })
+    }
+
     async fn search_brain(&self, query: &str, limit: usize) -> Result<BrainSearch, BrainApiError> {
         self.answering().await;
         let mut state = self.state();
@@ -1834,6 +1872,7 @@ impl BrainApi for FakeBoardApi {
         Ok(BrainSearch {
             hits,
             freshness: state.brain_freshness.unwrap_or(BrainFreshness::Local),
+            by_meaning: false,
         })
     }
 

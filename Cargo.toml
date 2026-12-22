@@ -13,11 +13,15 @@ members = [
   "crates/backend/adapters/brain-git",
   "crates/backend/adapters/brain-s3",
   "crates/backend/adapters/brain-vectors",
+  "crates/backend/adapters/linear",
+  "crates/backend/adapters/github",
+  "crates/backend/adapters/gitlab",
   "crates/client/domain",
   "crates/client/app",
   "crates/client/testing",
   "crates/client/adapters/acp",
   "crates/client/adapters/api",
+  "crates/client/adapters/bubblewrap",
   "crates/client/adapters/control",
   "crates/client/adapters/git",
   "crates/client/adapters/github",
@@ -35,7 +39,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.7.9"
+version = "0.7.11"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
@@ -53,6 +57,7 @@ plumage-client-testing = { path = "crates/client/testing" }
 plumage-server = { path = "apps/server" }
 plumage-client-acp = { path = "crates/client/adapters/acp" }
 plumage-client-api = { path = "crates/client/adapters/api" }
+plumage-client-bubblewrap = { path = "crates/client/adapters/bubblewrap" }
 plumage-client-control = { path = "crates/client/adapters/control" }
 plumage-client-git = { path = "crates/client/adapters/git" }
 plumage-client-github = { path = "crates/client/adapters/github" }
@@ -67,6 +72,9 @@ plumage-backend-brain-vectors = { path = "crates/backend/adapters/brain-vectors"
 plumage-backend-brain-folder = { path = "crates/backend/adapters/brain-folder" }
 plumage-backend-brain-git = { path = "crates/backend/adapters/brain-git" }
 plumage-backend-brain-s3 = { path = "crates/backend/adapters/brain-s3" }
+plumage-backend-linear = { path = "crates/backend/adapters/linear" }
+plumage-backend-github = { path = "crates/backend/adapters/github" }
+plumage-backend-gitlab = { path = "crates/backend/adapters/gitlab" }
 
 thiserror = "2.0.21"
 model2vec-rs = { version = "0.6.1", default-features = false, features = ["local-only"] }

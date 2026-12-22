@@ -565,6 +565,41 @@ mod roost {
     }
 
     #[test]
+    fn a_verification_whose_only_harness_is_at_its_limit_is_given_back_for_other_work() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.add("b");
+        world.0.harnesses.install_only(&["claude", "antigravity"]);
+        world.0.harnesses.next_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("Individual quota reached. Resets in 20h.".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.0.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Write("other-feature", "done"),
+            submit(),
+        ]));
+
+        let status = world.doing_after(HOUR);
+
+        world.has_finished("b", &status.doing);
+        assert_eq!(world.item("verify-a").card.state, CardState::Open);
+        let ran: Vec<String> = world
+            .0
+            .harnesses
+            .launches()
+            .into_iter()
+            .map(|launch| launch.harness.name)
+            .collect();
+        assert_eq!(ran.first().map(String::as_str), Some("antigravity"));
+        assert_eq!(
+            ran.iter().filter(|one| *one == "antigravity").count(),
+            1,
+            "{ran:?}"
+        );
+    }
+
+    #[test]
     fn a_session_tells_the_board_what_its_harness_reported_for_the_item() {
         let world = World::with_item("a");
         world.0.harnesses.every_agent(builder());
@@ -1053,6 +1088,19 @@ mod roost {
             let status = world.doing_after(HOUR);
             world.has_finished("a", &status.doing);
         }
+    }
+
+    #[test]
+    fn retry_starts_a_session_although_a_usage_limit_is_stored() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("Individual quota reached. Resets in 20h.".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.doing_after(HOUR);
+        world.0.harnesses.every_agent(builder());
+        let status = world.during(HOUR, |roost| roost.retry(&plume("tawny")).unwrap());
+        world.has_finished("a", &status.doing);
     }
 
     #[test]
