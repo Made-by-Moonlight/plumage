@@ -108,13 +108,14 @@ class FocusGraphLayout {
         decisionLinks.add(FocusPieceLink(from: middle, to: anchor));
       }
       final members = groups[key]!;
-      final spread = math.min(sector * 0.7, 0.55 * members.length);
+      final spread = math.min(sector * 0.55, 0.55 * members.length);
       for (var at = 0; at < members.length; at++) {
         final item = members[at];
         final lean = members.length == 1
             ? 0.0
             : spread * (at / (members.length - 1) - 0.5);
-        final placed = _at(middle, angle + lean, reach * 0.66);
+        final ring = reach * (at.isEven ? 0.62 : 0.72);
+        final placed = _at(middle, angle + lean, ring);
         pieces.add(
           FocusPiece(
             kind: FocusPieceKind.work,
@@ -124,14 +125,20 @@ class FocusGraphLayout {
           ),
         );
         workLinks.add(FocusPieceLink(from: anchor, to: placed));
-        for (final name in item.verifications) {
+        for (var check = 0; check < item.verifications.length; check++) {
+          final name = item.verifications[check];
           final checked = lineage.verifications
               .where((one) => one.name == name)
               .firstOrNull;
           if (checked == null) {
             continue;
           }
-          final spot = _at(middle, angle + lean * 1.25, reach * 0.8);
+          final fan = 0.26 * (check - (item.verifications.length - 1) / 2);
+          final spot = _at(
+            middle,
+            angle + lean * 1.25 + fan,
+            ring + reach * 0.1,
+          );
           pieces.add(
             FocusPiece(
               kind: FocusPieceKind.verification,
@@ -144,7 +151,11 @@ class FocusGraphLayout {
         }
         final holder = cards[item.name]?.holder;
         if (holder != null) {
-          final spot = _at(middle, angle + lean * 1.1, reach * 0.88);
+          final spot = _at(
+            middle,
+            angle + lean * 1.1 - 0.2,
+            ring + reach * 0.16,
+          );
           pieces.add(
             FocusPiece(
               kind: FocusPieceKind.plume,

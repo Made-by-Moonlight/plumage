@@ -36,7 +36,7 @@ class _RailPainter extends CustomPainter {
       RailGlyph.atlas => _atlas(),
       RailGlyph.board => _board(),
       RailGlyph.questions => _bubble(),
-      RailGlyph.design => _design(),
+      RailGlyph.design => _bubble(),
       RailGlyph.brain => _brain(),
       RailGlyph.plumes => _plumes(),
       RailGlyph.settings => _settings(),
@@ -93,15 +93,6 @@ class _RailPainter extends CustomPainter {
     ..arcToPoint(const Offset(12.6, 17.4), radius: const Radius.circular(1.6))
     ..lineTo(19, 17.4)
     ..close();
-
-  Path _design() => Path()
-    ..moveTo(12, 3.5)
-    ..lineTo(18.5, 10)
-    ..lineTo(12, 16.5)
-    ..lineTo(5.5, 10)
-    ..close()
-    ..moveTo(6, 20)
-    ..lineTo(18, 20);
 
   Path _plumes() => Path()
     ..moveTo(19, 4)
