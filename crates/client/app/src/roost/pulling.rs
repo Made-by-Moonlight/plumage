@@ -111,12 +111,12 @@ impl<P: RoostPorts> Keeper<P> {
             CiState::Passed => Ok(Ready::Yes(None)),
             CiState::Pending => Ok(Ready::Waiting),
             CiState::Failed if self.rerun.as_ref() != Some(commit) => {
-                self.rerun = Some(commit.clone());
                 self.ports
                     .forge()
                     .rerun_failed(&repo, commit)
                     .await
                     .map_err(read)?;
+                self.rerun = Some(commit.clone());
                 Ok(Ready::Waiting)
             }
             CiState::Failed => Ok(Ready::Blocked(vec![format!(
