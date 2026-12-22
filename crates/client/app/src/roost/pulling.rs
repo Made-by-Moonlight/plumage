@@ -1,4 +1,4 @@
-use plumage_kernel::{BranchName, CommitId};
+use plumage_kernel::{BranchName, CommitId, ItemName};
 
 use super::keeper::{Keeper, Rest};
 use super::merging::Landing;
@@ -34,13 +34,20 @@ impl<P: RoostPorts> Keeper<P> {
         let pull = if item.brief.verify.after_merge() {
             let branch = BranchName::for_item(name);
             match self.ports.forge().find_or_open(&repo, &branch, title).await {
-                Ok(pull) if pull.merged && pull.head == *commit => {
+                Ok(pull)
+                    if pull.merged && (pull.head == *commit || self.brought_up_to_date(commit)) =>
+                {
                     return Ok(match pull.merge_commit {
                         Some(landed) => Ready::Yes(Some(landed)),
                         None => Ready::Waiting,
                     });
                 }
-                Ok(pull) if !pull.merged && pull.head == *commit => pull,
+                Ok(pull)
+                    if !pull.merged
+                        && (pull.head == *commit || self.brought_up_to_date(commit)) =>
+                {
+                    pull
+                }
                 Ok(_) | Err(OpenPullRequestError::BranchNotPushed(_)) => {
                     let published = self
                         .ports
@@ -94,19 +101,8 @@ impl<P: RoostPorts> Keeper<P> {
             .map_err(read)?;
         match state {
             CiState::Passed if item.brief.verify.after_merge() => {
-                match self.land(&repo, commit, &pull).await? {
-                    Landing::Merged(Some(landed)) => Ok(Ready::Yes(Some(landed))),
-                    Landing::Merged(None) | Landing::Waiting => Ok(Ready::Waiting),
-                    Landing::Guarded(files) => {
-                        self.notice(format!(
-                            "{name} is ready to merge before its verification, but changes \
-                             guarded files, so a person has to merge it: {}",
-                            files.join(", ")
-                        ))?;
-                        Ok(Ready::Waiting)
-                    }
-                    Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
-                }
+                let landing = self.land(&repo, commit, &pull).await?;
+                self.ready_after_landing(name, landing)
             }
             CiState::Passed => Ok(Ready::Yes(None)),
             CiState::Pending => Ok(Ready::Waiting),
@@ -124,6 +120,22 @@ impl<P: RoostPorts> Keeper<P> {
                  they were run once more",
                 pull.number
             )])),
+        }
+    }
+
+    fn ready_after_landing(&self, name: &ItemName, landing: Landing) -> Result<Ready, Trouble> {
+        match landing {
+            Landing::Merged(Some(landed)) => Ok(Ready::Yes(Some(landed))),
+            Landing::Merged(None) | Landing::Waiting => Ok(Ready::Waiting),
+            Landing::Guarded(files) => {
+                self.notice(format!(
+                    "{name} is ready to merge before its verification, but changes guarded \
+                     files, so a person has to merge it: {}",
+                    files.join(", ")
+                ))?;
+                Ok(Ready::Waiting)
+            }
+            Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
         }
     }
 
