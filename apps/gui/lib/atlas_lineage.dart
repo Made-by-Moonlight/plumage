@@ -1503,6 +1503,7 @@ class _DecisionInspector extends StatelessWidget {
                 _QuestionRow(question: question, onOpen: onOpenQuestion),
           ],
         ),
+        const Spacer(),
         if (threadId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
           _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
@@ -1707,6 +1708,7 @@ class _ItemInspector extends StatelessWidget {
                 _QuestionRow(question: question, onOpen: onOpenQuestion),
           ],
         ),
+        const Spacer(),
         if (threadId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
           _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
@@ -1864,7 +1866,8 @@ class _OpenInDesignButton extends StatelessWidget {
         minimumSize: const Size(0, 36),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
       ),
       onPressed: onPressed,
       child: const Text('Open in design'),

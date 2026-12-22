@@ -5,7 +5,7 @@ enum Section {
   atlas('Atlas', RailGlyph.atlas),
   design('Design', RailGlyph.design),
   board('Board', RailGlyph.board),
-  brain('Brain', RailGlyph.brain),
+  brain('Brains', RailGlyph.brain),
   plumes('Plumes', RailGlyph.plumes),
   settings('Settings', RailGlyph.settings);
 

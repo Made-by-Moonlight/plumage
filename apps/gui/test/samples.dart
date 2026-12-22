@@ -1237,3 +1237,450 @@ class FakeBrainDesk implements BrainDesk {
     steps = 0;
   }
 }
+
+const _showcaseNames = [
+  'ethan-tawny',
+  'ci-pygmy',
+  'priya-elf',
+  'sam-hawk',
+  'ethan-barn',
+  'ethan-snowy',
+  'ci-boobook',
+  'wren',
+  'kite',
+  'heron',
+  'finch',
+  'plover',
+  'tern',
+  'swift',
+  'lark',
+  'rook',
+  'dunlin',
+  'avocet',
+  'siskin',
+  'twite',
+  'merlin',
+  'osprey',
+  'pipit',
+  'linnet',
+  'bunting',
+  'crake',
+  'smew',
+  'teal',
+  'knot',
+  'ruff',
+  'snipe',
+  'stint',
+  'veery',
+  'whinchat',
+  'yellowhammer',
+  'nightjar',
+  'dipper',
+  'redpoll',
+  'brambling',
+  'fieldfare',
+];
+
+List<String> _showcasePlumes(int from, int count) => [
+  for (var at = from; at < from + count; at++)
+    at < _showcaseNames.length
+        ? _showcaseNames[at]
+        : '${_showcaseNames[at - _showcaseNames.length]}-2',
+];
+
+final showcaseClusters = ClustersDto(
+  areas: [
+    AreaDto(
+      tag: 'auth',
+      items: 48,
+      open: 61,
+      waiting: 1,
+      plumes: ['ethan-tawny', ..._showcasePlumes(1, 14)],
+    ),
+    AreaDto(
+      tag: 'deploy',
+      items: 26,
+      open: 12,
+      waiting: 0,
+      plumes: _showcasePlumes(15, 11),
+    ),
+    AreaDto(
+      tag: 'sessions',
+      items: 21,
+      open: 9,
+      waiting: 0,
+      plumes: ['ethan-tawny', ..._showcasePlumes(26, 9)],
+    ),
+    AreaDto(
+      tag: 'atlas',
+      items: 12,
+      open: 5,
+      waiting: 0,
+      plumes: _showcasePlumes(35, 8),
+    ),
+    AreaDto(
+      tag: 'board',
+      items: 30,
+      open: 14,
+      waiting: 0,
+      plumes: _showcasePlumes(43, 12),
+    ),
+    AreaDto(
+      tag: 'presence',
+      items: 17,
+      open: 6,
+      waiting: 2,
+      plumes: _showcasePlumes(55, 9),
+    ),
+    AreaDto(
+      tag: 'docs',
+      items: 4,
+      open: 2,
+      waiting: 0,
+      plumes: _showcasePlumes(64, 4),
+    ),
+    AreaDto(
+      tag: 'brains',
+      items: 9,
+      open: 3,
+      waiting: 0,
+      plumes: _showcasePlumes(68, 5),
+    ),
+    AreaDto(
+      tag: 'billing',
+      items: 6,
+      open: 2,
+      waiting: 0,
+      plumes: _showcasePlumes(73, 4),
+    ),
+    AreaDto(tag: 'ui', items: 1, open: 1, waiting: 0, plumes: []),
+  ],
+  links: [
+    AreaLinkDto(first: 'auth', second: 'sessions', shared: 6),
+    AreaLinkDto(first: 'auth', second: 'board', shared: 4),
+    AreaLinkDto(first: 'auth', second: 'deploy', shared: 3),
+    AreaLinkDto(first: 'auth', second: 'atlas', shared: 2),
+    AreaLinkDto(first: 'auth', second: 'brains', shared: 2),
+    AreaLinkDto(first: 'auth', second: 'presence', shared: 2),
+    AreaLinkDto(first: 'board', second: 'presence', shared: 3),
+    AreaLinkDto(first: 'board', second: 'atlas', shared: 3),
+    AreaLinkDto(first: 'board', second: 'billing', shared: 1),
+    AreaLinkDto(first: 'sessions', second: 'atlas', shared: 1),
+    AreaLinkDto(first: 'brains', second: 'docs', shared: 1),
+  ],
+);
+
+final showcaseFocus = FocusDto(
+  area: showcaseClusters.areas.first,
+  neighbours: [
+    for (final tag in ['deploy', 'sessions', 'brains'])
+      NeighbourDto(
+        area: showcaseClusters.areas.firstWhere((area) => area.tag == tag),
+        steps: 1,
+      ),
+    NeighbourDto(
+      area: showcaseClusters.areas.firstWhere((area) => area.tag == 'presence'),
+      steps: 2,
+    ),
+  ],
+  links: [
+    AreaLinkDto(first: 'auth', second: 'sessions', shared: 6),
+    AreaLinkDto(first: 'auth', second: 'board', shared: 4),
+    AreaLinkDto(first: 'auth', second: 'deploy', shared: 3),
+  ],
+);
+
+LineageItemDto _work(
+  String name,
+  String decision,
+  CardStatus status,
+  List<String> checks,
+) => LineageItemDto(
+  name: name,
+  title: name,
+  status: status,
+  decision: decision,
+  verifications: checks,
+  questions: const [],
+);
+
+LineageItemDto _check(String name, String of, CardStatus status) =>
+    LineageItemDto(
+      name: name,
+      title: name,
+      status: status,
+      verifies: of,
+      verifications: const [],
+      questions: const [],
+    );
+
+final showcaseLineage = LineageDto(
+  decisions: const [
+    LineageDecisionDto(
+      id: 'rotate-plume-tokens-daily',
+      decided: 'Rotate plume tokens daily',
+      work: ['token-rotation', 'token-renewal-frame'],
+      follows: [],
+    ),
+    LineageDecisionDto(
+      id: 'claims-expire-quickly',
+      decided: 'Claims expire quickly',
+      work: ['claim-sweeper', 'atomic-claims', 'rejoin-replay'],
+      follows: [],
+    ),
+    LineageDecisionDto(
+      id: 'invitations-are-scoped',
+      decided: 'Invitations are scoped',
+      work: ['scoped-invitations', 'sso-invitations'],
+      follows: [],
+    ),
+    LineageDecisionDto(
+      id: 'plume-identity-is-token',
+      decided: 'A plume is its token',
+      work: ['audit-log-auth'],
+      follows: [],
+    ),
+    LineageDecisionDto(
+      id: 'brains-local-or-db',
+      decided: 'Brains live in a local database',
+      work: ['brain-export-import'],
+      follows: [],
+    ),
+  ],
+  work: [
+    _work(
+      'token-rotation',
+      'rotate-plume-tokens-daily',
+      CardStatus.inProgress,
+      ['verify-token-rotation', 'verify-token-expiry'],
+    ),
+    _work('token-renewal-frame', 'rotate-plume-tokens-daily', CardStatus.open, [
+      'verify-renewal-under-load',
+    ]),
+    _work('claim-sweeper', 'claims-expire-quickly', CardStatus.inProgress, [
+      'verify-claim-expiry',
+    ]),
+    _work('atomic-claims', 'claims-expire-quickly', CardStatus.done, [
+      'verify-atomic-claims',
+    ]),
+    LineageItemDto(
+      name: 'rejoin-replay',
+      title: 'rejoin-replay',
+      status: CardStatus.waiting,
+      decision: 'claims-expire-quickly',
+      verifications: const [],
+      questions: const ['rejoin-q1'],
+      waitingOn: 'rejoin-q1',
+    ),
+    _work(
+      'scoped-invitations',
+      'invitations-are-scoped',
+      CardStatus.inProgress,
+      ['verify-scoped-invitations'],
+    ),
+    _work('sso-invitations', 'invitations-are-scoped', CardStatus.open, []),
+    _work('audit-log-auth', 'plume-identity-is-token', CardStatus.open, []),
+    _work('brain-export-import', 'brains-local-or-db', CardStatus.inProgress, [
+      'verify-brain-export',
+    ]),
+  ],
+  verifications: [
+    _check('verify-token-rotation', 'token-rotation', CardStatus.done),
+    _check('verify-token-expiry', 'token-rotation', CardStatus.open),
+    _check('verify-renewal-under-load', 'token-renewal-frame', CardStatus.open),
+    _check('verify-claim-expiry', 'claim-sweeper', CardStatus.inProgress),
+    _check('verify-atomic-claims', 'atomic-claims', CardStatus.done),
+    _check('verify-scoped-invitations', 'scoped-invitations', CardStatus.open),
+    _check('verify-brain-export', 'brain-export-import', CardStatus.open),
+  ],
+  questions: const [
+    LineageQuestionDto(
+      id: 'rejoin-q1',
+      item: 'rejoin-replay',
+      asked: 'Should a rejoining plume keep a token that rotated while it was lost?',
+    ),
+  ],
+  reworks: const [],
+);
+
+CardDto _showcaseCard(
+  String name,
+  String subtitle,
+  CardStatus status,
+  List<String> tags, {
+  String? holder,
+  String when = 'added 2 min ago',
+  CardKind kind = CardKind.work,
+  String? questionId,
+}) => CardDto(
+  name: name,
+  subtitle: subtitle,
+  kind: kind,
+  level: CardLevel.standard,
+  priority: false,
+  status: status,
+  holder: holder,
+  when: when,
+  tags: tags,
+  questionId: questionId,
+  withdrawn: false,
+  linkLines: const [],
+  chain: const [],
+);
+
+final showcaseBoard = BoardDto(
+  waiting: ColumnDto(
+    id: ColumnId.waiting,
+    heading: 'Waiting on a design decision',
+    cards: [
+      _showcaseCard(
+        'rejoin-replay',
+        'Should a rejoining plume keep a token that rotated while it was lost? Raised by ethan-barn.',
+        CardStatus.waiting,
+        const ['auth', 'presence'],
+        holder: 'ethan-barn',
+        when: 'asked 4 min ago',
+        questionId: 'rejoin-q1',
+      ),
+    ],
+  ),
+  columns: [
+    ColumnDto(
+      id: ColumnId.inProgress,
+      heading: 'In progress',
+      cards: [
+        _showcaseCard(
+          'token-rotation',
+          'the decision to rotate plume tokens daily',
+          CardStatus.inProgress,
+          const ['auth', 'sessions'],
+          holder: 'ethan-tawny',
+          when: 'renewed 20 s ago',
+        ),
+        _showcaseCard(
+          'claim-sweeper',
+          'Sweep expired claims',
+          CardStatus.inProgress,
+          const ['auth', 'sessions'],
+          holder: 'ethan-snowy',
+          when: 'renewed 1 min ago',
+        ),
+        _showcaseCard(
+          'scoped-invitations',
+          'Scope invitations to one repo',
+          CardStatus.inProgress,
+          const ['auth'],
+          holder: 'sam-hawk',
+          when: 'renewed 3 min ago',
+        ),
+        _showcaseCard(
+          'brain-export-import',
+          'Export and import a brain',
+          CardStatus.inProgress,
+          const ['brains'],
+          holder: 'ci-boobook',
+          when: 'renewed 2 min ago',
+        ),
+      ],
+    ),
+    ColumnDto(
+      id: ColumnId.open,
+      heading: 'Open',
+      cards: [
+        _showcaseCard(
+          'token-renewal-frame',
+          'Renew tokens over the live connection',
+          CardStatus.open,
+          const ['auth'],
+          holder: 'ci-pygmy',
+        ),
+        _showcaseCard(
+          'audit-log-auth',
+          'Log every token use',
+          CardStatus.open,
+          const ['auth'],
+          holder: 'priya-elf',
+        ),
+        _showcaseCard(
+          'sso-invitations',
+          'Accept single sign-on invitations',
+          CardStatus.open,
+          const ['auth'],
+        ),
+        _showcaseCard(
+          'verify-token-rotation',
+          'Checks token-rotation',
+          CardStatus.open,
+          const ['auth'],
+          kind: CardKind.verification,
+        ),
+      ],
+    ),
+    ColumnDto(
+      id: ColumnId.doneRecently,
+      heading: 'Done in the last day',
+      cards: [
+        _showcaseCard(
+          'verification-item-token-rotation',
+          'Added a verification item for token-rotation',
+          CardStatus.done,
+          const ['auth'],
+          holder: 'ethan-tawny',
+          when: '2 min ago',
+        ),
+        _showcaseCard(
+          'brain-entry-token-storage',
+          'Wrote a brain entry on token storage',
+          CardStatus.done,
+          const ['auth', 'brains'],
+          holder: 'ethan-tawny',
+          when: '31 min ago',
+        ),
+        _showcaseCard(
+          'atomic-claims',
+          'Claim work atomically',
+          CardStatus.done,
+          const ['auth'],
+          when: '1 h ago',
+        ),
+      ],
+    ),
+  ],
+  decisions: const [],
+);
+
+const rotateDecision = DecisionDto(
+  id: 'rotate-plume-tokens-daily',
+  firstBy: 'Ethan',
+  firstAge: 'today at 15:12',
+  now: WordingDto(
+    by: 'Ethan, with the design agent',
+    age: 'today at 15:12',
+    decided: 'Rotate plume tokens daily',
+    why: 'Plume tokens expire after 24 hours and are renewed over the live connection, so a leaked token is useful for a day at most.',
+    considered: ['Rotate weekly'],
+  ),
+  earlier: [],
+);
+
+ThreadDto rotateThread() => const ThreadDto(
+  id: 'rotate-plume-tokens',
+  title: 'Rotating plume tokens',
+  untitled: false,
+  bigPicture: false,
+  follows: [],
+  tags: ['auth'],
+  repo: 'plumage',
+  reads: [],
+  startedBy: 'Ethan',
+  active: 'today',
+  summary: '1 decision',
+  entries: [EntryDto(kind: EntryKind.decision, decision: rotateDecision)],
+  decisions: [rotateDecision],
+  openQuestions: [],
+  drafts: [],
+  sent: [],
+  designAgent: false,
+  designing: DesigningKind.off,
+  openProposals: [],
+);

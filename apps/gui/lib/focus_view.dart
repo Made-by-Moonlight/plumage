@@ -64,7 +64,7 @@ class FocusLayout {
             steps: steps,
             offset:
                 middle + Offset(math.cos(angle), math.sin(angle)) * ringRadius,
-            radius: reach * 0.06,
+            radius: reach * 0.075,
           ),
         );
       }
@@ -302,51 +302,53 @@ class _FocusNodeView extends StatelessWidget {
     final tint = colors.areaColor(_colorIndex(area.tag));
     final ring = area.waiting > 0 ? colors.attention : tint;
     final diameter = node.radius * 2;
-    final faded = node.steps == 2;
+    final neighbour = node.steps > 0;
+    final fill = Color.lerp(colors.canvas, tint, neighbour ? 0.14 : 0.22);
+    final label = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          area.tag,
+          style: TextStyle(
+            color: neighbour ? colors.text2 : colors.text,
+            fontSize: neighbour ? 12 : 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (!neighbour)
+          Text(
+            area.plumes == null
+                ? '${area.items} items'
+                : _counted(area.plumes!.length, 'plume', 'plumes'),
+            style: TextStyle(color: colors.textMuted, fontSize: 11),
+          ),
+      ],
+    );
     return Positioned(
       left: node.offset.dx - diameter / 2,
       top: node.offset.dy - diameter / 2,
       width: diameter,
       height: diameter,
       child: Opacity(
-        opacity: faded ? 0.6 : 1,
+        opacity: neighbour ? (node.steps == 2 ? 0.5 : 0.7) : 1,
         child: Semantics(
           button: onTap != null,
           label: 'Area ${area.tag}',
           child: Material(
             key: Key('focus-node-${area.tag}'),
-            color: Color.lerp(colors.canvas, tint, 0.22),
-            shape: CircleBorder(
-              side: BorderSide(color: ring, width: node.steps == 0 ? 3 : 2),
-            ),
+            color: fill,
+            shape: neighbour
+                ? const CircleBorder()
+                : CircleBorder(side: BorderSide(color: ring, width: 3)),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               onTap: onTap,
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          area.tag,
-                          style: TextStyle(
-                            color: colors.text,
-                            fontSize: node.steps == 0 ? 16 : 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          '${area.items}',
-                          style: TextStyle(
-                            color: colors.textMuted,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
-                    ),
+              child: CustomPaint(
+                painter: neighbour ? _DashedRing(ring) : null,
+                child: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: FittedBox(fit: BoxFit.scaleDown, child: label),
                   ),
                 ),
               ),
@@ -356,6 +358,35 @@ class _FocusNodeView extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DashedRing extends CustomPainter {
+  const _DashedRing(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5
+      ..color = color;
+    final radius = size.width / 2 - 1;
+    const dashes = 24;
+    for (var index = 0; index < dashes; index++) {
+      final start = 2 * math.pi * index / dashes;
+      canvas.drawArc(
+        Rect.fromCircle(center: size.center(Offset.zero), radius: radius),
+        start,
+        math.pi / dashes,
+        false,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedRing old) => old.color != color;
 }
 
 class FocusInspector extends StatelessWidget {
@@ -480,6 +511,7 @@ class FocusInspector extends StatelessWidget {
               shared: link.shared,
               onTap: () => onSelectArea(otherEnd(link, area.tag)),
             ),
+        const Spacer(),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         Wrap(
           spacing: 10,
