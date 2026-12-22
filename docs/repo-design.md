@@ -519,8 +519,10 @@ So prose is fixed and small, and enforced by `just check`:
   stopped after 5 minutes without activity, an hour if a tool call is open, or 6
   hours in all. One stopped for being quiet is followed by another on the same item.
 - Two sessions that never call `whoami` make the plume faulty. Three that end
-  without submitting or releasing give the item back; two items in a row given back
-  like that make the plume faulty. `plumage retry` clears it.
+  without submitting or releasing give the item back. A plume that gives two items
+  in a row back like that takes no more for an hour and then tries one, because the
+  cause may have been outside it. Each further item it gives back doubles the wait,
+  up to a day. `plumage retry` clears a fault or a wait at once.
 - A harness that fails or exits is waited for like the server. If that happens
   after `whoami`, ten times on one item, the item is given back: a harness that is
   down fails before `whoami`, so only the item itself gets this far.
@@ -591,7 +593,9 @@ So prose is fixed and small, and enforced by `just check`:
   first report, and the roost reads what failed from the item.
 - A failure goes back as the next prompt, shortened. `whoami` shows it too, for a
   harness that cannot continue. After three failures the work is saved, the item is
-  given back with what failed in its log, and this counts towards a faulty plume.
+  given back with what failed in its log, and this counts towards that wait.
+- A failed pull request check is run again once before it counts. If the forge refuses
+  the rerun, the roost asks again later, and keeps the results of the local checks.
 - An agent that ends its turn with its item open is asked once, in the same session, to
   submit, hand off or release. A handoff is an answer: a fresh session follows. Both
   still count as unfinished, so three in a row give the item back.

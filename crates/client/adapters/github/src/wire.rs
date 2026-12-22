@@ -169,6 +169,14 @@ impl CheckRun {
         after.split('/').next()?.parse::<u64>().into_iter().next()
     }
 
+    pub fn rerun_path(&self) -> Option<String> {
+        match (self.workflow_run(), &self.check_suite) {
+            (Some(run), _) => Some(format!("actions/runs/{run}/rerun-failed-jobs")),
+            (None, Some(suite)) => Some(format!("check-suites/{}/rerequest", suite.id)),
+            (None, None) => None,
+        }
+    }
+
     pub fn failed(&self) -> bool {
         self.status.eq_ignore_ascii_case("completed")
             && self.conclusion.as_deref().is_some_and(|conclusion| {
