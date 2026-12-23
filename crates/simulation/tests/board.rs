@@ -1998,7 +1998,6 @@ mod board {
             | ErrorReason::VerifiesAVerification
             | ErrorReason::ClaimedByOther
             | ErrorReason::ItemDone
-            | ErrorReason::OwnWork
             | ErrorReason::NotClaimed
             | ErrorReason::LeaseExpired
             | ErrorReason::Contended
@@ -2065,11 +2064,6 @@ mod board {
             ErrorReason::ClaimedByOther => {
                 world.claim("work", "tawny").await.unwrap();
                 world.claim("work", "snowy").await
-            }
-            ErrorReason::OwnWork => {
-                world.add("verify-work", Some("work")).await.unwrap();
-                world.claim("work", "tawny").await.unwrap();
-                world.claim("verify-work", "tawny").await
             }
             ErrorReason::LeaseExpired => {
                 world.claim("work", "tawny").await.unwrap();
@@ -2176,7 +2170,6 @@ mod board {
             | ErrorReason::UnknownLinkedItem
             | ErrorReason::VerifiesAVerification
             | ErrorReason::ClaimedByOther
-            | ErrorReason::OwnWork
             | ErrorReason::LeaseExpired
             | ErrorReason::TooLong => trigger_board_edge(world, reason).await,
             ErrorReason::ItemDone => later(FinishingReason::ItemDone).await,
@@ -2231,7 +2224,6 @@ mod board {
             Err(BoardApiError::UnknownLinkedItem(item)) => format!("UnknownLinkedItem({item})"),
             Err(BoardApiError::ClaimedByOther { by }) => format!("ClaimedByOther({by})"),
             Err(BoardApiError::ItemDone) => "ItemDone".to_owned(),
-            Err(BoardApiError::OwnWork) => "OwnWork".to_owned(),
             Err(BoardApiError::NeedsPerson) => "NeedsPerson".to_owned(),
             Err(BoardApiError::AwaitsAnswer { question }) => {
                 format!("AwaitsAnswer({question})")
@@ -2315,7 +2307,6 @@ mod board {
                 "ERROR_REASON_VERIFIES_A_VERIFICATION -> VerifiesAVerification",
                 "ERROR_REASON_CLAIMED_BY_OTHER -> ClaimedByOther(tawny)",
                 "ERROR_REASON_ITEM_DONE -> ItemDone",
-                "ERROR_REASON_OWN_WORK -> OwnWork",
                 "ERROR_REASON_NOT_CLAIMED -> NotClaimed",
                 "ERROR_REASON_LEASE_EXPIRED -> LeaseExpired",
                 "ERROR_REASON_CONTENDED -> Contended",

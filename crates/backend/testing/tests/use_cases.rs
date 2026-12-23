@@ -494,7 +494,7 @@ mod board {
         ));
 
         let (tawny, now) = (plume("tawny"), UnixMillis::new(0));
-        let claimed = item.claim(&tawny, now, LEASE, &BTreeSet::new()).unwrap();
+        let claimed = item.claim(&tawny, now, LEASE).unwrap();
         let take = |revision| block_on(store.take(&claimed, &tawny, now, revision));
         assert!(matches!(take(Revision::FIRST), Err(TakeError::Stale)));
         let current = Revision::FIRST.next();
@@ -702,17 +702,15 @@ mod board {
     }
 
     #[test]
-    fn the_builder_cannot_verify_their_own_work() {
+    fn the_plume_that_built_the_work_can_verify_it() {
         let world = World::new();
         world.add("x", Task::Work).unwrap();
         world.add("verify-x", Task::Verify(name("x"))).unwrap();
         assert_eq!(world.build("x", "tawny"), name("verify-x"));
 
-        assert!(matches!(
-            world.claim("verify-x", "tawny"),
-            Err(ClaimItemError::OwnWork)
-        ));
-        world.claim("verify-x", "snowy").unwrap();
+        world.claim("verify-x", "tawny").unwrap();
+        let passed = world.judge("verify-x", "tawny", Verdict::Pass);
+        assert_eq!(passed.unwrap(), None);
     }
 
     #[test]
@@ -781,8 +779,8 @@ mod board {
 
         world.assign("tawny").unwrap();
         world.build("a", "tawny");
-        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
         assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("verify-a"));
+        assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("b"));
 
         let split = ClaimAction::Release(ReleaseReason::Split);
         world.act("b", "tawny", split).unwrap();
@@ -1411,15 +1409,12 @@ mod board {
         world.submit(rework.as_str(), "heron", "Done.").unwrap();
         world.report(rework.as_str(), "heron", "b", &[]).unwrap();
 
-        for builder in ["tawny", "heron"] {
-            assert_eq!(world.assign(builder).unwrap(), None);
-            assert!(matches!(
-                world.claim("verify-x-rework-1", builder),
-                Err(ClaimItemError::OwnWork)
-            ));
-        }
-        world.claim("verify-x-rework-1", "snowy").unwrap();
-        let passed = world.judge("verify-x-rework-1", "snowy", Verdict::Pass);
+        assert_eq!(
+            world.assign("heron").unwrap().as_deref(),
+            Some("verify-x-rework-1")
+        );
+        assert_eq!(world.assign("tawny").unwrap(), None);
+        let passed = world.judge("verify-x-rework-1", "heron", Verdict::Pass);
         assert_eq!(passed.unwrap(), None);
         assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("later"));
     }
@@ -1758,19 +1753,6 @@ mod board {
         let on_other = world.hand_in("verify-x", "snowy", "Fine.", Some("b"), Some(Verdict::Pass));
         assert!(matches!(on_other, Err(SubmitItemError::OtherCommit)));
         world.judge("verify-x", "snowy", Verdict::Pass).unwrap();
-    }
-
-    #[test]
-    fn a_verifier_who_built_the_work_meanwhile_gives_no_verdict() {
-        let world = World::new();
-        world.add("x", Task::Work).unwrap();
-        world.add("verify-x", Task::Verify(name("x"))).unwrap();
-        world.claim("verify-x", "tawny").unwrap();
-        world.build("x", "tawny");
-        assert!(matches!(
-            world.judge("verify-x", "tawny", Verdict::Pass),
-            Err(SubmitItemError::OwnWork)
-        ));
     }
 
     #[test]

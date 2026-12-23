@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use plumage_kernel::{CommitId, Craft, PlumeName, Prose, QuestionId, UnixMillis, Verdict};
 
 use crate::{CheckRuns, Checked, Claim, Completion, HoldError, Item, ItemState, Task, WorkResult};
@@ -26,8 +24,6 @@ pub enum JudgeError {
     WorkNotBuilt,
     #[error("the verdict is about another commit than the one to verify")]
     OtherCommit,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("{question} is still open")]
     QuestionOpen { question: QuestionId },
 }
@@ -57,7 +53,6 @@ pub struct Judgement {
 pub struct Reviewed<'a> {
     pub work: &'a Item,
     pub commit: Option<&'a CommitId>,
-    pub builders: BTreeSet<PlumeName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -189,9 +184,6 @@ impl Item {
         if !matches!(reviewed.work.state, ItemState::Done(_)) {
             return Err(JudgeError::WorkNotBuilt);
         }
-        if reviewed.builders.contains(plume) {
-            return Err(JudgeError::OwnWork);
-        }
         if judgement.commit.is_some() && judgement.commit.as_ref() != reviewed.commit {
             return Err(JudgeError::OtherCommit);
         }
@@ -238,8 +230,6 @@ mod tests {
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
     };
-    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1000)
     }
@@ -277,7 +267,7 @@ mod tests {
     }
 
     fn held(task: Task, by: &str) -> Item {
-        open(task).claim(&plume(by), at(0), LEASE, &NOBODY).unwrap()
+        open(task).claim(&plume(by), at(0), LEASE).unwrap()
     }
 
     fn verification() -> Task {
@@ -400,14 +390,12 @@ mod tests {
             assert_eq!(result.checked, None);
         }
 
-        let again = item.claim(&plume("tawny"), at(90), LEASE, &NOBODY).unwrap();
+        let again = item.claim(&plume("tawny"), at(90), LEASE).unwrap();
         assert_eq!(again.failed_tries(), 3, "a lapse does not forgive");
         let released = item
             .release(&plume("tawny"), at(4), ReleaseReason::GaveUp)
             .unwrap();
-        let next = released
-            .claim(&plume("snowy"), at(5), LEASE, &NOBODY)
-            .unwrap();
+        let next = released.claim(&plume("snowy"), at(5), LEASE).unwrap();
         assert_eq!(next.failed_tries(), 0);
     }
 
@@ -466,7 +454,7 @@ mod tests {
             Err(CheckError::NotHeld(HoldError::LeaseExpired))
         );
 
-        let taken = item.claim(&plume("snowy"), at(60), LEASE, &NOBODY).unwrap();
+        let taken = item.claim(&plume("snowy"), at(60), LEASE).unwrap();
         assert_eq!(
             check(&taken, "tawny", 61, some, "b", all(true)),
             Err(CheckError::NotHeld(HoldError::ClaimedByOther {
@@ -501,11 +489,10 @@ mod tests {
     #[test]
     fn a_verdict_records_what_the_judge_worked_with() {
         let craft = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
-        let (work, builders) = (done(), [plume("tawny")].into());
+        let work = done();
         let reviewed = Reviewed {
             work: &work,
             commit: Some(&commit("a")),
-            builders,
         };
         let judgement = Judgement {
             verdict: Verdict::Pass,
@@ -545,11 +532,10 @@ mod tests {
     #[test]
     fn a_verdict_closes_a_verification_at_once() {
         for verdict in [Verdict::Pass, Verdict::Fail] {
-            let (work, builders) = (done(), [plume("tawny")].into());
+            let work = done();
             let reviewed = Reviewed {
                 work: &work,
                 commit: Some(&commit("a")),
-                builders,
             };
             let judgement = Judgement {
                 verdict,
@@ -588,13 +574,12 @@ mod tests {
     }
 
     #[test]
-    fn a_verdict_is_refused_unless_it_is_about_built_work_of_others() {
+    fn a_verdict_is_refused_unless_it_is_about_built_work() {
         let (built, unbuilt, seen) = (done(), submitted("a").0, commit("a"));
         let judge = |item: &Item, by, work, on| {
             let reviewed = Reviewed {
                 work,
                 commit: Some(&seen),
-                builders: [plume("tawny"), plume("barn")].into(),
             };
             let judgement = Judgement {
                 verdict: Verdict::Pass,
@@ -619,10 +604,6 @@ mod tests {
         assert_eq!(
             judge(&verifying, "snowy", &built, "b"),
             Err(JudgeError::OtherCommit)
-        );
-        assert_eq!(
-            judge(&held(verification(), "barn"), "barn", &built, "a"),
-            Err(JudgeError::OwnWork)
         );
         assert_eq!(
             judge(&held(Task::Work, "snowy"), "snowy", &built, "a"),

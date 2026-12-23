@@ -70,34 +70,12 @@ jobs:
           path: target/dist/
           if-no-files-found: error
 
-  macos:
-    needs: check-tag
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
-        with:
-          install_args: just protoc flutter
-          cache: false
-      - run: just package aarch64-apple-darwin
-      - run: just package-app
-      - name: Run the tray for 10 seconds
-        run: tools/release/run-tray-on-mac.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: macos
-          path: target/dist/
-          if-no-files-found: error
-
   try:
-    needs: [linux, linux-app, macos]
+    needs: [linux, linux-app]
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -107,7 +85,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: Made-by-Moonlight/homebrew-tap
-          ref: e0a83ba29e806ba56adeb1ced47e288f944cea9b
+          ref: 6820b9e89d90308153d573c86cf7a6cc1c9c0d60
           path: target/tap
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -115,7 +93,6 @@ jobs:
           path: target/dist
           merge-multiple: true
       - name: Install what the Linux app needs and a screen to show it on
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install --yes libegl1 libgl1-mesa-dri libgles2 libgtk-3-0 xvfb
       - name: Install and run the packages with Homebrew
         run: |
@@ -147,10 +124,8 @@ jobs:
           version=${tag#v}
           files=(
             "plumage-$version-x86_64-unknown-linux-gnu.tar.gz"
-            "plumage-$version-aarch64-apple-darwin.tar.gz"
             "plumage-tray-$version-x86_64-unknown-linux-gnu.tar.gz"
             "plumage-desktop-$version-x86_64-unknown-linux-gnu.tar.gz"
-            Plumage.app.zip
           )
           cd dist
           files+=(plumage-claude-*.tar.gz plumage-codex-*.tar.gz)

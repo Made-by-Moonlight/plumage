@@ -200,8 +200,6 @@ mod tests {
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
     };
-    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1000)
     }
@@ -224,7 +222,7 @@ mod tests {
             Links::default(),
             at(0),
         );
-        let claimed = item.unwrap().claim(&plume("tawny"), at(1), LEASE, &NOBODY);
+        let claimed = item.unwrap().claim(&plume("tawny"), at(1), LEASE);
         claimed.unwrap()
     }
 
@@ -307,7 +305,7 @@ mod tests {
         for who in ["tawny", "snowy"] {
             let who = plume(who);
             assert_eq!(
-                item.claim(&who, later, LEASE, &NOBODY),
+                item.claim(&who, later, LEASE),
                 Err(ClaimError::AwaitsAnswer {
                     question: question.id.clone()
                 })
@@ -336,12 +334,7 @@ mod tests {
 
         assert_eq!(answered.item.state, ItemState::Open);
         assert_eq!(answered.item.built_by, [plume("tawny")].into());
-        assert!(
-            answered
-                .item
-                .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-                .is_ok()
-        );
+        assert!(answered.item.claim(&plume("tawny"), at(10), LEASE).is_ok());
         assert!(answered.question.ends_with(&by, &Step::Answered(answer)));
         assert_eq!(answered.question.settled_at(), Some(at(9)));
         assert_eq!(answered.entry.by, by);
@@ -406,10 +399,7 @@ mod tests {
     }
 
     fn explaining(who: &str) -> Item {
-        unclear()
-            .item
-            .claim(&plume(who), at(4), LEASE, &NOBODY)
-            .unwrap()
+        unclear().item.claim(&plume(who), at(4), LEASE).unwrap()
     }
 
     #[test]
@@ -447,10 +437,7 @@ mod tests {
                 .item
                 .want_more(&explained.question, &plume("barn"), at(6), None)
                 .unwrap();
-            let held = again
-                .item
-                .claim(&plume("snowy"), at(6), LEASE, &NOBODY)
-                .unwrap();
+            let held = again.item.claim(&plume("snowy"), at(6), LEASE).unwrap();
             item = held;
         }
         assert!(item.given_up_by.is_empty());
@@ -509,7 +496,6 @@ mod tests {
         let reviewed = Reviewed {
             work: &work,
             commit: None,
-            builders: BTreeSet::new(),
         };
         assert!(matches!(
             check.judge(&plume("tawny"), at(5), &judgement, &reviewed),

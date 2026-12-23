@@ -31,6 +31,8 @@ struct Definition {
     login: String,
     #[serde(default)]
     build_env: BTreeMap<String, String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -72,13 +74,15 @@ impl From<Definition> for HarnessDefinition {
             bundle: definition.bundle,
             install: definition.install,
             login: definition.login,
-            build_env: definition
-                .build_env
-                .into_iter()
-                .map(|(name, value)| EnvVar { name, value })
-                .collect(),
+            build_env: variables(definition.build_env),
+            env: variables(definition.env),
         }
     }
+}
+
+fn variables(given: BTreeMap<String, String>) -> Vec<EnvVar> {
+    let given = given.into_iter();
+    given.map(|(name, value)| EnvVar { name, value }).collect()
 }
 
 pub fn shipped_definitions() -> Result<Vec<HarnessDefinition>, BadDefinitions> {

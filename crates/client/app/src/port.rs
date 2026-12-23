@@ -277,8 +277,6 @@ pub enum BoardApiError {
     ClaimedByOther { by: PlumeName },
     #[error("this item is done")]
     ItemDone,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]

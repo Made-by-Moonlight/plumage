@@ -455,8 +455,7 @@ mod agent_session {
             "there is nothing to verify before the checks are in"
         );
         world.checks_pass("greeting", "tawny").await;
-        assert!(has_no_work(&world, "tawny").await, "its own work");
-        let reviewed = verify(&world, "snowy", Verdict::Fail).await;
+        let reviewed = verify(&world, "tawny", Verdict::Fail).await;
         assert_eq!(reviewed, (failed.clone(), "hi".to_owned()));
 
         let rework = world.item("greeting-rework-1").await;
@@ -469,15 +468,13 @@ mod agent_session {
             rework.progress[0].learned,
             Some(prose("The greeting is too short."))
         );
-        assert!(has_no_work(&world, "snowy").await, "it judged the work");
         let (started, reworked) = build(&world, "tawny", "hi there").await;
         let Job::Build { beginning, .. } = started else {
             panic!("expected a rework");
         };
         assert_eq!(beginning, Beginning::Reworking(failed));
         world.checks_pass("greeting-rework-1", "tawny").await;
-        assert!(has_no_work(&world, "tawny").await, "its own work");
-        let reviewed = verify(&world, "snowy", Verdict::Pass).await;
+        let reviewed = verify(&world, "tawny", Verdict::Pass).await;
         assert_eq!(reviewed, (reworked, "hi there".to_owned()));
 
         let (mut tawny, _) = world.session("tawny").await;
