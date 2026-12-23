@@ -173,7 +173,7 @@ void main() {
         await tester.pump();
 
         expect(find.text('Present in 2 areas'), findsOneWidget);
-        expect(find.text('Area workload'), findsOneWidget);
+        expect(find.text('Areas'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('atlas-zoom-in')));
         await tester.pump();
@@ -185,7 +185,7 @@ void main() {
         await tester.ensureVisible(find.text('Focus on auth'));
         await tester.tap(find.text('Focus on auth'));
         await tester.pumpAndSettle();
-        expect(desk.calls, ['focus auth']);
+        expect(desk.calls, ['lineage', 'focus auth']);
         expect(tester.takeException(), isNull);
       },
     );
@@ -229,8 +229,8 @@ void main() {
         await tester.pump();
         expect(find.text('Present in 2 areas'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('All areas'));
-        await tester.tap(find.text('All areas'));
+        await tester.ensureVisible(canvas);
+        await tester.tapAt(tester.getRect(canvas).topLeft + const Offset(4, 4));
         await tester.pump();
         expect(find.text('Board work grouped by tag'), findsOneWidget);
         expect(tester.takeException(), isNull);

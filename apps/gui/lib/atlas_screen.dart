@@ -83,6 +83,7 @@ class AtlasScreen extends StatefulWidget {
     required this.onSelectArea,
     required this.board,
     required this.onDiscuss,
+    required this.onShowItems,
     required this.desk,
     this.design,
     this.onOpenDesign,
@@ -98,6 +99,7 @@ class AtlasScreen extends StatefulWidget {
   final ValueChanged<String> onSelectArea;
   final BoardDto? board;
   final ValueChanged<String> onDiscuss;
+  final VoidCallback onShowItems;
   final AtlasDesk desk;
   final DesignDto? design;
   final ValueChanged<String>? onOpenDesign;
@@ -185,6 +187,94 @@ class _AtlasScreenState extends State<AtlasScreen> {
     }
   }
 
+  Map<String, CardDto> _building() {
+    final board = widget.board;
+    if (board == null) {
+      return const {};
+    }
+    return {
+      for (final column in board.columns)
+        for (final card in column.cards)
+          if (card.holder != null && card.status == CardStatus.inProgress)
+            card.holder!: card,
+    };
+  }
+
+  Map<String, ({int done, int total})> _checks() {
+    final lineage = _lineage;
+    if (lineage == null) {
+      return const {};
+    }
+    final status = {
+      for (final item in lineage.verifications) item.name: item.status,
+    };
+    return {
+      for (final item in lineage.work)
+        if (item.verifications.isNotEmpty)
+          item.name: (
+            done: item.verifications
+                .where((name) => status[name] == CardStatus.done)
+                .length,
+            total: item.verifications.length,
+          ),
+    };
+  }
+
+  Map<String, List<CardDto>> _recent() {
+    final board = widget.board;
+    if (board == null) {
+      return const {};
+    }
+    final held = <String, List<CardDto>>{};
+    for (final column in [board.waiting, ...board.columns]) {
+      for (final card in column.cards) {
+        if (card.holder case final holder?) {
+          held.putIfAbsent(holder, () => []).add(card);
+        }
+      }
+    }
+    return held;
+  }
+
+  Map<String, String> _holders() {
+    final board = widget.board;
+    if (board == null) {
+      return const {};
+    }
+    return {
+      for (final column in [board.waiting, ...board.columns])
+        for (final card in column.cards)
+          if (card.holder != null) card.name: card.holder!,
+    };
+  }
+
+  int? _decisionsIn(String tag) {
+    final lineage = _lineage;
+    final board = widget.board;
+    if (lineage == null || board == null) {
+      return null;
+    }
+    final named = <String>{
+      for (final column in [board.waiting, ...board.columns])
+        for (final card in column.cards)
+          if (card.tags.contains(tag)) card.name,
+    };
+    return {
+      for (final item in lineage.work)
+        if (named.contains(item.name) && item.decision != null) item.decision,
+    }.length;
+  }
+
+  void _selectInClusters(ClustersSelection? chosen) {
+    setState(() => _clustersSelection = chosen);
+    if (chosen is SelectedPlume &&
+        _lineage == null &&
+        !_loadingLineage &&
+        _lineageFailure == null) {
+      unawaited(_loadLineage());
+    }
+  }
+
   void _focusArea(String tag) {
     widget.onSelectArea(tag);
     widget.onSelectView(AtlasView.focus);
@@ -199,6 +289,12 @@ class _AtlasScreenState extends State<AtlasScreen> {
         final tag = _targetFocusTag;
         if (tag != null && tag != _loadedFocusTag && tag != _loadingFocusTag) {
           unawaited(_loadFocus(tag));
+        }
+        if (tag != null &&
+            _lineage == null &&
+            !_loadingLineage &&
+            _lineageFailure == null) {
+          unawaited(_loadLineage());
         }
       case AtlasView.lineage:
         if (_lineage == null && !_loadingLineage && _lineageFailure == null) {
@@ -259,6 +355,9 @@ class _AtlasScreenState extends State<AtlasScreen> {
       if (tag != null) {
         unawaited(_loadFocus(tag));
       }
+      if (tag != null && _lineage == null) {
+        unawaited(_loadLineage());
+      }
     }
   }
 
@@ -310,7 +409,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
         return ClustersCanvas(
           layout: layout,
           selection: _clustersSelection,
-          onSelect: (chosen) => setState(() => _clustersSelection = chosen),
+          onSelect: _selectInClusters,
         );
       case AtlasView.focus:
         final clusters = widget.clusters;
@@ -331,7 +430,12 @@ class _AtlasScreenState extends State<AtlasScreen> {
             message: _focusFailure == null ? 'Loading area focus…' : '',
           );
         }
-        return FocusCanvas(focus: focus, onSelectArea: _focusArea);
+        return FocusCanvas(
+          focus: focus,
+          onSelectArea: _focusArea,
+          board: widget.board,
+          lineage: _lineage,
+        );
       case AtlasView.lineage:
         final lineage = _lineage;
         if (lineage == null) {
@@ -347,6 +451,7 @@ class _AtlasScreenState extends State<AtlasScreen> {
         }
         return LineageGraphCanvas(
           lineage: lineage,
+          holders: _holders(),
           selection: normalizeLineageSelection(lineage, _lineageSelection),
           onSelect: (chosen) => setState(() => _lineageSelection = chosen),
         );
@@ -374,8 +479,12 @@ class _AtlasScreenState extends State<AtlasScreen> {
           layout: layout,
           plumesCount: plumes,
           selection: _clustersSelection,
-          onSelect: (chosen) => setState(() => _clustersSelection = chosen),
+          onSelect: _selectInClusters,
           onFocusArea: _focusArea,
+          building: _building(),
+          checks: _checks(),
+          recent: _recent(),
+          onOpenItem: widget.onShowItems,
         );
       case AtlasView.focus:
         final clusters = widget.clusters;
@@ -395,6 +504,8 @@ class _AtlasScreenState extends State<AtlasScreen> {
           board: widget.board,
           onSelectArea: _focusArea,
           onDiscuss: widget.onDiscuss,
+          onShowItems: widget.onShowItems,
+          decisions: _decisionsIn(focus.area.tag),
         );
       case AtlasView.lineage:
         final lineage = _lineage;
@@ -648,7 +759,16 @@ class AtlasSplitLayout extends StatelessWidget {
                   : Border(top: BorderSide(color: colors.line)),
             ),
             padding: AtlasSpacing.inspectorPadding,
-            child: isWide ? SingleChildScrollView(child: sidePanel) : sidePanel,
+            child: isWide
+                ? LayoutBuilder(
+                    builder: (context, box) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        child: IntrinsicHeight(child: sidePanel),
+                      ),
+                    ),
+                  )
+                : IntrinsicHeight(child: sidePanel),
           ),
         );
         if (isWide) {

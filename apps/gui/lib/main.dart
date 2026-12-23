@@ -62,6 +62,7 @@ class PlumageApp extends StatelessWidget {
         open: linkOpener,
         child: MaterialApp(
           title: 'Plumage',
+          debugShowCheckedModeBanner: false,
           theme: ThemeData(
             brightness: colors.brightness,
             scaffoldBackgroundColor: colors.bg,

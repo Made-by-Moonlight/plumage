@@ -646,6 +646,11 @@ class _ClustersCanvasState extends State<ClustersCanvas> {
                                   viewport: viewport,
                                   colors: colors,
                                   selection: widget.selection,
+                                  family: TextStyle(
+                                    fontFamily: DefaultTextStyle.of(context)
+                                        .style
+                                        .fontFamily,
+                                  ),
                                 ),
                               ),
                             ),
@@ -681,12 +686,14 @@ class _ClustersPainter extends CustomPainter {
     required this.viewport,
     required this.colors,
     required this.selection,
+    required this.family,
   });
 
   final ClustersLayout layout;
   final ClustersViewport viewport;
   final PlumageColors colors;
   final ClustersSelection? selection;
+  final TextStyle family;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -924,10 +931,12 @@ class _ClustersPainter extends CustomPainter {
     final painter = TextPainter(
       text: TextSpan(
         text: plume.name,
-        style: TextStyle(
-          color: colors.bg,
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
+        style: family.merge(
+          TextStyle(
+            color: colors.bg,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -971,7 +980,7 @@ class _ClustersPainter extends CustomPainter {
     double? maxWidth,
   }) {
     final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
+      text: TextSpan(text: text, style: family.merge(style)),
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',
@@ -1011,7 +1020,8 @@ class _ClustersPainter extends CustomPainter {
       oldDelegate.viewport.zoom != viewport.zoom ||
       oldDelegate.viewport.pan != viewport.pan ||
       oldDelegate.colors != colors ||
-      oldDelegate.selection != selection;
+      oldDelegate.selection != selection ||
+      oldDelegate.family != family;
 }
 
 class _ZoomControls extends StatelessWidget {
@@ -1271,8 +1281,16 @@ class ClustersInspector extends StatelessWidget {
     required this.selection,
     required this.onSelect,
     required this.onFocusArea,
+    this.building = const {},
+    this.checks = const {},
+    this.recent = const {},
+    this.onOpenItem,
   });
 
+  final Map<String, CardDto> building;
+  final Map<String, ({int done, int total})> checks;
+  final Map<String, List<CardDto>> recent;
+  final VoidCallback? onOpenItem;
   final ClustersDto clusters;
   final ClustersLayout layout;
   final int? plumesCount;
@@ -1519,7 +1537,57 @@ class ClustersInspector extends StatelessWidget {
           subtitle: 'Present in ${_counted(hubs.length, 'area', 'areas')}',
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Areas by size'),
+        if (building[name] case final card?) ...[
+          Container(
+            key: Key('plume-building-${card.name}'),
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colors.raised,
+              borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Building ${card.name}: ${card.subtitle}',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (checks[card.name] case final progress?) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: progress.total == 0
+                          ? 0
+                          : progress.done / progress.total,
+                      minHeight: 6,
+                      color: colors.working,
+                      backgroundColor: colors.line,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${progress.done} of ${progress.total} checks done. ${_sentence(card.when)}',
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _sentence(card.when),
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+        ],
+        _SectionHeading('Areas'),
         const SizedBox(height: AtlasSpacing.sectionGap),
         Wrap(
           spacing: 8,
@@ -1533,17 +1601,32 @@ class ClustersInspector extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Area workload'),
-        const SizedBox(height: AtlasSpacing.sectionGap),
-        for (final hub in hubs) ...[
-          _AreaListRow(
-            hub: hub,
-            color: colors.areaColor(hub.colorIndex),
-            onTap: () => onSelect(SelectedArea(hub.area.tag)),
-          ),
-          const SizedBox(height: 8),
+        if (recent[name] case final cards? when cards.isNotEmpty) ...[
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+          _SectionHeading('Recent'),
+          const SizedBox(height: AtlasSpacing.sectionGap),
+          for (final card in cards)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      card.name,
+                      style: TextStyle(color: colors.text2, fontSize: 14),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    card.when,
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
         ],
+        const Spacer(),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         Wrap(
           spacing: 10,
@@ -1555,17 +1638,27 @@ class ClustersInspector extends StatelessWidget {
                 primary: true,
                 onTap: () => onFocusArea(hubs.first.area.tag),
               ),
-            _InspectorAction(
-              label: 'All areas',
-              primary: false,
-              onTap: () => onSelect(null),
-            ),
+            if (building[name] != null && onOpenItem != null)
+              _InspectorAction(
+                label: 'Open item',
+                primary: false,
+                onTap: onOpenItem!,
+              )
+            else
+              _InspectorAction(
+                label: 'All areas',
+                primary: false,
+                onTap: () => onSelect(null),
+              ),
           ],
         ),
       ],
     );
   }
 }
+
+String _sentence(String when) =>
+    when.isEmpty ? '' : '${when[0].toUpperCase()}${when.substring(1)}.';
 
 class _InspectorHeader extends StatelessWidget {
   const _InspectorHeader({
