@@ -336,8 +336,6 @@ mod tests {
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
     };
-    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1000)
     }
@@ -376,7 +374,7 @@ mod tests {
     }
 
     fn claimed(item: &Item) -> Item {
-        item.claim(&plume("tawny"), at(1), LEASE, &NOBODY).unwrap()
+        item.claim(&plume("tawny"), at(1), LEASE).unwrap()
     }
 
     fn waiting(item: &Item) -> Item {
@@ -455,7 +453,7 @@ mod tests {
             .unwrap();
         assert_eq!(again, withdrawn, "the first reason stands");
         assert_eq!(
-            withdrawn.claim(&plume("tawny"), at(3), LEASE, &NOBODY),
+            withdrawn.claim(&plume("tawny"), at(3), LEASE),
             Err(ClaimError::Withdrawn { by: plume("kit") })
         );
         let assignee = Assignee {
@@ -584,9 +582,7 @@ mod tests {
     fn the_plume_holding_work_without_checks_may_give_it_checks_and_nothing_else() {
         let mut unchecked = work("greet", &[]);
         unchecked.brief.checks.clear();
-        let held = unchecked
-            .claim(&plume("tawny"), at(1), LEASE, &NOBODY)
-            .unwrap();
+        let held = unchecked.claim(&plume("tawny"), at(1), LEASE).unwrap();
         let defaults = ItemChanges {
             checks: Some(vec![CheckCommand::parse("just check").unwrap()]),
             ..ItemChanges::default()

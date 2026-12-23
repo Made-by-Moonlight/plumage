@@ -136,19 +136,16 @@ impl<'a> Backlog<'a> {
             || waiting
             || (item.to_explain.is_some() && !assignee.explains_questions)
             || self.skips_until(item, &assignee.plume).is_some()
-            || self.has_judged_chain_of(item, &assignee.plume)
         {
             return None;
         }
-        let builders = self.builders_of_verified(item);
-        match item.claim(&assignee.plume, self.now, lease, &builders) {
+        match item.claim(&assignee.plume, self.now, lease) {
             Ok(claimed) => Some(Offer {
                 rank: Rank::of(item, assignee, self.is_priority(item)),
                 claimed: claimed.crafted_with(assignee.craft.as_ref()),
             }),
             Err(
-                ClaimError::OwnWork
-                | ClaimError::AlreadyDone
+                ClaimError::AlreadyDone
                 | ClaimError::NeedsPerson
                 | ClaimError::AwaitsAnswer { .. }
                 | ClaimError::Withdrawn { .. }
@@ -275,40 +272,10 @@ impl<'a> Backlog<'a> {
         }
     }
 
-    fn has_judged_chain_of(&self, rework: &Item, plume: &PlumeName) -> bool {
-        self.items
-            .get(&rework.name)
-            .and_then(|rework| self.work_put_right_by(rework))
-            .is_some_and(|before| {
-                self.chain_from(before)
-                    .flat_map(|work| self.verifications_of(&work.name))
-                    .any(|check| matches!(&check.state, ItemState::Done(done) if &done.by == plume))
-            })
-    }
-
     fn first_in_chain(&self, work: &'a Item) -> &'a ItemName {
         self.chain_from(work)
             .last()
             .map_or(&work.name, |first| &first.name)
-    }
-
-    pub fn builders(&self, work: &ItemName) -> BTreeSet<PlumeName> {
-        let Some(first) = self.items.get(work).map(|work| self.first_in_chain(work)) else {
-            return BTreeSet::new();
-        };
-        self.items
-            .values()
-            .filter(|item| matches!(item.task, Task::Work) && self.first_in_chain(item) == first)
-            .flat_map(|item| item.builders())
-            .cloned()
-            .collect()
-    }
-
-    pub fn builders_of_verified(&self, item: &Item) -> BTreeSet<PlumeName> {
-        match &item.task {
-            Task::Work => BTreeSet::new(),
-            Task::Verify(work) => self.builders(work),
-        }
     }
 
     pub fn with_what_followed(&self, name: &ItemName) -> BTreeSet<&'a ItemName> {
@@ -534,7 +501,7 @@ fn titled(prefix: &str, title: &Title) -> Title {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+
     use std::time::Duration;
 
     use plumage_kernel::{
@@ -608,7 +575,7 @@ mod tests {
     }
 
     fn held(item: &Item, who: &str, since: i64) -> Item {
-        item.claim(&plume(who), UnixMillis::new(since), LEASE, &BTreeSet::new())
+        item.claim(&plume(who), UnixMillis::new(since), LEASE)
             .unwrap()
     }
 
@@ -877,7 +844,7 @@ mod tests {
     }
 
     #[test]
-    fn a_verification_waits_for_its_work_and_never_goes_to_the_builder() {
+    fn a_verification_waits_for_its_work_whoever_built_it() {
         let items = [
             held(&work("in-progress", 0), "snowy", NOW.get()),
             done(&work("by-tawny", 0), "tawny"),
@@ -888,7 +855,10 @@ mod tests {
             check_of("check-missing", "missing", 1),
         ];
 
-        assert_eq!(offered(&items, &assignee(&[])), ["check-by-snowy"]);
+        assert_eq!(
+            offered(&items, &assignee(&[])),
+            ["check-by-snowy", "check-by-tawny"]
+        );
     }
 
     #[test]
@@ -952,69 +922,19 @@ mod tests {
     }
 
     #[test]
-    fn nobody_verifies_a_chain_they_built_any_part_of() {
-        let helped = Item {
-            built_by: [plume("owl")].into(),
-            ..done(&work("x", 0), "tawny")
-        };
-        let items = [
-            helped,
-            judged("verify-x", "x", Verdict::Fail),
-            done(&rework("x-rework-1", "x"), "snowy"),
-            judged("verify-x-rework-1", "x-rework-1", Verdict::Fail),
-            done(&rework("x-rework-2", "x-rework-1"), "heron"),
-            check_of("verify-x-rework-2", "x-rework-2", 3),
-        ];
-        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
-        let backlog = Backlog::new(&items, NOW);
-        for part in ["x", "x-rework-1", "x-rework-2"] {
-            assert_eq!(
-                backlog.builders(&name(part)),
-                ["tawny", "owl", "snowy", "heron"].map(plume).into(),
-                "{part}"
-            );
-        }
+    fn one_plume_builds_verifies_and_reworks_the_same_work() {
+        let owl = assignee(&[]);
+        let by_owl = |item: &Item, verdict| closed(item, owl.plume.as_str(), verdict);
+        let mut items = vec![by_owl(&work("x", 0), None), check_of("verify-x", "x", 1)];
+        assert_eq!(offered(&items, &owl), ["verify-x"]);
 
-        let barn = Assignee {
-            plume: plume("barn"),
-            ..assignee(&[])
-        };
-        assert_eq!(offered(&items, &barn), ["verify-x-rework-2"]);
-    }
+        items[1] = by_owl(&items[1], Some(Verdict::Fail));
+        items.push(rework("x-rework-1", "x"));
+        assert_eq!(offered(&items, &owl), ["x-rework-1"]);
 
-    #[test]
-    fn two_plumes_are_enough_because_a_judge_is_not_offered_the_rework() {
-        let judge = assignee(&[]);
-        let builder = Assignee {
-            plume: plume("snowy"),
-            ..assignee(&[])
-        };
-        let failed_by = |raw: &str, work: &str| {
-            let check = check_of(raw, work, 1);
-            closed(&check, judge.plume.as_str(), Some(Verdict::Fail))
-        };
-        let mut items = vec![
-            done(&work("x", 0), "snowy"),
-            failed_by("verify-x", "x"),
-            rework("x-rework-1", "x"),
-        ];
-        assert_eq!(offered(&items, &judge), [] as [&str; 0]);
-        assert_eq!(offered(&items, &builder), ["x-rework-1"]);
-
-        items.pop();
-        items.push(done(&rework("x-rework-1", "x"), "snowy"));
+        items[2] = by_owl(&items[2], None);
         items.push(check_of("verify-x-rework-1", "x-rework-1", 3));
-        assert_eq!(offered(&items, &judge), ["verify-x-rework-1"]);
-        assert_eq!(offered(&items, &builder), [] as [&str; 0]);
-
-        items.pop();
-        items.push(done(
-            &check_of("verify-x-rework-1", "x-rework-1", 3),
-            "barn",
-        ));
-        items.push(rework("x-rework-2", "x-rework-1"));
-        assert_eq!(offered(&items, &judge), [] as [&str; 0]);
-        assert_eq!(offered(&items, &builder), ["x-rework-2"]);
+        assert_eq!(offered(&items, &owl), ["verify-x-rework-1"]);
     }
 
     #[test]

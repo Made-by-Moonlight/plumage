@@ -43,8 +43,6 @@ pub enum SubmitItemError {
     WorkNotBuilt,
     #[error("the verdict is about another commit than the one to verify")]
     OtherCommit,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("{question} is still open: explain it or withdraw it first")]
     QuestionOpen { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
@@ -137,7 +135,6 @@ impl<S: ItemStore, C: Clock> SubmitItem<'_, S, C> {
         let reviewed = Reviewed {
             work: &work.item,
             commit: stored.item.brief.base_commit.as_ref().or(built.as_ref()),
-            builders: backlog.builders(verified),
         };
         let (item, result) = stored
             .item
@@ -256,7 +253,6 @@ fn not_judged(refusal: JudgeError) -> SubmitItemError {
         JudgeError::VerdictOnWork => SubmitItemError::VerdictOnWork,
         JudgeError::WorkNotBuilt => SubmitItemError::WorkNotBuilt,
         JudgeError::OtherCommit => SubmitItemError::OtherCommit,
-        JudgeError::OwnWork => SubmitItemError::OwnWork,
         JudgeError::QuestionOpen { question } => SubmitItemError::QuestionOpen { question },
     }
 }

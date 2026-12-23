@@ -17,6 +17,14 @@ const DESIGNER: &str = "designer";
 
 type Plumes<P> = BTreeMap<PlumeName, Arc<Ledger<P>>>;
 
+/// How long a harness that did not work is left alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetAside {
+    pub until: UnixMillis,
+    /// Failures in a row.
+    pub failures: u32,
+}
+
 /// What a roost knows, shared with its keepers, so that a plume that is gone can be forgotten.
 pub struct Known<P> {
     pub plumes: Plumes<P>,
@@ -31,6 +39,8 @@ pub struct Known<P> {
     pub repos: Vec<RepoSource>,
     /// Harnesses at their account's usage limit, with when each is tried again and what it said.
     pub limited: BTreeMap<String, (UnixMillis, String)>,
+    /// Harnesses that did not work when last tried.
+    pub set_aside: BTreeMap<String, SetAside>,
 }
 
 /// The plumes of this machine.
@@ -84,6 +94,7 @@ impl<P: RoostPorts> Roost<P> {
             machine,
             repos,
             limited: BTreeMap::new(),
+            set_aside: BTreeMap::new(),
         }));
         Self::apply_identities(
             &ports,
@@ -492,7 +503,10 @@ impl<P: RoostPorts> Roost<P> {
                 record.notices.clear();
             })
             .map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))?;
-        self.known().limited.clear();
+        let mut known = self.known();
+        known.limited.clear();
+        known.set_aside.clear();
+        drop(known);
         ledger.asks.try_again();
         Ok(())
     }

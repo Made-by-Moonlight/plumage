@@ -1379,8 +1379,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             Err(
                 error @ (JudgeItemError::VerdictOnWork
                 | JudgeItemError::WorkNotBuilt
-                | JudgeItemError::OtherCommit
-                | JudgeItemError::OwnWork),
+                | JudgeItemError::OtherCommit),
             ) => Err(SubmitWorkError::VerdictRefused(error)),
             Err(
                 error @ (JudgeItemError::Contended
@@ -1854,7 +1853,6 @@ fn server_failed_a_verdict(error: &JudgeItemError) -> bool {
         | JudgeItemError::VerdictOnWork
         | JudgeItemError::WorkNotBuilt
         | JudgeItemError::OtherCommit
-        | JudgeItemError::OwnWork
         | JudgeItemError::InvalidFields(_) => false,
     }
 }

@@ -30,6 +30,7 @@ mod harnesses {
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
                 build_env: Vec::new(),
+                env: Vec::new(),
             },
             workspace: PathBuf::from("/workspace"),
             mcp_servers: Vec::new(),
