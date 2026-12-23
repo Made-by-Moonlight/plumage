@@ -454,6 +454,34 @@ impl FakeWorkspaces {
         Some(id)
     }
 
+    pub fn push_onto(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        parents: &[CommitId],
+        file: &str,
+        text: &str,
+    ) -> Option<CommitId> {
+        let mut world = self.world();
+        let mut files = parents
+            .first()
+            .map(|parent| world.files(parent))
+            .unwrap_or_default();
+        files.insert(file.to_owned(), text.to_owned());
+        let commit = world.add(Commit {
+            parents: parents.to_vec(),
+            files,
+            submitted: false,
+        })?;
+        world
+            .repos
+            .entry(repo.clone())
+            .or_default()
+            .remote
+            .insert(branch.to_owned(), commit.clone());
+        Some(commit)
+    }
+
     pub fn fail_next_open(&self, error: PrepareError) {
         self.world().open_failures.push_back(error);
     }
@@ -855,13 +883,18 @@ impl FakeWorkspaces {
         })
     }
 
-    fn mergeability_now(&self, commit: &CommitId) -> Result<Mergeability, MergeabilityError> {
+    fn mergeability_now(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Mergeability, MergeabilityError> {
         let mut world = self.world();
         world.calls.push("mergeability");
         if let Some(error) = world.mergeability_failures.pop_front() {
             return Err(error);
         }
-        if world.commit(commit).is_none() {
+        world.fetch(&repo.name);
+        if !world.knows(&repo.name, commit) {
             return Err(MergeabilityError::UnknownCommit(commit.clone()));
         }
         Ok(match world.conflicts_to_find.pop_front() {
@@ -870,16 +903,60 @@ impl FakeWorkspaces {
         })
     }
 
-    fn changes_now(&self, commit: &CommitId) -> Result<Changes, MergeabilityError> {
+    fn changes_now(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Changes, MergeabilityError> {
         let mut world = self.world();
         world.calls.push("changes");
         if let Some(error) = world.mergeability_failures.pop_front() {
             return Err(error);
         }
-        if world.commit(commit).is_none() {
+        world.fetch(&repo.name);
+        if !world.knows(&repo.name, commit) {
             return Err(MergeabilityError::UnknownCommit(commit.clone()));
         }
         Ok(world.changes_found.clone())
+    }
+
+    fn only_brings_in_default_now(
+        &self,
+        repo: &RepoSource,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, MergeabilityError> {
+        let mut world = self.world();
+        world.calls.push("only_brings_in_default");
+        if let Some(error) = world.mergeability_failures.pop_front() {
+            return Err(error);
+        }
+        world.fetch(&repo.name);
+        for commit in [verified, head] {
+            if !world.knows(&repo.name, commit) {
+                return Err(MergeabilityError::UnknownCommit(commit.clone()));
+            }
+        }
+        let theirs = world.history(head);
+        if !theirs.contains(verified) {
+            return Ok(false);
+        }
+        let ours = world.history(verified);
+        let default = world
+            .repos
+            .get(&repo.name)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .map(|tip| world.history(tip))
+            .unwrap_or_default();
+        Ok(theirs
+            .iter()
+            .filter(|commit| !ours.contains(commit) && !default.contains(commit))
+            .all(|commit| {
+                world.commit(commit).is_some_and(|added| {
+                    matches!(added.parents.as_slice(), [first, second]
+                        if theirs.contains(first) && default.contains(second))
+                })
+            }))
     }
 
     fn publish_saved_now(
@@ -1303,18 +1380,27 @@ impl Workspaces for FakeWorkspaces {
 
     fn mergeability(
         &self,
-        _repo: &RepoSource,
+        repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<Mergeability, MergeabilityError>> + Send {
-        ready(self.mergeability_now(commit))
+        ready(self.mergeability_now(repo, commit))
     }
 
     fn changes(
         &self,
-        _repo: &RepoSource,
+        repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send {
-        ready(self.changes_now(commit))
+        ready(self.changes_now(repo, commit))
+    }
+
+    fn only_brings_in_default(
+        &self,
+        repo: &RepoSource,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> impl Future<Output = Result<bool, MergeabilityError>> + Send {
+        ready(self.only_brings_in_default_now(repo, verified, head))
     }
 
     fn publish_saved(

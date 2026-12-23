@@ -60,7 +60,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Err(error) => return Err(opened(error)),
         };
-        if pull.head != commit && !pull.merged {
+        if pull.head != commit && !pull.merged && !self.brought_up_to_date(&commit) {
             let why = format!(
                 "the branch of {work} is at {} and no longer at {commit}, which was verified",
                 pull.head
@@ -85,6 +85,10 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
+    pub(super) fn brought_up_to_date(&self, commit: &CommitId) -> bool {
+        self.updated.as_ref() == Some(commit)
+    }
+
     fn not_merged(&self, work: &ItemName, why: &str) -> Result<Rest, Trouble> {
         self.notice(format!("{work} is verified but was not merged: {why}"))?;
         self.finished()?;
@@ -104,14 +108,32 @@ impl<P: RoostPorts> Keeper<P> {
     /// exact commit is green and merges cleanly into the default branch, and it changes nothing
     /// its repo guards.
     pub(super) async fn land(
-        &self,
+        &mut self,
         repo: &RepoSource,
-        commit: &CommitId,
+        verified: &CommitId,
         pull: &PullRequest,
     ) -> Result<Landing, Trouble> {
         if pull.merged {
             return Ok(Landing::Merged(pull.merge_commit.clone()));
         }
+        let commit = if self.brought_up_to_date(verified) && pull.head != *verified {
+            let only_updated = self
+                .ports
+                .workspaces()
+                .only_brings_in_default(repo, verified, &pull.head)
+                .await
+                .map_err(merging)?;
+            if !only_updated {
+                return Ok(Landing::Blocked(format!(
+                    "the branch of pull request #{} moved on to {} with more than the default \
+                     branch since {verified} was verified",
+                    pull.number, pull.head
+                )));
+            }
+            &pull.head
+        } else {
+            verified
+        };
         let changes = self
             .ports
             .workspaces()
@@ -160,28 +182,38 @@ impl<P: RoostPorts> Keeper<P> {
                 files.join(", ")
             )));
         }
-        self.merge_by_rebase_or_squash(repo, pull, commit).await
+        self.merge_by_rebase_or_squash(repo, pull, verified, commit)
+            .await
     }
 
     async fn merge_by_rebase_or_squash(
-        &self,
+        &mut self,
         repo: &RepoSource,
         pull: &PullRequest,
+        verified: &CommitId,
         commit: &CommitId,
     ) -> Result<Landing, Trouble> {
-        let forge = self.ports.forge();
-        let mut merged = forge
+        let mut merged = self
+            .ports
+            .forge()
             .merge(repo, pull.number, commit, MergeMethod::Rebase)
             .await;
         if matches!(merged, Err(MergeError::MethodNotAllowed)) {
-            merged = forge
+            merged = self
+                .ports
+                .forge()
                 .merge(repo, pull.number, commit, MergeMethod::Squash)
                 .await;
         }
         match merged {
             Ok(landed) => Ok(Landing::Merged(Some(landed))),
             Err(MergeError::AlreadyMerged) => {
-                let landed = match forge.find_or_open(repo, &pull.branch, "").await {
+                let landed = match self
+                    .ports
+                    .forge()
+                    .find_or_open(repo, &pull.branch, "")
+                    .await
+                {
                     Ok(found) => found.merge_commit,
                     Err(error) => return Err(opened(error)),
                 };
@@ -199,6 +231,15 @@ impl<P: RoostPorts> Keeper<P> {
                  merge"
                     .to_owned(),
             )),
+            Err(MergeError::Behind) => {
+                self.updated = Some(verified.clone());
+                Ok(Landing::Waiting)
+            }
+            Err(MergeError::Computing) => Ok(Landing::Waiting),
+            Err(MergeError::NotClean { state }) => Ok(Landing::Blocked(format!(
+                "pull request #{} is not clean: {state}",
+                pull.number
+            ))),
             Err(MergeError::ForgeUnreachable(why)) => Err(Trouble::Remote(why)),
             Err(error @ MergeError::Unavailable(_)) => Err(Trouble::Checks(full_reason(&error))),
         }

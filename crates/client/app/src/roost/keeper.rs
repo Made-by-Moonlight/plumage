@@ -95,6 +95,9 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) awaiting: Option<(CommitId, Vec<CheckRun>)>,
     /// The commit whose failed pull request checks were run again, which is done once.
     pub(super) rerun: Option<CommitId>,
+    /// The verified commit whose pull request branch the forge was asked to bring up to date.
+    /// Its head has moved on since, and only that move is accepted.
+    pub(super) updated: Option<CommitId>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
@@ -129,6 +132,7 @@ impl<P: RoostPorts> Keeper<P> {
             unswept: true,
             awaiting: None,
             rerun: None,
+            updated: None,
             pull_news: None,
             next_trial: None,
         }
