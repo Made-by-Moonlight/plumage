@@ -794,12 +794,12 @@ mod agent_session {
                 ..
             }
         ));
-        world.board.fail_next(BoardApiError::OwnWork);
+        world.board.fail_next(BoardApiError::OtherCommit);
         assert!(matches!(
             block_on(session.submit(prose("x"), Some(Verdict::Pass))),
-            Err(SubmitWorkError::VerdictRefused(JudgeItemError::OwnWork))
+            Err(SubmitWorkError::VerdictRefused(JudgeItemError::OtherCommit))
         ));
-        world.board.fail_next(BoardApiError::OwnWork);
+        world.board.fail_next(BoardApiError::OtherCommit);
         let answer = say(&mut session, submitting("x", Some(Verdict::Pass)));
         assert!(answer.text.contains("Call `release`"), "{}", answer.text);
         world.board.fail_next(BoardApiError::ItemDone);

@@ -140,8 +140,6 @@ pub enum ClaimError {
     ClaimedByOther { by: PlumeName },
     #[error("this item is done")]
     AlreadyDone,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]
@@ -216,15 +214,6 @@ impl Item {
         }
     }
 
-    pub fn builders(&self) -> impl Iterator<Item = &PlumeName> {
-        let last = match &self.state {
-            ItemState::Open | ItemState::Waiting(_) => None,
-            ItemState::Claimed(claim) => Some(&claim.plume),
-            ItemState::Done(completion) => Some(&completion.by),
-        };
-        self.built_by.iter().chain(last)
-    }
-
     pub fn failed_tries(&self) -> u32 {
         match &self.state {
             ItemState::Claimed(claim) => claim.failed_tries,
@@ -250,15 +239,11 @@ impl Item {
         plume: &PlumeName,
         now: UnixMillis,
         lease: Lease,
-        builders_of_verified: &BTreeSet<PlumeName>,
     ) -> Result<Item, ClaimError> {
         if let Some(withdrawal) = &self.withdrawn {
             return Err(ClaimError::Withdrawn {
                 by: withdrawal.by.clone(),
             });
-        }
-        if builders_of_verified.contains(plume) {
-            return Err(ClaimError::OwnWork);
         }
         let failed_tries = match &self.state {
             ItemState::Claimed(claim) if &claim.plume == plume => claim.failed_tries,
@@ -448,8 +433,6 @@ mod tests {
         most: Duration::from_secs(1_000),
     };
 
-    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
     fn at(secs: i64) -> UnixMillis {
         UnixMillis::new(secs * 1000)
     }
@@ -492,9 +475,7 @@ mod tests {
             branch: None,
             commit: None,
         };
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         let (_, entry) = claimed.log(&plume("tawny"), at(20), note.clone()).unwrap();
         assert_eq!((entry.by, entry.at), (plume("tawny"), at(20)));
@@ -520,9 +501,7 @@ mod tests {
                 None,
             )
         };
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         let report = say(&claimed, "tawny", 20).unwrap();
         assert_eq!((report.by, report.at), (plume("tawny"), at(20)));
         assert_eq!(say(&work(), "tawny", 20), Err(HoldError::NotClaimed));
@@ -534,7 +513,7 @@ mod tests {
     }
 
     #[test]
-    fn whoever_saved_work_on_an_item_stays_one_of_its_builders() {
+    fn whoever_saved_work_on_an_item_stays_on_record() {
         let note = |branch: Option<&str>| ProgressNote {
             done: Prose::parse("Half of it.").unwrap(),
             learned: None,
@@ -542,9 +521,7 @@ mod tests {
             branch: branch.map(|raw| BranchName::parse(raw).unwrap()),
             commit: None,
         };
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         let (only_words, _) = claimed.log(&plume("tawny"), at(11), note(None)).unwrap();
         assert_eq!(only_words, claimed);
 
@@ -554,13 +531,8 @@ mod tests {
         let released = saved
             .release(&plume("tawny"), at(12), ReleaseReason::PausedTooLong)
             .unwrap();
-        let next = released
-            .claim(&plume("snowy"), at(13), LEASE, &NOBODY)
-            .unwrap();
-        assert_eq!(
-            next.builders().collect::<Vec<_>>(),
-            [&plume("tawny"), &plume("snowy")]
-        );
+        let next = released.claim(&plume("snowy"), at(13), LEASE).unwrap();
+        assert_eq!(next.built_by, [plume("tawny")].into());
     }
 
     #[test]
@@ -569,7 +541,7 @@ mod tests {
             needs_person: true,
             ..work()
         };
-        let claim = |item: &Item| item.claim(&plume("tawny"), at(10), LEASE, &NOBODY);
+        let claim = |item: &Item| item.claim(&plume("tawny"), at(10), LEASE);
         assert_eq!(claim(&flagged), Err(ClaimError::NeedsPerson));
         assert_eq!(claim(&flagged.allowed()), claim(&work()));
     }
@@ -577,7 +549,7 @@ mod tests {
     #[test]
     fn the_second_distinct_plume_to_give_up_an_item_flags_it_for_a_person() {
         let give_up = |item: &Item, who: &str| {
-            let claimed = item.claim(&plume(who), at(10), LEASE, &NOBODY).unwrap();
+            let claimed = item.claim(&plume(who), at(10), LEASE).unwrap();
             claimed
                 .release(&plume(who), at(20), ReleaseReason::GaveUp)
                 .unwrap()
@@ -589,7 +561,7 @@ mod tests {
         let twice = give_up(&once, "snowy");
         assert!(twice.needs_person);
         assert_eq!(
-            twice.claim(&plume("barn"), at(30), LEASE, &NOBODY),
+            twice.claim(&plume("barn"), at(30), LEASE),
             Err(ClaimError::NeedsPerson)
         );
         assert!(twice.allowed().given_up_by.is_empty());
@@ -616,9 +588,7 @@ mod tests {
 
     #[test]
     fn claiming_an_open_item_starts_a_lease() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         let ItemState::Claimed(claim) = claimed.state else {
             panic!("expected a claim, got {:?}", claimed.state);
@@ -630,24 +600,18 @@ mod tests {
 
     #[test]
     fn a_live_claim_blocks_other_plumes() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         assert_eq!(
-            claimed.claim(&plume("snowy"), at(69), LEASE, &NOBODY),
+            claimed.claim(&plume("snowy"), at(69), LEASE),
             Err(ClaimError::ClaimedByOther { by: plume("tawny") })
         );
     }
 
     #[test]
     fn reclaiming_your_own_item_keeps_when_it_was_claimed() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
-        let again = claimed
-            .claim(&plume("tawny"), at(30), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
+        let again = claimed.claim(&plume("tawny"), at(30), LEASE).unwrap();
 
         let ItemState::Claimed(claim) = again.state else {
             panic!("expected a claim");
@@ -658,44 +622,23 @@ mod tests {
 
     #[test]
     fn an_expired_claim_reads_as_open_and_can_be_taken() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         assert_eq!(claimed.state_at(at(70)), ItemState::Open);
-        assert!(
-            claimed
-                .claim(&plume("snowy"), at(70), LEASE, &NOBODY)
-                .is_ok()
-        );
+        assert!(claimed.claim(&plume("snowy"), at(70), LEASE).is_ok());
     }
 
     #[test]
     fn done_items_cannot_be_claimed() {
         assert_eq!(
-            done().claim(&plume("snowy"), at(30), LEASE, &NOBODY),
+            done().claim(&plume("snowy"), at(30), LEASE),
             Err(ClaimError::AlreadyDone)
         );
     }
 
     #[test]
-    fn nobody_verifies_their_own_work() {
-        assert_eq!(
-            work().claim(&plume("tawny"), at(10), LEASE, &[plume("tawny")].into()),
-            Err(ClaimError::OwnWork)
-        );
-        assert!(
-            work()
-                .claim(&plume("snowy"), at(10), LEASE, &[plume("tawny")].into())
-                .is_ok()
-        );
-    }
-
-    #[test]
     fn renewing_extends_the_lease() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         let renewed = claimed.renew(&plume("tawny"), at(50), LEASE).unwrap();
 
         assert_eq!(renewed.state_at(at(100)), renewed.state);
@@ -703,9 +646,7 @@ mod tests {
 
     #[test]
     fn renewing_after_the_lease_lapsed_fails() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         assert_eq!(
             claimed.renew(&plume("tawny"), at(70), LEASE),
@@ -714,9 +655,7 @@ mod tests {
     }
 
     fn paused_at_20() -> Item {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         claimed.pause(&plume("tawny"), at(20), LIMIT).unwrap()
     }
 
@@ -747,15 +686,11 @@ mod tests {
         assert_eq!((claim.claimed_at, claim.renewed_at), (at(10), at(10)));
         assert_eq!(paused.state_at(at(1_019)), paused.state);
         assert_eq!(
-            paused.claim(&plume("snowy"), at(1_019), LEASE, &NOBODY),
+            paused.claim(&plume("snowy"), at(1_019), LEASE),
             Err(ClaimError::ClaimedByOther { by: plume("tawny") })
         );
         assert_eq!(paused.state_at(at(1_020)), ItemState::Open);
-        assert!(
-            paused
-                .claim(&plume("snowy"), at(1_020), LEASE, &NOBODY)
-                .is_ok()
-        );
+        assert!(paused.claim(&plume("snowy"), at(1_020), LEASE).is_ok());
         assert_eq!(
             paused.renew(&plume("tawny"), at(1_020), LEASE),
             Err(HoldError::LeaseExpired)
@@ -782,15 +717,13 @@ mod tests {
         };
         let renewed = paused_at_20().renew(&plume("tawny"), at(500), LEASE);
         assert_eq!(claim_on(&renewed.unwrap()).term, leased);
-        let again = paused_at_20().claim(&plume("tawny"), at(500), LEASE, &NOBODY);
+        let again = paused_at_20().claim(&plume("tawny"), at(500), LEASE);
         assert_eq!(claim_on(&again.unwrap()).term, leased);
     }
 
     #[test]
     fn only_the_holder_pauses_a_live_claim() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         assert_eq!(
             claimed.pause(&plume("snowy"), at(20), LIMIT),
             Err(HoldError::ClaimedByOther { by: plume("tawny") })
@@ -826,9 +759,7 @@ mod tests {
             work().renew(&plume("tawny"), at(1), LEASE),
             Err(HoldError::NotClaimed)
         );
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
         assert_eq!(
             claimed.renew(&plume("snowy"), at(20), LEASE),
             Err(HoldError::ClaimedByOther { by: plume("tawny") })
@@ -856,9 +787,7 @@ mod tests {
 
     #[test]
     fn releasing_reopens_the_item() {
-        let claimed = work()
-            .claim(&plume("tawny"), at(10), LEASE, &NOBODY)
-            .unwrap();
+        let claimed = work().claim(&plume("tawny"), at(10), LEASE).unwrap();
 
         for reason in [
             ReleaseReason::WorkspaceFailed,
@@ -886,9 +815,7 @@ mod tests {
                 needs_person: false,
                 ..item
             };
-            let claimed = unflagged
-                .claim(&plume(who), at(10), LEASE, &NOBODY)
-                .unwrap();
+            let claimed = unflagged.claim(&plume(who), at(10), LEASE).unwrap();
             item = claimed.release(&plume(who), at(20), reason).unwrap();
         }
 

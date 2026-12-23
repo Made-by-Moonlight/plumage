@@ -379,8 +379,6 @@ mod tests {
         ttl: Duration::from_secs(60),
     };
     const NOW: UnixMillis = UnixMillis::new(1_000_000);
-    const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
     fn name(raw: &str) -> ItemName {
         ItemName::parse(raw).unwrap()
     }
@@ -752,13 +750,13 @@ mod tests {
         let backlog = Backlog::new(&board_six, NOW);
         assert_eq!(backlog.offer(&flagged[0], &assignee(), LEASE), None);
         assert_eq!(
-            flagged[0].claim(&plume("tawny"), NOW, LEASE, &NOBODY),
+            flagged[0].claim(&plume("tawny"), NOW, LEASE),
             Err(ClaimError::NeedsPerson)
         );
         assert!(
             flagged[0]
                 .allowed()
-                .claim(&plume("tawny"), NOW, LEASE, &NOBODY)
+                .claim(&plume("tawny"), NOW, LEASE)
                 .is_ok()
         );
     }
@@ -833,7 +831,7 @@ mod tests {
             None
         );
         assert_eq!(
-            over_limit[0].claim(&plume("tawny"), NOW, LEASE, &NOBODY),
+            over_limit[0].claim(&plume("tawny"), NOW, LEASE),
             Err(ClaimError::NeedsPerson)
         );
         assert!(

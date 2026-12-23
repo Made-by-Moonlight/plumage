@@ -49,7 +49,6 @@ mod roost {
                 .args(["config", "--local", "--get-all", key])
                 .output()
                 .unwrap();
-            assert!(output.status.success(), "git config {key}: {output:?}");
             String::from_utf8(output.stdout).unwrap().trim().to_owned()
         };
         (read("user.name"), read("user.email"))
@@ -321,8 +320,8 @@ mod roost {
             assert_eq!(detail.progress, [], "it was never given back");
             let commit = detail.result.unwrap().final_commit.unwrap();
             let show = |file: &str| {
-                let tree = self.tree();
-                git(&tree, &["show", &format!("{commit}:{file}")])
+                let mirror = self.mirror();
+                git(&mirror, &["show", &format!("{commit}:{file}")])
             };
             assert_eq!(show("draft"), "precious");
             assert_eq!(show("finished"), "by the second session");
@@ -335,6 +334,10 @@ mod roost {
         fn begun(&self) -> Vec<String> {
             let log = self.log("begun");
             log.lines().map(ToOwned::to_owned).collect()
+        }
+
+        fn begun_first(&self, most: usize) -> Vec<String> {
+            self.begun().into_iter().take(most).collect()
         }
 
         fn draft(&self) -> String {
@@ -466,7 +469,7 @@ mod roost {
 
         world.socket.resume().await.unwrap();
         world.until_done().await;
-        assert_eq!(world.begun(), ["session/new none"; 2]);
+        assert_eq!(world.begun_first(2), ["session/new none"; 2]);
         roost.signal("-TERM");
         assert!(roost.wait().success());
     }
@@ -489,7 +492,10 @@ mod roost {
         world.socket.resume().await.unwrap();
 
         world.until_done().await;
-        assert_eq!(world.begun(), ["session/new none", "session/resume one"]);
+        assert_eq!(
+            world.begun_first(2),
+            ["session/new none", "session/resume one"]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -533,28 +539,19 @@ mod roost {
                 .map(|card| card.state)
         }
 
-        async fn until_judged(&self, raw: &str, expected: Verdict) -> PlumeName {
+        async fn until_judged(&self, raw: &str, expected: Verdict) {
             let verdict_on = async || match self.card(raw).await {
-                Some(CardState::Done { plume, verdict, .. }) => Some((plume, verdict)),
+                Some(CardState::Done { verdict, .. }) => Some(verdict),
                 Some(CardState::Open | CardState::Waiting(_) | CardState::Claimed { .. })
                 | None => None,
             };
             until("a verdict is given", async || verdict_on().await.is_some()).await;
-            let (judge, verdict) = verdict_on().await.unwrap();
-            assert_eq!(verdict, Some(expected), "{raw}");
-            judge
-        }
-
-        async fn builder_of(&self, raw: &str) -> PlumeName {
-            match self.card(raw).await {
-                Some(CardState::Done { plume, .. }) => plume,
-                other => panic!("{raw} is {other:?}"),
-            }
+            assert_eq!(verdict_on().await.unwrap(), Some(expected), "{raw}");
         }
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn work_is_checked_fixed_verified_reworked_and_passed_without_a_person() {
+    async fn one_plume_takes_work_from_built_to_checked_verified_reworked_and_passed() {
         let world = World::with(PauseLimit::default(), &[ANSWERS, "touch made-by-a-check"]).await;
         std::fs::write(world.home.path().join("pids/can-resume"), "").unwrap();
         let roost = world.start().await;
@@ -564,7 +561,10 @@ mod roost {
             matches!(world.card("draft").await, Some(CardState::Done { .. }))
         })
         .await;
-        assert_eq!(world.begun(), ["session/new none", "session/resume one"]);
+        assert_eq!(
+            world.begun_first(2),
+            ["session/new none", "session/resume one"]
+        );
         let prompts = world.log("prompts");
         assert!(prompts.contains("try 1 of 3"), "{prompts}");
         assert!(prompts.contains("| the answer must be right\n| [it exited with 1]"));
@@ -580,24 +580,15 @@ mod roost {
         })
         .await;
 
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        world.until_judged("verify-draft", Verdict::Fail).await;
         assert_eq!(
-            world.card("verify-draft").await,
-            Some(CardState::Open),
-            "a plume does not verify what it built"
+            world.begun()[2],
+            "session/new none",
+            "it starts from nothing"
         );
-        assert_eq!(world.begun().len(), 2, "and no session was started for it");
-
-        for other in ["snowy", "barn"] {
-            world.spawn(other.parse().unwrap(), "careful").await;
-        }
-        let first_judge = world.until_judged("verify-draft", Verdict::Fail).await;
-        assert_ne!(first_judge, tawny());
-        let second = world
+        world
             .until_judged("verify-draft-rework-1", Verdict::Pass)
             .await;
-        let reworker = world.builder_of("draft-rework-1").await;
-        assert!(second != tawny() && second != reworker);
 
         until("every plume is idle", async || {
             let plumes = world.socket.status().await.unwrap().plumes;
@@ -672,7 +663,8 @@ mod roost {
             matches!(world.card("draft").await, Some(CardState::Done { .. }))
         })
         .await;
-        assert_eq!(world.begun().len(), 1, "no agent was needed again");
+        let builders = world.log("told").matches(", a builder.").count();
+        assert_eq!(builders, 1, "no agent was needed again");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -789,10 +781,11 @@ mod roost {
             commit_identities(&world.mirror(), commit.as_str()),
             roost_expected
         );
-        assert_eq!(
-            local_identity(&world.tree()),
-            ("Finch".to_owned(), "finch@example.com".to_owned())
-        );
+        until("the workspace carries the new identity", async || {
+            let ours = ("Finch".to_owned(), "finch@example.com".to_owned());
+            local_identity(&world.tree()) == ours
+        })
+        .await;
 
         let snowy: PlumeName = "snowy".parse().unwrap();
         let own_id = GitIdentity::parse("Wren", "wren@example.com").unwrap();

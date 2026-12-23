@@ -43,6 +43,7 @@ mod sessions {
                 install: "install fake".to_owned(),
                 login: "log in to fake".to_owned(),
                 build_env: Vec::new(),
+                env: Vec::new(),
             },
             workspace: workspace.path().to_owned(),
             mcp_servers: vec![McpServer {
@@ -189,6 +190,31 @@ mod sessions {
             let environment = read_to_string(workspace.path().join("environment")).unwrap();
             let has_it = environment.lines().any(|line| line == writable_git);
             assert_eq!(has_it, builds, "{environment}");
+        }
+    }
+
+    #[tokio::test]
+    async fn no_session_keeps_notes_that_a_later_verifier_would_start_with() {
+        let claude = shipped_definitions()
+            .unwrap()
+            .into_iter()
+            .find(|harness| harness.name == "claude")
+            .unwrap();
+        for builds in [true, false] {
+            let workspace = TempDir::new().unwrap();
+            let mut launch = launch(&workspace, &["environment"]);
+            launch.harness.env = claude.env.clone();
+            launch.builds = builds;
+            let session = start(&launch).await.unwrap();
+            session.stop().await.unwrap();
+
+            let environment = read_to_string(workspace.path().join("environment")).unwrap();
+            assert!(
+                environment
+                    .lines()
+                    .any(|line| line == "CLAUDE_CODE_DISABLE_AUTO_MEMORY=1"),
+                "{environment}"
+            );
         }
     }
 

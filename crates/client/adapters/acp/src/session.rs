@@ -90,6 +90,8 @@ impl Harness {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         with_toolchain(&mut command, &launch.toolchain);
+        let env = &launch.harness.env;
+        command.envs(env.iter().map(|var| (&var.name, &var.value)));
         if launch.builds {
             let build_env = &launch.harness.build_env;
             command.envs(build_env.iter().map(|var| (&var.name, &var.value)));
