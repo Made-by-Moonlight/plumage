@@ -55,8 +55,95 @@ class FocusGraphLayout {
     reachLinks: [],
   );
 
-  static Offset _at(Offset middle, double angle, double distance) =>
-      middle + Offset(math.cos(angle), math.sin(angle)) * distance;
+  static const double _labelHeight = 40.0;
+  static const double _labelRise = 11.0;
+
+  static double labelWidth(String name, {required bool bold}) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: name,
+        style: TextStyle(
+          fontSize: bold ? 12 : 11,
+          fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    return math.max(painter.width + 8, 24);
+  }
+
+  static void _spread(List<_Draft> drafts, List<Rect> obstacles, Size size) {
+    Rect boxOf(_Draft draft) => Rect.fromLTWH(
+      draft.offset.dx - draft.width / 2,
+      draft.offset.dy - _labelRise,
+      draft.width,
+      _labelHeight,
+    );
+    for (var round = 0; round < 200; round++) {
+      var moved = false;
+      for (var first = 0; first < drafts.length; first++) {
+        for (var second = first + 1; second < drafts.length; second++) {
+          final one = boxOf(drafts[first]).inflate(2);
+          final other = boxOf(drafts[second]).inflate(2);
+          final across = one.intersect(other);
+          if (across.width <= 0 || across.height <= 0) {
+            continue;
+          }
+          moved = true;
+          final sign = drafts[first].offset.dx <= drafts[second].offset.dx
+              ? 1.0
+              : -1.0;
+          final lift = drafts[first].offset.dy <= drafts[second].offset.dy
+              ? 1.0
+              : -1.0;
+          if (across.width < across.height) {
+            final shift = Offset(sign * (across.width / 2 + 0.5), 0);
+            drafts[first].offset -= shift;
+            drafts[second].offset += shift;
+          } else {
+            final shift = Offset(0, lift * (across.height / 2 + 0.5));
+            drafts[first].offset -= shift;
+            drafts[second].offset += shift;
+          }
+        }
+        for (final obstacle in obstacles) {
+          final across = boxOf(drafts[first]).inflate(2).intersect(obstacle);
+          if (across.width <= 0 || across.height <= 0) {
+            continue;
+          }
+          moved = true;
+          final from = boxOf(drafts[first]).center - obstacle.center;
+          if (across.width < across.height) {
+            drafts[first].offset += Offset(
+              (from.dx >= 0 ? 1 : -1) * (across.width + 0.5),
+              0,
+            );
+          } else {
+            drafts[first].offset += Offset(
+              0,
+              (from.dy >= 0 ? 1 : -1) * (across.height + 0.5),
+            );
+          }
+        }
+      }
+      for (final draft in drafts) {
+        draft.offset = Offset(
+          draft.offset.dx.clamp(
+            draft.width / 2 + 6,
+            size.width - draft.width / 2 - 6,
+          ),
+          draft.offset.dy.clamp(
+            _labelRise + 6,
+            size.height - _labelHeight + _labelRise - 6,
+          ),
+        );
+      }
+      if (!moved) {
+        break;
+      }
+    }
+  }
 
   static FocusGraphLayout compute({
     required FocusDto focus,
@@ -64,6 +151,7 @@ class FocusGraphLayout {
     required LineageDto? lineage,
     required Size size,
     required Map<String, Offset> neighbourOffsets,
+    List<Rect> obstacles = const [],
   }) {
     if (board == null || lineage == null) {
       return empty;
@@ -77,102 +165,131 @@ class FocusGraphLayout {
         .where((item) => cards[item.name]?.tags.contains(tag) ?? false)
         .toList();
     final middle = Offset(size.width / 2, size.height / 2);
-    final reach = math.min(size.width, size.height) / 2;
+    final halfWidth = math.max(size.width / 2 - 70, 40.0);
+    final halfHeight = math.max(size.height / 2 - 50, 40.0);
+    Offset at(double angle, double share) =>
+        middle +
+        Offset(
+          math.cos(angle) * halfWidth * share,
+          math.sin(angle) * halfHeight * share,
+        );
     final groups = <String?, List<LineageItemDto>>{};
     for (final item in inArea) {
       groups.putIfAbsent(item.decision, () => []).add(item);
     }
     final keys = groups.keys.toList()
       ..sort((a, b) => (a ?? '~').compareTo(b ?? '~'));
+    double weight(String? key) => [
+      for (final item in groups[key]!)
+        1.0 +
+            item.verifications.length * 0.6 +
+            (cards[item.name]?.holder == null ? 0.0 : 0.4),
+    ].fold(0.0, (sum, one) => sum + one);
+    final total = keys.fold(0.0, (sum, key) => sum + weight(key));
+    final drafts = <_Draft>[];
+    var cursor = -math.pi / 2;
+    for (final key in keys) {
+      final sector = 2 * math.pi * weight(key) / total;
+      final start = cursor;
+      cursor += sector;
+      final members = groups[key]!;
+      int? anchor;
+      if (key != null) {
+        anchor = drafts.length;
+        drafts.add(
+          _Draft(
+            FocusPieceKind.decision,
+            key,
+            null,
+            at(start + sector / 2, 0.36),
+            null,
+          ),
+        );
+      }
+      var used = start;
+      for (var index = 0; index < members.length; index++) {
+        final item = members[index];
+        final share =
+            1.0 +
+            item.verifications.length * 0.6 +
+            (cards[item.name]?.holder == null ? 0.0 : 0.4);
+        final span = sector * share / weight(key);
+        final angle = used + span / 2;
+        used += span;
+        final ring = index.isEven ? 0.62 : 0.74;
+        final workAt = drafts.length;
+        drafts.add(
+          _Draft(
+            FocusPieceKind.work,
+            item.name,
+            item.status,
+            at(angle, ring),
+            anchor,
+          ),
+        );
+        final checks = [
+          for (final name in item.verifications)
+            lineage.verifications.where((one) => one.name == name).firstOrNull,
+        ].whereType<LineageItemDto>().toList();
+        for (var check = 0; check < checks.length; check++) {
+          final fan = span * 0.3 * (check - (checks.length - 1) / 2);
+          drafts.add(
+            _Draft(
+              FocusPieceKind.verification,
+              checks[check].name,
+              checks[check].status,
+              at(angle + fan + span * 0.12, 0.92),
+              workAt,
+            ),
+          );
+        }
+        final holder = cards[item.name]?.holder;
+        if (holder != null) {
+          drafts.add(
+            _Draft(
+              FocusPieceKind.plume,
+              holder,
+              null,
+              at(angle - span * 0.3, 0.98),
+              workAt,
+            ),
+          );
+        }
+      }
+    }
+    _spread(drafts, obstacles, size);
     final pieces = <FocusPiece>[];
     final decisionLinks = <FocusPieceLink>[];
     final workLinks = <FocusPieceLink>[];
     final verificationLinks = <FocusPieceLink>[];
     final plumeLinks = <FocusPieceLink>[];
     final reachLinks = <FocusPieceLink>[];
-    final sector = 2 * math.pi / math.max(keys.length, 1);
-    for (var index = 0; index < keys.length; index++) {
-      final key = keys[index];
-      final angle = -math.pi / 2 + sector * (index + 0.5);
-      var anchor = middle;
-      if (key != null) {
-        anchor = _at(middle, angle, reach * 0.4);
-        pieces.add(
-          FocusPiece(
-            kind: FocusPieceKind.decision,
-            name: key,
-            status: null,
-            offset: anchor,
-          ),
-        );
-        decisionLinks.add(FocusPieceLink(from: middle, to: anchor));
-      }
-      final members = groups[key]!;
-      final spread = math.min(sector * 0.55, 0.55 * members.length);
-      for (var at = 0; at < members.length; at++) {
-        final item = members[at];
-        final lean = members.length == 1
-            ? 0.0
-            : spread * (at / (members.length - 1) - 0.5);
-        final ring = reach * (at.isEven ? 0.62 : 0.72);
-        final placed = _at(middle, angle + lean, ring);
-        pieces.add(
-          FocusPiece(
-            kind: FocusPieceKind.work,
-            name: item.name,
-            status: item.status,
-            offset: placed,
-          ),
-        );
-        workLinks.add(FocusPieceLink(from: anchor, to: placed));
-        for (var check = 0; check < item.verifications.length; check++) {
-          final name = item.verifications[check];
-          final checked = lineage.verifications
-              .where((one) => one.name == name)
-              .firstOrNull;
-          if (checked == null) {
-            continue;
+    for (final draft in drafts) {
+      pieces.add(
+        FocusPiece(
+          kind: draft.kind,
+          name: draft.name,
+          status: draft.status,
+          offset: draft.offset,
+        ),
+      );
+      final from = draft.parent == null ? middle : drafts[draft.parent!].offset;
+      final link = FocusPieceLink(from: from, to: draft.offset);
+      switch (draft.kind) {
+        case FocusPieceKind.decision:
+          decisionLinks.add(link);
+        case FocusPieceKind.work:
+          workLinks.add(link);
+          for (final other in cards[draft.name]?.tags ?? const <String>[]) {
+            final far = neighbourOffsets[other];
+            if (far != null) {
+              reachLinks.add(FocusPieceLink(from: draft.offset, to: far));
+            }
           }
-          final fan = 0.26 * (check - (item.verifications.length - 1) / 2);
-          final spot = _at(
-            middle,
-            angle + lean * 1.25 + fan,
-            ring + reach * 0.1,
-          );
-          pieces.add(
-            FocusPiece(
-              kind: FocusPieceKind.verification,
-              name: name,
-              status: checked.status,
-              offset: spot,
-            ),
-          );
-          verificationLinks.add(FocusPieceLink(from: placed, to: spot));
-        }
-        final holder = cards[item.name]?.holder;
-        if (holder != null) {
-          final spot = _at(
-            middle,
-            angle + lean * 1.1 - 0.2,
-            ring + reach * 0.16,
-          );
-          pieces.add(
-            FocusPiece(
-              kind: FocusPieceKind.plume,
-              name: holder,
-              status: null,
-              offset: spot,
-            ),
-          );
-          plumeLinks.add(FocusPieceLink(from: placed, to: spot));
-        }
-        final others = cards[item.name]?.tags ?? const <String>[];
-        for (final other in others) {
-          final far = neighbourOffsets[other];
-          if (far != null) {
-            reachLinks.add(FocusPieceLink(from: placed, to: far));
-          }
-        }
+        case FocusPieceKind.verification:
+          verificationLinks.add(link);
+        case FocusPieceKind.plume:
+          plumeLinks.add(link);
       }
     }
     return FocusGraphLayout(
@@ -184,6 +301,21 @@ class FocusGraphLayout {
       reachLinks: reachLinks,
     );
   }
+}
+
+class _Draft {
+  _Draft(this.kind, this.name, this.status, this.offset, this.parent)
+    : width = FocusGraphLayout.labelWidth(
+        name,
+        bold: kind != FocusPieceKind.plume,
+      );
+
+  final FocusPieceKind kind;
+  final String name;
+  final CardStatus? status;
+  Offset offset;
+  final int? parent;
+  final double width;
 }
 
 class FocusGraphEdges extends CustomPainter {
@@ -315,10 +447,11 @@ class FocusPieceView extends StatelessWidget {
         piece.kind == FocusPieceKind.decision ||
         piece.kind == FocusPieceKind.work ||
         piece.kind == FocusPieceKind.verification;
+    final width = FocusGraphLayout.labelWidth(piece.name, bold: bold);
     return Positioned(
-      left: piece.offset.dx - 70,
-      top: piece.offset.dy - 12,
-      width: 140,
+      left: piece.offset.dx - width / 2,
+      top: piece.offset.dy - 9,
+      width: width,
       child: Semantics(
         label: '${piece.kind.name} ${piece.name}',
         child: Column(
@@ -329,7 +462,8 @@ class FocusPieceView extends StatelessWidget {
             Text(
               piece.name,
               maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+              softWrap: false,
+              overflow: TextOverflow.visible,
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: bold ? colors.text : colors.textMuted,
