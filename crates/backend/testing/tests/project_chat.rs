@@ -191,7 +191,7 @@ mod project_chat {
         ));
     }
 
-    fn decide(store: &InMemoryItemStore, why: &str) {
+    fn decide(store: &InMemoryItemStore, work: &str, why: &str) {
         let clock = clock();
         let thread = block_on(
             StartThread {
@@ -199,7 +199,7 @@ mod project_chat {
                 clock: &clock,
             }
             .run(NewThread {
-                title: Some(Title::parse("plumage").unwrap()),
+                title: Some(Title::parse(work).unwrap()),
                 tags: BTreeSet::new(),
                 repo: None,
                 reads: BTreeSet::new(),
@@ -229,7 +229,7 @@ mod project_chat {
         let store = stocked("plumage");
         let id = project("plumage");
         say(&store, &id, "store", "one");
-        decide(&store, "One chat is easier to follow.");
+        decide(&store, "store", "One chat is easier to follow.");
         let brain = brain();
 
         block_on(
@@ -242,15 +242,38 @@ mod project_chat {
         )
         .unwrap();
 
-        assert_eq!(kept_names(&brain), vec!["plumage-d1", "plumage-summary"]);
+        assert_eq!(kept_names(&brain), vec!["plumage-summary", "store-d1"]);
         let kept = block_on(brain.brain()).unwrap();
-        let decision = kept.entries[0].entry.as_ref().unwrap();
+        let decision = kept.entries[1].entry.as_ref().unwrap();
         assert_eq!(decision.kind, EntryKind::Decision);
         assert!(decision.text.as_str().contains("One chat is easier"));
         assert_eq!(block_on(store.projects()).unwrap(), Vec::new());
         assert_eq!(
             block_on(store.chat_messages(&id, None)).unwrap(),
             Vec::new()
+        );
+    }
+
+    #[test]
+    fn removing_work_keeps_its_decisions_and_a_summary() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        decide(&store, "store", "One chat is easier to follow.");
+        let brain = brain();
+
+        block_on(
+            RemoveWork {
+                store: &store,
+                brain: &brain,
+                clock: &clock(),
+            }
+            .run(&id, &work_id("store"), &keeping()),
+        )
+        .unwrap();
+
+        assert_eq!(
+            kept_names(&brain),
+            vec!["plumage-store-summary", "store-d1"]
         );
     }
 
@@ -275,7 +298,7 @@ mod project_chat {
     #[test]
     fn what_the_brain_refuses_leaves_the_project_in_place() {
         let store = stocked("plumage");
-        decide(&store, &"Long reasons. ".repeat(60));
+        decide(&store, "store", &"Long reasons. ".repeat(60));
         let brain = brain();
         let remove = RemoveProject {
             store: &store,
@@ -308,7 +331,7 @@ mod project_chat {
         ));
 
         let store = stocked("plumage");
-        decide(&store, &"w".repeat(9_999));
+        decide(&store, "store", &"w".repeat(9_999));
         assert!(matches!(
             block_on(
                 RemoveProject {
