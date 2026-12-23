@@ -6,7 +6,7 @@ enum Section {
   design('Design', RailGlyph.design),
   board('Board', RailGlyph.board),
   brain('Brains', RailGlyph.brain),
-  theme('Theme', RailGlyph.theme);
+  settings('Settings', RailGlyph.settings);
 
   const Section(this.label, this.glyph);
 
@@ -46,21 +46,23 @@ class Rail extends StatelessWidget {
         children: [
           const PlumageLogo(),
           const SizedBox(height: 14),
-          for (final section in Section.values) ...[
-            RailLink(
-              section: section,
-              isSelected: section == selected,
-              waiting: switch (section) {
-                Section.atlas => 0,
-                Section.design => designQuestions,
-                Section.board => 0,
-                Section.brain => 0,
-                Section.theme => 0,
-              },
-              onTap: () => onSelect(section),
-            ),
-            const SizedBox(height: 6),
-          ],
+          for (final section in Section.values)
+            if (section != Section.settings) ...[
+              RailLink(
+                section: section,
+                isSelected: section == selected,
+                waiting: section == Section.design ? designQuestions : 0,
+                onTap: () => onSelect(section),
+              ),
+              const SizedBox(height: 6),
+            ],
+          const Spacer(),
+          RailLink(
+            section: Section.settings,
+            isSelected: selected == Section.settings,
+            waiting: 0,
+            onTap: () => onSelect(Section.settings),
+          ),
         ],
       ),
     );

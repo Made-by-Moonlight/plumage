@@ -10,13 +10,29 @@ Future<void> openSettings(WidgetTester tester, FakePricesDesk desk) async {
   await tester.pumpWidget(app(pricesDesk: desk));
   await tester.tap(
     find.byWidgetPredicate(
-      (one) => one is RailLink && one.section == Section.theme,
+      (one) => one is RailLink && one.section == Section.settings,
     ),
   );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Prices'));
   await tester.pumpAndSettle();
 }
 
 void main() {
+  testWidgets('changes the theme from Settings', (tester) async {
+    await tester.pumpWidget(app(pricesDesk: FakePricesDesk()));
+    await tester.tap(
+      find.byWidgetPredicate(
+        (one) => one is RailLink && one.section == Section.settings,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Night, in use'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('theme-daylight')));
+    await tester.pumpAndSettle();
+    expect(find.text('Daylight, in use'), findsOneWidget);
+  });
+
   test('tells a price in words, leaving out a kind of token with no price', () {
     expect(
       priceWords(FakePricesDesk.sonnet),
@@ -78,6 +94,7 @@ void main() {
     final desk = FakePricesDesk();
     await openSettings(tester, desk);
 
+    await tester.ensureVisible(find.byKey(const Key('add-price')));
     await tester.tap(find.byKey(const Key('add-price')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('price-model')), 'gpt');
