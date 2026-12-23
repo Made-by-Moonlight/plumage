@@ -12,7 +12,7 @@ use tonic::codegen::http::{Request, Response};
 use tower::{Layer, Service};
 
 const LAPSE_CHECK: Duration = Duration::from_secs(30);
-const READS: [&str; 3] = ["List", "Get", "Watch"];
+const READS: [&str; 4] = ["List", "Get", "Watch", "Read"];
 
 pub type Watching =
     Pin<Box<dyn tokio_stream::Stream<Item = Result<pb::WatchBoardResponse, tonic::Status>> + Send>>;

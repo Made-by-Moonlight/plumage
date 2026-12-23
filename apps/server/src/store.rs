@@ -1,12 +1,14 @@
 use plumage_backend_app::{
-    Change, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Detail, InsertError, ItemStore, ItemStoreError,
+    PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
+    UpdateError, UsageStore, WorkAsked,
 };
 use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsage};
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    DesignerSeen, ItemName, PlumeName, PlumePresence, QuestionId, ThreadId, UnixMillis,
+    ChatMessage, DesignerSeen, ItemName, PlumeName, PlumePresence, Project, ProjectId, QuestionId,
+    ThreadId, UnixMillis, Work, WorkId,
 };
 
 pub enum AnyStore {
@@ -248,6 +250,79 @@ impl ThreadStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.designers().await,
             AnyStore::Postgres(store) => store.designers().await,
+        }
+    }
+}
+
+impl ChatStore for AnyStore {
+    async fn projects(&self) -> Result<Vec<Project>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.projects().await,
+            AnyStore::Postgres(store) => store.projects().await,
+        }
+    }
+
+    async fn project_work(&self, project: &ProjectId) -> Result<Vec<Work>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.project_work(project).await,
+            AnyStore::Postgres(store) => store.project_work(project).await,
+        }
+    }
+
+    async fn chat_messages(
+        &self,
+        project: &ProjectId,
+        only: Option<&WorkId>,
+    ) -> Result<Vec<ChatMessage>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.chat_messages(project, only).await,
+            AnyStore::Postgres(store) => store.chat_messages(project, only).await,
+        }
+    }
+
+    async fn add_project(&self, project: &Project) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_project(project).await,
+            AnyStore::Postgres(store) => store.add_project(project).await,
+        }
+    }
+
+    async fn add_work(&self, work: &Work) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.add_work(work).await,
+            AnyStore::Postgres(store) => store.add_work(work).await,
+        }
+    }
+
+    async fn replace_work(&self, work: &Work) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.replace_work(work).await,
+            AnyStore::Postgres(store) => store.replace_work(work).await,
+        }
+    }
+
+    async fn file_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.file_message(project, message).await,
+            AnyStore::Postgres(store) => store.file_message(project, message).await,
+        }
+    }
+
+    async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.remove_work(project, work).await,
+            AnyStore::Postgres(store) => store.remove_work(project, work).await,
+        }
+    }
+
+    async fn remove_project(&self, project: &ProjectId) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.remove_project(project).await,
+            AnyStore::Postgres(store) => store.remove_project(project).await,
         }
     }
 }

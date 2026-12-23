@@ -13,6 +13,7 @@ use plumage_backend_app::{
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
     SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
+use plumage_backend_app::{ReadProjectError, RemoveProjectError, SayInProjectError};
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -728,6 +729,45 @@ fn unknown_need(item: &ItemName, message: String) -> Status {
         item.to_string(),
         message,
     )
+}
+
+fn no_project(message: String) -> Status {
+    status(Code::NotFound, ErrorReason::ProjectNotFound, message)
+}
+
+fn no_work(message: String) -> Status {
+    status(Code::NotFound, ErrorReason::WorkNotFound, message)
+}
+
+pub fn read_project(error: &ReadProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadProjectError::UnknownProject => no_project(message),
+        ReadProjectError::UnknownWork => no_work(message),
+        ReadProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn say_in_project(error: &SayInProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        SayInProjectError::UnknownProject => no_project(message),
+        SayInProjectError::UnknownWork => no_work(message),
+        SayInProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn remove_project(error: &RemoveProjectError) -> Status {
+    let message = error.to_string();
+    match error {
+        RemoveProjectError::UnknownProject => no_project(message),
+        RemoveProjectError::UnknownWork => no_work(message),
+        RemoveProjectError::Unnameable(_) | RemoveProjectError::Unwordable(_) => {
+            status(Code::FailedPrecondition, ErrorReason::InvalidField, message)
+        }
+        RemoveProjectError::Brain(error) => write_brain(error),
+        RemoveProjectError::Unavailable(fault) => unavailable(fault),
+    }
 }
 
 pub fn list_threads(error: &ListThreadsError) -> Status {

@@ -3,6 +3,7 @@ mod brain;
 mod changes;
 mod clock;
 mod design;
+mod project;
 mod status;
 mod store;
 mod tracker;
@@ -11,13 +12,14 @@ mod wire;
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    BrainStore, Clock, Embedder, ItemStore, OpenQuestionThreads, OpenQuestionThreadsError,
-    PresenceStore, ThreadStore, Tracker, UsageStore, VectorCache,
+    BrainStore, ChatStore, Clock, Embedder, ItemStore, OpenQuestionThreads,
+    OpenQuestionThreadsError, PresenceStore, ThreadStore, Tracker, UsageStore, VectorCache,
 };
 use plumage_backend_domain::{ClaimLimits, DefaultChecks};
 use plumage_protocol::board::v1::board_service_server::BoardServiceServer;
 use plumage_protocol::brain::v1::brain_service_server::BrainServiceServer;
 use plumage_protocol::design::v1::design_service_server::DesignServiceServer;
+use plumage_protocol::project::v1::project_service_server::ProjectServiceServer;
 use tonic::transport::server::TcpIncoming;
 
 use changes::{Announcing, Changes};
@@ -26,6 +28,7 @@ pub use board::BoardHandler;
 pub use brain::{BrainHandler, MemoryBrain, NoVectorCache, OptionalEmbedder};
 pub use clock::SystemClock;
 pub use design::DesignHandler;
+pub use project::ProjectHandler;
 pub use store::{AnyStore, OpenStoreError};
 pub use tracker::{IssueTrackers, UnconfiguredTracker};
 
@@ -44,7 +47,7 @@ pub async fn serve<S, C, T>(
     default_checks: DefaultChecks,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -74,7 +77,7 @@ pub async fn serve_with_brain<S, C, T, B, E, V>(
     brain: BrainServices<B, E, V>,
 ) -> Result<(), tonic::transport::Error>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
     B: BrainStore + 'static,
@@ -105,10 +108,16 @@ where
         default_checks.clone(),
         limits.lease,
     );
+    let brain_store = Arc::new(brain.store);
+    let project = ProjectHandler::new(
+        Arc::clone(&store),
+        Arc::clone(&clock),
+        Arc::clone(&brain_store),
+    );
     let brain_handler = BrainHandler::new(
         Arc::clone(&store),
         Arc::clone(&clock),
-        Arc::new(brain.store),
+        brain_store,
         Arc::new(brain.embedder),
         Arc::new(brain.vectors),
     );
@@ -124,6 +133,7 @@ where
             changes,
         )))
         .add_service(DesignServiceServer::new(design))
+        .add_service(ProjectServiceServer::new(project))
         .add_service(BrainServiceServer::new(brain_handler))
         .serve_with_incoming(incoming)
         .await

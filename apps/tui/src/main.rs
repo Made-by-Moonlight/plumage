@@ -4,6 +4,7 @@ mod detail;
 mod interactive;
 mod markdown;
 mod plumes;
+mod project;
 mod questions;
 mod theme;
 mod view;
@@ -18,8 +19,8 @@ use plumage_client_app::parse_dollars;
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, DecisionId, ItemLevel, ItemName, Line, Micros, Outcome,
-    PlumeName, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag, ThreadId,
-    Verdict,
+    PlumeName, ProjectId, ProposalId, Prose, QuestionId, ReleaseReason, Remark, RepoName, Tag,
+    ThreadId, Verdict, WorkId,
 };
 
 #[derive(Debug, Parser)]
@@ -535,8 +536,63 @@ enum DesignCommand {
     },
 }
 
+#[derive(Debug, ClapArgs)]
+struct KeepingArgs {
+    #[arg(long, help = "The repo the brain entries of what is kept are about")]
+    repo: RepoName,
+    #[arg(long, help = "The full id of the commit that confirms what is kept")]
+    commit: CommitId,
+    #[arg(long, help = "The item the removal is on behalf of")]
+    item: ItemName,
+    #[arg(long, default_value = "plumage-cli", help = "The model to record")]
+    model: Line,
+    #[arg(long = "as", help = AS_PERSON)]
+    person: Option<PlumeName>,
+}
+
+#[derive(Debug, Subcommand)]
+enum ProjectCommand {
+    #[command(
+        about = "Print a project's open work with the questions waiting, and its chat, whole or \
+                 of one piece of work."
+    )]
+    Project {
+        project: ProjectId,
+        #[arg(long, help = "Print only the chat of this piece of work")]
+        work: Option<WorkId>,
+    },
+    #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
+    SayInProject {
+        project: ProjectId,
+        work: WorkId,
+        text: Prose,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
+    )]
+    RemoveWork {
+        project: ProjectId,
+        work: WorkId,
+        #[command(flatten)]
+        keeping: KeepingArgs,
+    },
+    #[command(
+        about = "Remove a project with its work and chat; its decisions and a summary of it go to \
+                 the brain first."
+    )]
+    RemoveProject {
+        project: ProjectId,
+        #[command(flatten)]
+        keeping: KeepingArgs,
+    },
+}
+
 #[derive(Debug, Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Project(ProjectCommand),
     #[command(flatten)]
     Board(BoardCommand),
     #[command(flatten)]
@@ -826,6 +882,10 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
                 .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)))
                 .map(|home| RoostSocket::of(&home));
             return Ok(runtime.block_on(design::run(&api, roost.as_ref(), command)));
+        }
+        Some(Command::Project(command)) => {
+            let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
+            return Ok(runtime.block_on(project::run(&api, command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
