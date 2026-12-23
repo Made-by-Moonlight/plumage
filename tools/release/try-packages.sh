@@ -61,13 +61,13 @@ sums() { find "$(brew --prefix)/opt/plumage-$1/libexec/" -type f -exec shasum -a
 
 installed_before=$(brew list --formula -1)
 trap clean_up EXIT
-version=$(basename "$dist"/plumage-[0-9]*-aarch64-apple-darwin.tar.gz | cut -d- -f2)
+version=$(basename "$dist"/plumage-[0-9]*-x86_64-unknown-linux-gnu.tar.gz | cut -d- -f2)
 tapped=$taps/${tap/\//\/homebrew-}
 release=$(mktemp -d)/v$version
 mkdir -p "$tapped/scripts" "$release"
-cp "$dist"/*.tar.gz "$dist"/*.zip "$release/"
+find "$dist" -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} "$release/" \;
 cp "$generator" "$tapped/scripts/"
-(cd "$release" && shasum -a 256 -- *.tar.gz *.zip) > "$tapped/SHA256SUMS"
+(cd "$release" && shasum -a 256 -- *) > "$tapped/SHA256SUMS"
 python3 "$tapped/scripts/write-plumage.py" "$version" "$tapped/SHA256SUMS" --url "file://${release%/*}/v#{version}" --tap "$tap"
 
 brew trust "$tap"

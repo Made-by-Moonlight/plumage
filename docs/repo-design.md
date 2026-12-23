@@ -318,6 +318,11 @@ CI (GitHub Actions): `jdx/mise-action` installs the pinned toolchain, then
 both; server and worker on Linux only). Branch protection on `main` requires
 it to pass.
 
+Pull requests and tags build, try and publish packages for Linux only. A person
+starts the `release-macos` workflow with a published version to build and try it
+on a Mac and add its files to that release. Until then Homebrew keeps Macs on
+the newest release that has them.
+
 ## 10. Prose policy
 
 Agents use markdown (docs, comments, rules, skills) to write down

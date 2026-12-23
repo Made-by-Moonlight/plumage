@@ -1,0 +1,115 @@
+name: release-macos
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The published release to build for macOS, such as 0.7.13
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-macos
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check that the release is published and has no files for macOS yet
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" == false ]]
+          gh release download "v$VERSION" --pattern SHA256SUMS
+          if grep apple-darwin SHA256SUMS; then
+            echo "::error::v$VERSION already has files for macOS"
+            exit 1
+          fi
+
+  macos:
+    needs: check-release
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01
+        with:
+          install_args: just protoc flutter
+          cache: false
+      - run: just package aarch64-apple-darwin
+      - run: just package-app
+      - name: Run the tray for 10 seconds
+        run: tools/release/run-tray-on-mac.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos
+          path: target/dist/
+          if-no-files-found: error
+
+  try:
+    needs: macos
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v${{ inputs.version }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: Made-by-Moonlight/homebrew-tap
+          ref: 6820b9e89d90308153d573c86cf7a6cc1c9c0d60
+          path: target/tap
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos
+          path: target/dist
+      - name: Add the files that are published already
+        run: gh release download "v$VERSION" --pattern '*.tar.gz' --dir target/dist
+      - name: Install and run the packages with Homebrew
+        run: |
+          set -euo pipefail
+          for tap in $(brew tap); do [[ $tap == homebrew/* ]] || brew untap --force "$tap"; done
+          brew update --quiet
+          tools/release/try-packages.sh target/dist target/tap
+
+  publish:
+    needs: try
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos
+          path: dist
+      - name: Add the files to the release, and then their checksums
+        run: |
+          set -euo pipefail
+          files=("plumage-$VERSION-aarch64-apple-darwin.tar.gz" Plumage.app.zip)
+          gh release download "v$VERSION" --pattern SHA256SUMS --dir published
+          (cd dist && sha256sum "${files[@]}") | cat published/SHA256SUMS - > SHA256SUMS
+          (cd dist && gh release upload "v$VERSION" --clobber "${files[@]}")
+          gh release upload "v$VERSION" --clobber SHA256SUMS
+          gh release download "v$VERSION" --dir uploaded
+          (cd uploaded && sha256sum --strict --check SHA256SUMS && cmp SHA256SUMS ../SHA256SUMS)
