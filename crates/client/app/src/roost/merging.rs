@@ -110,16 +110,29 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) async fn land(
         &mut self,
         repo: &RepoSource,
-        commit: &CommitId,
+        verified: &CommitId,
         pull: &PullRequest,
     ) -> Result<Landing, Trouble> {
         if pull.merged {
             return Ok(Landing::Merged(pull.merge_commit.clone()));
         }
-        let commit = if self.brought_up_to_date(commit) {
+        let commit = if self.brought_up_to_date(verified) && pull.head != *verified {
+            let only_updated = self
+                .ports
+                .workspaces()
+                .only_brings_in_default(repo, verified, &pull.head)
+                .await
+                .map_err(merging)?;
+            if !only_updated {
+                return Ok(Landing::Blocked(format!(
+                    "the branch of pull request #{} moved on to {} with more than the default \
+                     branch since {verified} was verified",
+                    pull.number, pull.head
+                )));
+            }
             &pull.head
         } else {
-            commit
+            verified
         };
         let changes = self
             .ports
@@ -169,13 +182,15 @@ impl<P: RoostPorts> Keeper<P> {
                 files.join(", ")
             )));
         }
-        self.merge_by_rebase_or_squash(repo, pull, commit).await
+        self.merge_by_rebase_or_squash(repo, pull, verified, commit)
+            .await
     }
 
     async fn merge_by_rebase_or_squash(
         &mut self,
         repo: &RepoSource,
         pull: &PullRequest,
+        verified: &CommitId,
         commit: &CommitId,
     ) -> Result<Landing, Trouble> {
         let mut merged = self
@@ -217,7 +232,7 @@ impl<P: RoostPorts> Keeper<P> {
                     .to_owned(),
             )),
             Err(MergeError::Behind) => {
-                self.updated = Some(commit.clone());
+                self.updated = Some(verified.clone());
                 Ok(Landing::Waiting)
             }
             Err(MergeError::Computing) => Ok(Landing::Waiting),

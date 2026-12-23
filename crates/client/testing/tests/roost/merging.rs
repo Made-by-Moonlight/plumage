@@ -219,6 +219,62 @@ fn a_branch_that_was_behind_is_merged_at_its_updated_head_once_its_checks_pass()
 }
 
 #[test]
+fn a_branch_that_falls_behind_twice_is_still_merged_at_its_last_head() {
+    let world = World::with_item("a");
+    let first = behind_until_updated(&world);
+    let second = world
+        .0
+        .workspaces
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated again")
+        .unwrap();
+    world.0.forge.fall_behind_on_next_merge(&second);
+    world.0.forge.report_ci(&first, CiState::Passed);
+    world.0.forge.report_ci(&second, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, second);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_head_with_more_than_the_default_branch_since_the_update_is_not_merged() {
+    let world = World::with_item("a");
+    let verified = world.built_by_someone_else();
+    let sneaked = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.fall_behind_on_next_merge(&sneaked);
+    world.0.forge.report_ci(&sneaked, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("more than the default branch"),
+        "{:?}",
+        world.record().notices
+    );
+}
+
+#[test]
+fn a_head_the_copy_of_the_repo_has_not_fetched_yet_is_fetched_to_be_read() {
+    let world = World::with_item("a");
+    let updated = behind_until_updated(&world);
+    world.0.forge.report_ci(&updated, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
+
+#[test]
 fn files_the_repo_guards_are_left_for_a_person_to_merge() {
     let world = World::with_item("a");
     world.built_by_someone_else();
