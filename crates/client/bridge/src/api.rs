@@ -3,6 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod brain;
+pub mod project;
 
 use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;

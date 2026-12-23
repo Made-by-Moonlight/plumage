@@ -76,6 +76,14 @@ pub enum WireError {
     OtherReason(String),
     #[error("the response has no thread")]
     MissingThread,
+    #[error("the response has no project")]
+    MissingProject,
+    #[error("a piece of work is missing")]
+    MissingWork,
+    #[error("the response has no message")]
+    MissingMessage,
+    #[error("work state {0} is not one this client knows")]
+    UnknownWorkState(i32),
     #[error("the response has no decision")]
     MissingDecision,
     #[error("decision {decision:?} has no wording")]

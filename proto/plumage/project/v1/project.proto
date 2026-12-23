@@ -1,0 +1,107 @@
+syntax = "proto3";
+
+package plumage.project.v1;
+
+import "plumage/board/v1/board.proto";
+
+// What people are building and the one chat each project has. Every message is filed under a piece
+// of work of the project.
+service ProjectService {
+  // A project's open work, each with the question of a plume that waits on a person for it, and its
+  // chat, whole or of one piece of work.
+  rpc ReadProject(ReadProjectRequest) returns (ReadProjectResponse);
+  // Says something in a project's chat, filed under one of its pieces of work.
+  rpc SayInProject(SayInProjectRequest) returns (SayInProjectResponse);
+  // Removes a piece of work with its messages, after a summary of it is written to the brain. If the
+  // brain refuses, nothing is removed.
+  rpc RemoveWork(RemoveWorkRequest) returns (RemoveWorkResponse);
+  // Removes a project with its work and chat, after its decisions and a summary of it are written to
+  // the brain. If the brain refuses, nothing is removed.
+  rpc RemoveProject(RemoveProjectRequest) returns (RemoveProjectResponse);
+}
+
+enum WorkState {
+  WORK_STATE_UNSPECIFIED = 0;
+  WORK_STATE_OPEN = 1;
+  WORK_STATE_DONE = 2;
+}
+
+message Project {
+  string id = 1;
+  string title = 2;
+  int64 created_at_ms = 3;
+}
+
+message Work {
+  string id = 1;
+  string project = 2;
+  // What the chat shows beside its messages.
+  string label = 3;
+  WorkState state = 4;
+  // The id of the question of a plume that waits for a person's answer. Empty if none does.
+  string waiting = 5;
+}
+
+message ChatMessage {
+  string work = 1;
+  string by = 2;
+  int64 at_ms = 3;
+  string text = 4;
+}
+
+message OpenWork {
+  Work work = 1;
+  // Not set unless a plume waits on a person for this work.
+  plumage.board.v1.AskedQuestion asked = 2;
+}
+
+// Where and as whom what a removal keeps is written to the brain.
+message Keeping {
+  string repo = 1;
+  // The commit that confirms what is kept.
+  string commit = 2;
+  string plume = 3;
+  string item = 4;
+  string model = 5;
+}
+
+message ReadProjectRequest {
+  string project = 1;
+  // Not set, the chat is whole. Work that is done can be filtered by too.
+  optional string work = 2;
+}
+
+message ReadProjectResponse {
+  int64 now_ms = 1;
+  Project project = 2;
+  // In the order the work was added.
+  repeated OpenWork open = 3;
+  // Oldest first.
+  repeated ChatMessage messages = 4;
+}
+
+message SayInProjectRequest {
+  string project = 1;
+  string work = 2;
+  string by = 3;
+  string text = 4;
+}
+
+message SayInProjectResponse {
+  ChatMessage message = 1;
+}
+
+message RemoveWorkRequest {
+  string project = 1;
+  string work = 2;
+  Keeping keeping = 3;
+}
+
+message RemoveWorkResponse {}
+
+message RemoveProjectRequest {
+  string project = 1;
+  Keeping keeping = 2;
+}
+
+message RemoveProjectResponse {}

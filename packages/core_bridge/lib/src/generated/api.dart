@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import 'api/brain.dart';
+import 'api/project.dart';
 import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
@@ -103,9 +104,22 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<QuestionsDto> questions();
 
+  Future<ProjectDto> readProject({required String project, String? only});
+
   Future<String> recordDecision({
     required String thread,
     required RulingInput ruling,
+  });
+
+  Future<void> removeProject({
+    required String project,
+    required KeepingDto keeping,
+  });
+
+  Future<void> removeWork({
+    required String project,
+    required String work,
+    required KeepingDto keeping,
   });
 
   Future<void> renameThread({required String thread, required String title});
@@ -116,6 +130,13 @@ abstract class BoardClient implements RustOpaqueInterface {
   });
 
   Future<void> say({required String thread, required String text});
+
+  Future<void> sayInProject({
+    required String project,
+    required String work,
+    required String by,
+    required String text,
+  });
 
   Future<List<String>> sendDrafts({required String thread});
 
