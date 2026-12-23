@@ -1,0 +1,39 @@
+use crate::{PlumeName, ProjectId, Prose, QuestionId, Title, UnixMillis, WorkId};
+
+/// What a person is building, with one chat for all of it. It does not fix which repos the work
+/// uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub id: ProjectId,
+    pub title: Title,
+    pub created_at: UnixMillis,
+}
+
+/// How far a piece of work has come.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkState {
+    #[default]
+    Open,
+    Done,
+}
+
+/// A piece of work of a project. Every message of the chat is filed under one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Work {
+    pub id: WorkId,
+    pub project: ProjectId,
+    /// What the chat shows beside its messages; choosing it shows only that work.
+    pub label: Title,
+    pub state: WorkState,
+    /// The question of a plume that waits for a person's answer, if one does.
+    pub waiting: Option<QuestionId>,
+}
+
+/// Something said in a project's chat, filed under the piece of work it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMessage {
+    pub work: WorkId,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    pub text: Prose,
+}

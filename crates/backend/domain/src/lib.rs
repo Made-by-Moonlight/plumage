@@ -5,6 +5,7 @@ mod brain_page;
 mod brain_search;
 mod brevity;
 mod brief;
+mod chat;
 mod cost;
 mod curation;
 mod finishing;
@@ -29,6 +30,7 @@ pub use brevity::{
     DETAILED, SHORT_QUESTION, SHORT_REPLY, TooLong, asks_for_detail, question_fits, reply_fits,
 };
 pub use brief::{Brief, DefaultChecks, Links};
+pub use chat::{Chat, ChatError, Removed};
 pub use cost::{
     DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, item_cost, plume_costs,
 };
