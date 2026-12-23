@@ -1,15 +1,8 @@
+import 'dart:math';
+
 import 'package:flutter/widgets.dart';
 
-enum RailGlyph {
-  atlas,
-  board,
-  questions,
-  design,
-  brain,
-  plumes,
-  settings,
-  theme,
-}
+enum RailGlyph { atlas, board, questions, design, brain, plumes, settings }
 
 class RailIcon extends StatelessWidget {
   const RailIcon({super.key, required this.glyph, required this.color});
@@ -49,29 +42,8 @@ class _RailPainter extends CustomPainter {
       RailGlyph.brain => _brain(),
       RailGlyph.plumes => _plumes(),
       RailGlyph.settings => _settings(),
-      RailGlyph.theme => _theme(),
     }, stroke);
-    if (glyph == RailGlyph.theme) {
-      canvas.drawPath(
-        _themeHalf(),
-        Paint()
-          ..color = color
-          ..style = PaintingStyle.fill,
-      );
-    }
   }
-
-  Path _theme() =>
-      Path()..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 8));
-
-  Path _themeHalf() => Path()
-    ..moveTo(12, 4)
-    ..arcToPoint(
-      const Offset(12, 20),
-      radius: const Radius.circular(8),
-      clockwise: false,
-    )
-    ..close();
 
   Path _atlas() => Path()
     ..addOval(Rect.fromCircle(center: const Offset(6, 7), radius: 2.5))
@@ -93,13 +65,29 @@ class _RailPainter extends CustomPainter {
     ..lineTo(14, 18)
     ..addOval(Rect.fromCircle(center: const Offset(18, 18), radius: 1.5));
 
-  Path _settings() => Path()
-    ..moveTo(5, 7)
-    ..lineTo(19, 7)
-    ..moveTo(5, 17)
-    ..lineTo(19, 17)
-    ..addOval(Rect.fromCircle(center: const Offset(9, 7), radius: 2))
-    ..addOval(Rect.fromCircle(center: const Offset(15, 17), radius: 2));
+  Path _settings() {
+    const teeth = 8;
+    const outer = 9.0;
+    const inner = 6.6;
+    const centre = Offset(12, 12);
+    final path = Path();
+    for (var step = 0; step < teeth * 4; step++) {
+      final tooth = step ~/ 4;
+      final raised = step % 4 == 1 || step % 4 == 2;
+      final angle = (tooth + (step % 4 - 1.5) * 0.17) * 2 * pi / teeth;
+      final radius = raised ? outer : inner;
+      final point = centre + Offset(cos(angle), sin(angle)) * radius;
+      if (step == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    return path
+      ..close()
+      ..addOval(Rect.fromCircle(center: centre, radius: 3));
+  }
+
   Path _brain() => Path()
     ..moveTo(5, 5.5)
     ..lineTo(11, 5.5)

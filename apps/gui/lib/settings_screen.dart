@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'theme_card.dart';
 import 'theme_choice.dart';
 
 typedef PriceTable = ({List<PriceDto>? prices, PriceFailure? failure});
@@ -87,14 +88,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          width: 240,
-          padding: const EdgeInsets.all(12),
+          width: 250,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 28),
           decoration: BoxDecoration(
             border: Border(right: BorderSide(color: colors.line)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Settings',
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
               _PartLink(
                 label: 'Theme',
                 isSelected: part == SettingsPart.theme,
@@ -143,6 +158,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: widget.onOpenPlumes,
+                    child: const Text('Plumes on this computer'),
+                  ),
+                ),
+                const SizedBox(height: 12),
                 Semantics(
                   header: true,
                   child: Text(
@@ -273,9 +296,9 @@ class _PartLink extends StatelessWidget {
             child: Text(
               label,
               style: TextStyle(
-                color: isSelected ? colors.text : colors.textMuted,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
+                color: isSelected ? colors.text : colors.text2,
+                fontSize: 14,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
               ),
             ),
           ),
@@ -293,11 +316,11 @@ class _ThemePart extends StatelessWidget {
     final colors = PlumageTheme.of(context);
     final choice = ThemeChoice.maybeOf(context);
     return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+      padding: const EdgeInsets.fromLTRB(40, 28, 40, 48),
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 720),
+          constraints: const BoxConstraints(maxWidth: 1180),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -306,31 +329,131 @@ class _ThemePart extends StatelessWidget {
                 child: Text(
                   'Theme',
                   style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 13,
+                    color: colors.text,
+                    fontSize: 26,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              for (final palette in PlumagePalette.values)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: OutlinedButton(
-                    key: Key('theme-${palette.name}'),
-                    onPressed: choice == null
-                        ? null
-                        : () => choice.onSelect(palette),
-                    child: Text(
-                      palette == choice?.palette
-                          ? '${palette.label}, in use'
-                          : palette.label,
-                    ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Text(
+                  'Pick a theme. Every colour in Plumage comes from the '
+                  'tokens below.',
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 15,
+                    height: 1.5,
                   ),
                 ),
+              ),
+              const SizedBox(height: 28),
+              LayoutBuilder(
+                builder: (context, box) {
+                  final columns = (box.maxWidth / 276).floor().clamp(1, 5);
+                  final width = (box.maxWidth - (columns - 1) * 16) / columns;
+                  return Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      for (final palette in PlumagePalette.values)
+                        SizedBox(
+                          width: width,
+                          child: KeyedSubtree(
+                            key: Key('theme-${palette.name}'),
+                            child: ThemeCard(
+                              palette: palette,
+                              isInUse: palette == choice?.palette,
+                              onSelect: choice == null
+                                  ? null
+                                  : () => choice.onSelect(palette),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 28),
+              Text(
+                'Tokens',
+                style: TextStyle(
+                  color: colors.text,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final token in _tokens(colors))
+                    _TokenSwatch(name: token.$1, color: token.$2),
+                ],
+              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  List<(String, Color)> _tokens(PlumageColors colors) => [
+    ('bg', colors.bg),
+    ('panel', colors.panel),
+    ('raised', colors.raised),
+    ('canvas', colors.canvas),
+    ('line', colors.line),
+    ('edge', colors.edge),
+    ('text', colors.text),
+    ('text-2', colors.text2),
+    ('text-muted', colors.textMuted),
+    ('accent', colors.accent),
+    ('on-accent', colors.onAccent),
+    ('work', colors.work),
+    ('verification', colors.verification),
+    ('attention', colors.attention),
+    ('decision', colors.decision),
+    ('working', colors.working),
+    ('idle', colors.idle),
+    ('lost', colors.lost),
+    ('done', colors.done),
+    ('waiting', colors.waiting),
+  ];
+}
+
+class _TokenSwatch extends StatelessWidget {
+  const _TokenSwatch({required this.name, required this.color});
+
+  final String name;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return SizedBox(
+      width: 120,
+      child: Row(
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: colors.line),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              name,
+              style: TextStyle(color: colors.text2, fontSize: 12),
+            ),
+          ),
+        ],
       ),
     );
   }

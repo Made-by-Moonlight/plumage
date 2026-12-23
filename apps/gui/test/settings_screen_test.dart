@@ -27,10 +27,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Night, in use'), findsOneWidget);
+    expect(find.text('In use'), findsOneWidget);
     await tester.tap(find.byKey(const Key('theme-daylight')));
     await tester.pumpAndSettle();
-    expect(find.text('Daylight, in use'), findsOneWidget);
+    expect(find.text('Dove'), findsOneWidget);
+    expect(find.text('In use'), findsOneWidget);
   });
 
   test('tells a price in words, leaving out a kind of token with no price', () {

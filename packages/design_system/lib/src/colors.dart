@@ -1,15 +1,24 @@
 import 'package:flutter/widgets.dart';
 
 enum PlumagePalette {
-  night('Night', PlumageColors.night),
-  daylight('Daylight', PlumageColors.daylight),
-  tawny('Tawny', PlumageColors.tawny),
-  snowy('Snowy', PlumageColors.snowy),
-  kingfisher('Kingfisher', PlumageColors.kingfisher);
+  night('Nightjar', 'Plum-indigo dark. The default.', PlumageColors.night),
+  daylight('Dove', 'Soft light for bright rooms.', PlumageColors.daylight),
+  tawny(
+    'Tawny',
+    'Warm owl-brown dark with amber accents.',
+    PlumageColors.tawny,
+  ),
+  snowy('Snowy', 'The highest-contrast light theme.', PlumageColors.snowy),
+  kingfisher(
+    'Kingfisher',
+    'Deep teal dark with orange decisions.',
+    PlumageColors.kingfisher,
+  );
 
-  const PlumagePalette(this.label, this.colors);
+  const PlumagePalette(this.label, this.description, this.colors);
 
   final String label;
+  final String description;
   final PlumageColors colors;
 }
 
