@@ -300,6 +300,27 @@ pub enum StartSessionError {
     NotRecorded(#[source] SaveRecordError),
 }
 
+impl StartSessionError {
+    /// Whether the harness itself did not work, so that another one may.
+    pub fn is_the_harness(&self) -> bool {
+        match self {
+            Self::Missing(_)
+            | Self::CannotLaunch { .. }
+            | Self::Exited { .. }
+            | Self::TimedOut
+            | Self::LoginRequired(_)
+            | Self::ModelRefused { .. }
+            | Self::ModeRefused { .. }
+            | Self::Refused(_)
+            | Self::Misbehaved(_) => true,
+            Self::BadWorkspace(_)
+            | Self::LimitNotApplied(_)
+            | Self::CannotResume
+            | Self::NotRecorded(_) => false,
+        }
+    }
+}
+
 /// A turn did not run to an end.
 #[derive(Debug, thiserror::Error)]
 pub enum PromptError {

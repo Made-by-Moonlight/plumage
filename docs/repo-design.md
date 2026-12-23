@@ -531,6 +531,11 @@ So prose is fixed and small, and enforced by `just check`:
 - A harness that fails or exits is waited for like the server. If that happens
   after `whoami`, ten times on one item, the item is given back: a harness that is
   down fails before `whoami`, so only the item itself gets this far.
+- One provider is enough. A harness that is not logged in, does not start or never
+  responds is set aside for the whole roost, for 5 minutes and up to an hour if it keeps
+  failing, and the item goes on at once on the next one in its chain. A plume waits only
+  when none works. A verification prefers a harness that did not build the work, and
+  otherwise runs on one that did, in a fresh session and never by the plume that built it.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
