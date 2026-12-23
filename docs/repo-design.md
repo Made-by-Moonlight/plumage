@@ -314,13 +314,13 @@ Every app must provide `check`, `test`, `run` and `verify`. A meta-check fails
 if one is missing.
 
 CI (GitHub Actions): `jdx/mise-action` installs the pinned toolchain, then
-`just ci` runs on `ubuntu-latest` and `macos-latest` (TUI and GUI build on
-both; server and worker on Linux only). Branch protection on `main` requires
-it to pass.
+`just ci` runs on `ubuntu-latest`. Branch protection on `main` requires it to
+pass. It runs on `macos-latest` only for a macOS release, because GitHub often
+has no such runner to give and every merge waited for one.
 
 Pull requests and tags build, try and publish packages for Linux only. A person
-starts the `release-macos` workflow with a published version to build and try it
-on a Mac and add its files to that release. Until then Homebrew keeps Macs on
+starts the `release-macos` workflow with a published version to test, build and
+try it on a Mac and add its files to that release. Until then Homebrew keeps Macs on
 the newest release that has them.
 
 ## 10. Prose policy
