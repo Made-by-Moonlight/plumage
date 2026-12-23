@@ -6,8 +6,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence, QuestionId, RepoName,
-    Thread, ThreadId, UnixMillis,
+    ChatMessage, DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence, Project,
+    ProjectId, QuestionId, RepoName, Thread, ThreadId, UnixMillis, Work, WorkId,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -286,6 +286,69 @@ pub trait ThreadStore: Send + Sync {
 
     /// Every designer plume noted, once for each repo it asked in, ordered by name and then repo.
     fn designers(&self) -> impl Future<Output = Result<Vec<DesignerSeen>, ItemStoreError>> + Send;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChatWriteError {
+    #[error("the project or piece of work exists already")]
+    AlreadyExists,
+    #[error("the project is not in the store")]
+    UnknownProject,
+    #[error("the piece of work is not in the project")]
+    UnknownWork,
+    #[error("the chat store is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// Where projects, their pieces of work and the messages filed under them live. Every adapter
+/// must pass `plumage_backend_testing::chat_store_contract`.
+pub trait ChatStore: Send + Sync {
+    /// Every project, ordered by id.
+    fn projects(&self) -> impl Future<Output = Result<Vec<Project>, ItemStoreError>> + Send;
+
+    /// The project's work in the order it was added; none for a project the store lacks.
+    fn project_work(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<Work>, ItemStoreError>> + Send;
+
+    /// The project's messages, oldest first, of one piece of work or of all of it.
+    fn chat_messages(
+        &self,
+        project: &ProjectId,
+        only: Option<&WorkId>,
+    ) -> impl Future<Output = Result<Vec<ChatMessage>, ItemStoreError>> + Send;
+
+    fn add_project(
+        &self,
+        project: &Project,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Adds work to its project, whose work must not have its id yet.
+    fn add_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Takes the place of the stored work of the same project and id.
+    fn replace_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Adds a message after the project's others, filed under work the project has.
+    fn file_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Deletes the work with its messages, in one transaction.
+    fn remove_work(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Deletes the project with its work and messages, in one transaction.
+    fn remove_project(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 }
 
 /// Remembers which plumes asked for work.

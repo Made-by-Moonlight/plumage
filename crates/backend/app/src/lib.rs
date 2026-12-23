@@ -31,7 +31,9 @@ mod ports;
 mod prices;
 mod proposals;
 mod question_threads;
+mod read_project;
 mod record_decision;
+mod remove_project;
 mod replies;
 mod report_checks;
 mod report_status;
@@ -39,6 +41,7 @@ mod report_usage;
 mod request_context;
 mod rewrite;
 mod save_progress;
+mod say_in_project;
 mod say_in_thread;
 mod search_brain;
 mod send_drafts;
@@ -84,9 +87,9 @@ pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
-    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError,
-    UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Clock, Detail, InsertError, ItemStore, ItemStoreError,
+    PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
+    TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use proposals::{
@@ -94,7 +97,9 @@ pub use proposals::{
     DiscardProposalError,
 };
 pub use question_threads::{OpenQuestionThreads, OpenQuestionThreadsError};
+pub use read_project::{OpenWork, ProjectView, ReadProject, ReadProjectError};
 pub use record_decision::{RecordDecision, RecordDecisionError};
+pub use remove_project::{Keeping, RemoveProject, RemoveProjectError, RemoveWork};
 pub use replies::{
     KeepReply, KeepReplyError, ReplyInThread, ReplyInThreadError, SwitchDesignAgent,
     SwitchDesignAgentError, TakeReply, TakeReplyError,
@@ -104,6 +109,7 @@ pub use report_status::{ReportStatus, ReportStatusError};
 pub use report_usage::{ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError};
 pub use request_context::{RequestContext, RequestContextError};
 pub use save_progress::{SaveProgress, SaveProgressError};
+pub use say_in_project::{SayInProject, SayInProjectError};
 pub use say_in_thread::{SayInThread, SayInThreadError};
 pub use search_brain::{
     Cached, Embedder, EmbedderError, Found, FoundEntries, FoundEntry, Ranking, SearchBrain,
