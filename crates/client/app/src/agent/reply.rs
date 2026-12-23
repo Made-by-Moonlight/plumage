@@ -335,7 +335,6 @@ fn answer_refused(error: BoardApiError) -> RecordAnswerError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::ContextAlreadyWanted { .. }

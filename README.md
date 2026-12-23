@@ -2,14 +2,14 @@
 
 <h1 align="center">Plumage</h1>
 
-Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by-Moonlight/ninox). Agents, called plumes, share one board of work and verification items; no plume verifies its own work, and nothing pushes or merges it yet.
+Plumage is a swarm orchestrator, a sibling to [ninox](https://github.com/Made-by-Moonlight/ninox). Agents, called plumes, share one board of work and verification items; every verification starts from nothing in a new session, and nothing pushes or merges it yet.
 
 **Agents are not sandboxed.** They can reach whatever your account can, so only give them work you trust. The server trusts whatever name a plume gives, so keep it on your own machine.
 
 ## How it works
 
-![How Plumage works: you write the design in a design thread, where a designer plume may propose and you decide. Decisions become items on the board, each linked to its decision. A plume fetches one item of work with its design: the decision, reasons and pages. It builds the item, the checks run, and a different plume verifies it against the same design: a pass is done, a fail comes back as rework. While it builds, a plume can ask a question; it comes back to you in the design, and your answer becomes part of the design the plume goes on from.](docs/diagrams/how-it-works.svg)
-*You decide what to build; plumes take it from the written design, and another plume checks the work.*
+![How Plumage works: you write the design in a design thread, where a designer plume may propose and you decide. Decisions become items on the board, each linked to its decision. A plume fetches one item of work with its design: the decision, reasons and pages. It builds the item, the checks run, and a new session that knows nothing of the build verifies it against the same design: a pass is done, a fail comes back as rework. While it builds, a plume can ask a question; it comes back to you in the design, and your answer becomes part of the design the plume goes on from.](docs/diagrams/how-it-works.svg)
+*You decide what to build; plumes take it from the written design, and a fresh session checks the work.*
 
 Each machine runs one roost, which starts the plumes as Claude, Codex, Antigravity or OpenCode sessions; one server keeps the board for all of them.
 

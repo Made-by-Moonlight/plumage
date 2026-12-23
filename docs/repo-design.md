@@ -318,6 +318,11 @@ CI (GitHub Actions): `jdx/mise-action` installs the pinned toolchain, then
 both; server and worker on Linux only). Branch protection on `main` requires
 it to pass.
 
+Pull requests and tags build, try and publish packages for Linux only. A person
+starts the `release-macos` workflow with a published version to build and try it
+on a Mac and add its files to that release. Until then Homebrew keeps Macs on
+the newest release that has them.
+
 ## 10. Prose policy
 
 Agents use markdown (docs, comments, rules, skills) to write down
@@ -526,6 +531,11 @@ So prose is fixed and small, and enforced by `just check`:
 - A harness that fails or exits is waited for like the server. If that happens
   after `whoami`, ten times on one item, the item is given back: a harness that is
   down fails before `whoami`, so only the item itself gets this far.
+- One provider is enough. A harness that is not logged in, does not start or never
+  responds is set aside for the whole roost, for 5 minutes and up to an hour if it keeps
+  failing, and the item goes on at once on the next one in its chain. A plume waits only
+  when none works. A verification prefers a harness that did not build the work, and
+  otherwise runs on one that did.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
@@ -570,8 +580,10 @@ So prose is fixed and small, and enforced by `just check`:
   checks, the failed commit to start from, and the verifier's reasons in its log. The
   fourth rework in a chain needs a person, and no plume gets it before
   `plumage allow`.
-- Whoever held or handed in any part of a chain cannot verify any part of it. A plume
-  that judged any part of it is not offered its reworks, so two plumes are enough.
+- A plume holds an agent and remembers nothing, so one plume can build, verify and
+  rework the same item. What makes a verdict independent is where the verifier starts:
+  a new session that never resumes an earlier one, an emptied workspace at the submitted
+  commit, no notes the harness keeps between sessions, and the builder's summary as a claim.
 - Work is not submitted while a merge, rebase or cherry-pick is open in the workspace.
 
 ### Built in the checks slice

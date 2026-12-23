@@ -74,7 +74,6 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Contended

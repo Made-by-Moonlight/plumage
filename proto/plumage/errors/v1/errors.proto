@@ -5,6 +5,8 @@ package plumage.errors.v1;
 // Machine-readable reason attached to every non-OK status as google.rpc.ErrorInfo.reason.
 // Clients branch on these values, never on status messages.
 enum ErrorReason {
+  reserved 8;
+  reserved "ERROR_REASON_OWN_WORK";
   ERROR_REASON_UNSPECIFIED = 0;
   // A request field failed validation; google.rpc.BadRequest names the fields.
   ERROR_REASON_INVALID_FIELD = 1;
@@ -17,8 +19,6 @@ enum ErrorReason {
   // Another plume holds the item. ErrorInfo.metadata["plume"] names it.
   ERROR_REASON_CLAIMED_BY_OTHER = 6;
   ERROR_REASON_ITEM_DONE = 7;
-  // A plume tried to verify work it built.
-  ERROR_REASON_OWN_WORK = 8;
   ERROR_REASON_NOT_CLAIMED = 9;
   ERROR_REASON_LEASE_EXPIRED = 10;
   // Other plumes kept changing the item; retrying may succeed.
