@@ -203,6 +203,11 @@ pub struct MergeResponse {
     pub message: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct Count {
+    pub total_count: u64,
+}
+
 pub fn aggregate_ci(check_runs: &[CheckRun], status: &CombinedStatus) -> CiState {
     let mut signals: usize = 0;
     let mut any_pending = false;
@@ -236,8 +241,10 @@ pub fn aggregate_ci(check_runs: &[CheckRun], status: &CombinedStatus) -> CiState
 
     if any_failed {
         CiState::Failed
-    } else if signals == 0 || any_pending {
+    } else if any_pending {
         CiState::Pending
+    } else if signals == 0 {
+        CiState::Unreported
     } else {
         CiState::Passed
     }

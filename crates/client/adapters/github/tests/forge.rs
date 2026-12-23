@@ -453,6 +453,7 @@ mod forge {
         let nothing_yet = FakeGh::replaying(&[
             RecordedReply::ok(empty_checks),
             RecordedReply::ok(empty_status),
+            RecordedReply::ok(r#"{"total_count":2,"workflows":[]}"#),
         ]);
         assert_eq!(
             nothing_yet
@@ -460,7 +461,7 @@ mod forge {
                 .ci_at(&repo(), &commit("a"))
                 .await
                 .unwrap(),
-            CiState::Pending
+            CiState::Unreported
         );
         assert_eq!(
             nothing_yet.calls(),
@@ -486,6 +487,14 @@ mod forge {
                     "-X",
                     "GET",
                     &format!("repos/plumage-dev/plumage/commits/{}/status", sha("a")),
+                ],
+                vec![
+                    "api",
+                    "--hostname",
+                    "github.com",
+                    "-X",
+                    "GET",
+                    "repos/plumage-dev/plumage/actions/workflows",
                 ],
             ]
         );
@@ -519,6 +528,26 @@ mod forge {
             failed.forge.ci_at(&repo(), &commit("a")).await.unwrap(),
             CiState::Failed
         );
+    }
+
+    #[tokio::test]
+    async fn ci_is_absent_only_if_the_repo_has_no_workflow_and_its_default_branch_no_check() {
+        let none = r#"{"total_count":0}"#;
+        let some = r#"{"total_count":1}"#;
+        for (found, state) in [
+            (vec![none, none, none], CiState::Absent),
+            (vec![some], CiState::Unreported),
+            (vec![none, some], CiState::Unreported),
+            (vec![none, none, some], CiState::Unreported),
+        ] {
+            let mut replies = vec![
+                RecordedReply::ok(r#"[{"total_count":0,"check_runs":[]}]"#),
+                RecordedReply::ok(r#"{"state":"pending","total_count":0,"statuses":[]}"#),
+            ];
+            replies.extend(found.into_iter().map(RecordedReply::ok));
+            let gh = FakeGh::replaying(&replies);
+            assert_eq!(gh.forge.ci_at(&repo(), &commit("a")).await.unwrap(), state);
+        }
     }
 
     #[tokio::test]

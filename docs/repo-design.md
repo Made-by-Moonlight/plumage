@@ -536,6 +536,9 @@ So prose is fixed and small, and enforced by `just check`:
   failing, and the item goes on at once on the next one in its chain. A plume waits only
   when none works. A verification prefers a harness that did not build the work, and
   otherwise runs on one that did.
+- A repo without CI is not waited for: with no workflow, and no check on its default
+  branch, the checks the roost ran itself decide. In a repo with CI, a commit without any
+  reported check waits 10 minutes for one, in case no workflow covers what it changes.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
