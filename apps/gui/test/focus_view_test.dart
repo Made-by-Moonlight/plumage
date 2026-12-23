@@ -2,10 +2,12 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:design_system/design_system.dart';
+import 'package:plumage_gui/focus_graph.dart';
 import 'package:plumage_gui/focus_view.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/rail.dart';
 
+import 'auth_fixtures.dart';
 import 'samples.dart';
 
 Finder _rail(Section section) =>
@@ -165,6 +167,8 @@ void main() {
               board: null,
               onSelectArea: (_) {},
               onDiscuss: (_) {},
+              onShowItems: () {},
+              decisions: null,
             ),
           ),
         ),
@@ -193,7 +197,7 @@ void main() {
       await tester.tap(find.text('Focus on board'));
       await tester.pumpAndSettle();
 
-      expect(desk.calls, ['focus board']);
+      expect(desk.calls, ['focus board', 'lineage']);
       expect(find.text('Discuss board in design'), findsOneWidget);
       expect(find.text('Discuss auth in design'), findsNothing);
       expect(find.text('plume presence unavailable'), findsOneWidget);
@@ -217,7 +221,7 @@ void main() {
       await tester.tap(find.byKey(const Key('focus-node-sessions')));
       await tester.pumpAndSettle();
 
-      expect(desk.calls, ['focus auth', 'focus sessions']);
+      expect(desk.calls, ['focus auth', 'lineage', 'focus sessions']);
     });
 
     testWidgets('Discuss in design opens the area\'s thread', (tester) async {
@@ -242,5 +246,52 @@ void main() {
         expect(find.widgetWithText(TextField, 'About auth: '), findsOneWidget);
       },
     );
+  });
+
+  group('focus graph', () {
+    testWidgets('draws decisions, work, verifications and plumes of the area', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        app(
+          clusters: richClusters,
+          board: authBoard,
+          atlasDesk: FakeAtlasDesk(
+            clustersData: richClusters,
+            focusData: twoStepFocus,
+            lineageData: authLineage,
+          ),
+        ),
+      );
+      await tester.tap(_rail(Section.atlas));
+      await tester.pump();
+      await tester.tap(find.text('Focus'));
+      await tester.pumpAndSettle();
+
+      for (final key in [
+        'decision-rotate-plume-tokens-daily',
+        'work-token-rotation',
+        'verification-verify-token-rotation',
+        'plume-ethan-tawny',
+      ]) {
+        expect(find.byKey(Key('focus-piece-$key')), findsOneWidget);
+      }
+      expect(find.text('Show items'), findsOneWidget);
+      expect(find.text('decisions'), findsOneWidget);
+    });
+
+    test('puts no pieces on the graph before the lineage is known', () {
+      final layout = FocusGraphLayout.compute(
+        focus: twoStepFocus,
+        board: authBoard,
+        lineage: null,
+        size: const Size(800, 600),
+        neighbourOffsets: const {},
+      );
+      expect(layout.isEmpty, isTrue);
+    });
   });
 }
