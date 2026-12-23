@@ -186,6 +186,93 @@ impl<'a> Mirror<'a> {
         }
     }
 
+    pub async fn only_merges_in(
+        &self,
+        tip: &CommitId,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let range = format!("{verified}..{head}");
+        let listed = self
+            .git
+            .ask(self.call(&[
+                "rev-list",
+                "--first-parent",
+                "--parents",
+                "--end-of-options",
+                &range,
+            ]))
+            .await?;
+        if !listed.success {
+            return Err(listed.failure());
+        }
+        let text = listed.text();
+        let mut merges = Vec::new();
+        for line in text.lines() {
+            let ids: Vec<&str> = line.split_whitespace().collect();
+            let [merge, first, second] = ids.as_slice() else {
+                return Ok(false);
+            };
+            let (Ok(merge), Ok(first), Ok(second)) = (
+                CommitId::parse(merge),
+                CommitId::parse(first),
+                CommitId::parse(second),
+            ) else {
+                return Ok(false);
+            };
+            merges.push((merge, first, second));
+        }
+        let Some((_, oldest, _)) = merges.last() else {
+            return Ok(false);
+        };
+        if oldest != verified {
+            return Ok(false);
+        }
+        for (merge, first, second) in &merges {
+            if !self.is_ancestor(second, tip).await?
+                || !self.is_merge_of(merge, first, second).await?
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    async fn is_merge_of(
+        &self,
+        merge: &CommitId,
+        first: &CommitId,
+        second: &CommitId,
+    ) -> Result<bool, Trouble> {
+        let merged = self
+            .git
+            .ask(self.call(&[
+                "merge-tree",
+                "--write-tree",
+                "--no-messages",
+                "--end-of-options",
+                first.as_str(),
+                second.as_str(),
+            ]))
+            .await?;
+        if !merged.success {
+            return Ok(false);
+        }
+        let tree = self
+            .git
+            .ask(self.call(&[
+                "rev-parse",
+                "--verify",
+                "--end-of-options",
+                &format!("{merge}^{{tree}}"),
+            ]))
+            .await?;
+        if !tree.success {
+            return Err(tree.failure());
+        }
+        Ok(merged.text().lines().next().map(str::trim) == Some(tree.text().trim()))
+    }
+
     pub async fn changed_files(
         &self,
         tip: &CommitId,

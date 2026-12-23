@@ -166,3 +166,113 @@ async fn a_repo_without_rules_has_none_and_an_unknown_commit_has_no_changes() {
         "{asked:?}"
     );
 }
+
+async fn published_work(bench: &Bench) -> CommitId {
+    let commit = submitted(bench, "feature", "mine").await;
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+    commit
+}
+
+fn updated_like_the_forge(bench: &Bench, from: &CommitId, extra: Option<&str>) -> CommitId {
+    let elsewhere = tempfile::TempDir::new().unwrap();
+    let remote = bench.remote();
+    git(
+        elsewhere.path(),
+        &["clone", "-q", remote.to_str().unwrap(), "."],
+    );
+    git(
+        elsewhere.path(),
+        &["checkout", "-q", "--detach", from.as_str()],
+    );
+    git(
+        elsewhere.path(),
+        &["merge", "-q", "--no-ff", "-m", "update", "origin/main"],
+    );
+    if let Some(file) = extra {
+        bench.write(elsewhere.path(), file, "sneaked in");
+        bench.commit(elsewhere.path());
+    }
+    let branch = BranchName::for_item(&item("first"));
+    git(
+        elsewhere.path(),
+        &[
+            "push",
+            "-q",
+            "-f",
+            "origin",
+            &format!("HEAD:refs/heads/{branch}"),
+        ],
+    );
+    CommitId::parse(&git(elsewhere.path(), &["rev-parse", "HEAD"])).unwrap()
+}
+
+#[tokio::test]
+async fn a_commit_made_on_the_remote_since_the_last_fetch_is_read_after_fetching() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let updated = updated_like_the_forge(&bench, &verified, None);
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &updated).await;
+    let mergeable = Workspaces::mergeability(&bench.workspaces, &bench.repo(), &updated).await;
+
+    assert!(changes.is_ok(), "{changes:?}");
+    assert!(
+        matches!(mergeable, Ok(Mergeability::Clean)),
+        "{mergeable:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_head_that_only_brought_the_default_branch_in_is_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let updated = updated_like_the_forge(&bench, &verified, None);
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &updated)
+            .await;
+
+    assert!(matches!(only, Ok(true)), "{only:?}");
+}
+
+#[tokio::test]
+async fn a_head_that_added_anything_else_is_not_an_update() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let sneaked = updated_like_the_forge(&bench, &verified, Some("backdoor"));
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &sneaked)
+            .await;
+    let unrelated = Workspaces::only_brings_in_default(
+        &bench.workspaces,
+        &bench.repo(),
+        &verified,
+        &bench.land("other", "x"),
+    )
+    .await;
+
+    assert!(matches!(only, Ok(false)), "{only:?}");
+    assert!(matches!(unrelated, Ok(false)), "{unrelated:?}");
+}
+
+#[tokio::test]
+async fn a_head_the_forge_made_after_two_updates_is_still_an_update_of_the_first_commit() {
+    let bench = Bench::new();
+    let verified = published_work(&bench).await;
+    bench.land("readme", "newer");
+    let once = updated_like_the_forge(&bench, &verified, None);
+    bench.land("readme", "newest");
+    let twice = updated_like_the_forge(&bench, &once, None);
+
+    let only =
+        Workspaces::only_brings_in_default(&bench.workspaces, &bench.repo(), &verified, &twice)
+            .await;
+
+    assert!(matches!(only, Ok(true)), "{only:?}");
+}

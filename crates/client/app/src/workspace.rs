@@ -600,12 +600,23 @@ pub trait Workspaces: Send + Sync {
 
     /// The files the commit changes against the latest default branch, and the repo's own rules
     /// at that commit, found out in this machine's own copy of the repo like
-    /// [`mergeability`](Self::mergeability).
+    /// [`mergeability`](Self::mergeability). A commit that is not in that copy yet is fetched
+    /// first, as the one that the forge made when it brought a branch up to date.
     fn changes(
         &self,
         repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<Changes, MergeabilityError>> + Send;
+
+    /// Whether `head` is `verified` with nothing added but the default branch merged in, once or
+    /// several times, found out like [`mergeability`](Self::mergeability). A commit that is not in
+    /// this machine's copy of the repo yet is fetched first.
+    fn only_brings_in_default(
+        &self,
+        repo: &RepoSource,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> impl Future<Output = Result<bool, MergeabilityError>> + Send;
 
     /// Puts exactly the commit that [`save`](Self::save) made of the item's work on the remote, as
     /// the item's branch, uncommitted files included. An earlier such commit of the same branch is
