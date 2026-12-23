@@ -828,10 +828,10 @@ mod roost {
             .harnesses
             .every_agent(agent([WHOAMI, FakeStep::Write("draft", "half")]));
 
-        let status = world.doing_after(HOUR * 5);
+        let status = world.doing_after(MINUTE * 50);
 
         assert_eq!(world.sessions(), 6);
-        assert!(faulty_because(&status).contains("none of its last 2 items"));
+        assert!(held_because(&status).contains("none of its last 2 items"));
         for raw in ["a", "b"] {
             let item = world.item(raw);
             assert_eq!(item.card.state, CardState::Open);
@@ -887,12 +887,12 @@ mod roost {
 
         let status = world.doing_after(HOUR * 24);
 
-        assert!(faulty_because(&status).contains("none of its last 2 items"));
-        assert_eq!(world.sessions(), 20);
+        assert_eq!(status.doing, Doing::Idle, "nothing is left for it");
+        assert_eq!(world.sessions(), 30, "ten for each item");
         let note = &world.item("a").progress[0];
         assert!(note.done.as_str().contains("10 sessions in a row"));
         assert!(note.done.as_str().contains("usage limit reached"));
-        assert_eq!(world.item("c").card.state, CardState::Open);
+        assert_eq!(world.record().tally.given_back, 3);
     }
 
     #[test]

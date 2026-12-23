@@ -649,6 +649,21 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn rerun_failed_reruns_the_failed_jobs_of_each_workflow_run_once() {
+        let runs = r#"[{"total_count":2,"check_runs":[{"status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/1","check_suite":{"id":77}},{"status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/2","check_suite":{"id":77}}]}]"#;
+        let gh = FakeGh::replaying(&[RecordedReply::ok(runs), RecordedReply::ok("{}")]);
+
+        gh.forge.rerun_failed(&repo(), &commit("a")).await.unwrap();
+
+        let calls = gh.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1].last().map(String::as_str),
+            Some("repos/plumage-dev/plumage/actions/runs/900/rerun-failed-jobs")
+        );
+    }
+
+    #[tokio::test]
     async fn rerun_failed_maps_unknown_unreachable_and_unavailable_errors() {
         let no_commit_422 = format!(
             r#"{{"message":"No commit found for SHA: {}","status":"422"}}"#,

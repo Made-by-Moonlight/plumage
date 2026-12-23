@@ -100,6 +100,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) updated: Option<CommitId>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
+    /// When a plume that gave back too many items tries another. A restart starts the wait anew.
+    next_trial: Option<UnixMillis>,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -132,6 +134,7 @@ impl<P: RoostPorts> Keeper<P> {
             rerun: None,
             updated: None,
             pull_news: None,
+            next_trial: None,
         }
     }
 
@@ -265,16 +268,41 @@ impl<P: RoostPorts> Keeper<P> {
 
     pub(super) fn give_up_on_plume(&self, why: impl Into<String>) -> Result<Rest, Trouble> {
         let why = why.into();
-        self.ledger.change(|record| record.faulty = Some(why))?;
+        self.ledger.change(|record| {
+            record.tally.given_back = 0;
+            record.faulty = Some(why);
+        })?;
         Ok(Rest::No)
+    }
+
+    /// A fault of the plume itself waits for a person. Items it gave back may have failed for a
+    /// reason outside it that has passed since, so after a while it tries one more.
+    fn rest_from_fault(&mut self, why: String) -> Result<Rest, Trouble> {
+        let given_back = self.ledger.record().tally.given_back;
+        let pace = self.ports.pace();
+        let Some(more) = given_back.checked_sub(pace.given_back) else {
+            self.ledger.show(Doing::Faulty { why });
+            return Ok(Rest::UntilAsked);
+        };
+        let now = self.ports.clock().now();
+        let (first, most) = pace.after_giving_back;
+        let wait = first.saturating_mul(2_u32.saturating_pow(more)).min(most);
+        let until = *self.next_trial.get_or_insert_with(|| now.plus(wait));
+        if now >= until {
+            self.ledger.change(|record| record.faulty = None)?;
+            return Ok(Rest::No);
+        }
+        self.ledger.show(Doing::Held { why, until });
+        let left = u64::try_from(until.get() - now.get()).unwrap_or_default();
+        Ok(Rest::For(Duration::from_millis(left)))
     }
 
     async fn step(&mut self) -> Result<Rest, Trouble> {
         self.ledger.clear_away().await?;
         if let Some(why) = self.ledger.record().faulty {
-            self.ledger.show(Doing::Faulty { why });
-            return Ok(Rest::UntilAsked);
+            return self.rest_from_fault(why);
         }
+        self.next_trial = None;
         if let Some(missing) = self.missing_harness() {
             let wait = self.ask.step();
             self.ledger.show(Doing::Held {
@@ -1233,9 +1261,8 @@ impl<P: RoostPorts> Keeper<P> {
         })?;
         let given_back = self.ledger.record().tally.given_back;
         if given_back >= self.ports.pace().given_back {
-            return self.give_up_on_plume(format!(
-                "it finished none of its last {given_back} items: {how}"
-            ));
+            let why = format!("it finished none of its last {given_back} items: {how}");
+            self.ledger.change(|record| record.faulty = Some(why))?;
         }
         Ok(Rest::No)
     }
