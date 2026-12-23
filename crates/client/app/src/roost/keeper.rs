@@ -10,7 +10,7 @@ use plumage_kernel::{
 
 use super::ledger::{Ledger, Scribe};
 use super::pace::Backoff;
-use super::roster::Known;
+use super::roster::{Known, SetAside};
 use super::session::{Ending, PROMPT, PROMPT_AGAIN, permissions};
 use super::signal::{First, Order, race};
 use super::trouble::Trouble;
@@ -403,31 +403,46 @@ impl<P: RoostPorts> Keeper<P> {
             .is_some_and(|one| self.ports.harnesses().look_for(one, toolchain).is_ok())
     }
 
-    /// The harness and model of the first link in the level's chain that this machine can run,
-    /// that is not one of `avoid` and whose account is not at its usage limit.
-    fn first_usable_link(
+    /// The harness and model to run the item on: the first link of its level's chain that this
+    /// machine can run, whose account is not at its usage limit and which worked when last tried.
+    /// A verification prefers a harness that did not build the work, and runs on one that did
+    /// rather than wait. If none worked, the one that failed longest ago is tried again.
+    async fn link_for(
         &self,
-        level: ItemLevel,
-        avoid: &[String],
+        item: &ItemDetail,
     ) -> Result<(HarnessDefinition, Option<String>), Trouble> {
+        let level = item.card.level;
+        let built_on = match &item.card.verifies {
+            Some(work) => self.built_on(work).await?,
+            None => Vec::new(),
+        };
         let toolchain = self.toolchain();
         let chain = chain_for(level);
         let now = self.ports.clock().now();
         let limited = self.limited_until(now);
-        let allowed = |name: &str| {
-            !avoid.iter().any(|built_on| built_on == name) && self.can_run(name, &toolchain)
-        };
-        let usable = first_usable(&chain, |name| allowed(name) && !limited.contains_key(name));
-        let mut definitions = self.ports.definitions().iter();
-        let chosen = usable
-            .and_then(|link| definitions.find(|known| known.name == link.harness))
-            .zip(usable);
-        if let Some((harness, link)) = chosen {
+        let set_aside = self.set_aside_until(now);
+        let installed: Vec<_> = chain
+            .iter()
+            .filter(|link| self.can_run(link.harness, &toolchain))
+            .collect();
+        let open = installed
+            .iter()
+            .filter(|link| !limited.contains_key(link.harness));
+        let chosen = open.min_by_key(|link| {
+            (
+                set_aside.get(link.harness).copied(),
+                built_on.iter().any(|harness| harness == link.harness),
+            )
+        });
+        if let Some(link) = chosen {
+            let mut definitions = self.ports.definitions().iter();
+            let harness = definitions
+                .find(|known| known.name == link.harness)
+                .ok_or_else(|| Trouble::harness(&NoUsableLink { level }))?;
             return Ok((harness.clone(), link.model.map(str::to_owned)));
         }
-        let waiting: Vec<_> = chain
+        let waiting: Vec<_> = installed
             .iter()
-            .filter(|link| allowed(link.harness))
             .filter_map(|link| limited.get(link.harness).map(|said| (link.harness, said)))
             .collect();
         let Some(soonest) = waiting.iter().map(|(_, (until, _))| *until).min() else {
@@ -445,23 +460,72 @@ impl<P: RoostPorts> Keeper<P> {
         )))
     }
 
-    async fn link_for(&self, item: &ItemDetail) -> Result<Linked, Trouble> {
-        let level = item.card.level;
-        let Some(work) = &item.card.verifies else {
-            let (harness, model) = self.first_usable_link(level, &[])?;
-            return Ok(Linked::To(Box::new(harness), model));
+    /// The harnesses that did not work when last tried and are not tried again yet, unless
+    /// nothing else is left.
+    fn set_aside_until(&self, now: UnixMillis) -> BTreeMap<String, UnixMillis> {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        let resting = known.set_aside.iter().filter(|(_, one)| one.until > now);
+        resting
+            .map(|(harness, one)| (harness.clone(), one.until))
+            .collect()
+    }
+
+    /// Has every plume of this roost leave the harness alone for a while, longer each time it
+    /// fails again, and tells a person why.
+    fn set_aside(&self, harness: &str, why: &str) -> Result<(), Trouble> {
+        let (first, most) = self.ports.pace().set_aside;
+        let now = self.ports.clock().now();
+        {
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            let failures = known
+                .set_aside
+                .get(harness)
+                .map_or(1, |one| one.failures.saturating_add(1));
+            let doubled = 2_u32.saturating_pow(failures - 1);
+            let until = now.plus(first.saturating_mul(doubled).min(most));
+            let resting = SetAside { until, failures };
+            known.set_aside.insert(harness.to_owned(), resting);
+        }
+        let about = set_aside_notice(harness);
+        let why: Vec<&str> = why.split_whitespace().collect();
+        self.ledger.change(|record| {
+            record.notices.retain(|notice| !notice.starts_with(&about));
+            record.notices.push(format!("{about}{}", why.join(" ")));
+        })?;
+        Ok(())
+    }
+
+    fn works_again(&self, harness: &str) -> Result<(), Trouble> {
+        let ledgers: Vec<_> = {
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.set_aside.remove(harness);
+            known.plumes.values().cloned().collect()
         };
-        let built_on = self.built_on(work).await?;
-        Ok(match self.first_usable_link(level, &built_on) {
-            Ok((harness, model)) => Linked::To(Box::new(harness), model),
-            Err(Trouble::UsageLimit(said)) if !built_on.is_empty() => Linked::OnlyLimited(said),
-            Err(trouble) if built_on.is_empty() => return Err(trouble),
-            Err(_) => Linked::OnlyBuilders(built_on),
-        })
+        let about = set_aside_notice(harness);
+        for ledger in ledgers {
+            let notices = ledger.record().notices;
+            if notices.iter().any(|notice| notice.starts_with(&about)) {
+                ledger.change(|record| {
+                    record.notices.retain(|notice| !notice.starts_with(&about));
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Goes on with the item on another harness at once, or waits if none works.
+    async fn switch_harness(&mut self, item: &ItemDetail, why: String) -> Result<Rest, Trouble> {
+        self.ledger.change(|record| record.conversation = None)?;
+        let (next, _) = self.link_for(item).await?;
+        let now = self.ports.clock().now();
+        if self.set_aside_until(now).contains_key(&next.name) {
+            return Err(Trouble::Harness(why));
+        }
+        Ok(Rest::No)
     }
 
     /// The harnesses that built the work a verification checks, through every earlier piece of
-    /// work it reworks. A verifier never runs on them.
+    /// work it reworks. A verifier runs on another one if it can.
     async fn built_on(&self, work: &ItemName) -> Result<Vec<String>, Trouble> {
         let mut harnesses: Vec<String> = Vec::new();
         let mut next = Some(work.clone());
@@ -519,28 +583,8 @@ impl<P: RoostPorts> Keeper<P> {
     /// Carries on with the next link of the item's chain, or waits if the chain has none left.
     async fn hand_on_after_limit(&mut self, item: &ItemName) -> Result<Rest, Trouble> {
         let detail = self.read(item).await?;
-        if let Linked::OnlyLimited(said) = self.link_for(&detail).await? {
-            return self.give_back_while_limited(&detail, &said).await;
-        }
+        self.link_for(&detail).await?;
         self.ledger.change(|record| record.conversation = None)?;
-        Ok(Rest::No)
-    }
-
-    /// Gives a verification up because every harness that may verify it is at its usage limit,
-    /// and looks for other work at once. It is offered to this plume again after `plumage retry`,
-    /// and meanwhile to plumes on other machines.
-    async fn give_back_while_limited(
-        &mut self,
-        item: &ItemDetail,
-        said: &str,
-    ) -> Result<Rest, Trouble> {
-        let why = format!(
-            "every harness that did not build the work is at its usage limit, so it waits for \
-             `plumage retry` or another plume: {said}"
-        );
-        self.hand_over(item, &why, None, Files::Saved(None), ReleaseReason::GaveUp)
-            .await?;
-        self.finished()?;
         Ok(Rest::No)
     }
 
@@ -680,35 +724,6 @@ impl<P: RoostPorts> Keeper<P> {
         let why = format!(
             "it changes most of the same files as work in progress: {}",
             crossing.words()
-        );
-        self.hand_over(
-            item,
-            &why,
-            None,
-            Files::Saved(None),
-            ReleaseReason::Overlapping,
-        )
-        .await?;
-        self.finished()?;
-        let wait = self.ask.step();
-        self.ledger.show(Doing::Held {
-            why: format!("{} waits: {why}", item.card.name),
-            until: self.ports.clock().now().plus(wait),
-        });
-        Ok(Rest::For(wait))
-    }
-
-    /// Gives a verification back because every harness this machine can run built the work, and
-    /// looks for other work meanwhile. A plume on a machine with another harness can take it.
-    async fn wait_for_other_harness(
-        &mut self,
-        item: &ItemDetail,
-        built_on: &[String],
-    ) -> Result<Rest, Trouble> {
-        let why = format!(
-            "it must be verified on a harness that did not build the work, and this machine has \
-             none besides {}",
-            built_on.join(", ")
         );
         self.hand_over(
             item,
@@ -873,17 +888,7 @@ impl<P: RoostPorts> Keeper<P> {
             ..
         } = self.ledger.record();
         let detail = self.read(&item).await?;
-        let (harness, model) = match self.link_for(&detail).await? {
-            Linked::To(harness, model) => (*harness, model),
-            Linked::OnlyBuilders(built_on) => {
-                drop(session);
-                return self.wait_for_other_harness(&detail, &built_on).await;
-            }
-            Linked::OnlyLimited(said) => {
-                drop(session);
-                return self.give_back_while_limited(&detail, &said).await;
-            }
-        };
+        let (harness, model) = self.link_for(&detail).await?;
         self.use_craft(&setup, &harness, model.as_deref());
         let builds = detail.card.verifies.is_none();
         let workspace = session.folder().to_owned();
@@ -906,18 +911,16 @@ impl<P: RoostPorts> Keeper<P> {
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });
         let started_at = self.ports.clock().now();
-        let mut started = self.launch(&launch).await;
-        if launch.resume.is_some() && matches!(started, Some(Err(_))) {
-            ledger.clear_away().await?;
-            ledger.change(|record| record.conversation = None)?;
-            launch.resume = None;
-            started = self.launch(&launch).await;
-        }
-        let running = match started {
+        let running = match self.resume_or_start(&mut launch).await? {
             Some(Ok(running)) => running,
             Some(Err(error)) => {
                 ledger.clear_away().await?;
-                return Err(Trouble::from(error));
+                if !error.is_the_harness() {
+                    return Err(Trouble::from(error));
+                }
+                let why = full_reason(&error);
+                self.set_aside(&harness.name, &why)?;
+                return self.switch_harness(&detail, why).await;
             }
             None => return ledger.clear_away().await.map(|()| Rest::No),
         };
@@ -929,6 +932,8 @@ impl<P: RoostPorts> Keeper<P> {
         );
         let ending = ledger.asks.unless_halted(following).await;
         self.note_limit(&harness.name, ending.as_ref());
+        let asked = !matches!(admitted.standing(), Standing::NothingAsked);
+        let broken = ending.as_ref().and_then(|how| harness_failed(how, asked));
         self.note_run(&item, run_report(&running, &launch, started_at));
         let hurried = matches!(ledger.asks.order(), Order::Pause | Order::Leave);
         let stopped = if ending.is_none() && hurried {
@@ -947,12 +952,22 @@ impl<P: RoostPorts> Keeper<P> {
         } else if ledger.asks.paused() {
             self.show_paused(None);
         }
+        if let Some(why) = &broken {
+            self.set_aside(&harness.name, why)?;
+        } else if asked {
+            self.works_again(&harness.name)?;
+        }
         let handed_back = race(admitted.end(), ledger.asks.stop_asked()).await;
         match (ending, handed_back) {
             (_, First::Left(None) | First::Right(())) => Ok(Rest::No),
             (None, First::Left(Some(session))) => {
                 self.surface(&session).await?;
                 Ok(Rest::No)
+            }
+            (Some(_), First::Left(Some(session))) if let Some(why) = &broken => {
+                self.surface(&session).await?;
+                drop(session);
+                self.switch_harness(&detail, why.clone()).await
             }
             (Some(_), First::Left(Some(session)))
                 if carried_on && matches!(session.standing(), Standing::NothingAsked) =>
@@ -1018,11 +1033,23 @@ impl<P: RoostPorts> Keeper<P> {
         Ok(())
     }
 
-    /// `None` if the roost was asked to pause or stop meanwhile.
-    pub(super) async fn launch(
+    /// Starts afresh if the earlier session cannot be carried on.
+    async fn resume_or_start(
         &self,
-        launch: &SessionLaunch,
-    ) -> Option<Result<<P::Harnesses as Harnesses>::Session, StartSessionError>> {
+        launch: &mut SessionLaunch,
+    ) -> Result<Option<Started<P>>, Trouble> {
+        let started = self.launch(launch).await;
+        if launch.resume.is_none() || !matches!(started, Some(Err(_))) {
+            return Ok(started);
+        }
+        self.ledger.clear_away().await?;
+        self.ledger.change(|record| record.conversation = None)?;
+        launch.resume = None;
+        Ok(self.launch(launch).await)
+    }
+
+    /// `None` if the roost was asked to pause or stop meanwhile.
+    pub(super) async fn launch(&self, launch: &SessionLaunch) -> Option<Started<P>> {
         if !self.ledger.asks.may_start() {
             return None;
         }
@@ -1264,10 +1291,27 @@ impl<P: RoostPorts> Keeper<P> {
     }
 }
 
-enum Linked {
-    To(Box<HarnessDefinition>, Option<String>),
-    OnlyBuilders(Vec<String>),
-    OnlyLimited(String),
+type Started<P> = Result<<<P as RoostPorts>::Harnesses as Harnesses>::Session, StartSessionError>;
+
+fn set_aside_notice(harness: &str) -> String {
+    format!("{harness} does not work, so other harnesses are used until it does: ")
+}
+
+/// Why a session says that its harness is broken, rather than anything about the item. A harness
+/// that fails in the middle of the work may do so because of the item.
+fn harness_failed(ending: &Ending, asked: bool) -> Option<String> {
+    match ending {
+        Ending::LoggedOut(needed) => Some(full_reason(needed)),
+        Ending::Failed(why) if !asked => Some(why.clone()),
+        Ending::Quiet if !asked => Some("it started but did not respond".to_owned()),
+        Ending::Failed(_)
+        | Ending::Quiet
+        | Ending::Turn(_)
+        | Ending::UsageLimited(_)
+        | Ending::Lingered
+        | Ending::RanTooLong
+        | Ending::ClaimLost => None,
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
