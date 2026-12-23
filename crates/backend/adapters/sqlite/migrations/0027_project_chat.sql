@@ -24,12 +24,3 @@ CREATE TABLE chat_messages (
     PRIMARY KEY (project, number),
     FOREIGN KEY (project, work) REFERENCES chat_work (project, id)
 ) STRICT;
-
-INSERT INTO projects (id, title, created_at)
-SELECT id, title, started_at FROM threads;
-
-INSERT INTO chat_work (project, id, position, label, done, waiting)
-SELECT id, id, 1, title, closed_at IS NOT NULL, NULL FROM threads;
-
-INSERT INTO chat_messages (project, number, work, by_name, at, body)
-SELECT thread, number, thread, by_name, at, body FROM thread_messages;

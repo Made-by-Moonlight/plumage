@@ -219,69 +219,17 @@ async fn removes_a_project_with_all_of_it<S: ChatStore>(store: &S) -> Result<(),
     must(store.remove_project(&project_id("other")?).await, check)
 }
 
-pub async fn reads_chats_from_before_projects<S: ChatStore>(store: &S) -> Result<(), Breach> {
-    let check = "turns design threads into projects with one piece of work each";
+pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "takes no design thread for a project";
     let projects = must(store.projects().await, check)?;
-    let ids: Vec<&str> = projects.iter().map(|project| project.id.as_str()).collect();
-    ensure(ids == ["old-closed", "old-open"], check, &ids)?;
-    ensure(
-        projects
-            .iter()
-            .map(|project| project.created_at.get())
-            .collect::<Vec<_>>()
-            == [3, 4],
-        check,
-        &projects,
-    )?;
-    ensure(
-        projects
-            .iter()
-            .all(|project| project.title.as_str() == "Old thread"),
-        check,
-        &projects,
-    )?;
-
-    let open = must(store.project_work(&project_id("old-open")?).await, check)?;
-    let closed = must(store.project_work(&project_id("old-closed")?).await, check)?;
-    let states = [
-        open.iter()
-            .map(|work| (work.id.as_str(), work.state))
-            .collect::<Vec<_>>(),
-        closed
-            .iter()
-            .map(|work| (work.id.as_str(), work.state))
-            .collect::<Vec<_>>(),
-    ];
-    ensure(
-        states
-            == [
-                vec![("old-open", WorkState::Open)],
-                vec![("old-closed", WorkState::Done)],
-            ],
-        check,
-        &states,
-    )?;
-    ensure(
-        open.iter()
-            .chain(&closed)
-            .all(|work| work.label.as_str() == "Old thread" && work.waiting.is_none()),
-        check,
-        (&open, &closed),
-    )?;
-
+    ensure(projects.is_empty(), check, &projects)?;
+    let work = must(store.project_work(&project_id("old-open")?).await, check)?;
+    ensure(work.is_empty(), check, &work)?;
     let messages = must(
         store.chat_messages(&project_id("old-open")?, None).await,
         check,
     )?;
-    ensure(
-        messages
-            == vec![
-                said("old-open", 5, "first words")?,
-                said("old-open", 6, "reply")?,
-            ],
-        check,
-        &messages,
-    )
+    ensure(messages.is_empty(), check, &messages)
 }
 
 pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
