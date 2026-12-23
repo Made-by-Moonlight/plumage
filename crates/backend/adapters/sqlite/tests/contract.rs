@@ -75,7 +75,7 @@ mod sqlite {
     }
 
     #[tokio::test]
-    async fn threads_stored_before_projects_become_projects() {
+    async fn threads_stored_before_projects_stay_out_of_the_chat() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());
         let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
@@ -92,7 +92,7 @@ mod sqlite {
 
         let store = SqliteItemStore::open(&url).await.unwrap();
         assert_eq!(
-            chat_store_contract::reads_chats_from_before_projects(&store).await,
+            chat_store_contract::starts_chats_empty(&store).await,
             Ok(())
         );
     }

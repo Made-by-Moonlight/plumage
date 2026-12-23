@@ -132,7 +132,7 @@ mod postgres {
     }
 
     #[tokio::test]
-    async fn threads_stored_before_projects_become_projects() {
+    async fn threads_stored_before_projects_stay_out_of_the_chat() {
         let cluster = Cluster::start();
         let url = cluster.url();
         let pool = PgPool::connect(&url).await.unwrap();
@@ -147,7 +147,7 @@ mod postgres {
 
         let store = PgItemStore::open(&url).await.unwrap();
         assert_eq!(
-            chat_store_contract::reads_chats_from_before_projects(&store).await,
+            chat_store_contract::starts_chats_empty(&store).await,
             Ok(())
         );
     }

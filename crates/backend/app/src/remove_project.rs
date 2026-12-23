@@ -1,7 +1,7 @@
 use plumage_backend_domain::EntryKind;
 use plumage_kernel::{
-    CommitId, Decision, EntryDraft, EntryName, Fault, NameError, ProjectId, Prose, RepoName,
-    TextError, ThreadId, WorkId, WorkState,
+    CommitId, EntryDraft, EntryName, Fault, NameError, ProjectId, Prose, RepoName, TextError,
+    ThreadId, WorkId, WorkState,
 };
 
 use crate::{
@@ -33,8 +33,9 @@ pub enum RemoveProjectError {
     Unavailable(#[source] Fault),
 }
 
-/// Removes a project with its work and chat. Its decisions, which a thread of the same id holds,
-/// and a summary of it are written to the brain first, so a failure there removes nothing.
+/// Removes a project with its work and chat. The decisions of each piece of work, which a thread of
+/// the same id holds, and a summary of the project are written to the brain first, so a failure
+/// there removes nothing.
 pub struct RemoveProject<'a, S, B, C> {
     pub store: &'a S,
     pub brain: &'a B,
@@ -65,18 +66,13 @@ impl<S: ChatStore + ThreadStore, B: BrainStore, C: Clock> RemoveProject<'_, S, B
             done,
             messages.len()
         );
-        let decisions = self.decisions(project).await?;
         let writer = WriteBrain {
             brain: self.brain,
             threads: self.store,
             clock: self.clock,
         };
-        for decision in &decisions {
-            let name = EntryName::parse(&decision.id.to_string())
-                .map_err(RemoveProjectError::Unnameable)?;
-            let ruling = decision.ruling();
-            let text = format!("{}: {}", ruling.decided, ruling.why);
-            keep(&writer, keeping, name, EntryKind::Decision, &text).await?;
+        for removed in &work {
+            keep_decisions(&writer, self.store, &removed.id, keeping).await?;
         }
         let name = EntryName::parse(&format!("{project}-summary"))
             .map_err(RemoveProjectError::Unnameable)?;
@@ -86,18 +82,10 @@ impl<S: ChatStore + ThreadStore, B: BrainStore, C: Clock> RemoveProject<'_, S, B
             .await
             .map_err(write_fault)
     }
-
-    async fn decisions(&self, project: &ProjectId) -> Result<Vec<Decision>, RemoveProjectError> {
-        let id = ThreadId::parse(project.as_str()).map_err(RemoveProjectError::Unnameable)?;
-        let stored = self.store.thread(&id).await.map_err(read_fault)?;
-        Ok(stored
-            .map(|stored| stored.thread.decisions)
-            .unwrap_or_default())
-    }
 }
 
-/// Removes one piece of work with its messages. A summary of it is written to the brain first, so
-/// a failure there removes nothing.
+/// Removes one piece of work with its messages. Its decisions, which a thread of the same id holds,
+/// and a summary of it are written to the brain first, so a failure there removes nothing.
 pub struct RemoveWork<'a, S, B, C> {
     pub store: &'a S,
     pub brain: &'a B,
@@ -137,6 +125,7 @@ impl<S: ChatStore + ThreadStore, B: BrainStore, C: Clock> RemoveWork<'_, S, B, C
             threads: self.store,
             clock: self.clock,
         };
+        keep_decisions(&writer, self.store, work, keeping).await?;
         let name = EntryName::parse(&format!("{project}-{work}-summary"))
             .map_err(RemoveProjectError::Unnameable)?;
         keep(&writer, keeping, name, EntryKind::Feature, &summary).await?;
@@ -156,6 +145,26 @@ async fn known_project<S: ChatStore>(
         .into_iter()
         .find(|found| &found.id == project)
         .ok_or(RemoveProjectError::UnknownProject)
+}
+
+async fn keep_decisions<B: BrainStore, S: ThreadStore, C: Clock>(
+    writer: &WriteBrain<'_, B, S, C>,
+    store: &S,
+    work: &WorkId,
+    keeping: &Keeping,
+) -> Result<(), RemoveProjectError> {
+    let id = ThreadId::parse(work.as_str()).map_err(RemoveProjectError::Unnameable)?;
+    let Some(stored) = store.thread(&id).await.map_err(read_fault)? else {
+        return Ok(());
+    };
+    for decision in &stored.thread.decisions {
+        let name =
+            EntryName::parse(&decision.id.to_string()).map_err(RemoveProjectError::Unnameable)?;
+        let ruling = decision.ruling();
+        let text = format!("{}: {}", ruling.decided, ruling.why);
+        keep(writer, keeping, name, EntryKind::Decision, &text).await?;
+    }
+    Ok(())
 }
 
 async fn keep<B: BrainStore, T: ThreadStore, C: Clock>(
