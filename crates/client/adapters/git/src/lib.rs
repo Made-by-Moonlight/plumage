@@ -699,26 +699,45 @@ impl GitWorkspaces {
         commit: &CommitId,
     ) -> Result<Mergeability, Trouble> {
         let mirror = self.mirror(&repo.name).await?;
-        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
-            return Err(Trouble::UnknownCommit(commit.clone()));
-        }
         let tip = mirror
             .refresh(&repo.remote)
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
         let conflicts = mirror.conflicts_with(&tip, commit).await?;
         Ok(conflicts.map_or(Mergeability::Clean, Mergeability::Conflicts))
     }
 
-    async fn changes(&self, repo: &RepoSource, commit: &CommitId) -> Result<Changes, Trouble> {
+    async fn only_brings_in_default(
+        &self,
+        repo: &RepoSource,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, Trouble> {
         let mirror = self.mirror(&repo.name).await?;
-        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
-            return Err(Trouble::UnknownCommit(commit.clone()));
-        }
         let tip = mirror
             .refresh(&repo.remote)
             .await?
             .ok_or(Trouble::NoDefaultBranch)?;
+        for commit in [verified, head] {
+            if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+                return Err(Trouble::UnknownCommit(commit.clone()));
+            }
+        }
+        mirror.only_merges_in(&tip, verified, head).await
+    }
+
+    async fn changes(&self, repo: &RepoSource, commit: &CommitId) -> Result<Changes, Trouble> {
+        let mirror = self.mirror(&repo.name).await?;
+        let tip = mirror
+            .refresh(&repo.remote)
+            .await?
+            .ok_or(Trouble::NoDefaultBranch)?;
+        if mirror.resolve(commit.as_str()).await?.as_ref() != Some(commit) {
+            return Err(Trouble::UnknownCommit(commit.clone()));
+        }
         Ok(Changes {
             files: mirror.changed_files(&tip, commit).await?,
             rules: mirror.text_at(commit, "tools/rules.toml").await?,
@@ -1197,6 +1216,17 @@ impl Workspaces for GitWorkspaces {
         commit: &CommitId,
     ) -> Result<Mergeability, MergeabilityError> {
         self.mergeability(repo, commit)
+            .await
+            .map_err(trouble::merging)
+    }
+
+    async fn only_brings_in_default(
+        &self,
+        repo: &RepoSource,
+        verified: &CommitId,
+        head: &CommitId,
+    ) -> Result<bool, MergeabilityError> {
+        self.only_brings_in_default(repo, verified, head)
             .await
             .map_err(trouble::merging)
     }

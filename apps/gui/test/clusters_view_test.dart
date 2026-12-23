@@ -30,23 +30,24 @@ Offset _screenPointForWorld(
 
 void main() {
   group('clusters layout', () {
-    test('sizes hubs by item count and keeps hubs inside canvas bounds', () {
-      final layout = ClustersLayout.compute(richClusters);
+    test('sizes hubs by plume count and keeps hubs inside canvas bounds', () {
+      final layout = ClustersLayout.compute(showcaseClusters);
 
       final auth = layout.hubForTag('auth')!;
       final board = layout.hubForTag('board')!;
       final presence = layout.hubForTag('presence')!;
       final sessions = layout.hubForTag('sessions')!;
       final docs = layout.hubForTag('docs')!;
+      final empty = layout.hubForTag('ui')!;
 
       expect(auth.radius, greaterThan(board.radius));
-      expect(board.radius, greaterThan(presence.radius));
-      expect(presence.radius, greaterThan(sessions.radius));
-      expect(sessions.radius, greaterThan(docs.radius));
+      expect(board.radius, greaterThan(sessions.radius));
+      expect(sessions.radius, greaterThan(presence.radius));
+      expect(presence.radius, greaterThan(docs.radius));
 
       expect(presence.isWaiting, isTrue);
       expect(auth.isWaiting, isFalse);
-      expect(docs.hasNoPlumes, isTrue);
+      expect(empty.hasNoPlumes, isTrue);
       expect(auth.hasNoPlumes, isFalse);
 
       for (final hub in layout.hubs) {
@@ -135,7 +136,7 @@ void main() {
         expect(legend, findsOneWidget);
         expect(
           find.text(
-            'Hub size is items in the area. Thick links are items two areas share.',
+            'Hub size is plumes in the area. Thick links are items two areas share.',
           ),
           findsOneWidget,
         );
@@ -173,7 +174,7 @@ void main() {
         await tester.pump();
 
         expect(find.text('Present in 2 areas'), findsOneWidget);
-        expect(find.text('Area workload'), findsOneWidget);
+        expect(find.text('Areas'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('atlas-zoom-in')));
         await tester.pump();
@@ -185,7 +186,7 @@ void main() {
         await tester.ensureVisible(find.text('Focus on auth'));
         await tester.tap(find.text('Focus on auth'));
         await tester.pumpAndSettle();
-        expect(desk.calls, ['focus auth']);
+        expect(desk.calls, ['lineage', 'focus auth']);
         expect(tester.takeException(), isNull);
       },
     );
@@ -229,8 +230,8 @@ void main() {
         await tester.pump();
         expect(find.text('Present in 2 areas'), findsOneWidget);
 
-        await tester.ensureVisible(find.text('All areas'));
-        await tester.tap(find.text('All areas'));
+        await tester.ensureVisible(canvas);
+        await tester.tapAt(tester.getRect(canvas).topLeft + const Offset(4, 4));
         await tester.pump();
         expect(find.text('Board work grouped by tag'), findsOneWidget);
         expect(tester.takeException(), isNull);

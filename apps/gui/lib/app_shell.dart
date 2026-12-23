@@ -71,6 +71,7 @@ String? threadAsking(DesignDto? design, String question) {
 class _AppShellState extends State<AppShell> {
   final DesignTexts texts = DesignTexts();
   Section section = Section.board;
+  bool showsPlumes = false;
   String? thread;
   bool looksForQuestions = false;
   AtlasView atlasView = AtlasView.clusters;
@@ -179,6 +180,7 @@ class _AppShellState extends State<AppShell> {
             designQuestions: widget.design?.waitingQuestions ?? 0,
             onSelect: (chosen) => setState(() {
               section = chosen;
+              showsPlumes = false;
               if (chosen == Section.design) {
                 arrived = [];
               }
@@ -188,7 +190,19 @@ class _AppShellState extends State<AppShell> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                HeaderBar(title: section.label, server: widget.server),
+                HeaderBar(
+                  project: 'Plumage',
+                  title: switch (section) {
+                    Section.theme => showsPlumes ? 'Plumes' : 'Settings',
+                    Section.atlas ||
+                    Section.design ||
+                    Section.board ||
+                    Section.brain => section.label,
+                  },
+                  plumesPresent: presentPlumeCount(
+                    widget.clusters?.areas ?? const [],
+                  ),
+                ),
                 if (section != Section.design && arrived.isNotEmpty)
                   NewQuestionLine(
                     arrived: arrived,
@@ -208,6 +222,8 @@ class _AppShellState extends State<AppShell> {
                       onSelectArea: (tag) => setState(() => focusedArea = tag),
                       board: widget.board,
                       onDiscuss: discuss,
+                      onShowItems: () =>
+                          setState(() => section = Section.board),
                       desk: widget.atlasDesk,
                       design: widget.design,
                       onOpenDesign: openDesign,
@@ -224,7 +240,18 @@ class _AppShellState extends State<AppShell> {
                       onSelect: (id) => setState(() => thread = id),
                       desk: widget.desk,
                     ),
-                    Section.settings => SettingsScreen(desk: widget.pricesDesk),
+                    Section.theme =>
+                      showsPlumes
+                          ? PlumesScreen(
+                              plumes: widget.plumes,
+                              failure: widget.plumesFailure,
+                              offer: widget.offer,
+                            )
+                          : SettingsScreen(
+                              desk: widget.pricesDesk,
+                              onOpenPlumes: () =>
+                                  setState(() => showsPlumes = true),
+                            ),
                     Section.brain => BrainScreen(
                       desk: widget.brainDesk,
                       refresh: widget.brainRefresh,
@@ -235,11 +262,6 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
-                    ),
-                    Section.plumes => PlumesScreen(
-                      plumes: widget.plumes,
-                      failure: widget.plumesFailure,
-                      offer: widget.offer,
                     ),
                   },
                 ),
@@ -253,10 +275,16 @@ class _AppShellState extends State<AppShell> {
 }
 
 class HeaderBar extends StatelessWidget {
-  const HeaderBar({super.key, required this.title, required this.server});
+  const HeaderBar({
+    super.key,
+    required this.project,
+    required this.title,
+    required this.plumesPresent,
+  });
 
+  final String project;
   final String title;
-  final String server;
+  final int? plumesPresent;
 
   @override
   Widget build(BuildContext context) {
@@ -269,6 +297,26 @@ class HeaderBar extends StatelessWidget {
       ),
       child: Row(
         children: [
+          Container(
+            width: 8,
+            height: 8,
+            margin: const EdgeInsets.only(left: 8, right: 8),
+            decoration: BoxDecoration(
+              color: colors.working,
+              shape: BoxShape.circle,
+            ),
+          ),
+          Text(
+            project,
+            style: TextStyle(
+              color: colors.text,
+              fontSize: 14,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text('/', style: TextStyle(color: colors.line, fontSize: 18)),
+          const SizedBox(width: 12),
           Semantics(
             header: true,
             child: Text(
@@ -280,13 +328,67 @@ class HeaderBar extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 380),
+                child: _SearchField(colors: colors),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          if (plumesPresent != null) ...[
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                color: colors.working,
+                shape: BoxShape.circle,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '$plumesPresent ${plumesPresent == 1 ? 'plume' : 'plumes'} present',
+              maxLines: 1,
+              style: TextStyle(color: colors.text2, fontSize: 13),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.colors});
+
+  final PlumageColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: colors.raised,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: colors.line),
+      ),
+      child: Row(
+        children: [
+          CustomPaint(
+            size: const Size.square(16),
+            painter: _SearchIconPainter(colors.textMuted),
+          ),
+          const SizedBox(width: 10),
           Expanded(
             child: Text(
-              server,
-              textAlign: TextAlign.end,
+              'Find a plume, item or decision',
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: colors.textMuted, fontSize: 12),
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
             ),
           ),
         ],
@@ -339,4 +441,25 @@ class NewQuestionLine extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SearchIconPainter extends CustomPainter {
+  const _SearchIconPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    canvas.drawCircle(const Offset(11, 11), 6.5, stroke);
+    canvas.drawLine(const Offset(16, 16), const Offset(20, 20), stroke);
+  }
+
+  @override
+  bool shouldRepaint(_SearchIconPainter old) => old.color != color;
 }

@@ -1,6 +1,15 @@
 import 'package:flutter/widgets.dart';
 
-enum RailGlyph { atlas, board, questions, design, brain, plumes, settings }
+enum RailGlyph {
+  atlas,
+  board,
+  questions,
+  design,
+  brain,
+  plumes,
+  settings,
+  theme,
+}
 
 class RailIcon extends StatelessWidget {
   const RailIcon({super.key, required this.glyph, required this.color});
@@ -36,12 +45,33 @@ class _RailPainter extends CustomPainter {
       RailGlyph.atlas => _atlas(),
       RailGlyph.board => _board(),
       RailGlyph.questions => _bubble(),
-      RailGlyph.design => _design(),
+      RailGlyph.design => _bubble(),
       RailGlyph.brain => _brain(),
       RailGlyph.plumes => _plumes(),
       RailGlyph.settings => _settings(),
+      RailGlyph.theme => _theme(),
     }, stroke);
+    if (glyph == RailGlyph.theme) {
+      canvas.drawPath(
+        _themeHalf(),
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.fill,
+      );
+    }
   }
+
+  Path _theme() =>
+      Path()..addOval(Rect.fromCircle(center: const Offset(12, 12), radius: 8));
+
+  Path _themeHalf() => Path()
+    ..moveTo(12, 4)
+    ..arcToPoint(
+      const Offset(12, 20),
+      radius: const Radius.circular(8),
+      clockwise: false,
+    )
+    ..close();
 
   Path _atlas() => Path()
     ..addOval(Rect.fromCircle(center: const Offset(6, 7), radius: 2.5))
@@ -93,15 +123,6 @@ class _RailPainter extends CustomPainter {
     ..arcToPoint(const Offset(12.6, 17.4), radius: const Radius.circular(1.6))
     ..lineTo(19, 17.4)
     ..close();
-
-  Path _design() => Path()
-    ..moveTo(12, 3.5)
-    ..lineTo(18.5, 10)
-    ..lineTo(12, 16.5)
-    ..lineTo(5.5, 10)
-    ..close()
-    ..moveTo(6, 20)
-    ..lineTo(18, 20);
 
   Path _plumes() => Path()
     ..moveTo(19, 4)

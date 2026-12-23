@@ -19,7 +19,12 @@ pub struct PullRequest {
 /// What the forge's checks say about one exact commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiState {
-    /// Nothing has finished, or nothing has been reported yet.
+    /// The repo has no checks on its forge, so there is nothing to wait for.
+    Absent,
+    /// The repo has checks, but none has been reported on this commit: they have not started yet,
+    /// or none covers what it changes.
+    Unreported,
+    /// Some have been reported and not all have finished.
     Pending,
     Passed,
     Failed,
@@ -69,6 +74,16 @@ pub enum MergeError {
     /// The repo does not allow this merge method, or the pull request may not be merged yet.
     #[error("the forge does not allow this merge")]
     MethodNotAllowed,
+    /// The branch was behind the default branch. The forge was asked to update it, which moves
+    /// its head, so the checks must run again before another merge is tried.
+    #[error("the branch was behind the default branch and has been updated")]
+    Behind,
+    /// The forge has not yet worked out whether the pull request is clean. Ask again soon.
+    #[error("the forge has not yet said whether the pull request is clean")]
+    Computing,
+    /// The forge says the pull request is not clean, so it was not merged.
+    #[error("the pull request is not clean: {state}")]
+    NotClean { state: String },
     #[error("the forge could not be reached: {0}")]
     ForgeUnreachable(String),
     #[error("the pull request could not be merged")]

@@ -34,6 +34,8 @@ final class SelectedPlume extends ClustersSelection {
   int get hashCode => Object.hash(SelectedPlume, name);
 }
 
+int plumeCountOf(AreaDto area) => area.plumes?.length ?? area.items;
+
 double hubRadiusForItems(int items) {
   final root = math.sqrt(items.clamp(0, 1000000));
   return 16.0 + 28.0 * (root / (root + 4.0));
@@ -58,7 +60,7 @@ class ClusterHub {
   double get haloRadius => radius + 9.0;
   bool get isWaiting => area.waiting > 0;
   bool get hasNoPlumes => area.plumes != null && area.plumes!.isEmpty;
-  bool get labelInside => radius >= 26.0;
+  bool get labelInside => radius >= 30.0;
 }
 
 class ClusterLink {
@@ -129,7 +131,7 @@ class ClustersLayout {
   factory ClustersLayout.compute(ClustersDto clusters) {
     final sortedAreas = List<AreaDto>.of(clusters.areas)
       ..sort((first, second) {
-        final byItems = second.items.compareTo(first.items);
+        final byItems = plumeCountOf(second).compareTo(plumeCountOf(first));
         if (byItems != 0) {
           return byItems;
         }
@@ -138,7 +140,7 @@ class ClustersLayout {
 
     final count = sortedAreas.length;
     final radii = [
-      for (final area in sortedAreas) hubRadiusForItems(area.items),
+      for (final area in sortedAreas) hubRadiusForItems(plumeCountOf(area)),
     ];
     final positions = _initialHubPositions(count);
 
@@ -148,6 +150,7 @@ class ClustersLayout {
 
     if (count >= 3) {
       _relaxHubPositions(positions, radii, clusters.links, indexByTag);
+      _stretchHubPositions(positions);
     }
 
     final hubs = <ClusterHub>[
@@ -309,6 +312,28 @@ class ClustersLayout {
         );
         positions[i] = Offset(nextX, nextY);
       }
+    }
+  }
+
+  static void _stretchHubPositions(List<Offset> positions) {
+    const left = 120.0;
+    const right = 880.0;
+    const top = 100.0;
+    const bottom = 600.0;
+    final xs = positions.map((one) => one.dx);
+    final ys = positions.map((one) => one.dy);
+    final minX = xs.reduce(math.min);
+    final maxX = xs.reduce(math.max);
+    final minY = ys.reduce(math.min);
+    final maxY = ys.reduce(math.max);
+    for (var i = 0; i < positions.length; i++) {
+      final x = maxX - minX < 1
+          ? 500.0
+          : left + (positions[i].dx - minX) / (maxX - minX) * (right - left);
+      final y = maxY - minY < 1
+          ? 350.0
+          : top + (positions[i].dy - minY) / (maxY - minY) * (bottom - top);
+      positions[i] = Offset(x, y);
     }
   }
 
@@ -646,6 +671,11 @@ class _ClustersCanvasState extends State<ClustersCanvas> {
                                   viewport: viewport,
                                   colors: colors,
                                   selection: widget.selection,
+                                  family: TextStyle(
+                                    fontFamily: DefaultTextStyle.of(context)
+                                        .style
+                                        .fontFamily,
+                                  ),
                                 ),
                               ),
                             ),
@@ -657,7 +687,7 @@ class _ClustersCanvasState extends State<ClustersCanvas> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: _ZoomControls(
+                    child: AtlasZoomControls(
                       onZoomIn: () => _zoomBy(1.25),
                       onZoomOut: () => _zoomBy(1 / 1.25),
                       onFit: _fitGraph,
@@ -681,12 +711,14 @@ class _ClustersPainter extends CustomPainter {
     required this.viewport,
     required this.colors,
     required this.selection,
+    required this.family,
   });
 
   final ClustersLayout layout;
   final ClustersViewport viewport;
   final PlumageColors colors;
   final ClustersSelection? selection;
+  final TextStyle family;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -839,14 +871,16 @@ class _ClustersPainter extends CustomPainter {
           fontSize: tagFontSize,
           fontWeight: FontWeight.w600,
         ),
-        maxWidth: radius * 1.8,
+        maxWidth: radius * 2.6,
       );
-      _drawCenteredText(
-        canvas,
-        '${hub.area.items}',
-        Offset(center.dx, center.dy + 9.5 * textScale),
-        TextStyle(color: colors.text2, fontSize: 11.5 * textScale),
-      );
+      if (!hub.hasNoPlumes) {
+        _drawCenteredText(
+          canvas,
+          '${plumeCountOf(hub.area)}',
+          Offset(center.dx, center.dy + 9.5 * textScale),
+          TextStyle(color: colors.text2, fontSize: 11.5 * textScale),
+        );
+      }
       if (hub.hasNoPlumes) {
         _drawCenteredText(
           canvas,
@@ -856,16 +890,18 @@ class _ClustersPainter extends CustomPainter {
         );
       }
     } else {
-      _drawCenteredText(
-        canvas,
-        '${hub.area.items}',
-        center,
-        TextStyle(
-          color: colors.text,
-          fontSize: 11.5 * textScale,
-          fontWeight: FontWeight.w600,
-        ),
-      );
+      if (!hub.hasNoPlumes) {
+        _drawCenteredText(
+          canvas,
+          '${plumeCountOf(hub.area)}',
+          center,
+          TextStyle(
+            color: colors.text,
+            fontSize: 11.5 * textScale,
+            fontWeight: FontWeight.w600,
+          ),
+        );
+      }
       final labelY = center.dy + haloRadius + 10.0 * textScale;
       _drawCenteredText(
         canvas,
@@ -924,10 +960,12 @@ class _ClustersPainter extends CustomPainter {
     final painter = TextPainter(
       text: TextSpan(
         text: plume.name,
-        style: TextStyle(
-          color: colors.bg,
-          fontSize: 12.5,
-          fontWeight: FontWeight.w600,
+        style: family.merge(
+          TextStyle(
+            color: colors.bg,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -971,7 +1009,7 @@ class _ClustersPainter extends CustomPainter {
     double? maxWidth,
   }) {
     final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
+      text: TextSpan(text: text, style: family.merge(style)),
       textDirection: TextDirection.ltr,
       maxLines: 1,
       ellipsis: '…',
@@ -1011,11 +1049,13 @@ class _ClustersPainter extends CustomPainter {
       oldDelegate.viewport.zoom != viewport.zoom ||
       oldDelegate.viewport.pan != viewport.pan ||
       oldDelegate.colors != colors ||
-      oldDelegate.selection != selection;
+      oldDelegate.selection != selection ||
+      oldDelegate.family != family;
 }
 
-class _ZoomControls extends StatelessWidget {
-  const _ZoomControls({
+class AtlasZoomControls extends StatelessWidget {
+  const AtlasZoomControls({
+    super.key,
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onFit,
@@ -1203,7 +1243,7 @@ class _ClustersLegend extends StatelessWidget {
           ),
         ),
         Text(
-          'Hub size is items in the area. Thick links are items two areas share.',
+          'Hub size is plumes in the area. Thick links are items two areas share.',
           style: style,
         ),
       ],
@@ -1271,8 +1311,16 @@ class ClustersInspector extends StatelessWidget {
     required this.selection,
     required this.onSelect,
     required this.onFocusArea,
+    this.building = const {},
+    this.checks = const {},
+    this.recent = const {},
+    this.onOpenItem,
   });
 
+  final Map<String, CardDto> building;
+  final Map<String, ({int done, int total})> checks;
+  final Map<String, List<CardDto>> recent;
+  final VoidCallback? onOpenItem;
   final ClustersDto clusters;
   final ClustersLayout layout;
   final int? plumesCount;
@@ -1519,7 +1567,57 @@ class ClustersInspector extends StatelessWidget {
           subtitle: 'Present in ${_counted(hubs.length, 'area', 'areas')}',
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Areas by size'),
+        if (building[name] case final card?) ...[
+          Container(
+            key: Key('plume-building-${card.name}'),
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colors.raised,
+              borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Building ${card.name}: ${card.subtitle}',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (checks[card.name] case final progress?) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(
+                      value: progress.total == 0
+                          ? 0
+                          : progress.done / progress.total,
+                      minHeight: 6,
+                      color: colors.working,
+                      backgroundColor: colors.line,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${progress.done} of ${progress.total} checks done. ${_sentence(card.when)}',
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _sentence(card.when),
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+        ],
+        _SectionHeading('Areas'),
         const SizedBox(height: AtlasSpacing.sectionGap),
         Wrap(
           spacing: 8,
@@ -1533,17 +1631,32 @@ class ClustersInspector extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Area workload'),
-        const SizedBox(height: AtlasSpacing.sectionGap),
-        for (final hub in hubs) ...[
-          _AreaListRow(
-            hub: hub,
-            color: colors.areaColor(hub.colorIndex),
-            onTap: () => onSelect(SelectedArea(hub.area.tag)),
-          ),
-          const SizedBox(height: 8),
+        if (recent[name] case final cards? when cards.isNotEmpty) ...[
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+          _SectionHeading('Recent'),
+          const SizedBox(height: AtlasSpacing.sectionGap),
+          for (final card in cards)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      card.name,
+                      style: TextStyle(color: colors.text2, fontSize: 14),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    card.when,
+                    style: TextStyle(color: colors.textMuted, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
         ],
+        const Spacer(),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         Wrap(
           spacing: 10,
@@ -1555,17 +1668,27 @@ class ClustersInspector extends StatelessWidget {
                 primary: true,
                 onTap: () => onFocusArea(hubs.first.area.tag),
               ),
-            _InspectorAction(
-              label: 'All areas',
-              primary: false,
-              onTap: () => onSelect(null),
-            ),
+            if (building[name] != null && onOpenItem != null)
+              _InspectorAction(
+                label: 'Open item',
+                primary: false,
+                onTap: onOpenItem!,
+              )
+            else
+              _InspectorAction(
+                label: 'All areas',
+                primary: false,
+                onTap: () => onSelect(null),
+              ),
           ],
         ),
       ],
     );
   }
 }
+
+String _sentence(String when) =>
+    when.isEmpty ? '' : '${when[0].toUpperCase()}${when.substring(1)}.';
 
 class _InspectorHeader extends StatelessWidget {
   const _InspectorHeader({

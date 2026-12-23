@@ -39,6 +39,9 @@ pub struct Pace {
     pub check: Duration,
     /// Between looks at the checks and mergeability of a pull request that is not ready yet.
     pub pull_poll: Duration,
+    /// How long a commit may go without any check reported on it, in a repo that has some, before
+    /// none is taken to cover it. The checks that the roost ran itself have passed by then.
+    pub checks_appear: Duration,
     /// How long a person who removes a plume waits for that to finish. It goes on afterwards.
     pub removal: Duration,
     /// Sessions in a row that may end without calling `whoami`.
@@ -104,6 +107,7 @@ impl Default for Pace {
             wind_down: Duration::from_secs(10),
             check: Duration::from_hours(1),
             pull_poll: Duration::from_secs(30),
+            checks_appear: Duration::from_mins(10),
             removal: Duration::from_secs(15),
             never_asked: 2,
             carry_on: 3,

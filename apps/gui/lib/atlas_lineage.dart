@@ -4,6 +4,8 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'clusters_view.dart';
+
 sealed class LineageSelection {
   const LineageSelection();
 }
@@ -176,6 +178,8 @@ class LineageLayout {
   final List<PositionedItem> verifications;
   final List<LineageEdge> edges;
 
+  double get plumeColumnX => width * 0.92;
+
   static const double minCanvasWidth = 620;
   static const double headerOffsetY = 58;
   static const double rowPitch = 76;
@@ -187,10 +191,38 @@ class LineageLayout {
     required double availableWidth,
     required double availableHeight,
   }) {
+    final full = _compute(
+      lineage,
+      availableWidth: availableWidth,
+      availableHeight: availableHeight,
+      squeeze: 1,
+    );
+    if (full.height <= availableHeight) {
+      return full;
+    }
+    const overhead = headerOffsetY + bottomPadding;
+    final squeeze = ((availableHeight - overhead) / (full.height - overhead))
+        .clamp(0.6, 1.0);
+    return _compute(
+      lineage,
+      availableWidth: availableWidth,
+      availableHeight: availableHeight,
+      squeeze: squeeze,
+    );
+  }
+
+  static LineageLayout _compute(
+    LineageDto lineage, {
+    required double availableWidth,
+    required double availableHeight,
+    required double squeeze,
+  }) {
+    final rowPitch = LineageLayout.rowPitch * squeeze;
+    final groupGap = LineageLayout.groupGap * squeeze;
     final width = math.max(availableWidth, minCanvasWidth);
     final decisionX = width * 0.17;
-    final workX = width * 0.50;
-    final verificationX = width * 0.83;
+    final workX = width * 0.43;
+    final verificationX = width * 0.72;
 
     final workByName = {for (final item in lineage.work) item.name: item};
     final verificationByName = {
@@ -425,9 +457,11 @@ class LineageGraphCanvas extends StatefulWidget {
     required this.lineage,
     required this.selection,
     required this.onSelect,
+    this.holders = const {},
   });
 
   final LineageDto lineage;
+  final Map<String, String> holders;
   final LineageSelection? selection;
   final ValueChanged<LineageSelection> onSelect;
 
@@ -575,6 +609,23 @@ class _LineageGraphCanvasState extends State<LineageGraphCanvas> {
                                 centerX: layout.verificationColumnX,
                                 width: labelWidth,
                               ),
+                              _ColumnHeading(
+                                label: 'Plumes',
+                                centerX: layout.plumeColumnX,
+                                width: labelWidth * 0.6,
+                              ),
+                              for (final entry in layout.work)
+                                if (widget.holders[entry.node.name] != null)
+                                  _PlumeMark(
+                                    key: Key(
+                                      'lineage-plume-${entry.node.name}',
+                                    ),
+                                    plume: widget.holders[entry.node.name]!,
+                                    from: entry.center.dx,
+                                    to: layout.plumeColumnX,
+                                    y: entry.center.dy,
+                                    colors: colors,
+                                  ),
                               for (final entry in layout.decisions)
                                 _DecisionNodeWidget(
                                   key: Key('lineage-decision-${entry.node.id}'),
@@ -629,7 +680,7 @@ class _LineageGraphCanvasState extends State<LineageGraphCanvas> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: _ZoomControls(
+                    child: AtlasZoomControls(
                       onZoomIn: () => _zoomBy(_zoomStep),
                       onZoomOut: () => _zoomBy(1 / _zoomStep),
                       onFit: _resetZoom,
@@ -748,6 +799,63 @@ class LineageEdgesPainter extends CustomPainter {
       highlightedIds != oldDelegate.highlightedIds;
 }
 
+class _PlumeMark extends StatelessWidget {
+  const _PlumeMark({
+    super.key,
+    required this.plume,
+    required this.from,
+    required this.to,
+    required this.y,
+    required this.colors,
+  });
+
+  final String plume;
+  final double from;
+  final double to;
+  final double y;
+  final PlumageColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    final tint = colors.areaColor(
+      plume.codeUnits.fold(0, (sum, unit) => sum + unit),
+    );
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          left: from,
+          top: y,
+          width: to - from,
+          height: 1,
+          child: ColoredBox(color: colors.edge.withValues(alpha: 0.6)),
+        ),
+        Positioned(
+          left: to - 40,
+          top: y - 24,
+          width: 80,
+          child: Text(
+            plume,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: colors.textMuted, fontSize: 11),
+          ),
+        ),
+        Positioned(
+          left: to - 5,
+          top: y - 5,
+          width: 10,
+          height: 10,
+          child: DecoratedBox(
+            decoration: BoxDecoration(color: tint, shape: BoxShape.circle),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _ColumnHeading extends StatelessWidget {
   const _ColumnHeading({
     required this.label,
@@ -800,7 +908,7 @@ class _DecisionNodeWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    final label = decision.decided ?? decision.id;
+    final label = decision.id;
     return Positioned(
       left: center.dx - labelWidth / 2,
       top: center.dy - 34,
@@ -977,102 +1085,6 @@ class _ItemNodeWidget extends StatelessWidget {
   }
 }
 
-class _ZoomControls extends StatelessWidget {
-  const _ZoomControls({
-    required this.onZoomIn,
-    required this.onZoomOut,
-    required this.onFit,
-  });
-
-  final VoidCallback onZoomIn;
-  final VoidCallback onZoomOut;
-  final VoidCallback onFit;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Semantics(
-      container: true,
-      label: 'Zoom',
-      child: Container(
-        decoration: BoxDecoration(
-          color: colors.panel,
-          borderRadius: BorderRadius.circular(AtlasSpacing.radius),
-          border: Border.all(color: colors.line),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _ZoomButton(
-              label: 'Zoom in',
-              onTap: onZoomIn,
-              child: Text(
-                '+',
-                style: TextStyle(
-                  color: colors.text,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            Divider(height: 1, thickness: 1, color: colors.line),
-            _ZoomButton(
-              label: 'Zoom out',
-              onTap: onZoomOut,
-              child: Text(
-                '−',
-                style: TextStyle(
-                  color: colors.text,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-            Divider(height: 1, thickness: 1, color: colors.line),
-            _ZoomButton(
-              label: 'Fit graph',
-              onTap: onFit,
-              child: Icon(Icons.fit_screen, size: 16, color: colors.text),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ZoomButton extends StatelessWidget {
-  const _ZoomButton({
-    required this.label,
-    required this.onTap,
-    required this.child,
-  });
-
-  final String label;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
-    return Semantics(
-      button: true,
-      label: label,
-      excludeSemantics: true,
-      onTap: onTap,
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          focusColor: colors.focus.withValues(alpha: 0.25),
-          onTap: onTap,
-          child: SizedBox(width: 38, height: 38, child: Center(child: child)),
-        ),
-      ),
-    );
-  }
-}
-
 class _LineageLegend extends StatelessWidget {
   const _LineageLegend();
 
@@ -1096,7 +1108,7 @@ class _LineageLegend extends StatelessWidget {
           stroke: colors.work,
         ),
         _LegendSwatch(
-          label: 'waiting',
+          label: 'blocked',
           fill: colors.attention,
           stroke: colors.attention,
         ),
@@ -1116,6 +1128,10 @@ class _LineageLegend extends StatelessWidget {
               style: TextStyle(color: colors.textMuted, fontSize: 12),
             ),
           ],
+        ),
+        Text(
+          'Dashed bronze shows work sending a question back to design.',
+          style: TextStyle(color: colors.textMuted, fontSize: 12),
         ),
       ],
     );
@@ -1425,9 +1441,17 @@ class _DecisionInspector extends StatelessWidget {
                 _QuestionRow(question: question, onOpen: onOpenQuestion),
           ],
         ),
+        const Spacer(),
         if (threadId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
-          _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
+              _RevisitButton(onPressed: () => onOpenDesign!(threadId)),
+            ],
+          ),
         ],
       ],
     );
@@ -1629,6 +1653,7 @@ class _ItemInspector extends StatelessWidget {
                 _QuestionRow(question: question, onOpen: onOpenQuestion),
           ],
         ),
+        const Spacer(),
         if (threadId != null && onOpenDesign != null) ...[
           const SizedBox(height: AtlasSpacing.inspectorGap),
           _OpenInDesignButton(onPressed: () => onOpenDesign!(threadId)),
@@ -1771,6 +1796,31 @@ class _QuestionRow extends StatelessWidget {
   }
 }
 
+class _RevisitButton extends StatelessWidget {
+  const _RevisitButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return OutlinedButton(
+      style: OutlinedButton.styleFrom(
+        backgroundColor: colors.raised,
+        foregroundColor: colors.text,
+        side: BorderSide(color: colors.line),
+        minimumSize: const Size(0, 36),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
+      ),
+      onPressed: onPressed,
+      child: const Text('Revisit decision'),
+    );
+  }
+}
+
 class _OpenInDesignButton extends StatelessWidget {
   const _OpenInDesignButton({required this.onPressed});
 
@@ -1786,7 +1836,8 @@ class _OpenInDesignButton extends StatelessWidget {
         minimumSize: const Size(0, 36),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        textStyle: Theme.of(context).textTheme.labelLarge
+            ?.copyWith(fontSize: 13, fontWeight: FontWeight.w500),
       ),
       onPressed: onPressed,
       child: const Text('Open in design'),
