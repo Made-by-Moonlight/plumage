@@ -180,6 +180,44 @@ fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     assert!(matches!(world.record().duty, Duty::Merging { .. }));
 }
 
+fn behind_until_updated(world: &World) -> CommitId {
+    world.built_by_someone_else();
+    let updated = world
+        .0
+        .workspaces
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated")
+        .unwrap();
+    world.0.forge.fall_behind_on_next_merge(&updated);
+    updated
+}
+
+#[test]
+fn a_branch_that_was_behind_waits_for_its_checks_at_the_updated_head() {
+    let world = World::with_item("a");
+    behind_until_updated(&world);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_branch_that_was_behind_is_merged_at_its_updated_head_once_its_checks_pass() {
+    let world = World::with_item("a");
+    let updated = behind_until_updated(&world);
+    world.0.forge.report_ci(&updated, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, updated);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
 #[test]
 fn files_the_repo_guards_are_left_for_a_person_to_merge() {
     let world = World::with_item("a");
