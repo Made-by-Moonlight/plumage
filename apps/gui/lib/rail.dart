@@ -6,8 +6,7 @@ enum Section {
   design('Design', RailGlyph.design),
   board('Board', RailGlyph.board),
   brain('Brains', RailGlyph.brain),
-  plumes('Plumes', RailGlyph.plumes),
-  settings('Settings', RailGlyph.settings);
+  theme('Theme', RailGlyph.theme);
 
   const Section(this.label, this.glyph);
 
@@ -56,8 +55,7 @@ class Rail extends StatelessWidget {
                 Section.design => designQuestions,
                 Section.board => 0,
                 Section.brain => 0,
-                Section.plumes => 0,
-                Section.settings => 0,
+                Section.theme => 0,
               },
               onTap: () => onSelect(section),
             ),

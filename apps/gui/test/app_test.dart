@@ -1670,7 +1670,7 @@ void main() {
       expect(find.text('Decisions'), findsOneWidget);
       expect(find.text('Work'), findsOneWidget);
       expect(find.text('Verification'), findsOneWidget);
-      expect(find.text('Rotate plume tokens daily'), findsNWidgets(2));
+      expect(find.text('Rotate plume tokens daily'), findsOneWidget);
       expect(find.text('token-rotation'), findsNWidgets(2));
       expect(find.text('verify-token-rotation'), findsNWidgets(2));
 
@@ -1820,7 +1820,7 @@ void main() {
         );
 
         expect(find.text('Dashed line shows rework'), findsOneWidget);
-        expect(find.text('plume-identity-d1'), findsOneWidget);
+        expect(find.text('plume-identity-d1'), findsNWidgets(2));
         expect(
           find.text('Worded by ana, 2 min ago (first by ana, 5 min ago)'),
           findsOneWidget,
@@ -2121,7 +2121,9 @@ void main() {
         addTearDown(tester.view.reset);
 
         await tester.pumpWidget(app(plumes: samplePlumes));
-        await tester.tap(rail(Section.plumes));
+        await tester.tap(rail(Section.theme));
+        await tester.pump();
+        await tester.tap(find.text('Plumes on this computer'));
         await tester.pump();
 
         expect(find.text('Plume'), findsOneWidget);
@@ -2149,7 +2151,9 @@ void main() {
           plumesFailure: BoardFailure.serverUnreachable,
         ),
       );
-      await tester.tap(rail(Section.plumes));
+      await tester.tap(rail(Section.theme));
+      await tester.pump();
+      await tester.tap(find.text('Plumes on this computer'));
       await tester.pump();
 
       expect(

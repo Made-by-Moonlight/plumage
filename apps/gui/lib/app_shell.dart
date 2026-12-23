@@ -71,6 +71,7 @@ String? threadAsking(DesignDto? design, String question) {
 class _AppShellState extends State<AppShell> {
   final DesignTexts texts = DesignTexts();
   Section section = Section.board;
+  bool showsPlumes = false;
   String? thread;
   bool looksForQuestions = false;
   AtlasView atlasView = AtlasView.clusters;
@@ -179,6 +180,7 @@ class _AppShellState extends State<AppShell> {
             designQuestions: widget.design?.waitingQuestions ?? 0,
             onSelect: (chosen) => setState(() {
               section = chosen;
+              showsPlumes = false;
               if (chosen == Section.design) {
                 arrived = [];
               }
@@ -190,7 +192,13 @@ class _AppShellState extends State<AppShell> {
               children: [
                 HeaderBar(
                   project: 'Plumage',
-                  title: section.label,
+                  title: switch (section) {
+                    Section.theme => showsPlumes ? 'Plumes' : 'Settings',
+                    Section.atlas ||
+                    Section.design ||
+                    Section.board ||
+                    Section.brain => section.label,
+                  },
                   plumesPresent: presentPlumeCount(
                     widget.clusters?.areas ?? const [],
                   ),
@@ -232,7 +240,18 @@ class _AppShellState extends State<AppShell> {
                       onSelect: (id) => setState(() => thread = id),
                       desk: widget.desk,
                     ),
-                    Section.settings => SettingsScreen(desk: widget.pricesDesk),
+                    Section.theme =>
+                      showsPlumes
+                          ? PlumesScreen(
+                              plumes: widget.plumes,
+                              failure: widget.plumesFailure,
+                              offer: widget.offer,
+                            )
+                          : SettingsScreen(
+                              desk: widget.pricesDesk,
+                              onOpenPlumes: () =>
+                                  setState(() => showsPlumes = true),
+                            ),
                     Section.brain => BrainScreen(
                       desk: widget.brainDesk,
                       refresh: widget.brainRefresh,
@@ -243,11 +262,6 @@ class _AppShellState extends State<AppShell> {
                       offer: widget.offer,
                       onOpenQuestion: openQuestion,
                       desk: widget.boardDesk,
-                    ),
-                    Section.plumes => PlumesScreen(
-                      plumes: widget.plumes,
-                      failure: widget.plumesFailure,
-                      offer: widget.offer,
                     ),
                   },
                 ),

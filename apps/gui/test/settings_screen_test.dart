@@ -10,7 +10,7 @@ Future<void> openSettings(WidgetTester tester, FakePricesDesk desk) async {
   await tester.pumpWidget(app(pricesDesk: desk));
   await tester.tap(
     find.byWidgetPredicate(
-      (one) => one is RailLink && one.section == Section.settings,
+      (one) => one is RailLink && one.section == Section.theme,
     ),
   );
   await tester.pumpAndSettle();

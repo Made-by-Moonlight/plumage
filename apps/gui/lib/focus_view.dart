@@ -4,6 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'clusters_view.dart';
 import 'focus_graph.dart';
 
 const sharesMostLimit = 3;
@@ -42,6 +43,9 @@ class FocusLayout {
   static FocusLayout compute(FocusDto focus, Size size) {
     final middle = Offset(size.width / 2, size.height / 2);
     final reach = math.min(size.width, size.height) / 2;
+    final nodeRadius = reach * 0.075;
+    final halfWidth = size.width / 2 - nodeRadius - 14;
+    final halfHeight = size.height / 2 - nodeRadius - 14;
     final nodes = [
       FocusNode(
         area: focus.area,
@@ -54,8 +58,7 @@ class FocusLayout {
       final ring = focus.neighbours
           .where((neighbour) => neighbour.steps == steps)
           .toList();
-      final ringRadius = reach * (steps == 1 ? 0.95 : 1.0);
-      final phase = steps == 1 ? -math.pi / 2 : -math.pi / 2 + math.pi / 7;
+      final phase = steps == 1 ? -3 * math.pi / 4 : math.pi / 4;
       for (var index = 0; index < ring.length; index++) {
         final angle = phase + 2 * math.pi * index / ring.length;
         nodes.add(
@@ -63,8 +66,12 @@ class FocusLayout {
             area: ring[index].area,
             steps: steps,
             offset:
-                middle + Offset(math.cos(angle), math.sin(angle)) * ringRadius,
-            radius: reach * 0.075,
+                middle +
+                Offset(
+                  math.cos(angle) * halfWidth * (steps == 1 ? 0.92 : 1.0),
+                  math.sin(angle) * halfHeight * (steps == 1 ? 0.92 : 1.0),
+                ),
+            radius: nodeRadius,
           ),
         );
       }
@@ -104,7 +111,7 @@ ThreadDto? threadFor(DesignDto design, String tag) {
 
 int _colorIndex(String tag) => tag.codeUnits.fold(0, (sum, unit) => sum + unit);
 
-class FocusCanvas extends StatelessWidget {
+class FocusCanvas extends StatefulWidget {
   const FocusCanvas({
     super.key,
     required this.focus,
@@ -119,8 +126,37 @@ class FocusCanvas extends StatelessWidget {
   final LineageDto? lineage;
 
   @override
+  State<FocusCanvas> createState() => _FocusCanvasState();
+}
+
+class _FocusCanvasState extends State<FocusCanvas> {
+  final TransformationController _transform = TransformationController();
+
+  static const double _minScale = 0.5;
+  static const double _maxScale = 2.5;
+  static const double _zoomStep = 1.25;
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _zoomBy(double factor) {
+    final current = _transform.value.getMaxScaleOnAxis();
+    final target = (current * factor).clamp(_minScale, _maxScale);
+    final ratio = target / current;
+    final next = _transform.value.clone();
+    next.scaleByDouble(ratio, ratio, 1, 1);
+    setState(() => _transform.value = next);
+  }
+
+  void _fit() => setState(() => _transform.value = Matrix4.identity());
+
+  @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final focus = widget.focus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -133,15 +169,28 @@ class FocusCanvas extends StatelessWidget {
               );
               final graph = FocusGraphLayout.compute(
                 focus: focus,
-                board: board,
-                lineage: lineage,
+                board: widget.board,
+                lineage: widget.lineage,
                 size: Size(constraints.maxWidth, constraints.maxHeight),
+                obstacles: [
+                  for (final node in layout.nodes)
+                    Rect.fromCircle(
+                      center: node.offset,
+                      radius: node.radius + 6,
+                    ),
+                  Rect.fromLTWH(
+                    constraints.maxWidth - 52,
+                    constraints.maxHeight - 130,
+                    52,
+                    130,
+                  ),
+                ],
                 neighbourOffsets: {
                   for (final node in layout.nodes.skip(1))
                     node.area.tag: node.offset,
                 },
               );
-              return Stack(
+              final canvas = Stack(
                 clipBehavior: Clip.none,
                 children: [
                   Positioned.fill(
@@ -168,8 +217,34 @@ class FocusCanvas extends StatelessWidget {
                       colors: colors,
                       onTap: node.steps == 0
                           ? null
-                          : () => onSelectArea(node.area.tag),
+                          : () => widget.onSelectArea(node.area.tag),
                     ),
+                ],
+              );
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: InteractiveViewer(
+                      transformationController: _transform,
+                      minScale: _minScale,
+                      maxScale: _maxScale,
+                      constrained: false,
+                      child: SizedBox(
+                        width: constraints.maxWidth,
+                        height: constraints.maxHeight,
+                        child: canvas,
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: AtlasZoomControls(
+                      onZoomIn: () => _zoomBy(_zoomStep),
+                      onZoomOut: () => _zoomBy(1 / _zoomStep),
+                      onFit: _fit,
+                    ),
+                  ),
                 ],
               );
             },
@@ -438,23 +513,29 @@ class FocusInspector extends StatelessWidget {
             style: TextStyle(color: colors.textMuted, fontSize: 13),
           ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
-        Row(
-          children: [
-            Expanded(
-              child: _Metric(value: '${plumes?.length ?? 0}', label: 'plumes'),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _Metric(value: '${area.open}', label: 'open items'),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: _Metric(
-                value: decisions == null ? '–' : '$decisions',
-                label: 'decisions',
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _Metric(
+                  value: '${plumes?.length ?? 0}',
+                  label: 'plumes',
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: _Metric(value: '${area.open}', label: 'open items'),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _Metric(
+                  value: decisions == null ? '–' : '$decisions',
+                  label: 'decisions',
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
         _Heading('Needs a person'),

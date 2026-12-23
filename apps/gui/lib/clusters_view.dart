@@ -34,6 +34,8 @@ final class SelectedPlume extends ClustersSelection {
   int get hashCode => Object.hash(SelectedPlume, name);
 }
 
+int plumeCountOf(AreaDto area) => area.plumes?.length ?? area.items;
+
 double hubRadiusForItems(int items) {
   final root = math.sqrt(items.clamp(0, 1000000));
   return 16.0 + 28.0 * (root / (root + 4.0));
@@ -58,7 +60,7 @@ class ClusterHub {
   double get haloRadius => radius + 9.0;
   bool get isWaiting => area.waiting > 0;
   bool get hasNoPlumes => area.plumes != null && area.plumes!.isEmpty;
-  bool get labelInside => radius >= 26.0;
+  bool get labelInside => radius >= 30.0;
 }
 
 class ClusterLink {
@@ -129,7 +131,7 @@ class ClustersLayout {
   factory ClustersLayout.compute(ClustersDto clusters) {
     final sortedAreas = List<AreaDto>.of(clusters.areas)
       ..sort((first, second) {
-        final byItems = second.items.compareTo(first.items);
+        final byItems = plumeCountOf(second).compareTo(plumeCountOf(first));
         if (byItems != 0) {
           return byItems;
         }
@@ -138,7 +140,7 @@ class ClustersLayout {
 
     final count = sortedAreas.length;
     final radii = [
-      for (final area in sortedAreas) hubRadiusForItems(area.items),
+      for (final area in sortedAreas) hubRadiusForItems(plumeCountOf(area)),
     ];
     final positions = _initialHubPositions(count);
 
@@ -148,6 +150,7 @@ class ClustersLayout {
 
     if (count >= 3) {
       _relaxHubPositions(positions, radii, clusters.links, indexByTag);
+      _stretchHubPositions(positions);
     }
 
     final hubs = <ClusterHub>[
@@ -309,6 +312,28 @@ class ClustersLayout {
         );
         positions[i] = Offset(nextX, nextY);
       }
+    }
+  }
+
+  static void _stretchHubPositions(List<Offset> positions) {
+    const left = 120.0;
+    const right = 880.0;
+    const top = 100.0;
+    const bottom = 600.0;
+    final xs = positions.map((one) => one.dx);
+    final ys = positions.map((one) => one.dy);
+    final minX = xs.reduce(math.min);
+    final maxX = xs.reduce(math.max);
+    final minY = ys.reduce(math.min);
+    final maxY = ys.reduce(math.max);
+    for (var i = 0; i < positions.length; i++) {
+      final x = maxX - minX < 1
+          ? 500.0
+          : left + (positions[i].dx - minX) / (maxX - minX) * (right - left);
+      final y = maxY - minY < 1
+          ? 350.0
+          : top + (positions[i].dy - minY) / (maxY - minY) * (bottom - top);
+      positions[i] = Offset(x, y);
     }
   }
 
@@ -662,7 +687,7 @@ class _ClustersCanvasState extends State<ClustersCanvas> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: _ZoomControls(
+                    child: AtlasZoomControls(
                       onZoomIn: () => _zoomBy(1.25),
                       onZoomOut: () => _zoomBy(1 / 1.25),
                       onFit: _fitGraph,
@@ -846,14 +871,16 @@ class _ClustersPainter extends CustomPainter {
           fontSize: tagFontSize,
           fontWeight: FontWeight.w600,
         ),
-        maxWidth: radius * 1.8,
+        maxWidth: radius * 2.6,
       );
-      _drawCenteredText(
-        canvas,
-        '${hub.area.items}',
-        Offset(center.dx, center.dy + 9.5 * textScale),
-        TextStyle(color: colors.text2, fontSize: 11.5 * textScale),
-      );
+      if (!hub.hasNoPlumes) {
+        _drawCenteredText(
+          canvas,
+          '${plumeCountOf(hub.area)}',
+          Offset(center.dx, center.dy + 9.5 * textScale),
+          TextStyle(color: colors.text2, fontSize: 11.5 * textScale),
+        );
+      }
       if (hub.hasNoPlumes) {
         _drawCenteredText(
           canvas,
@@ -863,16 +890,18 @@ class _ClustersPainter extends CustomPainter {
         );
       }
     } else {
-      _drawCenteredText(
-        canvas,
-        '${hub.area.items}',
-        center,
-        TextStyle(
-          color: colors.text,
-          fontSize: 11.5 * textScale,
-          fontWeight: FontWeight.w600,
-        ),
-      );
+      if (!hub.hasNoPlumes) {
+        _drawCenteredText(
+          canvas,
+          '${plumeCountOf(hub.area)}',
+          center,
+          TextStyle(
+            color: colors.text,
+            fontSize: 11.5 * textScale,
+            fontWeight: FontWeight.w600,
+          ),
+        );
+      }
       final labelY = center.dy + haloRadius + 10.0 * textScale;
       _drawCenteredText(
         canvas,
@@ -1024,8 +1053,9 @@ class _ClustersPainter extends CustomPainter {
       oldDelegate.family != family;
 }
 
-class _ZoomControls extends StatelessWidget {
-  const _ZoomControls({
+class AtlasZoomControls extends StatelessWidget {
+  const AtlasZoomControls({
+    super.key,
     required this.onZoomIn,
     required this.onZoomOut,
     required this.onFit,
@@ -1213,7 +1243,7 @@ class _ClustersLegend extends StatelessWidget {
           ),
         ),
         Text(
-          'Hub size is items in the area. Thick links are items two areas share.',
+          'Hub size is plumes in the area. Thick links are items two areas share.',
           style: style,
         ),
       ],
