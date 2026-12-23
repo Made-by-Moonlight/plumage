@@ -56,6 +56,9 @@ pub struct Pace {
     pub broken_off: u32,
     /// Items in a row that may be given back after too many such sessions.
     pub given_back: u32,
+    /// How long a plume that gave back that many items takes no more before it tries one, first and
+    /// at most. The wait doubles with each further item it gives back.
+    pub after_giving_back: (Duration, Duration),
     /// Sessions in a row that may find their files cannot be made ready.
     pub no_files: u32,
     pub disk: DiskPlan,
@@ -105,6 +108,7 @@ impl Default for Pace {
             failed_checks: 3,
             broken_off: 10,
             given_back: 2,
+            after_giving_back: (Duration::from_hours(1), Duration::from_hours(24)),
             no_files: 3,
             disk: DiskPlan::default(),
         }

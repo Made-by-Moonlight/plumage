@@ -73,15 +73,15 @@ impl<P: RoostPorts> Keeper<P> {
                 .as_ref()
                 .and_then(|result| result.final_commit.clone());
             let ready = match &commit {
-                Some(commit) => self.pull_request_ready(item, commit).await?,
+                Some(commit) => {
+                    self.awaiting = Some((commit.clone(), runs.clone()));
+                    self.pull_request_ready(item, commit).await?
+                }
                 None => Ready::Yes(None),
             };
             match ready {
                 Ready::Yes(landed) => merged_commit = landed,
                 Ready::Waiting => {
-                    if let Some(commit) = commit {
-                        self.awaiting = Some((commit, runs));
-                    }
                     self.clean_up().await?;
                     return Ok(Rest::For(self.ports.pace().pull_poll));
                 }

@@ -358,15 +358,15 @@ impl Forge for GithubForge {
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
         let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
-        let mut suites: Vec<u64> = runs
+        let mut reruns: Vec<String> = runs
             .iter()
             .filter(|run| run.failed())
-            .filter_map(|run| run.check_suite.as_ref().map(|suite| suite.id))
+            .filter_map(CheckRun::rerun_path)
             .collect();
-        suites.sort_unstable();
-        suites.dedup();
-        for suite in suites {
-            let endpoint = format!("{}/check-suites/{suite}/rerequest", parsed.api_prefix());
+        reruns.sort_unstable();
+        reruns.dedup();
+        for rerun in reruns {
+            let endpoint = format!("{}/{rerun}", parsed.api_prefix());
             self.gh
                 .api(&parsed.host, &endpoint, ["-X", "POST", endpoint.as_str()])
                 .await

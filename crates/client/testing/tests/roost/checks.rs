@@ -189,10 +189,49 @@ fn a_plume_whose_items_keep_failing_stops_spending() {
         world.add_checked(raw, &[CHECK]);
     }
     world.0.harnesses.every_agent(writes("half"));
-    let status = world.doing_after(HOUR * 24);
-    assert!(faulty_because(&status).contains("the checks of b failed 3 times"));
+    let status = world.doing_after(MINUTE * 50);
+    assert!(held_because(&status).contains("the checks of b failed 3 times"));
     assert_eq!(world.sessions(), 6);
     assert_eq!(world.item("c").card.state, CardState::Open);
+}
+
+#[test]
+fn a_plume_whose_items_kept_failing_tries_one_later_and_carries_on_if_it_works() {
+    let world = World::new();
+    let check = FakeCheck::Expects("feature", "done");
+    world.0.checks.on(CHECK, check);
+    for raw in ["a", "b", "c"] {
+        world.add_checked(raw, &[CHECK]);
+    }
+    for _ in 0..6 {
+        world.0.harnesses.next_agent(writes("half"));
+    }
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR * 3);
+
+    world.has_finished("c", &status.doing);
+    assert_eq!(world.sessions(), 7);
+    assert_eq!(world.record().faulty, None);
+    assert_eq!(world.record().tally.given_back, 0);
+}
+
+#[test]
+fn each_trial_that_fails_doubles_the_wait_for_the_next() {
+    let world = World::new();
+    let check = FakeCheck::Expects("feature", "done");
+    world.0.checks.on(CHECK, check);
+    for raw in ["a", "b", "c", "d"] {
+        world.add_checked(raw, &[CHECK]);
+    }
+    world.0.harnesses.every_agent(writes("half"));
+
+    let status = world.doing_after(MINUTE * 150);
+
+    assert!(held_because(&status).contains("the checks of c failed 3 times"));
+    assert_eq!(world.sessions(), 9);
+    assert_eq!(world.record().tally.given_back, 3);
+    assert_eq!(world.item("d").card.state, CardState::Open);
 }
 
 #[test]
