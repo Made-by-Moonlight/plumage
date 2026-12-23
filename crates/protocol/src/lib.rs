@@ -21,3 +21,9 @@ pub mod brain {
         tonic::include_proto!("plumage.brain.v1");
     }
 }
+
+pub mod project {
+    pub mod v1 {
+        tonic::include_proto!("plumage.project.v1");
+    }
+}

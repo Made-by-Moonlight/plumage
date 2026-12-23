@@ -1,5 +1,6 @@
 mod brain;
 mod design;
+mod project;
 mod status;
 mod wire;
 
@@ -21,13 +22,14 @@ use plumage_protocol::board::v1 as pb;
 use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
 use plumage_protocol::brain::v1::brain_service_client::BrainServiceClient;
 use plumage_protocol::design::v1::design_service_client::DesignServiceClient;
+use plumage_protocol::project::v1::project_service_client::ProjectServiceClient;
 use tonic::Streaming;
 use tonic::codegen::http::Uri;
 use tonic::transport::{Channel, Endpoint};
 
 pub use status::{
     into_api_error as status_to_api_error, into_brain_error as status_to_brain_error,
-    into_design_error as status_to_design_error,
+    into_design_error as status_to_design_error, into_project_error as status_to_project_error,
 };
 pub use wire::WireError;
 
@@ -57,6 +59,7 @@ pub struct GrpcBoardApi {
     client: BoardServiceClient<Channel>,
     design: DesignServiceClient<Channel>,
     brain: BrainServiceClient<Channel>,
+    project: ProjectServiceClient<Channel>,
 }
 
 impl GrpcBoardApi {
@@ -72,7 +75,8 @@ impl GrpcBoardApi {
         Ok(Self {
             client: BoardServiceClient::new(channel.clone()),
             design: DesignServiceClient::new(channel.clone()),
-            brain: BrainServiceClient::new(channel),
+            brain: BrainServiceClient::new(channel.clone()),
+            project: ProjectServiceClient::new(channel),
         })
     }
 }

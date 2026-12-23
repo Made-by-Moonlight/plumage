@@ -6,10 +6,10 @@ mod board {
     use std::time::Duration;
 
     use plumage_backend_app::{
-        Brain, BrainStore, BrainStoreError, Change, Clock, Detail, Edit, Freshness, InsertError,
-        ItemStore, ItemStoreError, PresenceStore, Revision, Stored, StoredThread, TakeError,
-        ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore,
-        WorkAsked, Written,
+        Brain, BrainStore, BrainStoreError, Change, ChatStore, ChatWriteError, Clock, Detail, Edit,
+        Freshness, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
+        StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError,
+        UpdateError, UsageStore, WorkAsked, Written,
     };
     use plumage_backend_domain::{
         ClaimLimits, DefaultChecks, DesignUsage, Item, Lease, ModelPrice, PageError, PauseLimit,
@@ -29,12 +29,12 @@ mod board {
     };
     use plumage_client_domain::{Brief, CardState, CheckRun, Checked, ColumnKind, Links, Pausing};
     use plumage_kernel::{
-        CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen, DraftItem,
-        DraftLabels, EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField, ItemName, Line,
-        Micros, Outcome, PlumeName, PlumePresence, PlumeRole, ProposalId, ProposedThread, Prose,
-        Question, QuestionId, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage,
-        Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis,
-        Verdict, VerifyWhen,
+        ChatMessage, CheckCommand, Choice, Choices, CommitId, Craft, DecisionId, DesignerSeen,
+        DraftItem, DraftLabels, EntryDraft, EntryKind, EntryName, Fault, IssueRef, ItemField,
+        ItemName, Line, Micros, Outcome, PlumeName, PlumePresence, PlumeRole, Project, ProjectId,
+        ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
+        Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind,
+        Title, TokenUsage, UnixMillis, Verdict, VerifyWhen, Work, WorkId,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -147,6 +147,48 @@ mod board {
         }
         async fn designers(&self) -> Result<Vec<DesignerSeen>, ItemStoreError> {
             self.store.designers().await
+        }
+    }
+
+    impl ChatStore for SharedStore {
+        async fn projects(&self) -> Result<Vec<Project>, ItemStoreError> {
+            self.store.projects().await
+        }
+        async fn project_work(&self, project: &ProjectId) -> Result<Vec<Work>, ItemStoreError> {
+            self.store.project_work(project).await
+        }
+        async fn chat_messages(
+            &self,
+            project: &ProjectId,
+            only: Option<&WorkId>,
+        ) -> Result<Vec<ChatMessage>, ItemStoreError> {
+            self.store.chat_messages(project, only).await
+        }
+        async fn add_project(&self, project: &Project) -> Result<(), ChatWriteError> {
+            self.store.add_project(project).await
+        }
+        async fn add_work(&self, work: &Work) -> Result<(), ChatWriteError> {
+            self.store.add_work(work).await
+        }
+        async fn replace_work(&self, work: &Work) -> Result<(), ChatWriteError> {
+            self.store.replace_work(work).await
+        }
+        async fn file_message(
+            &self,
+            project: &ProjectId,
+            message: &ChatMessage,
+        ) -> Result<(), ChatWriteError> {
+            self.store.file_message(project, message).await
+        }
+        async fn remove_work(
+            &self,
+            project: &ProjectId,
+            work: &WorkId,
+        ) -> Result<(), ChatWriteError> {
+            self.store.remove_work(project, work).await
+        }
+        async fn remove_project(&self, project: &ProjectId) -> Result<(), ChatWriteError> {
+            self.store.remove_project(project).await
         }
     }
 
@@ -2039,6 +2081,8 @@ mod board {
             | ErrorReason::ReplacesOtherDecision
             | ErrorReason::TooLong
             | ErrorReason::NoRepo
+            | ErrorReason::ProjectNotFound
+            | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => None,
         }
     }
@@ -2124,6 +2168,8 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
+            | ErrorReason::ProjectNotFound
+            | ErrorReason::WorkNotFound
             | ErrorReason::SplitRefused => Err(BoardApiError::NotFound),
         }
     }
@@ -2161,6 +2207,8 @@ mod board {
             | ErrorReason::BrainEntryTooLong
             | ErrorReason::BrainNoRepo
             | ErrorReason::BrainBrokenPage
+            | ErrorReason::ProjectNotFound
+            | ErrorReason::WorkNotFound
             | ErrorReason::Unspecified => Err(BoardApiError::NotFound),
             ErrorReason::InvalidField => claim_unnamed(world).await,
             ErrorReason::ItemNotFound => world.claim("missing", "tawny").await,
@@ -2356,6 +2404,8 @@ mod board {
                 "ERROR_REASON_BRAIN_ENTRY_TOO_LONG -> Err(TooLong { length: 601, max: 600 })",
                 "ERROR_REASON_BRAIN_NO_REPO -> Err(NoRepo)",
                 "ERROR_REASON_BRAIN_BROKEN_PAGE -> Err(BrokenPage(EntryName(\"tokens\")))",
+                "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
+                "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
             ]
         );
     }
