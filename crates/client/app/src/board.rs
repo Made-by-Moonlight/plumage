@@ -70,8 +70,6 @@ pub enum ClaimItemError {
     ClaimedByOther { by: PlumeName },
     #[error("this item is done")]
     AlreadyDone,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("this item waits for a person to allow it")]
     NeedsPerson,
     #[error("this item waits for a person to answer {question}")]
@@ -261,8 +259,6 @@ pub enum JudgeItemError {
     WorkNotBuilt,
     #[error("that is not the commit in question")]
     OtherCommit,
-    #[error("a plume cannot verify work it built")]
-    OwnWork,
     #[error("{question} is still open")]
     QuestionOpen { question: QuestionId },
     #[error("other plumes kept changing this item; try again")]
@@ -603,7 +599,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::UnknownLinkedItem(_)
             | BoardApiError::ClaimedByOther { .. }
             | BoardApiError::ItemDone
-            | BoardApiError::OwnWork
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
             | BoardApiError::Contended
@@ -648,7 +643,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::UnknownLinkedItem(_)
             | BoardApiError::ClaimedByOther { .. }
             | BoardApiError::ItemDone
-            | BoardApiError::OwnWork
             | BoardApiError::NotClaimed
             | BoardApiError::LeaseExpired
             | BoardApiError::Contended
@@ -706,7 +700,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::NotFound => ClaimItemError::NotFound,
                 BoardApiError::ClaimedByOther { by } => ClaimItemError::ClaimedByOther { by },
                 BoardApiError::ItemDone => ClaimItemError::AlreadyDone,
-                BoardApiError::OwnWork => ClaimItemError::OwnWork,
                 BoardApiError::NeedsPerson => ClaimItemError::NeedsPerson,
                 BoardApiError::AwaitsAnswer { question } => {
                     ClaimItemError::AwaitsAnswer { question }
@@ -764,7 +757,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::ClaimedByOther { .. }
                 | BoardApiError::ItemDone
-                | BoardApiError::OwnWork
                 | BoardApiError::NotClaimed
                 | BoardApiError::LeaseExpired
                 | BoardApiError::NeedsPerson
@@ -817,7 +809,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::MissingVerdict
                 | BoardApiError::VerdictOnWork
@@ -870,7 +861,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::MissingVerdict
                 | BoardApiError::VerdictOnWork
@@ -923,7 +913,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::MissingVerdict
                 | BoardApiError::VerdictOnWork
@@ -979,7 +968,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::VerdictOnWork
                 | BoardApiError::WorkNotBuilt
@@ -1022,7 +1010,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 BoardApiError::VerdictOnWork => JudgeItemError::VerdictOnWork,
                 BoardApiError::WorkNotBuilt => JudgeItemError::WorkNotBuilt,
                 BoardApiError::OtherCommit => JudgeItemError::OtherCommit,
-                BoardApiError::OwnWork => JudgeItemError::OwnWork,
                 BoardApiError::QuestionOpen { question } => {
                     JudgeItemError::QuestionOpen { question }
                 }
@@ -1133,7 +1120,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::VerifiesAVerification
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
@@ -1186,7 +1172,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::ClaimedByOther { .. }
                 | BoardApiError::ItemDone
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
@@ -1245,7 +1230,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::ClaimedByOther { .. }
                 | BoardApiError::ItemDone
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::QuestionOpen { .. }
@@ -1308,7 +1292,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
                 | BoardApiError::MissingOutcome
                 | BoardApiError::UnknownLinkedItem(_)
                 | BoardApiError::ItemDone
-                | BoardApiError::OwnWork
                 | BoardApiError::NeedsPerson
                 | BoardApiError::AwaitsAnswer { .. }
                 | BoardApiError::ContextAlreadyWanted { .. }
@@ -1344,7 +1327,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::UnknownLinkedItem(_)
             | BoardApiError::ClaimedByOther { .. }
             | BoardApiError::ItemDone
-            | BoardApiError::OwnWork
             | BoardApiError::NeedsPerson
             | BoardApiError::AwaitsAnswer { .. }
             | BoardApiError::QuestionNotFound
@@ -1450,7 +1432,6 @@ impl<A: BoardApi> BoardActions<'_, A> {
             | BoardApiError::UnknownLinkedItem(_)
             | BoardApiError::ClaimedByOther { .. }
             | BoardApiError::ItemDone
-            | BoardApiError::OwnWork
             | BoardApiError::NeedsPerson
             | BoardApiError::MissingVerdict
             | BoardApiError::VerdictOnWork
@@ -1494,7 +1475,6 @@ fn not_withdrawn(error: BoardApiError) -> WithdrawItemError {
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
         | BoardApiError::UnknownLinkedItem(_)
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
         | BoardApiError::VerdictOnWork
@@ -1541,7 +1521,6 @@ fn not_edited(error: BoardApiError) -> EditItemError {
         | BoardApiError::UnknownVerifiedItem
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
         | BoardApiError::VerdictOnWork
@@ -1580,7 +1559,6 @@ fn not_deleted(error: BoardApiError) -> DeleteItemsError {
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
         | BoardApiError::UnknownLinkedItem(_)
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
         | BoardApiError::VerdictOnWork
@@ -1620,7 +1598,6 @@ fn plumes_not_listed(error: BoardApiError) -> ListPlumesError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound
@@ -1665,7 +1642,6 @@ fn not_offered_again(error: BoardApiError) -> OfferAgainError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound
@@ -1708,7 +1684,6 @@ fn prices_not_listed(error: BoardApiError) -> ListPricesError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound
@@ -1751,7 +1726,6 @@ fn price_not_set(error: BoardApiError) -> SetPriceError {
         | BoardApiError::UnknownLinkedItem(_)
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound
@@ -1793,7 +1767,6 @@ fn item_not_added(error: BoardApiError) -> AddItemError {
         BoardApiError::NotFound
         | BoardApiError::ClaimedByOther { .. }
         | BoardApiError::ItemDone
-        | BoardApiError::OwnWork
         | BoardApiError::NotClaimed
         | BoardApiError::LeaseExpired
         | BoardApiError::Contended
@@ -1840,7 +1813,6 @@ fn item_not_split(error: BoardApiError) -> SplitItemError {
         BoardApiError::UnknownVerifiedItem
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
         | BoardApiError::VerdictOnWork
@@ -1886,7 +1858,6 @@ fn checks_not_reported(error: BoardApiError) -> ReportChecksError {
         | BoardApiError::VerifiesAVerification
         | BoardApiError::MissingOutcome
         | BoardApiError::UnknownLinkedItem(_)
-        | BoardApiError::OwnWork
         | BoardApiError::NeedsPerson
         | BoardApiError::MissingVerdict
         | BoardApiError::VerdictOnWork

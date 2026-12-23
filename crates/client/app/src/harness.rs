@@ -31,6 +31,9 @@ pub struct HarnessDefinition {
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.
     pub build_env: Vec<EnvVar>,
+    /// Environment variables for every session, such as one that turns off notes the harness keeps
+    /// between sessions: a verifier must start without what the builder learned.
+    pub env: Vec<EnvVar>,
 }
 
 /// A harness is not on this machine, or not where the roost looks.

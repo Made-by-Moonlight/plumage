@@ -851,7 +851,6 @@ impl<P: RoostPorts> Keeper<P> {
             Err(
                 ClaimItemError::NotFound
                 | ClaimItemError::ClaimedByOther { .. }
-                | ClaimItemError::OwnWork
                 | ClaimItemError::NeedsPerson
                 | ClaimItemError::AwaitsAnswer { .. }
                 | ClaimItemError::Withdrawn { .. },
