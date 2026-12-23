@@ -139,6 +139,27 @@ fn red_checks_run_again_once_and_a_flake_is_not_the_plumes_fault() {
 }
 
 #[test]
+fn a_rerun_the_forge_refuses_is_asked_for_again_without_blame_or_repeated_checks() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Failed);
+    world.0.forge.rerun_ends_as(CiState::Passed);
+    for _ in 0..4 {
+        world
+            .0
+            .forge
+            .fail_next_rerun(ReadCiError::Unavailable(Fault::new(InjectedFault)));
+    }
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.reruns(), [world.submitted_commit("a")]);
+    assert_eq!(world.0.checks.ran().len(), 1);
+    assert_eq!(world.sessions(), 1);
+}
+
+#[test]
 fn red_checks_after_the_rerun_go_back_to_the_same_plume_with_the_facts() {
     let world = World::with_pull_request();
     world.0.forge.start_ci_as(CiState::Failed);

@@ -181,7 +181,6 @@ fn design_reason(reason: ErrorReason, info: &ErrorInfo, details: &ErrorDetails) 
         | ErrorReason::MissingOutcome
         | ErrorReason::ClaimedByOther
         | ErrorReason::ItemDone
-        | ErrorReason::OwnWork
         | ErrorReason::NeedsPerson
         | ErrorReason::ContextAlreadyWanted
         | ErrorReason::QuestionOpen
@@ -255,7 +254,6 @@ fn board_reason(
             wire::plume("plume", holder).map_or_else(bad, |by| BoardApiError::ClaimedByOther { by })
         }
         ErrorReason::ItemDone => BoardApiError::ItemDone,
-        ErrorReason::OwnWork => BoardApiError::OwnWork,
         ErrorReason::NeedsPerson => match info.metadata.get("question") {
             None => BoardApiError::NeedsPerson,
             Some(question) => match wire::question_id("question", question) {
@@ -380,7 +378,6 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::UnknownLinkedItem
         | ErrorReason::ClaimedByOther
         | ErrorReason::ItemDone
-        | ErrorReason::OwnWork
         | ErrorReason::NeedsPerson
         | ErrorReason::QuestionNotFound
         | ErrorReason::AlreadyAnswered

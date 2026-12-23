@@ -8,6 +8,7 @@ tested = true
 bundle = "plumage-claude"
 install = "brew install made-by-moonlight/tap/plumage-claude"
 login = "claude auth login"
+env = { CLAUDE_CODE_DISABLE_AUTO_MEMORY = "1" }
 
 [[harness]]
 name = "codex"

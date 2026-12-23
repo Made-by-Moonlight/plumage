@@ -49,8 +49,6 @@ const LEASE: Lease = Lease {
     ttl: Duration::from_secs(60),
 };
 
-const NOBODY: BTreeSet<PlumeName> = BTreeSet::new();
-
 fn name(raw: &str) -> Result<ItemName, Breach> {
     must(ItemName::parse(raw), "fixture names are valid")
 }
@@ -487,9 +485,7 @@ async fn taken<S: ItemStore>(
         check,
         detail: "item missing".to_owned(),
     })?;
-    let claimed = stored
-        .item
-        .claim(&plume(by)?, UnixMillis::new(now), LEASE, &NOBODY);
+    let claimed = stored.item.claim(&plume(by)?, UnixMillis::new(now), LEASE);
     Ok((must(claimed, check)?, stored.revision))
 }
 
@@ -809,7 +805,7 @@ pub async fn reads_items_from_before_briefs<S: ItemStore>(store: &S) -> Result<(
     let claimed = must(
         verify
             .item
-            .claim(&plume("snowy")?, UnixMillis::new(10), LEASE, &NOBODY),
+            .claim(&plume("snowy")?, UnixMillis::new(10), LEASE),
         "fixture claim",
     )?;
     must(store.update(&claimed, verify.revision).await, check)?;
@@ -896,7 +892,7 @@ pub async fn run<S: ItemStore>(store: &S) -> Result<(), Breach> {
     let beta = item("beta", Task::Work, UnixMillis::new(0))?;
     must(store.insert(&beta).await, "inserts")?;
     let mut claimed = must(
-        beta.claim(&plume("tawny")?, UnixMillis::new(10), LEASE, &NOBODY),
+        beta.claim(&plume("tawny")?, UnixMillis::new(10), LEASE),
         "fixture claim",
     )?;
     if let ItemState::Claimed(claim) = &mut claimed.state {
@@ -1150,7 +1146,7 @@ impl<'a, S: ItemStore> Exchange<'a, S> {
     async fn claim(&mut self) -> Result<(), Breach> {
         self.now += 1;
         let now = UnixMillis::new(self.now);
-        let held = self.item.claim(&plume("tawny")?, now, LEASE, &NOBODY);
+        let held = self.item.claim(&plume("tawny")?, now, LEASE);
         self.item = must(held, "fixture claim")?;
         let check = "claiming leaves questions alone";
         must(self.store.update(&self.item, self.at).await, check)?;

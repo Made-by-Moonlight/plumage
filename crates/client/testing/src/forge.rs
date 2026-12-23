@@ -29,6 +29,7 @@ struct World {
     merges: Vec<FakeMerge>,
     open_failures: VecDeque<OpenPullRequestError>,
     ci_failures: VecDeque<ReadCiError>,
+    rerun_failures: VecDeque<ReadCiError>,
     merge_failures: VecDeque<MergeError>,
     follows: Option<FakeWorkspaces>,
     new_commits_are: Option<CiState>,
@@ -116,6 +117,10 @@ impl FakeForge {
         self.world().ci_failures.push_back(error);
     }
 
+    pub fn fail_next_rerun(&self, error: ReadCiError) {
+        self.world().rerun_failures.push_back(error);
+    }
+
     pub fn fail_next_merge(&self, error: MergeError) {
         self.world().merge_failures.push_back(error);
     }
@@ -181,7 +186,11 @@ impl FakeForge {
 
     fn rerun(&self, commit: &CommitId) -> Result<(), ReadCiError> {
         let mut world = self.world();
-        if let Some(error) = world.ci_failures.pop_front() {
+        if let Some(error) = world
+            .rerun_failures
+            .pop_front()
+            .or_else(|| world.ci_failures.pop_front())
+        {
             return Err(error);
         }
         world.reruns.push(commit.clone());

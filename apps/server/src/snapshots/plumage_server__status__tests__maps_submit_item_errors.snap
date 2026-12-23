@@ -1,6 +1,5 @@
 ---
 source: apps/server/src/status.rs
-expression: "table(&[(\"SubmitItemError::NotFound\",\nsuper::submit_item(&SubmitItemError::NotFound)),\n(\"SubmitItemError::NotClaimed\",\nsuper::submit_item(&SubmitItemError::NotClaimed)),\n(\"SubmitItemError::ClaimedByOther\",\nsuper::submit_item(&SubmitItemError::ClaimedByOther { by: tawny() }),),\n(\"SubmitItemError::LeaseExpired\",\nsuper::submit_item(&SubmitItemError::LeaseExpired)),\n(\"SubmitItemError::AlreadyDone\",\nsuper::submit_item(&SubmitItemError::AlreadyDone)),\n(\"SubmitItemError::MissingVerdict\",\nsuper::submit_item(&SubmitItemError::MissingVerdict)),\n(\"SubmitItemError::VerdictOnWork\",\nsuper::submit_item(&SubmitItemError::VerdictOnWork)),\n(\"SubmitItemError::MissingCommit\",\nsuper::submit_item(&SubmitItemError::MissingCommit)),\n(\"SubmitItemError::WorkNotBuilt\",\nsuper::submit_item(&SubmitItemError::WorkNotBuilt)),\n(\"SubmitItemError::OtherCommit\",\nsuper::submit_item(&SubmitItemError::OtherCommit)),\n(\"SubmitItemError::OwnWork\", super::submit_item(&SubmitItemError::OwnWork)),\n(\"SubmitItemError::QuestionOpen\",\nsuper::submit_item(&SubmitItemError::QuestionOpen\n{ question: first_question() })),\n(\"SubmitItemError::Contended\",\nsuper::submit_item(&SubmitItemError::Contended)),\n(\"SubmitItemError::Unavailable\",\nsuper::submit_item(&SubmitItemError::Unavailable(fault()))),])"
 ---
 SubmitItemError::NotFound              NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 SubmitItemError::NotClaimed            FailedPrecondition   ERROR_REASON_NOT_CLAIMED               []
@@ -12,7 +11,6 @@ SubmitItemError::VerdictOnWork         InvalidArgument      ERROR_REASON_VERDICT
 SubmitItemError::MissingCommit         InvalidArgument      ERROR_REASON_MISSING_COMMIT            []
 SubmitItemError::WorkNotBuilt          FailedPrecondition   ERROR_REASON_WORK_NOT_BUILT            []
 SubmitItemError::OtherCommit           FailedPrecondition   ERROR_REASON_OTHER_COMMIT              []
-SubmitItemError::OwnWork               PermissionDenied     ERROR_REASON_OWN_WORK                  []
 SubmitItemError::QuestionOpen          FailedPrecondition   ERROR_REASON_QUESTION_OPEN             [("question", "x-q1")]
 SubmitItemError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
 SubmitItemError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

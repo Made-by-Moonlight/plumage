@@ -439,7 +439,7 @@ mod roost {
     }
 
     #[test]
-    fn a_verification_never_runs_on_a_harness_that_built_the_work() {
+    fn a_verification_runs_on_a_harness_that_did_not_build_the_work_if_one_works() {
         let world = World::with_item("a");
         built_on_claude(&world);
         world.0.harnesses.every_agent(builder());
@@ -476,7 +476,7 @@ mod roost {
     }
 
     #[test]
-    fn a_verification_of_a_rework_never_runs_on_the_harness_that_built_the_first_attempt() {
+    fn a_verification_of_a_rework_avoids_the_harness_that_built_the_first_attempt() {
         let world = World::with_item("a");
         built_on_claude(&world);
         let draft = Draft {
@@ -547,21 +547,143 @@ mod roost {
         );
     }
 
+    fn harnesses_run(world: &World) -> Vec<String> {
+        let launches = world.0.harnesses.launches();
+        launches.into_iter().map(|one| one.harness.name).collect()
+    }
+
+    fn judges() -> FakeAgent {
+        let verdict = FakeStep::Call(AgentCall::Submit {
+            summary: prose("Seen it."),
+            verdict: Some(Verdict::Pass),
+        });
+        agent([WHOAMI, verdict])
+    }
+
+    fn is_verified(world: &World) -> bool {
+        matches!(
+            world.item("verify-a").card.state,
+            CardState::Done {
+                verdict: Some(Verdict::Pass),
+                ..
+            }
+        )
+    }
+
     #[test]
-    fn a_verification_waits_with_a_reason_when_only_the_builders_harness_is_installed() {
+    fn one_provider_is_enough_to_verify_what_it_built_in_a_fresh_session() {
         let world = World::with_item("a");
         built_on_claude(&world);
         world.0.harnesses.install_only(&["claude"]);
-        world.0.harnesses.every_agent(builder());
+        world.0.harnesses.every_agent(judges());
 
-        let status = world.doing_after(SECOND);
+        let status = world.doing_after(HOUR);
 
-        assert_eq!(world.sessions(), 0);
+        assert!(is_verified(&world), "{status:?}");
+        assert_eq!(harnesses_run(&world), ["claude"]);
+        assert_eq!(world.0.harnesses.launches()[0].resume, None);
+    }
+
+    #[test]
+    fn a_verification_leaves_a_harness_that_is_logged_out_for_one_that_works() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.log_out_of(&["antigravity"]);
+        world.0.harnesses.every_agent(judges());
+
+        let status = world.doing_after(SECOND * 30);
+
+        assert!(is_verified(&world), "{status:?}");
+        assert_eq!(harnesses_run(&world), ["antigravity", "codex"]);
+        assert_eq!(status.notices.len(), 1);
         assert!(
-            held_because(&status).contains("did not build the work"),
+            status.notices[0].contains("log in to antigravity"),
             "{status:?}"
         );
-        assert_eq!(world.item("verify-a").card.state, CardState::Open);
+    }
+
+    #[test]
+    fn with_every_other_provider_logged_out_the_builders_harness_verifies() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.log_out_of(&["antigravity", "codex"]);
+        world.0.harnesses.every_agent(judges());
+
+        let status = world.doing_after(MINUTE);
+
+        assert!(is_verified(&world), "{status:?}");
+        assert_eq!(harnesses_run(&world), ["antigravity", "codex", "claude"]);
+    }
+
+    #[test]
+    fn a_verification_moves_on_from_a_harness_at_its_usage_limit() {
+        let world = World::with_item("a");
+        built_on_claude(&world);
+        world.0.harnesses.install_only(&["claude", "antigravity"]);
+        world.0.harnesses.next_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("Individual quota reached. Resets in 20h.".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.0.harnesses.every_agent(judges());
+
+        let status = world.doing_after(HOUR);
+
+        assert!(is_verified(&world), "{status:?}");
+        assert_eq!(harnesses_run(&world), ["antigravity", "claude"]);
+    }
+
+    #[test]
+    fn a_harness_that_never_responds_is_left_for_another() {
+        let world = World::with_item("a");
+        world.0.harnesses.next_agent(endless([]));
+        world.0.harnesses.every_agent(builder());
+
+        let status = world.doing_after(MINUTE * 30);
+
+        world.has_finished("a", &status.doing);
+        assert_eq!(harnesses_run(&world), ["claude", "antigravity"]);
+        assert_eq!(world.record().tally.never_asked, 0);
+    }
+
+    #[test]
+    fn a_harness_set_aside_is_left_alone_by_later_work_and_used_again_when_it_works() {
+        let world = World::with_item("a");
+        world.0.harnesses.log_out_of(&["claude"]);
+        world.0.harnesses.every_agent(builder());
+        let harnesses = world.0.harnesses.clone();
+        world.during(MINUTE * 2, |_| {
+            world.add("b");
+            harnesses.log_out_of(&[]);
+        });
+        assert_eq!(
+            harnesses_run(&world),
+            ["claude", "antigravity", "antigravity"]
+        );
+        assert_eq!(world.record().notices.len(), 1);
+
+        world.add("c");
+        let status = world.doing_after(MINUTE);
+
+        assert_eq!(harnesses_run(&world).last().unwrap(), "claude");
+        assert_eq!(status.notices, Vec::<String>::new());
+    }
+
+    #[test]
+    fn with_every_provider_logged_out_the_plume_waits_and_carries_on_after_a_login() {
+        let world = World::with_item("a");
+        let all = ["claude", "antigravity", "codex"];
+        world.0.harnesses.log_out_of(&all);
+        world.0.harnesses.every_agent(builder());
+        let harnesses = world.0.harnesses.clone();
+
+        let status = world.during(HOUR, |roost| {
+            assert!(held_because(&roost.status().plumes[0]).contains("log in to"));
+            harnesses.log_out_of(&[]);
+        });
+
+        world.has_finished("a", &status.doing);
+        assert_eq!(world.count("release"), 0);
+        assert_eq!(world.record().tally.broken_off, 0);
     }
 
     #[test]
@@ -793,10 +915,10 @@ mod roost {
             .harnesses
             .every_agent(agent([WHOAMI, FakeStep::Write("draft", "half")]));
 
-        let status = world.doing_after(HOUR * 5);
+        let status = world.doing_after(MINUTE * 50);
 
         assert_eq!(world.sessions(), 6);
-        assert!(faulty_because(&status).contains("none of its last 2 items"));
+        assert!(held_because(&status).contains("none of its last 2 items"));
         for raw in ["a", "b"] {
             let item = world.item(raw);
             assert_eq!(item.card.state, CardState::Open);
@@ -852,12 +974,12 @@ mod roost {
 
         let status = world.doing_after(HOUR * 24);
 
-        assert!(faulty_because(&status).contains("none of its last 2 items"));
-        assert_eq!(world.sessions(), 20);
+        assert_eq!(status.doing, Doing::Idle, "nothing is left for it");
+        assert_eq!(world.sessions(), 30, "ten for each item");
         let note = &world.item("a").progress[0];
         assert!(note.done.as_str().contains("10 sessions in a row"));
         assert!(note.done.as_str().contains("usage limit reached"));
-        assert_eq!(world.item("c").card.state, CardState::Open);
+        assert_eq!(world.record().tally.given_back, 3);
     }
 
     #[test]
@@ -1016,6 +1138,7 @@ mod roost {
     #[test]
     fn a_harness_that_does_not_start_is_tried_again_without_blame() {
         let world = World::with_item("a");
+        world.0.harnesses.install_only(&["claude"]);
         world.0.harnesses.every_agent(builder());
         world.0.door.refuse_next();
         world
@@ -1053,6 +1176,19 @@ mod roost {
             let status = world.doing_after(HOUR);
             world.has_finished("a", &status.doing);
         }
+    }
+
+    #[test]
+    fn retry_starts_a_session_although_a_usage_limit_is_stored() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(FakeAgent {
+            ending: FakeEnding::UsageLimit("Individual quota reached. Resets in 20h.".to_owned()),
+            ..agent([WHOAMI])
+        });
+        world.doing_after(HOUR);
+        world.0.harnesses.every_agent(builder());
+        let status = world.during(HOUR, |roost| roost.retry(&plume("tawny")).unwrap());
+        world.has_finished("a", &status.doing);
     }
 
     #[test]

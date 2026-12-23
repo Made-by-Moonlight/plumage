@@ -31,6 +31,9 @@ pub struct HarnessDefinition {
     /// Environment variables for a session that builds, so that it can commit and merge in its
     /// workspace. Sessions that judge or design do not get them.
     pub build_env: Vec<EnvVar>,
+    /// Environment variables for every session, such as one that turns off notes the harness keeps
+    /// between sessions: a verifier must start without what the builder learned.
+    pub env: Vec<EnvVar>,
 }
 
 /// A harness is not on this machine, or not where the roost looks.
@@ -298,6 +301,27 @@ pub enum StartSessionError {
     /// It could not have been found again after a crash.
     #[error("the session could not be written down")]
     NotRecorded(#[source] SaveRecordError),
+}
+
+impl StartSessionError {
+    /// Whether the harness itself did not work, so that another one may.
+    pub fn is_the_harness(&self) -> bool {
+        match self {
+            Self::Missing(_)
+            | Self::CannotLaunch { .. }
+            | Self::Exited { .. }
+            | Self::TimedOut
+            | Self::LoginRequired(_)
+            | Self::ModelRefused { .. }
+            | Self::ModeRefused { .. }
+            | Self::Refused(_)
+            | Self::Misbehaved(_) => true,
+            Self::BadWorkspace(_)
+            | Self::LimitNotApplied(_)
+            | Self::CannotResume
+            | Self::NotRecorded(_) => false,
+        }
+    }
 }
 
 /// A turn did not run to an end.

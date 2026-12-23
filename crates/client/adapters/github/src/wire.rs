@@ -113,6 +113,10 @@ pub struct CheckRunsPage {
 
 #[derive(Debug, Deserialize)]
 pub struct CheckRun {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub details_url: Option<String>,
     pub status: String,
     #[serde(default)]
     pub conclusion: Option<String>,
@@ -125,7 +129,54 @@ pub struct CheckSuite {
     pub id: u64,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct Annotation {
+    #[serde(default)]
+    pub message: Option<String>,
+}
+
+pub fn has_no_runner_annotation(annotations: &[Annotation]) -> bool {
+    annotations.iter().any(|annotation| {
+        annotation
+            .message
+            .as_deref()
+            .is_some_and(|text| text.to_ascii_lowercase().contains("not acquired by runner"))
+    })
+}
+
 impl CheckRun {
+    pub fn queued() -> Self {
+        Self {
+            id: None,
+            details_url: None,
+            status: "queued".to_owned(),
+            conclusion: None,
+            check_suite: None,
+        }
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.status.eq_ignore_ascii_case("completed")
+            && self
+                .conclusion
+                .as_deref()
+                .is_some_and(|conclusion| conclusion.eq_ignore_ascii_case("cancelled"))
+    }
+
+    pub fn workflow_run(&self) -> Option<u64> {
+        let url = self.details_url.as_deref()?;
+        let (_, after) = url.split_once("/actions/runs/")?;
+        after.split('/').next()?.parse::<u64>().into_iter().next()
+    }
+
+    pub fn rerun_path(&self) -> Option<String> {
+        match (self.workflow_run(), &self.check_suite) {
+            (Some(run), _) => Some(format!("actions/runs/{run}/rerun-failed-jobs")),
+            (None, Some(suite)) => Some(format!("check-suites/{}/rerequest", suite.id)),
+            (None, None) => None,
+        }
+    }
+
     pub fn failed(&self) -> bool {
         self.status.eq_ignore_ascii_case("completed")
             && self.conclusion.as_deref().is_some_and(|conclusion| {

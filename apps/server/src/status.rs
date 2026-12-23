@@ -289,7 +289,6 @@ pub fn claim(error: &ClaimItemError) -> Status {
         ClaimItemError::AlreadyDone => {
             status(Code::FailedPrecondition, ErrorReason::ItemDone, message)
         }
-        ClaimItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
         ClaimItemError::NeedsPerson => {
             status(Code::FailedPrecondition, ErrorReason::NeedsPerson, message)
         }
@@ -431,7 +430,6 @@ pub fn submit_item(error: &SubmitItemError) -> Status {
         SubmitItemError::OtherCommit => {
             status(Code::FailedPrecondition, ErrorReason::OtherCommit, message)
         }
-        SubmitItemError::OwnWork => status(Code::PermissionDenied, ErrorReason::OwnWork, message),
         SubmitItemError::QuestionOpen { question } => status_with(
             Code::FailedPrecondition,
             ErrorReason::QuestionOpen,
@@ -1391,10 +1389,6 @@ mod tests {
                 super::claim(&ClaimItemError::AlreadyDone)
             ),
             (
-                "ClaimItemError::OwnWork",
-                super::claim(&ClaimItemError::OwnWork)
-            ),
-            (
                 "ClaimItemError::NeedsPerson",
                 super::claim(&ClaimItemError::NeedsPerson)
             ),
@@ -1646,10 +1640,6 @@ mod tests {
             (
                 "SubmitItemError::OtherCommit",
                 super::submit_item(&SubmitItemError::OtherCommit)
-            ),
-            (
-                "SubmitItemError::OwnWork",
-                super::submit_item(&SubmitItemError::OwnWork)
             ),
             (
                 "SubmitItemError::QuestionOpen",

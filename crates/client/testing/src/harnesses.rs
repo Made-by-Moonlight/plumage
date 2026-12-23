@@ -72,6 +72,7 @@ struct World {
     start_failures: VecDeque<StartSessionError>,
     missing: bool,
     installed: Option<Vec<String>>,
+    logged_out: Vec<String>,
     only_in: Option<PathBuf>,
     stop_failures: VecDeque<StopSessionError>,
     start_takes: Duration,
@@ -145,6 +146,10 @@ impl FakeHarnesses {
 
     pub fn install_only(&self, names: &[&str]) {
         lock(&self.0).installed = Some(names.iter().map(|name| (*name).to_owned()).collect());
+    }
+
+    pub fn log_out_of(&self, names: &[&str]) {
+        lock(&self.0).logged_out = names.iter().map(|name| (*name).to_owned()).collect();
     }
 
     pub fn install_only_in(&self, folder: &Path) {
@@ -221,6 +226,12 @@ impl FakeHarnesses {
         }
         if let Some(error) = world.start_failures.pop_front() {
             return Err(error);
+        }
+        if world.logged_out.contains(&launch.harness.name) {
+            return Err(StartSessionError::LoginRequired(LoginNeeded {
+                harness: launch.harness.name.clone(),
+                login: format!("log in to {}", launch.harness.name),
+            }));
         }
         let id = match &launch.resume {
             Some(id) if world.known.contains(id) => id.clone(),

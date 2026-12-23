@@ -314,9 +314,14 @@ Every app must provide `check`, `test`, `run` and `verify`. A meta-check fails
 if one is missing.
 
 CI (GitHub Actions): `jdx/mise-action` installs the pinned toolchain, then
-`just ci` runs on `ubuntu-latest` and `macos-latest` (TUI and GUI build on
-both; server and worker on Linux only). Branch protection on `main` requires
-it to pass.
+`just ci` runs on `ubuntu-latest`. Branch protection on `main` requires it to
+pass. It runs on `macos-latest` only for a macOS release, because GitHub often
+has no such runner to give and every merge waited for one.
+
+Pull requests and tags build, try and publish packages for Linux only. A person
+starts the `release-macos` workflow with a published version to test, build and
+try it on a Mac and add its files to that release. Until then Homebrew keeps Macs on
+the newest release that has them.
 
 ## 10. Prose policy
 
@@ -519,11 +524,18 @@ So prose is fixed and small, and enforced by `just check`:
   stopped after 5 minutes without activity, an hour if a tool call is open, or 6
   hours in all. One stopped for being quiet is followed by another on the same item.
 - Two sessions that never call `whoami` make the plume faulty. Three that end
-  without submitting or releasing give the item back; two items in a row given back
-  like that make the plume faulty. `plumage retry` clears it.
+  without submitting or releasing give the item back. A plume that gives two items
+  in a row back like that takes no more for an hour and then tries one, because the
+  cause may have been outside it. Each further item it gives back doubles the wait,
+  up to a day. `plumage retry` clears a fault or a wait at once.
 - A harness that fails or exits is waited for like the server. If that happens
   after `whoami`, ten times on one item, the item is given back: a harness that is
   down fails before `whoami`, so only the item itself gets this far.
+- One provider is enough. A harness that is not logged in, does not start or never
+  responds is set aside for the whole roost, for 5 minutes and up to an hour if it keeps
+  failing, and the item goes on at once on the next one in its chain. A plume waits only
+  when none works. A verification prefers a harness that did not build the work, and
+  otherwise runs on one that did.
 - Trouble with the server, the git remote or its login never counts against an
   item or a plume. The work is kept and tried again after 5 seconds to 10 minutes.
 - The roost goes on renewing the claim on a submitted item, because a lapsed claim
@@ -568,8 +580,10 @@ So prose is fixed and small, and enforced by `just check`:
   checks, the failed commit to start from, and the verifier's reasons in its log. The
   fourth rework in a chain needs a person, and no plume gets it before
   `plumage allow`.
-- Whoever held or handed in any part of a chain cannot verify any part of it. A plume
-  that judged any part of it is not offered its reworks, so two plumes are enough.
+- A plume holds an agent and remembers nothing, so one plume can build, verify and
+  rework the same item. What makes a verdict independent is where the verifier starts:
+  a new session that never resumes an earlier one, an emptied workspace at the submitted
+  commit, no notes the harness keeps between sessions, and the builder's summary as a claim.
 - Work is not submitted while a merge, rebase or cherry-pick is open in the workspace.
 
 ### Built in the checks slice
@@ -591,7 +605,9 @@ So prose is fixed and small, and enforced by `just check`:
   first report, and the roost reads what failed from the item.
 - A failure goes back as the next prompt, shortened. `whoami` shows it too, for a
   harness that cannot continue. After three failures the work is saved, the item is
-  given back with what failed in its log, and this counts towards a faulty plume.
+  given back with what failed in its log, and this counts towards that wait.
+- A failed pull request check is run again once before it counts. If the forge refuses
+  the rerun, the roost asks again later, and keeps the results of the local checks.
 - An agent that ends its turn with its item open is asked once, in the same session, to
   submit, hand off or release. A handoff is an answer: a fresh session follows. Both
   still count as unfinished, so three in a row give the item back.
