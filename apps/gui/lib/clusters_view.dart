@@ -1271,8 +1271,12 @@ class ClustersInspector extends StatelessWidget {
     required this.selection,
     required this.onSelect,
     required this.onFocusArea,
+    this.building = const {},
+    this.onOpenItem,
   });
 
+  final Map<String, CardDto> building;
+  final VoidCallback? onOpenItem;
   final ClustersDto clusters;
   final ClustersLayout layout;
   final int? plumesCount;
@@ -1519,7 +1523,37 @@ class ClustersInspector extends StatelessWidget {
           subtitle: 'Present in ${_counted(hubs.length, 'area', 'areas')}',
         ),
         const SizedBox(height: AtlasSpacing.inspectorGap),
-        _SectionHeading('Areas by size'),
+        if (building[name] case final card?) ...[
+          Container(
+            key: Key('plume-building-${card.name}'),
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: colors.raised,
+              borderRadius: BorderRadius.circular(AtlasSpacing.cardRadius),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Building ${card.name}',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  card.subtitle,
+                  style: TextStyle(color: colors.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AtlasSpacing.inspectorGap),
+        ],
+        _SectionHeading('Areas'),
         const SizedBox(height: AtlasSpacing.sectionGap),
         Wrap(
           spacing: 8,
@@ -1554,6 +1588,12 @@ class ClustersInspector extends StatelessWidget {
                 label: 'Focus on ${hubs.first.area.tag}',
                 primary: true,
                 onTap: () => onFocusArea(hubs.first.area.tag),
+              ),
+            if (building[name] != null && onOpenItem != null)
+              _InspectorAction(
+                label: 'Open item',
+                primary: false,
+                onTap: onOpenItem!,
               ),
             _InspectorAction(
               label: 'All areas',
