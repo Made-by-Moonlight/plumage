@@ -84,9 +84,9 @@ pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
-    Change, Clock, Detail, InsertError, ItemStore, ItemStoreError, PresenceStore, Revision, Stored,
-    StoredThread, TakeError, ThreadChange, ThreadStore, TrackedIssue, Tracker, TrackerError,
-    UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Clock, Detail, InsertError, ItemStore, ItemStoreError,
+    PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
+    TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use proposals::{

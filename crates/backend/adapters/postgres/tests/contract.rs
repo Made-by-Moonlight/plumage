@@ -7,7 +7,8 @@ mod postgres {
     use plumage_backend_app::ItemStore;
     use plumage_backend_postgres::PgItemStore;
     use plumage_backend_testing::{
-        item_store_contract, presence_store_contract, thread_store_contract, usage_store_contract,
+        chat_store_contract, item_store_contract, presence_store_contract, thread_store_contract,
+        usage_store_contract,
     };
     use sqlx::PgPool;
     use tempfile::TempDir;
@@ -15,6 +16,14 @@ mod postgres {
     const OLD_CLAIM: &str = "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, \
         claimed_at, renewed_at, expires_at, revision) \
         VALUES ('old-claim', 'Rotate tokens', '', 'They rotate.', 5, 'claimed', 'tawny', 10, 20, 30, 4)";
+
+    const OLD_THREADS: [&str; 2] = [
+        "INSERT INTO threads (id, title, tags, started_by, started_at, closed_by, closed_at, revision) \
+         VALUES ('old-open', 'Old thread', '', 'ethan', 4, NULL, NULL, 1), \
+         ('old-closed', 'Old thread', '', 'ethan', 3, 'ethan', 9, 1)",
+        "INSERT INTO thread_messages (thread, number, by_name, at, body) \
+         VALUES ('old-open', 1, 'heron', 5, 'first words'), ('old-open', 2, 'heron', 6, 'reply')",
+    ];
 
     struct Cluster {
         dir: TempDir,
@@ -112,6 +121,35 @@ mod postgres {
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
         assert_eq!(usage_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn keeps_the_chat_store_contract() {
+        let cluster = Cluster::start();
+        let store = PgItemStore::open(&cluster.url()).await.unwrap();
+
+        assert_eq!(chat_store_contract::run(&store).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn threads_stored_before_projects_become_projects() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(26, &pool)
+            .await
+            .unwrap();
+        for statement in OLD_THREADS {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            chat_store_contract::reads_chats_from_before_projects(&store).await,
+            Ok(())
+        );
     }
 
     #[tokio::test]
