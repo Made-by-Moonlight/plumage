@@ -9,6 +9,7 @@ mod item_level;
 mod name;
 mod phase;
 mod presence;
+mod project;
 mod question;
 mod release_reason;
 mod rework_reason;
@@ -32,10 +33,12 @@ pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
 pub use name::{
-    DecisionId, EntryName, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag, ThreadId,
+    DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId, Tag,
+    ThreadId, WorkId,
 };
 pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
+pub use project::{ChatMessage, Project, Work, WorkState};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;

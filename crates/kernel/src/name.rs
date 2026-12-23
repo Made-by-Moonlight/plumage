@@ -90,6 +90,14 @@ name_type!(
     /// The name of a design thread, made from its title, such as `plume-identity-at-scale`.
     ThreadId
 );
+name_type!(
+    /// The name of a project, made by its person, such as `plumage`.
+    ProjectId
+);
+name_type!(
+    /// The name of a piece of work within a project's chat, such as `chat-store`.
+    WorkId
+);
 
 const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
 
@@ -319,9 +327,15 @@ impl PlumeName {
 #[cfg(test)]
 mod tests {
     use super::{
-        DecisionId, EntryName, ItemName, NameError, PlumeName, ProposalId, QuestionId, Tag,
-        ThreadId,
+        DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId,
+        Tag, ThreadId, WorkId,
     };
+
+    #[test]
+    fn a_project_and_its_work_are_named_like_items() {
+        assert_eq!(ProjectId::parse("plumage").unwrap().as_str(), "plumage");
+        assert_eq!(WorkId::parse("Chat"), Err(NameError::MustStartWithLetter));
+    }
 
     #[test]
     fn a_thread_is_named_after_its_title() {
