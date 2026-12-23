@@ -16,8 +16,8 @@ use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::remote::Repository;
 use crate::wire::{
-    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, MergeResponse, PullRequestSummary,
-    RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
+    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, MergeResponse,
+    PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
 
 #[derive(Debug, Clone)]
@@ -74,6 +74,26 @@ impl GithubForge {
             .await
             .map_err(|failure| map_ci_failure(failure, commit))?;
         decode_json(&endpoint, &stdout).map_err(ci_unavailable)
+    }
+
+    async fn has_ci(&self, parsed: &Repository, commit: &CommitId) -> Result<bool, ReadCiError> {
+        for path in [
+            "actions/workflows",
+            "commits/HEAD/check-runs",
+            "commits/HEAD/status",
+        ] {
+            let endpoint = format!("{}/{path}", parsed.api_prefix());
+            let stdout = self
+                .gh
+                .api(&parsed.host, &endpoint, ["-X", "GET", endpoint.as_str()])
+                .await
+                .map_err(|failure| map_ci_failure(failure, commit))?;
+            let found: Count = decode_json(&endpoint, &stdout).map_err(ci_unavailable)?;
+            if found.total_count > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     async fn is_stranded(
@@ -418,7 +438,14 @@ impl Forge for GithubForge {
         let combined: CombinedStatus =
             decode_json(&status_endpoint, &status_stdout).map_err(ci_unavailable)?;
 
-        Ok(aggregate_ci(&check_runs, &combined))
+        match aggregate_ci(&check_runs, &combined) {
+            CiState::Unreported if !self.has_ci(&parsed, commit).await? => Ok(CiState::Absent),
+            state @ (CiState::Unreported
+            | CiState::Absent
+            | CiState::Pending
+            | CiState::Passed
+            | CiState::Failed) => Ok(state),
+        }
     }
 
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {

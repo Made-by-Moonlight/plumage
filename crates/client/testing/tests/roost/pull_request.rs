@@ -125,6 +125,44 @@ fn checks_that_have_not_finished_wait_without_reporting_or_running_the_checks_ag
 }
 
 #[test]
+fn a_repo_without_ci_is_not_waited_for() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Absent);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(SECOND * 30);
+
+    world.has_finished("a", &status.doing);
+}
+
+#[test]
+fn a_commit_that_no_check_covers_is_ready_once_they_had_time_to_appear() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Unreported);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(MINUTE * 9);
+    assert!(!world.is_done("a"), "{:?}", status.doing);
+
+    let status = world.doing_after(MINUTE * 15);
+    world.has_finished("a", &status.doing);
+}
+
+#[test]
+fn checks_that_appear_late_are_waited_for() {
+    let world = World::with_pull_request();
+    world.0.forge.start_ci_as(CiState::Unreported);
+    world.0.harnesses.every_agent(builder());
+    world.doing_after(MINUTE * 5);
+    let commit = world.submitted_commit("a");
+    world.0.forge.report_ci(&commit, CiState::Pending);
+
+    let status = world.doing_after(HOUR);
+
+    assert!(!world.is_done("a"), "{:?}", status.doing);
+}
+
+#[test]
 fn red_checks_run_again_once_and_a_flake_is_not_the_plumes_fault() {
     let world = World::with_pull_request();
     world.0.forge.start_ci_as(CiState::Failed);

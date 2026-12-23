@@ -19,7 +19,12 @@ pub struct PullRequest {
 /// What the forge's checks say about one exact commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiState {
-    /// Nothing has finished, or nothing has been reported yet.
+    /// The repo has no checks on its forge, so there is nothing to wait for.
+    Absent,
+    /// The repo has checks, but none has been reported on this commit: they have not started yet,
+    /// or none covers what it changes.
+    Unreported,
+    /// Some have been reported and not all have finished.
     Pending,
     Passed,
     Failed,

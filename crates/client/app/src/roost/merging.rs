@@ -2,7 +2,7 @@ use plumage_client_domain::Guarded;
 use plumage_kernel::{BranchName, CommitId, ItemName, RepoName, Verdict};
 
 use super::keeper::{Keeper, Rest};
-use super::pulling::{merging, opened, read};
+use super::pulling::{merging, opened};
 use super::trouble::Trouble;
 use crate::{
     CiState, Duty, Forge as _, MergeError, MergeMethod, Mergeability, OpenPullRequestError,
@@ -154,10 +154,9 @@ impl<P: RoostPorts> Keeper<P> {
         if !guarded.is_empty() {
             return Ok(Landing::Guarded(guarded));
         }
-        let state = self.ports.forge().ci_at(repo, commit).await.map_err(read)?;
-        match state {
-            CiState::Passed => {}
-            CiState::Pending => return Ok(Landing::Waiting),
+        match self.checks_at(repo, commit).await? {
+            CiState::Passed | CiState::Absent => {}
+            CiState::Pending | CiState::Unreported => return Ok(Landing::Waiting),
             CiState::Failed => {
                 return Ok(Landing::Blocked(format!(
                     "the checks of pull request #{} failed at commit {commit}",

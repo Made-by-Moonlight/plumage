@@ -5,8 +5,9 @@ use super::merging::Landing;
 use super::trouble::Trouble;
 use crate::agent::pull_request_blocked;
 use crate::{
-    CiState, Duty, Forge as _, ItemDetail, Mergeability, MergeabilityError, Offered,
-    OpenPullRequestError, PublishError, ReadCiError, RoostPorts, Workspaces as _, full_reason,
+    CiState, Clock as _, Duty, Forge as _, ItemDetail, Mergeability, MergeabilityError, Offered,
+    OpenPullRequestError, PublishError, ReadCiError, RepoSource, RoostPorts, Workspaces as _,
+    full_reason,
 };
 
 /// Whether the pull request of submitted work can be verified.
@@ -93,19 +94,13 @@ impl<P: RoostPorts> Keeper<P> {
                 files.join(", ")
             )]));
         }
-        let state = self
-            .ports
-            .forge()
-            .ci_at(&repo, commit)
-            .await
-            .map_err(read)?;
-        match state {
-            CiState::Passed if item.brief.verify.after_merge() => {
+        match self.checks_at(&repo, commit).await? {
+            CiState::Passed | CiState::Absent if item.brief.verify.after_merge() => {
                 let landing = self.land(&repo, commit, &pull).await?;
                 self.ready_after_landing(name, landing)
             }
-            CiState::Passed => Ok(Ready::Yes(None)),
-            CiState::Pending => Ok(Ready::Waiting),
+            CiState::Passed | CiState::Absent => Ok(Ready::Yes(None)),
+            CiState::Pending | CiState::Unreported => Ok(Ready::Waiting),
             CiState::Failed if self.rerun.as_ref() != Some(commit) => {
                 self.ports
                     .forge()
@@ -121,6 +116,30 @@ impl<P: RoostPorts> Keeper<P> {
                 pull.number
             )])),
         }
+    }
+
+    /// What the forge's checks say. A commit that none covers passes once they had time to appear.
+    pub(super) async fn checks_at(
+        &mut self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<CiState, Trouble> {
+        let state = self.ports.forge().ci_at(repo, commit).await.map_err(read)?;
+        if state != CiState::Unreported {
+            self.without_checks = None;
+            return Ok(state);
+        }
+        let now = self.ports.clock().now();
+        let since = match &self.without_checks {
+            Some((seen, since)) if seen == commit => *since,
+            Some(_) | None => now,
+        };
+        self.without_checks = Some((commit.clone(), since));
+        Ok(if now < since.plus(self.ports.pace().checks_appear) {
+            CiState::Unreported
+        } else {
+            CiState::Passed
+        })
     }
 
     fn ready_after_landing(&self, name: &ItemName, landing: Landing) -> Result<Ready, Trouble> {

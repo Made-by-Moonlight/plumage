@@ -435,3 +435,14 @@ fn work_to_verify_before_the_merge_is_not_merged_when_it_is_submitted() {
     world.has_finished("a", &status.doing);
     assert_eq!(world.0.forge.merges(), []);
 }
+
+#[test]
+fn verified_work_of_a_repo_without_ci_is_merged() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.report_ci(&commit, CiState::Absent);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges().len(), 1);
+}
