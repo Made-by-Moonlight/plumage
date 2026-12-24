@@ -8,6 +8,7 @@ mod door;
 mod forge;
 pub mod harness_contract;
 mod harnesses;
+mod project_api;
 mod records;
 pub mod records_contract;
 mod roost_control;
@@ -26,6 +27,7 @@ pub use forge::{FakeForge, FakeMerge};
 pub use harnesses::{
     FakeAgent, FakeEnding, FakeHarnesses, FakeSession, FakeStep, FakeTurn, login_needed,
 };
+pub use project_api::FakeProjectApi;
 pub use records::{FakeRecords, Kill, Killed};
 pub use roost_control::FakeRoostControl;
 pub use roost_ports::{FakeRoostPorts, LEASE};
