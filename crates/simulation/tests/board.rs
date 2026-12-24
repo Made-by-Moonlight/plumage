@@ -745,7 +745,7 @@ mod board {
         let view = BoardActions { api: &world.api }.load().await.unwrap();
         assert_eq!(view.columns[0].kind, ColumnKind::InProgress);
         assert_eq!(view.columns[0].cards[0].name.as_str(), "token-rotation");
-        assert_eq!(view.columns[0].cards[0].when(view.now), "renewed 20 s ago");
+        assert_eq!(view.columns[0].cards[0].when(view.now), "started 20 s ago");
         assert_eq!(view.columns[1].cards[0].subtitle(), "Checks token-rotation");
 
         world

@@ -90,6 +90,29 @@ mod sqlite {
     }
 
     #[tokio::test]
+    async fn finished_work_from_before_time_was_kept_shows_no_made_up_split() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(31, &pool)
+            .await
+            .unwrap();
+        for statement in item_store_contract::BEFORE_TIME_WAS_KEPT {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = SqliteItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_finished_work_from_before_time_was_kept(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
     async fn keeps_items_across_reopening() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());

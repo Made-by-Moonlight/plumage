@@ -67,8 +67,9 @@ pub use plumage_client_domain::{
     ItemDetail, Layout as BrainLayout, LineageGraph, Links, MOST_HOPS, MoneyError, Neighbour,
     Overlap, PLUME_PRESENT, Pausing, ProgressEntry, QuestionNode, QuestionsView, ROOST_SILENT,
     RepoWanted, ReworkLink, Row as BrainRow, RunCost, Scope as BrainScope, SharedDesign,
-    ShownStatus, StatusRow, VerificationNode, Weight, WorkNode, WorkResult, age_label, build_graph,
-    date_label, dollars, overlap, parse_dollars, price_dollars, tokens_label, total_text,
+    ShownStatus, Split, StatusRow, Taking, VerificationNode, Weight, WorkNode, WorkResult,
+    age_label, build_graph, date_label, dollars, overlap, parse_dollars, price_dollars, span_label,
+    tokens_label, total_text,
 };
 pub use plumes::{PlumeActivity, PlumeRow, PlumesActions, PlumesView};
 pub use port::{

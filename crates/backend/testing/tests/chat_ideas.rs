@@ -470,6 +470,8 @@ mod chat_ideas {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            first_claimed_at: None,
+            worked: Some(std::time::Duration::ZERO),
         };
         block_on(store.insert(&taken)).unwrap();
         assert!(matches!(

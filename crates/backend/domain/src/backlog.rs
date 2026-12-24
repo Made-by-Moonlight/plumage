@@ -358,6 +358,8 @@ impl<'a> Backlog<'a> {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            first_claimed_at: None,
+            worked: Some(Duration::ZERO),
         }
     }
 
@@ -444,6 +446,8 @@ impl<'a> Backlog<'a> {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            first_claimed_at: None,
+            worked: Some(Duration::ZERO),
         };
         (rework, reworks_so_far)
     }

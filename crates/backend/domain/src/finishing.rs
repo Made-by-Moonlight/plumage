@@ -139,7 +139,11 @@ impl Item {
             })
         };
         Ok(Tested {
-            item: self.with_state(state),
+            item: if passed {
+                self.stopped(now).with_state(state)
+            } else {
+                self.with_state(state)
+            },
             result: WorkResult {
                 checked: Some(Checked { at: now, runs }),
                 ..result.clone()
@@ -194,7 +198,7 @@ impl Item {
             checked: None,
         };
         let state = closed(plume, now, Some(judgement.verdict), claim.craft.clone());
-        Ok((self.with_state(state), result))
+        Ok((self.stopped(now).with_state(state), result))
     }
 }
 

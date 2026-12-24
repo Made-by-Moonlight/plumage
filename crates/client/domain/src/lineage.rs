@@ -366,6 +366,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            picked_up_at: None,
             priority: false,
         }
     }
@@ -389,6 +390,7 @@ mod tests {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             now: UnixMillis::new(100),
             card,
             brief: Brief::default(),

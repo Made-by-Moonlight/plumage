@@ -92,7 +92,7 @@ impl Item {
                 at: now,
                 reason: reason.clone(),
             }),
-            ..self.with_state(ItemState::Open)
+            ..self.stopped(now).with_state(ItemState::Open)
         })
     }
 
@@ -191,7 +191,7 @@ impl Item {
         let edited = if keeps_claim {
             item.with_state(self.state.clone())
         } else {
-            item.with_state(ItemState::Open).allowed()
+            item.stopped(now).with_state(ItemState::Open).allowed()
         };
         Ok((edited, Some(edit)))
     }

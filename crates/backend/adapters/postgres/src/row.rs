@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::TryFromIntError;
+use std::time::Duration;
 
 use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
@@ -53,6 +54,8 @@ pub struct ItemRow {
     withdrawn_at: Option<i64>,
     withdrawn_reason: Option<String>,
     claimed_before: bool,
+    first_claimed_at: Option<i64>,
+    worked_ms: Option<i64>,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -190,6 +193,8 @@ pub struct Columns<'a> {
     pub withdrawn_at: Option<i64>,
     pub withdrawn_reason: Option<&'a str>,
     pub claimed_before: bool,
+    pub first_claimed_at: Option<i64>,
+    pub worked_ms: Option<i64>,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -250,6 +255,10 @@ impl<'a> Columns<'a> {
             withdrawn_at: item.withdrawn.as_ref().map(|w| w.at.get()),
             withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
             claimed_before: item.claimed_before,
+            first_claimed_at: item.first_claimed_at.map(UnixMillis::get),
+            worked_ms: item
+                .worked
+                .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
             harness: None,
             model: None,
             effort: None,
@@ -451,6 +460,10 @@ impl ItemRow {
                 to_explain,
                 withdrawn: self.withdrawal()?,
                 claimed_before: self.claimed_before,
+                first_claimed_at: self.first_claimed_at.map(UnixMillis::new),
+                worked: self
+                    .worked_ms
+                    .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
             },
             revision: Revision(revision),
         })

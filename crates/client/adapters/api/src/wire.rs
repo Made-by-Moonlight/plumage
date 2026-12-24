@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_client_app::{
     Asking, Assignee, CheckReport, Draft, ItemChanges, ModelPrice, PriceChange, ProgressNote,
@@ -7,7 +8,8 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, WorkResult,
+    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
+    WorkResult,
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
@@ -384,6 +386,7 @@ pub fn card(item: pb::Item) -> Result<Card, WireError> {
         decided_in: given(&item.decided_in, |raw| decision_id("decided_in", raw))?,
         decision: given(&item.decision, text("decision", Line::parse))?,
         claimed_before: item.claimed_before,
+        picked_up_at: item.picked_up_at_ms.map(UnixMillis::new),
         after_merge: given(
             &item.verify_after_merge,
             text("verify_after_merge", Line::parse),
@@ -663,7 +666,20 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 })
             })
             .collect::<Result<_, WireError>>()?,
+        taking: response.taking.as_ref().map(|sent| Taking {
+            started_at: UnixMillis::new(sent.started_at_ms),
+            total: span(sent.total_ms),
+            split: sent.split.as_ref().map(|split| Split {
+                building: span(split.building_ms),
+                checking: span(split.checking_ms),
+                waiting: span(split.waiting_ms),
+            }),
+        }),
     })
+}
+
+fn span(millis: i64) -> Duration {
+    Duration::from_millis(u64::try_from(millis).unwrap_or(0))
 }
 
 fn shown_status(sent: &pb::StatusReport) -> Result<ShownStatus, WireError> {
@@ -1036,6 +1052,7 @@ mod tests {
             decided_in: String::new(),
             decision: String::new(),
             claimed_before: false,
+            picked_up_at_ms: None,
             verify_after_merge: String::new(),
             after_merge_verified: false,
             given_up: Vec::new(),
@@ -1059,6 +1076,7 @@ mod tests {
                 decided_in: "plan-d1".to_owned(),
                 decision: "Ship it".to_owned(),
                 claimed_before: true,
+                picked_up_at_ms: None,
                 ..item(Some(pb::item::State::Open(pb::Open {})))
             }),
             edits: vec![pb::ItemEdit {
@@ -1177,6 +1195,7 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
             shared_design: Vec::new(),
         })
         .unwrap();
@@ -1327,6 +1346,7 @@ mod tests {
             repos: Vec::new(),
             sessions: Vec::new(),
             cost: None,
+            taking: None,
             shared_design: Vec::new(),
         };
         let mut bad = full();
