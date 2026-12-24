@@ -22,6 +22,7 @@ members = [
   "crates/client/adapters/acp",
   "crates/client/adapters/api",
   "crates/client/adapters/bubblewrap",
+  "crates/client/adapters/seatbelt",
   "crates/client/adapters/control",
   "crates/client/adapters/git",
   "crates/client/adapters/github",
@@ -58,6 +59,7 @@ plumage-server = { path = "apps/server" }
 plumage-client-acp = { path = "crates/client/adapters/acp" }
 plumage-client-api = { path = "crates/client/adapters/api" }
 plumage-client-bubblewrap = { path = "crates/client/adapters/bubblewrap" }
+plumage-client-seatbelt = { path = "crates/client/adapters/seatbelt" }
 plumage-client-control = { path = "crates/client/adapters/control" }
 plumage-client-git = { path = "crates/client/adapters/git" }
 plumage-client-github = { path = "crates/client/adapters/github" }
