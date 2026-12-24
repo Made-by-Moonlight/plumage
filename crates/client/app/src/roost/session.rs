@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::ready;
 use std::pin::pin;
 use std::time::Duration;
@@ -64,8 +64,10 @@ pub enum Ending {
 struct Seen {
     open_tools: HashSet<String>,
     current: Option<(String, ToolKind)>,
-    last_call: Option<(String, ToolKind)>,
-    repeats: u32,
+    named: HashMap<String, (String, ToolKind)>,
+    latest: Option<String>,
+    streak_of: Option<(String, ToolKind)>,
+    streak: u32,
     failing: Option<(String, ToolKind)>,
     failures: u32,
     last_words: String,
@@ -73,7 +75,16 @@ struct Seen {
 
 impl Seen {
     fn is_looping(&self, after: u32) -> bool {
-        self.repeats >= after
+        self.repeats() >= after
+    }
+
+    fn repeats(&self) -> u32 {
+        let latest = self.latest.as_ref().and_then(|id| self.named.get(id));
+        match latest {
+            None => 0,
+            Some(this) if self.streak_of.as_ref() == Some(this) => self.streak + 1,
+            Some(_) => 1,
+        }
     }
 
     fn is_failing(&self, after: u32) -> bool {
@@ -81,7 +92,11 @@ impl Seen {
     }
 
     fn count_outcome(&mut self, call: &ToolCall) {
-        let this = (call.title.clone(), call.kind);
+        let this = self
+            .named
+            .get(&call.id)
+            .cloned()
+            .unwrap_or_else(|| (call.title.clone(), call.kind));
         match call.status {
             ToolStatus::Failed => {
                 if self.failing.as_ref() == Some(&this) {
@@ -137,21 +152,30 @@ impl Seen {
         })
     }
 
-    fn count_repeat(&mut self, call: &ToolCall) {
-        let this = (call.title.clone(), call.kind);
-        if self.last_call.as_ref() == Some(&this) {
-            self.repeats += 1;
-        } else {
-            self.repeats = 1;
-            self.last_call = Some(this);
+    fn name_call(&mut self, call: &ToolCall, started: bool) {
+        if started {
+            let finished = self
+                .latest
+                .take()
+                .and_then(|id| self.named.get(&id).cloned());
+            if let Some(finished) = finished {
+                if self.streak_of.as_ref() == Some(&finished) {
+                    self.streak += 1;
+                } else {
+                    self.streak_of = Some(finished);
+                    self.streak = 1;
+                }
+            }
+            self.latest = Some(call.id.clone());
         }
+        self.named
+            .insert(call.id.clone(), (call.title.clone(), call.kind));
     }
 
     fn take_in(&mut self, event: HarnessEvent) {
-        if let HarnessEvent::ToolStarted(call) = &event {
-            self.count_repeat(call);
-        }
         if let HarnessEvent::ToolStarted(call) | HarnessEvent::ToolUpdated(call) = &event {
+            let started = matches!(event, HarnessEvent::ToolStarted(_));
+            self.name_call(call, started);
             self.count_outcome(call);
         }
         match event {
