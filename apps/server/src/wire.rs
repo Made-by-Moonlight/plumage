@@ -15,7 +15,7 @@ use plumage_kernel::{
     HarnessName, IssueRef, ItemCost, ItemLevel, ItemName, Line, Micros, ModelName, Outcome, Phase,
     PlumeName, PlumePresence, PlumeRole, Prose, QuestionText, ReleaseReason, RepoName,
     ReworkReason, Ruling, SessionCost, StatusSource, Tag, TokenUsage, UnixMillis, Verdict,
-    VerifyWhen, WorkId,
+    VerifyAgainReason, VerifyWhen, WorkId,
 };
 use plumage_kernel::{ItemEdit, ItemField, Withdrawal};
 use plumage_protocol::board::v1 as pb;
@@ -627,6 +627,23 @@ pub fn rework_reason(raw: i32) -> Result<ReworkReason, impl Display> {
         Ok(pb::ReworkReason::Conflict) => Ok(ReworkReason::Conflict),
         Ok(pb::ReworkReason::CiFailed) => Ok(ReworkReason::CiFailed),
         Ok(pb::ReworkReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
+    }
+}
+
+pub fn verify_again_reason(raw: i32) -> Result<VerifyAgainReason, impl Display> {
+    enum Unsaid {
+        Reason,
+    }
+    impl Display for Unsaid {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Unsaid::Reason => f.write_str("say why: the diff changed"),
+            }
+        }
+    }
+    match pb::VerifyAgainReason::try_from(raw) {
+        Ok(pb::VerifyAgainReason::DiffChanged) => Ok(VerifyAgainReason::DiffChanged),
+        Ok(pb::VerifyAgainReason::Unspecified) | Err(_) => Err(Unsaid::Reason),
     }
 }
 

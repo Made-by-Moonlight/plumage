@@ -150,6 +150,8 @@ fn board_reason(
         ErrorReason::ChecksOnVerification => BoardApiError::ChecksOnVerification,
         ErrorReason::NotSubmitted => BoardApiError::NotSubmitted,
         ErrorReason::ChecksDiffer => BoardApiError::ChecksDiffer,
+        ErrorReason::NotVerified => BoardApiError::NotVerified,
+        ErrorReason::VerifiedTooOften => BoardApiError::VerifiedTooOften,
         ErrorReason::SplitRefused => BoardApiError::SplitRefused(message.to_owned()),
         ErrorReason::NotClaimed => BoardApiError::NotClaimed,
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
@@ -175,7 +177,6 @@ fn board_reason(
         | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
         | ErrorReason::NoRepo
-        | ErrorReason::NotVerified
         | ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
         | ErrorReason::BrainEntryNotFound
@@ -267,6 +268,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::ItemNeeded
         | ErrorReason::TooLong
         | ErrorReason::NotVerified
+        | ErrorReason::VerifiedTooOften
         | ErrorReason::SplitRefused => project_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -349,6 +351,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::DraftedTwice
         | ErrorReason::NoRepo
         | ErrorReason::NotVerified
+        | ErrorReason::VerifiedTooOften
         | ErrorReason::ProjectNotFound
         | ErrorReason::WorkNotFound
         | ErrorReason::SplitRefused => brain_bad(WireError::OtherReason(info.reason.clone())),

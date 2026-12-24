@@ -18,7 +18,9 @@ mod item;
 mod links;
 mod question;
 
-pub use backlog::{Assignee, Backlog, GIVING_UP_LASTS, Offer, REWORKS_WITHOUT_NEWS, Rank};
+pub use backlog::{
+    Assignee, Backlog, GIVING_UP_LASTS, MOST_VERIFICATIONS, Offer, REWORKS_WITHOUT_NEWS, Rank,
+};
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,
     repo_matches,

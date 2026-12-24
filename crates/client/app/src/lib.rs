@@ -35,7 +35,8 @@ pub use board::{
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
     ReportChecksError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
-    ShowItemError, SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    ShowItemError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
+    WithdrawQuestionError,
 };
 pub use brain::{
     BrainActions, BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch,

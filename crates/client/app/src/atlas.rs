@@ -88,6 +88,8 @@ fn board_trouble(error: BoardApiError) -> Trouble {
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
+        | BoardApiError::NotVerified
+        | BoardApiError::VerifiedTooOften
         | BoardApiError::AwaitsAnswer { .. }
         | BoardApiError::QuestionNotFound
         | BoardApiError::AlreadyAnswered { .. }

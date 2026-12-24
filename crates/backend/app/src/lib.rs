@@ -41,6 +41,7 @@ mod start_project;
 mod submit_item;
 mod suggest_item;
 mod take_work;
+mod verify_again;
 mod withdraw_question;
 
 pub use accept_chat_proposal::{
@@ -104,6 +105,7 @@ pub use suggest_item::SuggestItem;
 pub use take_work::{
     OtherWork, ReadWorkBrief, ReadWorkBriefError, TakeWork, TakeWorkError, WorkBrief,
 };
+pub use verify_again::{VerifyAgain, VerifyAgainError};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.

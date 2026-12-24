@@ -15,8 +15,8 @@ use plumage_kernel::{
     ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
     Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
     Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict, VerifyWhen,
-    Withdrawal, WorkId,
+    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -130,6 +130,12 @@ pub fn tag(field: &'static str, raw: &str) -> Result<Tag, WireError> {
 
 pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> {
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
+}
+
+pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
+    match reason {
+        VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
