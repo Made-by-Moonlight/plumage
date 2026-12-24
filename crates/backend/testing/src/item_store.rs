@@ -483,7 +483,9 @@ impl ChatStore for InMemoryItemStore {
                 .iter_mut()
                 .find(|stored| stored.project == work.project && stored.id == work.id)
                 .ok_or(ChatWriteError::UnknownWork)?;
+            let archived = stored.archived;
             *stored = work.clone();
+            stored.archived = archived;
             Ok(())
         }))
     }
@@ -498,6 +500,25 @@ impl ChatStore for InMemoryItemStore {
                 return Err(ChatWriteError::UnknownWork);
             }
             chats.messages.push((project.clone(), message.clone()));
+            Ok(())
+        }))
+    }
+
+    fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            if work.iter().any(|id| !chats.has_work(project, id)) {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            for stored in &mut chats.work {
+                if &stored.project == project && work.contains(&stored.id) {
+                    stored.archived = archived;
+                }
+            }
             Ok(())
         }))
     }

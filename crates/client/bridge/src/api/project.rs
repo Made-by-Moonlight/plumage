@@ -1,7 +1,7 @@
 use plumage_client_app::{
-    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+    Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
 };
-use plumage_kernel::{ChatMessage, ProjectId, Prose, Title, WorkId, WorkState};
+use plumage_kernel::{ChatMessage, ProjectId, Prose, Title, WorkId};
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
 
@@ -41,6 +41,7 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
 pub struct WorkDto {
     pub id: String,
     pub label: String,
+    pub archived: bool,
     pub waiting: Option<WaitingDto>,
 }
 
@@ -75,6 +76,7 @@ fn work_dto(open: &OpenWork) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
+        archived: open.work.archived,
         waiting: open.asked.as_ref().map(|asked| WaitingDto {
             question_id: asked.question.id.to_string(),
             by: asked.question.asked_by().to_string(),
@@ -97,12 +99,7 @@ fn project_dto(view: &ProjectView) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
-        open: view
-            .open
-            .iter()
-            .filter(|open| open.work.state == WorkState::Open)
-            .map(work_dto)
-            .collect(),
+        open: view.open.iter().map(work_dto).collect(),
         messages: view
             .messages
             .iter()
@@ -132,11 +129,11 @@ fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
 }
 
 impl BoardClient {
-    pub fn list_projects(&self) -> Result<Vec<ProjectSummaryDto>, ProjectFailure> {
+    pub fn list_projects(&self, archived: bool) -> Result<Vec<ProjectSummaryDto>, ProjectFailure> {
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         let list = runtime
-            .block_on(self.api.list_projects())
+            .block_on(self.api.list_projects(archived))
             .map_err(|error| api_failure(&error))?;
         Ok(summaries(&list))
     }
@@ -159,13 +156,14 @@ impl BoardClient {
         &self,
         project: &str,
         only: Option<String>,
+        archived: bool,
     ) -> Result<ProjectDto, ProjectFailure> {
         let project = project_id(project)?;
         let only = only.as_deref().map(work_id).transpose()?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         let view = runtime
-            .block_on(self.api.read_project(&project, only.as_ref()))
+            .block_on(self.api.read_project(&project, only.as_ref(), archived))
             .map_err(|error| api_failure(&error))?;
         Ok(project_dto(&view))
     }
@@ -184,6 +182,41 @@ impl BoardClient {
         runtime
             .block_on(self.api.say_in_project(&project, &work, &person(), &text))
             .map(|_said| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn archive_work(
+        &self,
+        project: &str,
+        work: Vec<String>,
+        anyway: bool,
+    ) -> Result<Vec<String>, ProjectFailure> {
+        let project = project_id(project)?;
+        let work = work
+            .iter()
+            .map(|raw| work_id(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        let archival = runtime
+            .block_on(self.api.archive_work(&project, &work, anyway))
+            .map_err(|error| api_failure(&error))?;
+        Ok(match archival {
+            Archival::Done => Vec::new(),
+            Archival::Waiting(waiting) => waiting.iter().map(ToString::to_string).collect(),
+        })
+    }
+
+    pub fn restore_work(&self, project: &str, work: Vec<String>) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let work = work
+            .iter()
+            .map(|raw| work_id(raw))
+            .collect::<Result<Vec<_>, _>>()?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(self.api.restore_work(&project, &work))
             .map_err(|error| api_failure(&error))
     }
 

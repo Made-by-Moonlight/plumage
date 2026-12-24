@@ -860,6 +860,84 @@ void main() {
       expect(find.byKey(const Key('message-work-tray-on-mac')), findsOneWidget);
     });
 
+    testWidgets(
+      'Archive puts a piece of work away and Show archived finds it',
+      (tester) async {
+        final desk = FakeProjectDesk();
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+
+        await tester.tap(find.byKey(const Key('work-tray-on-mac')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('archive-work')));
+        await tester.pumpAndSettle();
+        expect(desk.calls, contains('archive plumage tray-on-mac'));
+        expect(find.byKey(const Key('work-tray-on-mac')), findsNothing);
+        expect(find.byKey(const Key('message-work-tray-on-mac')), findsNothing);
+        expect(
+          find.byKey(const Key('message-work-plume-status')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('toggle-archived')));
+        await tester.pumpAndSettle();
+        expect(find.text('tray on Mac (archived)'), findsOneWidget);
+        expect(
+          find.byKey(const Key('message-work-tray-on-mac')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('work-tray-on-mac')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('archive-work')), findsNothing);
+        expect(
+          find.text('Archived work: bring it back to write in it'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('restore-work')));
+        await tester.pumpAndSettle();
+        expect(desk.calls, contains('restore plumage tray-on-mac'));
+        expect(find.text('tray on Mac (archived)'), findsNothing);
+        expect(find.byKey(const Key('work-tray-on-mac')), findsOneWidget);
+      },
+    );
+
+    testWidgets('several pieces of work are archived at once, the waiting one '
+        'only after saying so', (tester) async {
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('pick-work')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('work-plume-status')));
+      await tester.tap(find.byKey(const Key('work-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('archive-picked')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('A plume waits on you for plume status'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('work-plume-status')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('keep-work')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('archive-warning')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('archive-picked')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('archive-anyway')));
+      await tester.pumpAndSettle();
+      expect(
+        desk.calls,
+        contains('archive plumage plume-status,tray-on-mac anyway'),
+      );
+      expect(find.byKey(const Key('work-plume-status')), findsNothing);
+      expect(find.byKey(const Key('work-tray-on-mac')), findsNothing);
+    });
+
     testWidgets('New starts a project from the first message', (tester) async {
       final desk = FakeProjectDesk();
       await tester.pumpWidget(app(projectDesk: desk));

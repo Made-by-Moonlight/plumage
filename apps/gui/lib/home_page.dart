@@ -252,27 +252,38 @@ class ClientProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectList> list() async {
+  Future<ProjectList> list({bool archived = false}) async {
     final current = client();
     if (current == null) {
       return (projects: null, failure: away);
     }
     try {
-      return (projects: await current.listProjects(), failure: null);
+      return (
+        projects: await current.listProjects(archived: archived),
+        failure: null,
+      );
     } on ProjectFailure catch (failure) {
       return (projects: null, failure: failure);
     }
   }
 
   @override
-  Future<ProjectRead> read(String project, {String? only}) async {
+  Future<ProjectRead> read(
+    String project, {
+    String? only,
+    bool archived = false,
+  }) async {
     final current = client();
     if (current == null) {
       return (project: null, failure: away);
     }
     try {
       return (
-        project: await current.readProject(project: project, only: only),
+        project: await current.readProject(
+          project: project,
+          only: only,
+          archived: archived,
+        ),
         failure: null,
       );
     } on ProjectFailure catch (failure) {
@@ -299,6 +310,35 @@ class ClientProjectDesk implements ProjectDesk {
   Future<ProjectFailure?> say(String project, String work, String text) => call(
     (client) => client.sayInProject(project: project, work: work, text: text),
   );
+
+  @override
+  Future<ProjectArchived> archive(
+    String project,
+    List<String> work, {
+    bool anyway = false,
+  }) async {
+    final current = client();
+    if (current == null) {
+      return (waiting: const <String>[], failure: away);
+    }
+    try {
+      final waiting = await current.archiveWork(
+        project: project,
+        work: work,
+        anyway: anyway,
+      );
+      if (waiting.isEmpty) {
+        unawaited(reload());
+      }
+      return (waiting: waiting, failure: null);
+    } on ProjectFailure catch (failure) {
+      return (waiting: const <String>[], failure: failure);
+    }
+  }
+
+  @override
+  Future<ProjectFailure?> restore(String project, List<String> work) =>
+      call((client) => client.restoreWork(project: project, work: work));
 
   @override
   Future<ProjectFailure?> removeWork(String project, String work) =>

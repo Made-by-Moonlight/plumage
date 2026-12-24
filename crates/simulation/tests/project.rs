@@ -12,7 +12,7 @@ mod project {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{ProjectApi, ProjectApiError};
+    use plumage_client_app::{Archival, ProjectApi, ProjectApiError};
     use plumage_kernel::{
         CommitId, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName,
         Title, UnixMillis, Work, WorkId, WorkState,
@@ -123,6 +123,7 @@ mod project {
                     label: Title::parse(raw).unwrap(),
                     state,
                     waiting: None,
+                    archived: false,
                 })
                 .await
                 .unwrap();
@@ -147,14 +148,14 @@ mod project {
             .unwrap();
         assert_eq!(said.at, UnixMillis::new(1_000_000));
 
-        let whole = api.read_project(&project(), None).await.unwrap();
+        let whole = api.read_project(&project(), None, false).await.unwrap();
         assert_eq!(whole.project.title.as_str(), "Plumage");
         assert_eq!(whole.open.len(), 1);
         assert_eq!(whole.open[0].work.id, work("store"));
         assert_eq!(whole.messages.len(), 2);
 
         let only = api
-            .read_project(&project(), Some(&work("tui")))
+            .read_project(&project(), Some(&work("tui")), false)
             .await
             .unwrap();
         assert_eq!(only.messages.len(), 1);
@@ -166,11 +167,12 @@ mod project {
         let api = served().await;
         let other = ProjectId::parse("other").unwrap();
         assert!(matches!(
-            api.read_project(&other, None).await,
+            api.read_project(&other, None, false).await,
             Err(ProjectApiError::UnknownProject)
         ));
         assert!(matches!(
-            api.read_project(&project(), Some(&work("nothing"))).await,
+            api.read_project(&project(), Some(&work("nothing")), false)
+                .await,
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(
@@ -187,14 +189,65 @@ mod project {
             .await
             .unwrap();
         api.remove_work(&project(), &work("store")).await.unwrap();
-        let view = api.read_project(&project(), None).await.unwrap();
+        let view = api.read_project(&project(), None, false).await.unwrap();
         assert_eq!(view.open.len(), 0);
         assert_eq!(view.messages.len(), 0);
 
         api.remove_project(&project()).await.unwrap();
         assert!(matches!(
-            api.read_project(&project(), None).await,
+            api.read_project(&project(), None, false).await,
             Err(ProjectApiError::UnknownProject)
+        ));
+    }
+
+    #[tokio::test]
+    async fn archiving_work_over_the_wire_hides_it_and_restoring_brings_it_back() {
+        let api = served().await;
+        api.say_in_project(&project(), &work("store"), &wren(), &prose("one"))
+            .await
+            .unwrap();
+
+        let archived = api.archive_work(&project(), &[work("store")], false).await;
+        assert_eq!(archived.unwrap(), Archival::Done);
+        let hidden = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(hidden.open.len(), 0);
+        assert_eq!(hidden.messages.len(), 0);
+        let asked = api.read_project(&project(), None, true).await.unwrap();
+        assert_eq!(asked.open.len(), 1);
+        assert!(asked.open[0].work.archived);
+        assert_eq!(asked.messages.len(), 1);
+        assert_eq!(
+            api.list_projects(false).await.unwrap().projects[0]
+                .open
+                .len(),
+            0
+        );
+        assert_eq!(
+            api.list_projects(true).await.unwrap().projects[0]
+                .open
+                .len(),
+            1
+        );
+        assert!(matches!(
+            api.say_in_project(&project(), &work("store"), &wren(), &prose("two"))
+                .await,
+            Err(ProjectApiError::UnknownWork)
+        ));
+        assert!(matches!(
+            api.archive_work(&project(), &[work("nothing")], false)
+                .await,
+            Err(ProjectApiError::UnknownWork)
+        ));
+
+        api.restore_work(&project(), &[work("store")])
+            .await
+            .unwrap();
+        let back = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(back.open.len(), 1);
+        assert_eq!(back.messages.len(), 1);
+        assert!(matches!(
+            api.restore_work(&project(), &[work("nothing")]).await,
+            Err(ProjectApiError::UnknownWork)
         ));
     }
 
@@ -207,7 +260,7 @@ mod project {
             .unwrap();
         assert_eq!(started.id, ProjectId::parse("second-project").unwrap());
 
-        let listed = api.list_projects().await.unwrap();
+        let listed = api.list_projects(false).await.unwrap();
         let ids: Vec<String> = listed
             .projects
             .iter()
@@ -234,6 +287,6 @@ mod project {
             api.remove_project(&project()).await,
             Err(ProjectApiError::BrainRefused)
         ));
-        assert_eq!(api.list_projects().await.unwrap().projects.len(), 1);
+        assert_eq!(api.list_projects(false).await.unwrap().projects.len(), 1);
     }
 }

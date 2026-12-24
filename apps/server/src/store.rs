@@ -312,6 +312,18 @@ impl ChatStore for AnyStore {
         }
     }
 
+    async fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.set_archived(project, work, archived).await,
+            AnyStore::Postgres(store) => store.set_archived(project, work, archived).await,
+        }
+    }
+
     async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ChatWriteError> {
         match self {
             AnyStore::Sqlite(store) => store.remove_work(project, work).await,

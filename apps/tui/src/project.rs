@@ -1,14 +1,22 @@
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    AskedQuestion, OpenWork, ProjectApi, ProjectList, ProjectView, age_label,
+    Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectView,
+    age_label,
 };
-use plumage_kernel::{ChatMessage, Title, UnixMillis, WorkState};
+use plumage_kernel::{ChatMessage, Title, UnixMillis, WorkId, WorkState};
 
 use crate::ProjectCommand;
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
 use crate::questions::question_rows;
+
+fn names(work: &[WorkId]) -> String {
+    work.iter()
+        .map(WorkId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     let question = &asked.question;
@@ -32,9 +40,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
 }
 
 fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
-    let state = match open.work.state {
-        WorkState::Open => "open",
-        WorkState::Done => "done",
+    let state = match (open.work.archived, open.work.state) {
+        (true, _) => "archived",
+        (false, WorkState::Open) => "open",
+        (false, WorkState::Done) => "done",
     };
     let mut text = format!(
         "  {:<24} {} ({state})\n",
@@ -112,9 +121,11 @@ fn list_text(list: &ProjectList, more: bool) -> String {
 
 pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
     match command {
-        ProjectCommand::Projects { more } => {
-            print(api.list_projects().await.map(|list| list_text(&list, more)))
-        }
+        ProjectCommand::Projects { more, archived } => print(
+            api.list_projects(archived)
+                .await
+                .map(|list| list_text(&list, more)),
+        ),
         ProjectCommand::StartProject { title } => match Title::parse(&title) {
             Ok(title) => say(api
                 .start_project(&title)
@@ -129,8 +140,9 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             project,
             work,
             more,
+            archived,
         } => print(
-            api.read_project(&project, work.as_ref())
+            api.read_project(&project, work.as_ref(), archived)
                 .await
                 .map(|view| view_text(&view, more)),
         ),
@@ -144,6 +156,28 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
                 .say_in_project(&project, &work, &named(person), &text)
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
+        }
+        ProjectCommand::ArchiveWork {
+            project,
+            work,
+            anyway,
+        } => match api.archive_work(&project, &work, anyway).await {
+            Ok(Archival::Done) => {
+                say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(&work))))
+            }
+            Ok(Archival::Waiting(waiting)) => {
+                eprintln!(
+                    "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
+                     archive again with --anyway.",
+                    names(&waiting)
+                );
+                ExitCode::FAILURE
+            }
+            Err(error) => say(Err::<String, _>(error)),
+        },
+        ProjectCommand::RestoreWork { project, work } => {
+            let restored = api.restore_work(&project, &work).await;
+            say(restored.map(|()| format!("brought back {} in {project}", names(&work))))
         }
         ProjectCommand::RemoveWork { project, work } => {
             let removed = api.remove_work(&project, &work).await;
@@ -178,6 +212,7 @@ mod tests {
                 label: Title::parse(label).unwrap(),
                 state: WorkState::Open,
                 waiting: asked.as_ref().map(|asked| asked.question.id.clone()),
+                archived: false,
             },
             asked,
         }
