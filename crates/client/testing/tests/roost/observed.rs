@@ -86,6 +86,7 @@ fn failures_are_counted_by_the_final_command() {
         [
             call(&id, "Terminal", ToolStatus::Running, ""),
             renamed(&id, &command, ToolStatus::Failed),
+            FakeStep::Wait(SECOND * 10),
         ]
     });
     let world = World::with_item("a");
