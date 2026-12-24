@@ -45,7 +45,7 @@ pub enum Role {
     /// Takes items from the board, builds and verifies them.
     #[default]
     Builder,
-    /// Answers in design threads whose design agent is on. It reads the thread's repo and only
+    /// Answers in the chat of projects' work. It reads the roost's repos and only
     /// proposes: it takes no items and changes nothing on the board.
     Designer,
 }

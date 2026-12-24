@@ -3,11 +3,11 @@ use std::fmt::Display;
 use plumage_client_app::{
     Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
 };
-use plumage_kernel::{ItemEdit, UnixMillis};
+use plumage_kernel::{Decision, ItemEdit, UnixMillis};
 
 use crate::commands::field_word;
 
-use crate::design::decision_text;
+use crate::markdown::plain;
 use crate::questions::{needs, question_rows};
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
@@ -158,8 +158,8 @@ pub fn item_text(item: &ItemDetail) -> String {
         links_text(item),
         decision.as_ref().map_or_else(Default::default, |decision| {
             format!(
-                "\nDecided in design thread {}\n{}",
-                decision.id.thread(),
+                "\nDecided on work {}\n{}",
+                decision.id.work(),
                 decision_text(decision, *now)
             )
         }),
@@ -286,6 +286,34 @@ fn edit_text(edit: &ItemEdit, now: UnixMillis) -> String {
         .collect()
 }
 
+fn decision_text(decision: &Decision, now: UnixMillis) -> String {
+    let latest = decision.latest();
+    let mut text = format!(
+        "  {}, {} decided {} ago\n",
+        decision.id,
+        decision.first.by,
+        age_label(now, decision.first.at)
+    );
+    let mut lines = vec![
+        row("decided", Some(&latest.ruling.decided)),
+        row("why", Some(&plain(latest.ruling.why.as_str()))),
+        rows("considered", &latest.ruling.considered),
+        row("answers", decision.answers.as_ref()),
+    ];
+    for earlier in decision.wordings().take(decision.edits.len()) {
+        lines.push(row("worded once", Some(&earlier.ruling.decided)));
+    }
+    if !decision.edits.is_empty() {
+        lines.push(Some(format!(
+            "    edited by {} {} ago\n",
+            latest.by,
+            age_label(now, latest.at)
+        )));
+    }
+    text.extend(lines.into_iter().flatten());
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{
@@ -296,8 +324,8 @@ mod tests {
     use plumage_kernel::ItemCost;
     use plumage_kernel::{
         CommitId, Craft, Decision, FieldChange, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName,
-        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, ThreadId, Title, TokenUsage,
-        UnixMillis, VerifyWhen, Withdrawal,
+        Micros, PlumeName, Recorded, Ruling, SessionCost, Tag, Title, TokenUsage, UnixMillis,
+        VerifyWhen, Withdrawal, WorkId,
     };
 
     use plumage_client_app::ShownStatus;
@@ -395,7 +423,7 @@ mod tests {
     fn prints_what_each_session_cost_and_says_so_when_one_reported_nothing() {
         let run = |tokens: Option<u64>, cost: SessionCost| RunCost {
             item: None,
-            thread: None,
+            work: None,
             plume: PlumeName::parse("wren").unwrap(),
             harness: "claude".to_owned(),
             model: Some("claude-sonnet-5-5".to_owned()),
@@ -433,7 +461,7 @@ mod tests {
     fn prints_design_shared_with_other_items_apart_from_the_total() {
         let mut item = bare();
         item.shared_design = vec![SharedDesign {
-            thread: ThreadId::parse("plume-identity").unwrap(),
+            work: WorkId::parse("plume-identity").unwrap(),
             items: 3,
             cost: ItemCost {
                 priced: Micros(120_000),
@@ -445,7 +473,7 @@ mod tests {
         let text = item_text(&item);
 
         assert!(text.contains("\nCost\n"));
-        assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, in thread plume-identity"));
+        assert!(text.contains("design, shared with 3 items (not in the total): $0.12 + 1 not reported, on work plume-identity"));
         assert!(text.contains("total: $0.00"));
     }
 

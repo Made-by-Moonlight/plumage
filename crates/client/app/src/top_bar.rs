@@ -31,7 +31,7 @@ pub enum Choice {
     Pause,
     Resume,
     Open,
-    /// Opens the app on the design thread whose question waited longest.
+    /// Opens the app on the question that waited longest.
     OpenQuestions,
     /// Asks the board's server again, now.
     Retry,
@@ -98,7 +98,7 @@ pub enum Next {
     /// Stay, and write this in the log, because the menu shortens it.
     Report(String),
     Open,
-    /// Open the app on the design thread whose question waited longest.
+    /// Open the app on the question that waited longest.
     OpenQuestions,
     Leave,
 }
@@ -579,7 +579,6 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::Idle
             | Doing::Starting { .. }
             | Doing::Working { .. }
-            | Doing::Replying { .. }
             | Doing::Answering { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
@@ -595,9 +594,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::Starting { item } | Doing::Working { item } => {
             format!("{}: being built", feature(item))
         }
-        Doing::Replying { .. } | Doing::Answering { .. } => {
-            "A reply in the design chat is being written".to_owned()
-        }
+        Doing::Answering { .. } => "A reply in the design chat is being written".to_owned(),
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
             format!("{}: being checked", feature(item))
         }

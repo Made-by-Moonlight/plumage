@@ -1918,7 +1918,7 @@ mod agent_session {
     }
 
     #[test]
-    fn work_from_a_design_thread_is_told_its_decision_above_its_notes() {
+    fn work_from_a_decision_is_told_it_above_its_notes() {
         let world = World::with_item("greeting");
         world.board.carry_out(&name("greeting"), &decision(true));
         let mut session = world.working("tawny");
@@ -1936,9 +1936,9 @@ mod agent_session {
         .unwrap();
         let told = say(&mut session, AgentCall::Whoami).text;
         let decided = told
-            .find("| Decided in design thread token-lives, as token-lives-d1:")
+            .find("| Decided on work token-lives, as token-lives-d1:")
             .unwrap_or_else(|| panic!("{told}"));
-        assert!(told.find("under `Decided in design thread`").unwrap() < decided);
+        assert!(told.find("under `Decided on work`").unwrap() < decided);
         assert!(decided < told.find("| Notes so far").unwrap(), "{told}");
         assert!(told.contains("| Decided: Tokens live a day.\n| Why: A day is as long"));
         assert!(told.contains("| Considered and not taken:\n| - A week\n| - Never"));
@@ -1946,7 +1946,7 @@ mod agent_session {
     }
 
     #[test]
-    fn whoever_verifies_work_from_a_design_thread_is_told_its_decision() {
+    fn whoever_verifies_work_from_a_decision_is_told_it() {
         let world = World::with_item("work");
         world.board.carry_out(&name("work"), &decision(false));
         let commit = world.land("greeting", "Hello");
@@ -1958,7 +1958,7 @@ mod agent_session {
 
         let plain = World::with_item("greeting");
         let told = say(&mut plain.working("tawny"), AgentCall::Whoami).text;
-        assert!(!told.contains("design thread"), "{told}");
+        assert!(!told.contains("Decided on work"), "{told}");
     }
 
     fn verifying_work_with_every_source() -> World {
@@ -1995,7 +1995,7 @@ mod agent_session {
         let told = say(&mut session, AgentCall::Whoami).text;
         for part in [
             "work was built from its outcome and what is out of scope, the decision under \
-             `Decided in design thread`, as it is worded now, and the other repos to read, listed \
+             `Decided on work`, as it is worded now, and the other repos to read, listed \
              below.",
             "Judge whether its own outcome is true, and read the rest as context for that.",
             "Never fail the work for something listed under `Out of scope`, or for something that \

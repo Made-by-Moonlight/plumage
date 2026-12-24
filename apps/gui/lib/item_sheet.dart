@@ -342,8 +342,6 @@ class _ItemSheetState extends State<ItemSheet> {
               if (shown != null) ...[
                 const SizedBox(height: 8),
                 LabelsView(
-                  foundBy: shown.foundBy,
-                  from: shown.proposal,
                   labels: Labels(
                     repo: shown.repo,
                     reads: shown.reads,

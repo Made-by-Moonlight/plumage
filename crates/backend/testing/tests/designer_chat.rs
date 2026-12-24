@@ -7,7 +7,7 @@ mod designer_chat {
         AnswerInChat, AnswerInChatError, ChatStore, SayInProject, TakeWork, TakeWorkError,
         WorkBrief,
     };
-    use plumage_backend_domain::Lease;
+    use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
         Awaited, ChatFiling, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
@@ -18,6 +18,15 @@ mod designer_chat {
         ttl: Duration::from_millis(100),
     };
 
+    fn designer(plume: PlumeName) -> Assignee {
+        Assignee {
+            plume,
+            repos: std::collections::BTreeSet::new(),
+            tags: std::collections::BTreeSet::new(),
+            explains_questions: false,
+            craft: None,
+        }
+    }
     fn project() -> ProjectId {
         ProjectId::parse("plumage").unwrap()
     }
@@ -85,7 +94,7 @@ mod designer_chat {
                 clock: &FixedClock::at(UnixMillis::new(at)),
                 lease: &LEASE,
             }
-            .run(&plume(by)),
+            .run(&designer(plume(by))),
         )
         .unwrap()
     }
@@ -248,7 +257,7 @@ mod designer_chat {
                 clock: &FixedClock::at(UnixMillis::new(10)),
                 lease: &LEASE,
             }
-            .run(&plume("wren")),
+            .run(&designer(plume("wren"))),
         );
         assert!(matches!(taking, Err(TakeWorkError::Contended)));
         take(&store, 10, "wren").unwrap();
@@ -268,7 +277,7 @@ mod designer_chat {
                 clock: &FixedClock::at(UnixMillis::new(10)),
                 lease: &LEASE,
             }
-            .run(&plume("wren")),
+            .run(&designer(plume("wren"))),
         );
         assert!(matches!(taking, Err(TakeWorkError::Unavailable(_))));
     }

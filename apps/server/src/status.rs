@@ -4,20 +4,14 @@ use plumage_backend_app::{
     RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
-    AcceptProposalError, BrainStoreError, BriefBrainError, CloseThreadError, DecideQuestionError,
-    DesignerBrainError, DiscardDraftError, DiscardProposalError, DraftWorkError, EditDecisionError,
-    FileThreadError, KeepReplyError, ListThreadsError, OpenBigPictureError, RecordDecisionError,
-    ReplyInThreadError, SayInThreadError, SearchBrainError, SendDraftsError, StartThreadError,
-    SwitchDesignAgentError, TakeReplyError, WriteBrainError,
-};
-use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError, ListBoardError,
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-    SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
 };
+use plumage_backend_app::{BrainStoreError, BriefBrainError, SearchBrainError, WriteBrainError};
 use plumage_backend_domain::ProposeError;
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -130,13 +124,6 @@ pub fn brief_brain(error: &BriefBrainError) -> Status {
     }
 }
 
-pub fn designer_brain(error: &DesignerBrainError) -> Status {
-    match error {
-        DesignerBrainError::BrainUnavailable(fault) => brain_unavailable(fault),
-        DesignerBrainError::BoardUnavailable(fault) => unavailable(fault),
-    }
-}
-
 pub fn write_brain(error: &WriteBrainError) -> Status {
     let message = error.to_string();
     match error {
@@ -187,6 +174,23 @@ pub fn offer_again(error: &OfferAgainError) -> Status {
     }
 }
 
+pub fn verify_again(error: &VerifyAgainError) -> Status {
+    let message = error.to_string();
+    match error {
+        VerifyAgainError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        VerifyAgainError::NotVerified => {
+            status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
+        }
+        VerifyAgainError::TooOften => status(
+            Code::FailedPrecondition,
+            ErrorReason::VerifiedTooOften,
+            message,
+        ),
+        VerifyAgainError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        VerifyAgainError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn open_rework(error: &OpenReworkError) -> Status {
     let message = error.to_string();
     match error {
@@ -210,7 +214,7 @@ pub fn report_usage(error: &ReportUsageError) -> Status {
 
 pub fn report_design_usage(error: &ReportDesignUsageError) -> Status {
     match error {
-        ReportDesignUsageError::NotFound => no_thread(error.to_string()),
+        ReportDesignUsageError::NotFound => no_work(error.to_string()),
         ReportDesignUsageError::Unavailable(fault) => unavailable(fault),
     }
 }
@@ -698,24 +702,6 @@ fn contended(message: String) -> Status {
     status(Code::Aborted, ErrorReason::Contended, message)
 }
 
-fn no_thread(message: String) -> Status {
-    status(Code::NotFound, ErrorReason::ThreadNotFound, message)
-}
-
-fn closed(by: &PlumeName, message: String) -> Status {
-    settled_by(ErrorReason::ThreadClosed, by, message)
-}
-
-fn draft_sent(item: &ItemName, message: String) -> Status {
-    naming(
-        Code::FailedPrecondition,
-        ErrorReason::DraftSent,
-        "item",
-        item.to_string(),
-        message,
-    )
-}
-
 fn name_taken(item: &ItemName, message: String) -> Status {
     naming(
         Code::AlreadyExists,
@@ -900,147 +886,6 @@ pub fn remove_project(error: &RemoveProjectError) -> Status {
     }
 }
 
-pub fn list_threads(error: &ListThreadsError) -> Status {
-    match error {
-        ListThreadsError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn start_thread(error: &StartThreadError) -> Status {
-    match error {
-        StartThreadError::Contended => contended(error.to_string()),
-        StartThreadError::UnknownDecision(decision) => naming(
-            Code::FailedPrecondition,
-            ErrorReason::DecisionNotFound,
-            "decision",
-            decision.to_string(),
-            error.to_string(),
-        ),
-        StartThreadError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn open_big_picture(error: &OpenBigPictureError) -> Status {
-    match error {
-        OpenBigPictureError::Contended => contended(error.to_string()),
-        OpenBigPictureError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-fn big_picture(message: String) -> Status {
-    status(Code::FailedPrecondition, ErrorReason::BigPicture, message)
-}
-
-pub fn say_in_thread(error: &SayInThreadError) -> Status {
-    let message = error.to_string();
-    match error {
-        SayInThreadError::NotFound => no_thread(message),
-        SayInThreadError::Closed { by } => closed(by, message),
-        SayInThreadError::Contended => contended(message),
-        SayInThreadError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn close_thread(error: &CloseThreadError) -> Status {
-    let message = error.to_string();
-    match error {
-        CloseThreadError::NotFound => no_thread(message),
-        CloseThreadError::Contended => contended(message),
-        CloseThreadError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn file_thread(error: &FileThreadError) -> Status {
-    let message = error.to_string();
-    match error {
-        FileThreadError::NotFound => no_thread(message),
-        FileThreadError::Closed { by } => closed(by, message),
-        FileThreadError::Contended => contended(message),
-        FileThreadError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn record_decision(error: &RecordDecisionError) -> Status {
-    let message = error.to_string();
-    match error {
-        RecordDecisionError::NotFound => no_thread(message),
-        RecordDecisionError::Closed { by } => closed(by, message),
-        RecordDecisionError::OnlyProposes { by } => only_proposes(by, message),
-        RecordDecisionError::Contended => contended(message),
-        RecordDecisionError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn edit_decision(error: &EditDecisionError) -> Status {
-    let message = error.to_string();
-    match error {
-        EditDecisionError::NotFound => {
-            status(Code::NotFound, ErrorReason::DecisionNotFound, message)
-        }
-        EditDecisionError::OnlyProposes { by } => only_proposes(by, message),
-        EditDecisionError::Contended => contended(message),
-        EditDecisionError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn draft_work(error: &DraftWorkError) -> Status {
-    let message = error.to_string();
-    match error {
-        DraftWorkError::NotFound => no_thread(message),
-        DraftWorkError::Closed { by } => closed(by, message),
-        DraftWorkError::UnknownDecision(decision) => naming(
-            Code::FailedPrecondition,
-            ErrorReason::DecisionNotFound,
-            "decision",
-            decision.to_string(),
-            message,
-        ),
-        DraftWorkError::AlreadySent(item) => draft_sent(item, message),
-        DraftWorkError::NameTaken(item) => name_taken(item, message),
-        DraftWorkError::UnknownNeed(item) => unknown_need(item, message),
-        DraftWorkError::BigPicture => big_picture(message),
-        DraftWorkError::Contended => contended(message),
-        DraftWorkError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn discard_draft(error: &DiscardDraftError) -> Status {
-    let message = error.to_string();
-    match error {
-        DiscardDraftError::NotFound => no_thread(message),
-        DiscardDraftError::Closed { by } => closed(by, message),
-        DiscardDraftError::AlreadySent(item) => draft_sent(item, message),
-        DiscardDraftError::NoSuchDraft(item) => naming(
-            Code::NotFound,
-            ErrorReason::DraftNotFound,
-            "item",
-            item.to_string(),
-            message,
-        ),
-        DiscardDraftError::Contended => contended(message),
-        DiscardDraftError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn send_drafts(error: &SendDraftsError) -> Status {
-    let message = error.to_string();
-    match error {
-        SendDraftsError::NotFound => no_thread(message),
-        SendDraftsError::Closed { by } => closed(by, message),
-        SendDraftsError::OnlyProposes { by } => only_proposes(by, message),
-        SendDraftsError::NothingToSend => status(
-            Code::FailedPrecondition,
-            ErrorReason::NothingToSend,
-            message,
-        ),
-        SendDraftsError::NameTaken(item) => name_taken(item, message),
-        SendDraftsError::UnknownNeed(item) => unknown_need(item, message),
-        SendDraftsError::NoRepo(item) => no_repo(item, message),
-        SendDraftsError::Contended => contended(message),
-        SendDraftsError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
 fn no_repo(item: &ItemName, message: String) -> Status {
     naming(
         Code::FailedPrecondition,
@@ -1049,38 +894,6 @@ fn no_repo(item: &ItemName, message: String) -> Status {
         item.to_string(),
         message,
     )
-}
-
-fn words(each: impl Iterator<Item = String>) -> String {
-    each.collect::<Vec<_>>().join(" ")
-}
-
-pub fn decide_question(error: &DecideQuestionError) -> Status {
-    let message = error.to_string();
-    match error {
-        DecideQuestionError::NotFound => {
-            status(Code::NotFound, ErrorReason::QuestionNotFound, message)
-        }
-        DecideQuestionError::NotFromAThread => status(
-            Code::FailedPrecondition,
-            ErrorReason::NotFromAThread,
-            message,
-        ),
-        DecideQuestionError::AlreadyAnswered { by } => {
-            settled_by(ErrorReason::AlreadyAnswered, by, message)
-        }
-        DecideQuestionError::Withdrawn { by } => {
-            settled_by(ErrorReason::QuestionWithdrawn, by, message)
-        }
-        DecideQuestionError::Closed { by } => closed(by, message),
-        DecideQuestionError::OnlyProposes { by } => only_proposes(by, message),
-        DecideQuestionError::Contended => contended(message),
-        DecideQuestionError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-fn only_proposes(by: &PlumeName, message: String) -> Status {
-    settled_by(ErrorReason::OnlyProposes, by, message)
 }
 
 fn not_awaited(by: Option<&PlumeName>, message: String) -> Status {
@@ -1112,129 +925,21 @@ fn no_proposal(message: String) -> Status {
     status(Code::NotFound, ErrorReason::ProposalNotFound, message)
 }
 
-pub fn switch_design_agent(error: &SwitchDesignAgentError) -> Status {
-    let message = error.to_string();
-    match error {
-        SwitchDesignAgentError::NotFound => no_thread(message),
-        SwitchDesignAgentError::Closed { by } => closed(by, message),
-        SwitchDesignAgentError::Contended => contended(message),
-        SwitchDesignAgentError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn take_reply(error: &TakeReplyError) -> Status {
-    match error {
-        TakeReplyError::Contended => contended(error.to_string()),
-        TakeReplyError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn keep_reply(error: &KeepReplyError) -> Status {
-    let message = error.to_string();
-    match error {
-        KeepReplyError::NotFound => no_thread(message),
-        KeepReplyError::Closed { by } => closed(by, message),
-        KeepReplyError::NotAwaited | KeepReplyError::NotHeld => not_awaited(None, message),
-        KeepReplyError::HeldByOther { by } => not_awaited(Some(by), message),
-        KeepReplyError::Contended => contended(message),
-        KeepReplyError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn reply(error: &ReplyInThreadError) -> Status {
-    let message = error.to_string();
-    match error {
-        ReplyInThreadError::NotFound => no_thread(message),
-        ReplyInThreadError::Closed { by } => closed(by, message),
-        ReplyInThreadError::NotAwaited | ReplyInThreadError::NotHeld => not_awaited(None, message),
-        ReplyInThreadError::HeldByOther { by } => not_awaited(Some(by), message),
-        ReplyInThreadError::UnknownDecision(decision) => naming(
-            Code::FailedPrecondition,
-            ErrorReason::DecisionNotFound,
-            "decision",
-            decision.to_string(),
-            message,
-        ),
-        ReplyInThreadError::NameTaken(item) => name_taken(item, message),
-        ReplyInThreadError::DraftedTwice(item) => naming(
-            Code::InvalidArgument,
-            ErrorReason::DraftedTwice,
-            "name",
-            item.to_string(),
-            message,
-        ),
-        ReplyInThreadError::UnknownNeed(item) => unknown_need(item, message),
-        ReplyInThreadError::NoRepo(item) => no_repo(item, message),
-        ReplyInThreadError::BigPicture => big_picture(message),
-        ReplyInThreadError::TooLong { max } => too_long(*max, message),
-        ReplyInThreadError::Contended => contended(message),
-        ReplyInThreadError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn accept_proposal(error: &AcceptProposalError) -> Status {
-    let message = error.to_string();
-    match error {
-        AcceptProposalError::NotFound => no_proposal(message),
-        AcceptProposalError::Closed { by } => closed(by, message),
-        AcceptProposalError::OnlyProposes { by } => only_proposes(by, message),
-        AcceptProposalError::AlreadyHandled { by, accepted } => handled(by, *accepted, message),
-        AcceptProposalError::NameTaken(item) => name_taken(item, message),
-        AcceptProposalError::UnknownNeed(item) => unknown_need(item, message),
-        AcceptProposalError::NoRepo(item) => no_repo(item, message),
-        AcceptProposalError::Replaces(replaced) => status_with(
-            Code::FailedPrecondition,
-            ErrorReason::ReplacesOtherDecision,
-            message,
-            vec![
-                (
-                    "items".to_owned(),
-                    words(replaced.iter().map(|it| it.name.to_string())),
-                ),
-                (
-                    "decisions".to_owned(),
-                    words(replaced.iter().map(|it| it.decision.to_string())),
-                ),
-            ],
-        ),
-        AcceptProposalError::Contended => contended(message),
-        AcceptProposalError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
-pub fn discard_proposal(error: &DiscardProposalError) -> Status {
-    let message = error.to_string();
-    match error {
-        DiscardProposalError::NotFound => no_proposal(message),
-        DiscardProposalError::Closed { by } => closed(by, message),
-        DiscardProposalError::OnlyProposes { by } => only_proposes(by, message),
-        DiscardProposalError::AlreadyHandled { by, accepted } => handled(by, *accepted, message),
-        DiscardProposalError::Contended => contended(message),
-        DiscardProposalError::Unavailable(fault) => unavailable(fault),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fmt::Write;
 
-    use plumage_backend_app::{
-        AcceptProposalError, CloseThreadError, DecideQuestionError, DiscardDraftError,
-        DiscardProposalError, DraftWorkError, EditDecisionError, FileThreadError, KeepReplyError,
-        ListThreadsError, OpenBigPictureError, RecordDecisionError, ReplyInThreadError,
-        SayInThreadError, SendDraftsError, StartThreadError, SwitchDesignAgentError,
-        TakeReplyError,
-    };
     use plumage_backend_app::{
         ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
         AssignItemError, ClaimItemError, DeleteItemsError, EditItemError, GetItemError,
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
         ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-        SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
+        WithdrawQuestionError,
     };
-    use plumage_backend_domain::{LinkError, Replaced};
-    use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
+    use plumage_backend_domain::LinkError;
+    use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
     use tonic::Status;
     use tonic_types::StatusExt;
 
@@ -1469,6 +1174,32 @@ mod tests {
             (
                 "SetPriceError::Unavailable",
                 super::set_price(&SetPriceError::Unavailable(fault())),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_verify_again_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "VerifyAgainError::NotFound",
+                super::verify_again(&VerifyAgainError::NotFound),
+            ),
+            (
+                "VerifyAgainError::NotVerified",
+                super::verify_again(&VerifyAgainError::NotVerified),
+            ),
+            (
+                "VerifyAgainError::TooOften",
+                super::verify_again(&VerifyAgainError::TooOften),
+            ),
+            (
+                "VerifyAgainError::Contended",
+                super::verify_again(&VerifyAgainError::Contended),
+            ),
+            (
+                "VerifyAgainError::Unavailable",
+                super::verify_again(&VerifyAgainError::Unavailable(fault())),
             ),
         ]));
     }
@@ -2042,473 +1773,9 @@ mod tests {
         assert_eq!(violations[0].description, "a name cannot be empty");
     }
 
-    fn rotate() -> ItemName {
-        ItemName::parse("rotate").unwrap()
-    }
-
-    #[test]
-    fn maps_thread_errors() {
-        insta::assert_snapshot!(table(&[
-            (
-                "ListThreadsError::Unavailable",
-                super::list_threads(&ListThreadsError::Unavailable(fault()))
-            ),
-            (
-                "StartThreadError::Contended",
-                super::start_thread(&StartThreadError::Contended)
-            ),
-            (
-                "StartThreadError::UnknownDecision",
-                super::start_thread(&StartThreadError::UnknownDecision(
-                    DecisionId::parse("big-picture-d1").unwrap()
-                ))
-            ),
-            (
-                "StartThreadError::Unavailable",
-                super::start_thread(&StartThreadError::Unavailable(fault()))
-            ),
-            (
-                "OpenBigPictureError::Contended",
-                super::open_big_picture(&OpenBigPictureError::Contended)
-            ),
-            (
-                "OpenBigPictureError::Unavailable",
-                super::open_big_picture(&OpenBigPictureError::Unavailable(fault()))
-            ),
-            (
-                "SayInThreadError::NotFound",
-                super::say_in_thread(&SayInThreadError::NotFound)
-            ),
-            (
-                "SayInThreadError::Closed",
-                super::say_in_thread(&SayInThreadError::Closed { by: tawny() })
-            ),
-            (
-                "SayInThreadError::Contended",
-                super::say_in_thread(&SayInThreadError::Contended)
-            ),
-            (
-                "SayInThreadError::Unavailable",
-                super::say_in_thread(&SayInThreadError::Unavailable(fault()))
-            ),
-            (
-                "CloseThreadError::NotFound",
-                super::close_thread(&CloseThreadError::NotFound)
-            ),
-            (
-                "CloseThreadError::Contended",
-                super::close_thread(&CloseThreadError::Contended)
-            ),
-            (
-                "CloseThreadError::Unavailable",
-                super::close_thread(&CloseThreadError::Unavailable(fault()))
-            ),
-            (
-                "RecordDecisionError::NotFound",
-                super::record_decision(&RecordDecisionError::NotFound)
-            ),
-            (
-                "RecordDecisionError::Closed",
-                super::record_decision(&RecordDecisionError::Closed { by: tawny() })
-            ),
-            (
-                "RecordDecisionError::Contended",
-                super::record_decision(&RecordDecisionError::Contended)
-            ),
-            (
-                "RecordDecisionError::Unavailable",
-                super::record_decision(&RecordDecisionError::Unavailable(fault()))
-            ),
-            (
-                "EditDecisionError::NotFound",
-                super::edit_decision(&EditDecisionError::NotFound)
-            ),
-            (
-                "EditDecisionError::Contended",
-                super::edit_decision(&EditDecisionError::Contended)
-            ),
-            (
-                "EditDecisionError::Unavailable",
-                super::edit_decision(&EditDecisionError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
-    #[test]
-    fn maps_draft_errors() {
-        let item = rotate;
-        insta::assert_snapshot!(table(&[
-            (
-                "DraftWorkError::NotFound",
-                super::draft_work(&DraftWorkError::NotFound)
-            ),
-            (
-                "DraftWorkError::Closed",
-                super::draft_work(&DraftWorkError::Closed { by: tawny() })
-            ),
-            (
-                "DraftWorkError::UnknownDecision",
-                super::draft_work(&DraftWorkError::UnknownDecision(
-                    DecisionId::parse("tokens-d2").unwrap()
-                ))
-            ),
-            (
-                "DraftWorkError::AlreadySent",
-                super::draft_work(&DraftWorkError::AlreadySent(item()))
-            ),
-            (
-                "DraftWorkError::NameTaken",
-                super::draft_work(&DraftWorkError::NameTaken(item()))
-            ),
-            (
-                "DraftWorkError::UnknownNeed",
-                super::draft_work(&DraftWorkError::UnknownNeed(item()))
-            ),
-            (
-                "DraftWorkError::BigPicture",
-                super::draft_work(&DraftWorkError::BigPicture)
-            ),
-            (
-                "DraftWorkError::Contended",
-                super::draft_work(&DraftWorkError::Contended)
-            ),
-            (
-                "DraftWorkError::Unavailable",
-                super::draft_work(&DraftWorkError::Unavailable(fault()))
-            ),
-            (
-                "DiscardDraftError::NotFound",
-                super::discard_draft(&DiscardDraftError::NotFound)
-            ),
-            (
-                "DiscardDraftError::Closed",
-                super::discard_draft(&DiscardDraftError::Closed { by: tawny() })
-            ),
-            (
-                "DiscardDraftError::AlreadySent",
-                super::discard_draft(&DiscardDraftError::AlreadySent(item()))
-            ),
-            (
-                "DiscardDraftError::NoSuchDraft",
-                super::discard_draft(&DiscardDraftError::NoSuchDraft(item()))
-            ),
-            (
-                "DiscardDraftError::Contended",
-                super::discard_draft(&DiscardDraftError::Contended)
-            ),
-            (
-                "DiscardDraftError::Unavailable",
-                super::discard_draft(&DiscardDraftError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
-    #[test]
-    fn maps_send_and_decide_errors() {
-        let item = rotate;
-        insta::assert_snapshot!(table(&[
-            (
-                "SendDraftsError::NotFound",
-                super::send_drafts(&SendDraftsError::NotFound)
-            ),
-            (
-                "SendDraftsError::Closed",
-                super::send_drafts(&SendDraftsError::Closed { by: tawny() })
-            ),
-            (
-                "SendDraftsError::NothingToSend",
-                super::send_drafts(&SendDraftsError::NothingToSend)
-            ),
-            (
-                "SendDraftsError::NameTaken",
-                super::send_drafts(&SendDraftsError::NameTaken(item()))
-            ),
-            (
-                "SendDraftsError::UnknownNeed",
-                super::send_drafts(&SendDraftsError::UnknownNeed(item()))
-            ),
-            (
-                "SendDraftsError::NoRepo",
-                super::send_drafts(&SendDraftsError::NoRepo(item()))
-            ),
-            (
-                "SendDraftsError::Contended",
-                super::send_drafts(&SendDraftsError::Contended)
-            ),
-            (
-                "FileThreadError::NotFound",
-                super::file_thread(&FileThreadError::NotFound)
-            ),
-            (
-                "FileThreadError::Closed",
-                super::file_thread(&FileThreadError::Closed { by: tawny() })
-            ),
-            (
-                "FileThreadError::Contended",
-                super::file_thread(&FileThreadError::Contended)
-            ),
-            (
-                "FileThreadError::Unavailable",
-                super::file_thread(&FileThreadError::Unavailable(fault()))
-            ),
-            (
-                "SendDraftsError::Unavailable",
-                super::send_drafts(&SendDraftsError::Unavailable(fault()))
-            ),
-            (
-                "DecideQuestionError::NotFound",
-                super::decide_question(&DecideQuestionError::NotFound)
-            ),
-            (
-                "DecideQuestionError::NotFromAThread",
-                super::decide_question(&DecideQuestionError::NotFromAThread)
-            ),
-            (
-                "DecideQuestionError::AlreadyAnswered",
-                super::decide_question(&DecideQuestionError::AlreadyAnswered { by: tawny() })
-            ),
-            (
-                "DecideQuestionError::Withdrawn",
-                super::decide_question(&DecideQuestionError::Withdrawn { by: tawny() })
-            ),
-            (
-                "DecideQuestionError::Closed",
-                super::decide_question(&DecideQuestionError::Closed { by: tawny() })
-            ),
-            (
-                "DecideQuestionError::Contended",
-                super::decide_question(&DecideQuestionError::Contended)
-            ),
-            (
-                "DecideQuestionError::Unavailable",
-                super::decide_question(&DecideQuestionError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
-    #[test]
-    fn maps_design_agent_errors() {
-        insta::assert_snapshot!(table(&[
-            (
-                "RecordDecisionError::OnlyProposes",
-                super::record_decision(&RecordDecisionError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "EditDecisionError::OnlyProposes",
-                super::edit_decision(&EditDecisionError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "SendDraftsError::OnlyProposes",
-                super::send_drafts(&SendDraftsError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "DecideQuestionError::OnlyProposes",
-                super::decide_question(&DecideQuestionError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "SwitchDesignAgentError::NotFound",
-                super::switch_design_agent(&SwitchDesignAgentError::NotFound)
-            ),
-            (
-                "SwitchDesignAgentError::Closed",
-                super::switch_design_agent(&SwitchDesignAgentError::Closed { by: tawny() })
-            ),
-            (
-                "SwitchDesignAgentError::Contended",
-                super::switch_design_agent(&SwitchDesignAgentError::Contended)
-            ),
-            (
-                "SwitchDesignAgentError::Unavailable",
-                super::switch_design_agent(&SwitchDesignAgentError::Unavailable(fault()))
-            ),
-            (
-                "TakeReplyError::Contended",
-                super::take_reply(&TakeReplyError::Contended)
-            ),
-            (
-                "TakeReplyError::Unavailable",
-                super::take_reply(&TakeReplyError::Unavailable(fault()))
-            ),
-            (
-                "KeepReplyError::NotFound",
-                super::keep_reply(&KeepReplyError::NotFound)
-            ),
-            (
-                "KeepReplyError::Closed",
-                super::keep_reply(&KeepReplyError::Closed { by: tawny() })
-            ),
-            (
-                "KeepReplyError::NotAwaited",
-                super::keep_reply(&KeepReplyError::NotAwaited)
-            ),
-            (
-                "KeepReplyError::NotHeld",
-                super::keep_reply(&KeepReplyError::NotHeld)
-            ),
-            (
-                "KeepReplyError::HeldByOther",
-                super::keep_reply(&KeepReplyError::HeldByOther { by: tawny() })
-            ),
-            (
-                "KeepReplyError::Contended",
-                super::keep_reply(&KeepReplyError::Contended)
-            ),
-            (
-                "KeepReplyError::Unavailable",
-                super::keep_reply(&KeepReplyError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
-    #[test]
-    fn maps_reply_errors() {
-        let item = rotate;
-        let decision = DecisionId::parse("tokens-d2").unwrap();
-        insta::assert_snapshot!(table(&[
-            (
-                "ReplyInThreadError::NotFound",
-                super::reply(&ReplyInThreadError::NotFound)
-            ),
-            (
-                "ReplyInThreadError::Closed",
-                super::reply(&ReplyInThreadError::Closed { by: tawny() })
-            ),
-            (
-                "ReplyInThreadError::NotAwaited",
-                super::reply(&ReplyInThreadError::NotAwaited)
-            ),
-            (
-                "ReplyInThreadError::NotHeld",
-                super::reply(&ReplyInThreadError::NotHeld)
-            ),
-            (
-                "ReplyInThreadError::HeldByOther",
-                super::reply(&ReplyInThreadError::HeldByOther { by: tawny() })
-            ),
-            (
-                "ReplyInThreadError::UnknownDecision",
-                super::reply(&ReplyInThreadError::UnknownDecision(decision))
-            ),
-            (
-                "ReplyInThreadError::NameTaken",
-                super::reply(&ReplyInThreadError::NameTaken(item()))
-            ),
-            (
-                "ReplyInThreadError::DraftedTwice",
-                super::reply(&ReplyInThreadError::DraftedTwice(item()))
-            ),
-            (
-                "ReplyInThreadError::UnknownNeed",
-                super::reply(&ReplyInThreadError::UnknownNeed(item()))
-            ),
-            (
-                "ReplyInThreadError::NoRepo",
-                super::reply(&ReplyInThreadError::NoRepo(item()))
-            ),
-            (
-                "ReplyInThreadError::BigPicture",
-                super::reply(&ReplyInThreadError::BigPicture)
-            ),
-            (
-                "ReplyInThreadError::TooLong",
-                super::reply(&ReplyInThreadError::TooLong { max: 1_200 })
-            ),
-            (
-                "ReplyInThreadError::Contended",
-                super::reply(&ReplyInThreadError::Contended)
-            ),
-            (
-                "ReplyInThreadError::Unavailable",
-                super::reply(&ReplyInThreadError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
-    #[test]
-    fn maps_proposal_errors() {
-        let item = rotate;
-        insta::assert_snapshot!(table(&[
-            (
-                "AcceptProposalError::NotFound",
-                super::accept_proposal(&AcceptProposalError::NotFound)
-            ),
-            (
-                "AcceptProposalError::Closed",
-                super::accept_proposal(&AcceptProposalError::Closed { by: tawny() })
-            ),
-            (
-                "AcceptProposalError::OnlyProposes",
-                super::accept_proposal(&AcceptProposalError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "AcceptProposalError::AlreadyHandled",
-                super::accept_proposal(&AcceptProposalError::AlreadyHandled {
-                    by: tawny(),
-                    accepted: true
-                })
-            ),
-            (
-                "AcceptProposalError::NameTaken",
-                super::accept_proposal(&AcceptProposalError::NameTaken(item()))
-            ),
-            (
-                "AcceptProposalError::UnknownNeed",
-                super::accept_proposal(&AcceptProposalError::UnknownNeed(item()))
-            ),
-            (
-                "AcceptProposalError::NoRepo",
-                super::accept_proposal(&AcceptProposalError::NoRepo(item()))
-            ),
-            (
-                "AcceptProposalError::Replaces",
-                super::accept_proposal(&AcceptProposalError::Replaces(vec![Replaced {
-                    name: item(),
-                    decision: DecisionId::parse("tokens-d1").unwrap(),
-                }]))
-            ),
-            (
-                "AcceptProposalError::Contended",
-                super::accept_proposal(&AcceptProposalError::Contended)
-            ),
-            (
-                "AcceptProposalError::Unavailable",
-                super::accept_proposal(&AcceptProposalError::Unavailable(fault()))
-            ),
-            (
-                "DiscardProposalError::NotFound",
-                super::discard_proposal(&DiscardProposalError::NotFound)
-            ),
-            (
-                "DiscardProposalError::Closed",
-                super::discard_proposal(&DiscardProposalError::Closed { by: tawny() })
-            ),
-            (
-                "DiscardProposalError::OnlyProposes",
-                super::discard_proposal(&DiscardProposalError::OnlyProposes { by: tawny() })
-            ),
-            (
-                "DiscardProposalError::AlreadyHandled",
-                super::discard_proposal(&DiscardProposalError::AlreadyHandled {
-                    by: tawny(),
-                    accepted: false
-                })
-            ),
-            (
-                "DiscardProposalError::Contended",
-                super::discard_proposal(&DiscardProposalError::Contended)
-            ),
-            (
-                "DiscardProposalError::Unavailable",
-                super::discard_proposal(&DiscardProposalError::Unavailable(fault()))
-            ),
-        ]));
-    }
-
     #[test]
     fn maps_brain_errors() {
-        use plumage_backend_app::{
-            BriefBrainError, DesignerBrainError, SearchBrainError, WriteBrainError,
-        };
+        use plumage_backend_app::{BriefBrainError, SearchBrainError, WriteBrainError};
         let entry = plumage_kernel::EntryName::parse("tokens").unwrap();
         insta::assert_snapshot!(table(&[
             (
@@ -2518,14 +1785,6 @@ mod tests {
             (
                 "BriefBrainError::Unavailable",
                 super::brief_brain(&BriefBrainError::Unavailable(fault()))
-            ),
-            (
-                "DesignerBrainError::BrainUnavailable",
-                super::designer_brain(&DesignerBrainError::BrainUnavailable(fault()))
-            ),
-            (
-                "DesignerBrainError::BoardUnavailable",
-                super::designer_brain(&DesignerBrainError::BoardUnavailable(fault()))
             ),
             (
                 "WriteBrainError::TooLong",

@@ -20,7 +20,6 @@ Future<void> _show(WidgetTester tester, String view) async {
       child: app(
         clusters: showcaseClusters,
         board: showcaseBoard,
-        design: designWith([rotateThread()]),
         colors: PlumageColors.night,
         atlasDesk: FakeAtlasDesk(
           clustersData: showcaseClusters,

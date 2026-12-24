@@ -215,7 +215,7 @@ impl<P: RoostPorts> Keeper<P> {
                 ))?;
                 Ok(Ready::Waiting)
             }
-            Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
+            Landing::Changed(_, why) | Landing::Blocked(why) => Ok(Ready::Blocked(vec![why])),
         }
     }
 

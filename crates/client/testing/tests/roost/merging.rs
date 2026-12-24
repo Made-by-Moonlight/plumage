@@ -1,6 +1,6 @@
 use plumage_client_app::{CiState, MergeError, MergeMethod};
 use plumage_client_domain::AfterMerge;
-use plumage_kernel::{BranchName, CommitId, Line, Verdict, VerifyWhen};
+use plumage_kernel::{BranchName, CommitId, Line, Prose, Verdict, VerifyAgainReason, VerifyWhen};
 
 use super::*;
 
@@ -290,7 +290,7 @@ fn a_branch_that_falls_behind_twice_is_still_merged_at_its_last_head() {
 }
 
 #[test]
-fn a_head_with_more_than_the_default_branch_since_the_update_is_not_merged() {
+fn a_head_with_more_than_the_default_branch_since_the_update_is_merged_only_once_verified_again() {
     let world = World::with_item("a");
     let verified = world.built_by_someone_else();
     let sneaked = world
@@ -303,8 +303,14 @@ fn a_head_with_more_than_the_default_branch_since_the_update_is_not_merged() {
 
     world.verify_with(Verdict::Pass);
 
-    assert_eq!(world.0.forge.merges(), []);
-    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(
+        world.item("verify-a-2").brief.base_commit,
+        Some(sneaked.clone())
+    );
+    assert!(world.is_done("verify-a-2"));
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, sneaked);
     assert!(
         world.record().notices[0].contains("more than the default branch"),
         "{:?}",
@@ -517,8 +523,21 @@ fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_c
     assert_eq!(world.record().notices, Vec::<String>::new());
 }
 
+fn verifications_of_a(world: &World) -> Vec<(String, Option<CommitId>)> {
+    let snapshot = block_on(world.0.board.snapshot()).unwrap();
+    snapshot
+        .cards
+        .iter()
+        .filter(|card| card.verifies == Some(name("a")))
+        .map(|card| {
+            let detail = world.item(card.name.as_str());
+            (card.name.to_string(), detail.brief.base_commit)
+        })
+        .collect()
+}
+
 #[test]
-fn a_commit_that_changes_the_diff_after_verification_is_not_merged_unchecked() {
+fn a_commit_that_changes_the_diff_after_verification_is_verified_again_and_then_merged() {
     let world = World::with_item("a");
     let verified = world.built_by_someone_else();
     let changed = world
@@ -531,11 +550,137 @@ fn a_commit_that_changes_the_diff_after_verification_is_not_merged_unchecked() {
 
     world.verify_with(Verdict::Pass);
 
-    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(
+        verifications_of_a(&world),
+        [
+            ("verify-a".to_owned(), None),
+            ("verify-a-2".to_owned(), Some(changed.clone()))
+        ]
+    );
+    assert!(world.is_done("verify-a-2"));
+    let opened = &world.item("verify-a-2").progress[0];
+    assert_eq!(
+        opened.done,
+        Prose::verification_opened_again(VerifyAgainReason::DiffChanged, &changed)
+    );
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, changed);
     assert_eq!(world.record().duty, Duty::Free);
-    assert!(
-        world.record().notices[0].contains("more than the default branch"),
+    assert_eq!(
+        world.record().notices.len(),
+        1,
         "{:?}",
         world.record().notices
     );
+    assert!(
+        world.record().notices[0].contains("verify-a-2 verifies it again"),
+        "{:?}",
+        world.record().notices
+    );
+}
+
+#[test]
+fn a_branch_that_keeps_changing_is_verified_again_only_so_often_and_then_left_for_a_person() {
+    let world = World::with_item("a");
+    let mut head = world.built_by_someone_else();
+    for (round, file) in ["one", "two", "three"].into_iter().enumerate() {
+        head = world
+            .0
+            .workspaces
+            .push_onto(&repo(), "stray", &[head], file, "x")
+            .unwrap();
+        world.0.forge.push(&branch(), &head);
+        world.0.forge.report_ci(&head, CiState::Pending);
+        if round == 0 {
+            world.verify_with(Verdict::Pass);
+        } else {
+            world.doing_after(HOUR);
+        }
+    }
+
+    let verifications = verifications_of_a(&world);
+    assert_eq!(verifications.len(), 3, "{verifications:?}");
+    assert!(verifications.iter().all(|(name, _)| world.is_done(name)));
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    let notices = world.record().notices;
+    assert!(
+        notices
+            .last()
+            .is_some_and(|notice| notice.contains("verified again as often as it may be")),
+        "{notices:?}"
+    );
+
+    world.doing_after(HOUR);
+
+    assert_eq!(verifications_of_a(&world).len(), 3);
+    assert_eq!(world.record().notices, notices);
+}
+
+#[test]
+fn a_branch_that_moved_while_it_was_being_merged_is_merged_at_its_new_head_without_a_person() {
+    let world = World::with_item("a");
+    let built = world.built_by_someone_else();
+    let updated = brought_up_to_date(&world, &built, "updated");
+    world.0.forge.move_branch_before_next_merge(&updated);
+    world.0.forge.report_ci(&updated, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, updated);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_branch_that_moved_while_it_was_being_merged_with_a_changed_diff_is_verified_again() {
+    let world = World::with_item("a");
+    let verified = world.built_by_someone_else();
+    let sneaked = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.move_branch_before_next_merge(&sneaked);
+    world.0.forge.report_ci(&sneaked, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(
+        world.item("verify-a-2").brief.base_commit,
+        Some(sneaked.clone())
+    );
+}
+
+#[test]
+fn a_merge_the_forge_does_not_yet_allow_is_tried_again() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, commit);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_refusal_that_ended_another_way_does_not_shorten_the_wait_for_the_next_one() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::AlreadyMerged);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
 }
