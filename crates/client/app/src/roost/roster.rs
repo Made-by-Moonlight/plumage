@@ -562,6 +562,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Starting { .. }
                     | Doing::Working { .. }
                     | Doing::Replying { .. }
+                    | Doing::Answering { .. }
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }

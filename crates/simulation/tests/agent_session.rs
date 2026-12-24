@@ -163,7 +163,8 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)) => {
+            | Whoami::Design(_)
+            | Whoami::Chat(_)) => {
                 panic!("expected an item, got {other:?}: {:?}", session.standing())
             }
         }
@@ -380,7 +381,8 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)) => panic!("expected an item, got {other:?}"),
+            | Whoami::Design(_)
+            | Whoami::Chat(_)) => panic!("expected an item, got {other:?}"),
         }
     }
 

@@ -220,8 +220,10 @@ fn is_over(standing: &Standing) -> bool {
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
-        | Standing::Designing { .. } => false,
+        | Standing::Designing { .. }
+        | Standing::Chatting { .. } => false,
         Standing::Replied { .. }
+        | Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
@@ -249,11 +251,12 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
             handed_off: false,
             ..
         } => Some(ASK),
-        Standing::Designing { unheard: None, .. } => Some(ASK_REPLY),
+        Standing::Designing { unheard: None, .. } | Standing::Chatting { .. } => Some(ASK_REPLY),
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
         | Standing::Designing { .. }
+        | Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
@@ -361,13 +364,24 @@ impl<P: RoostPorts> Keeper<P> {
                 {
                     return Ending::ClaimLost;
                 }
-                if let Some(thread) = &self.replying
-                    && !self.keep_reply(thread).await
-                {
+                if !self.keep_designer_holds().await {
                     return Ending::ClaimLost;
                 }
             }
         }
+    }
+
+    /// Renews the hold on the thread or work a designer's session answers in. False once lost.
+    async fn keep_designer_holds(&self) -> bool {
+        if let Some(thread) = &self.replying
+            && !self.keep_reply(thread).await
+        {
+            return false;
+        }
+        if let Some((project, work)) = &self.chatting {
+            return self.keep_chat(project, work).await;
+        }
+        true
     }
 
     /// Whether the agent may be asked to carry on after a turn that left its item open.

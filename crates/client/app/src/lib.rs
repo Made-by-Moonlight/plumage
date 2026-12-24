@@ -22,10 +22,10 @@ mod workspace;
 
 pub use agent::{
     AgentAnswer, AgentCall, AgentSession, AskPersonError, Assignment, Beginning, BrainCallError,
-    BrainLearn, DesignJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry, Job,
-    OpenSessionError, Parent, ReadCheckout, ReadRepoError, RecordAnswerError, SaveHandoffError,
-    SayStatusError, Seat, SplitWorkError, Standing, SubmitWorkError, SuggestWorkError, Whoami,
-    WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
+    BrainLearn, ChatJob, DesignJob, Division, FilesKept, Finished, GiveBackError, Handoff, Inquiry,
+    Job, OpenSessionError, Parent, ReadCheckout, ReadRepoError, RecordAnswerError,
+    SaveHandoffError, SayStatusError, Seat, SplitWorkError, Standing, SubmitWorkError,
+    SuggestWorkError, Whoami, WhoamiError, WithdrawError, WorkspaceProblem, WriteReplyError,
 };
 pub use atlas::{
     AreaFocus, AtlasActions, Clusters, LoadClustersError, LoadFocusError, LoadLineageError,

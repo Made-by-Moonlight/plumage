@@ -46,6 +46,9 @@ pub enum WriteReplyError {
     /// A person reads it at a glance, so it has to be said shorter, with the detail offered.
     #[error("the reply is over {max} characters")]
     TooLong { max: usize },
+    /// In a work's chat the designer answers in words only.
+    #[error("a chat answer is text only: leave out the ruling, drafts, threads and repos")]
+    OnlyText,
     /// Sending the same again may work.
     #[error("the reply was not written")]
     NotWritten(#[source] DesignApiError),
@@ -170,7 +173,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
     /// folder. The repo its own folder holds is not checked out again. Nothing written there is
     /// kept.
     pub async fn read_repo(&mut self, repo: &RepoName) -> Result<PathBuf, ReadRepoError> {
-        if self.replying.is_none() {
+        if self.replying.is_none() && self.chatting.is_none() {
             return Err(ReadRepoError::NotADesigner);
         }
         if let Stage::Over(_) = self.stage {

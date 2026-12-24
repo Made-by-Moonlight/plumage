@@ -531,6 +531,7 @@ mod tests {
             | Doing::LookingForWork
             | Doing::Starting { .. }
             | Doing::Replying { .. }
+            | Doing::Answering { .. }
             | Doing::Paused { .. }
             | Doing::Stopped => Some("plumage".parse().unwrap()),
         }
