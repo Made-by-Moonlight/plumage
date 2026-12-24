@@ -2,7 +2,8 @@ use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
+    ChatMessage, Decision, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Question,
+    Title, UnixMillis, Work, WorkId,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -49,6 +50,31 @@ pub enum Archival {
     Waiting(Vec<WorkId>),
 }
 
+/// One line about a piece of work a designer is not answering in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OtherWork {
+    pub id: WorkId,
+    pub label: Title,
+}
+
+/// What a designer needs to answer in one piece of work: its decisions, messages, items and open
+/// questions, and a line for each other piece of work that is open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkBrief {
+    pub project: Project,
+    pub work: Work,
+    /// In the order they were recorded.
+    pub decisions: Vec<Decision>,
+    /// Oldest first.
+    pub messages: Vec<ChatMessage>,
+    /// The board items sent from the work's thread, with where each stands.
+    pub items: Vec<FeatureItem>,
+    /// The questions about those items that are not settled, and the one the work waits on.
+    pub questions: Vec<Question>,
+    /// In the order the work was added.
+    pub others: Vec<OtherWork>,
+}
+
 /// Every answer the project part of the server can give, named by its `ErrorReason`.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectApiError {
@@ -56,6 +82,10 @@ pub enum ProjectApiError {
     UnknownProject,
     #[error("the project has no work with this id")]
     UnknownWork,
+    #[error("others kept writing in the chat; try again")]
+    Contended,
+    #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
+    NotHeld { by: Option<PlumeName> },
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
     #[error(
@@ -134,4 +164,38 @@ pub trait ProjectApi: Send + Sync {
         &self,
         project: &ProjectId,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// Gives the designer the one piece of work it answers in now, held on a lease: the one it
+    /// holds, or else the one that waited longest. None if nothing waits.
+    fn take_chat_reply(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Option<WorkBrief>, ProjectApiError>> + Send;
+
+    /// Renews the designer's hold on the work, or lets go of it so that another designer may take
+    /// it.
+    fn keep_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
+
+    /// The designer that holds the work answers in its chat, which clears the mark that the work
+    /// waits for the designer.
+    fn answer_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        text: &Prose,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
+
+    /// What a designer needs to answer in one piece of work, without taking it.
+    fn read_work_brief(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send;
 }

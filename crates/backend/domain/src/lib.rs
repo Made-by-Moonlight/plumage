@@ -36,7 +36,7 @@ pub use cost::{
     DesignUsage, ModelPrice, SessionUsage, day_start, design_cost, item_cost, plume_costs,
 };
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
-pub use designer_wait::{AnswerError, answered_wait, ask_designer, own_hold, take_work};
+pub use designer_wait::{AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{
     CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, StatusReport,

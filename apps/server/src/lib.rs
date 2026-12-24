@@ -113,6 +113,7 @@ where
         Arc::clone(&store),
         Arc::clone(&clock),
         Arc::clone(&brain_store),
+        limits.lease,
     );
     let brain_handler = BrainHandler::new(
         Arc::clone(&store),
