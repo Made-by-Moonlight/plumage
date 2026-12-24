@@ -1,10 +1,13 @@
 use std::process::ExitCode;
 
 use plumage_client_app::{
-    Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectView,
-    age_label,
+    Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList,
+    ProjectView, age_label,
 };
-use plumage_kernel::{ChatMessage, Title, UnixMillis, WorkId, WorkState};
+use plumage_kernel::{
+    ChatMessage, ChatProposal, PlumeName, ProjectId, ProposalId, SentItem, Title, UnixMillis,
+    WorkId, WorkIdeas, WorkState,
+};
 
 use crate::ProjectCommand;
 use crate::commands::{named, print, say};
@@ -72,6 +75,75 @@ fn message_text(message: &ChatMessage, label: &str, now: UnixMillis) -> String {
     text
 }
 
+fn accepted_text(accepted: &Accepted) -> String {
+    let recorded = accepted
+        .decision
+        .iter()
+        .map(|decision| format!("\n  recorded {}", decision.id));
+    let items = accepted.items.iter().map(|item| format!("\n  item {item}"));
+    ["sent to the board".to_owned()]
+        .into_iter()
+        .chain(recorded)
+        .chain(items)
+        .collect()
+}
+
+fn proposal_text(proposal: &ChatProposal, project: &ProjectId) -> String {
+    let ruling = proposal.ruling.iter().flat_map(|ruling| {
+        let why = plain(ruling.why.as_str())
+            .lines()
+            .filter(|line| !line.is_empty())
+            .map(|line| format!("        {line}\n"))
+            .collect::<Vec<_>>();
+        let considered = ruling
+            .considered
+            .iter()
+            .map(|other| format!("        not taken: {other}\n"));
+        std::iter::once(format!("      decision: {}\n", ruling.decided))
+            .chain(why)
+            .chain(considered)
+            .collect::<Vec<_>>()
+    });
+    let drafts = proposal
+        .drafts
+        .iter()
+        .map(|draft| format!("      draft {}: {}\n", draft.name, draft.title.as_str()));
+    let id = &proposal.id;
+    std::iter::once(format!("    {} proposes ({id})\n", proposal.by))
+        .chain(ruling)
+        .chain(drafts)
+        .chain([
+            format!("      send to the board: plumage accept-proposal {project} {id}\n"),
+            format!("      put aside: plumage discard-proposal {project} {id}\n"),
+        ])
+        .collect()
+}
+
+fn sent_text(sent: &SentItem, ideas: &WorkIdeas, label: &str) -> String {
+    format!(
+        "    sent {}: {} (from {label}, plumage project {} --work {})\n",
+        sent.draft.name,
+        sent.draft.title.as_str(),
+        ideas.work,
+        ideas.work
+    )
+}
+
+fn ideas_text(view: &ProjectView, ideas: &WorkIdeas, label: &str) -> String {
+    let mut text = String::new();
+    for proposal in ideas
+        .proposals
+        .iter()
+        .filter(|proposal| proposal.handled.is_none())
+    {
+        text.push_str(&proposal_text(proposal, &view.project.id));
+    }
+    for sent in &ideas.sent {
+        text.push_str(&sent_text(sent, ideas, label));
+    }
+    text
+}
+
 fn view_text(view: &ProjectView, more: bool) -> String {
     let mut text = format!("{} ({})\n", view.project.title.as_str(), view.project.id);
     text.push_str("\nopen work\n");
@@ -85,7 +157,7 @@ fn view_text(view: &ProjectView, more: bool) -> String {
     if view.messages.is_empty() {
         text.push_str("  nothing said yet\n");
     }
-    for message in &view.messages {
+    for (index, message) in view.messages.iter().enumerate() {
         let label = view
             .open
             .iter()
@@ -95,6 +167,16 @@ fn view_text(view: &ProjectView, more: bool) -> String {
                 |open| open.work.label.as_str().to_owned(),
             );
         text.push_str(&message_text(message, &label, view.now));
+        let last_of_work = view
+            .messages
+            .iter()
+            .rposition(|other| other.work == message.work)
+            == Some(index);
+        if last_of_work {
+            for ideas in view.ideas.iter().filter(|ideas| ideas.work == message.work) {
+                text.push_str(&ideas_text(view, ideas, &label));
+            }
+        }
     }
     text
 }
@@ -117,6 +199,18 @@ fn list_text(list: &ProjectList, more: bool) -> String {
         text.push_str("no projects\n");
     }
     text
+}
+
+async fn discard<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    proposal: &ProposalId,
+    person: Option<PlumeName>,
+) -> ExitCode {
+    let discarded = api
+        .discard_chat_proposal(project, proposal, &named(person))
+        .await;
+    say(discarded.map(|()| format!("put aside {proposal} in {project}")))
 }
 
 pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
@@ -169,6 +263,21 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
                 format!("said in {project}; the designer files it under the work it is about")
             }))
         }
+        ProjectCommand::AcceptProposal {
+            project,
+            proposal,
+            person,
+        } => {
+            let accepted = api
+                .accept_chat_proposal(&project, &proposal, &named(person))
+                .await;
+            say(accepted.map(|accepted| accepted_text(&accepted)))
+        }
+        ProjectCommand::DiscardProposal {
+            project,
+            proposal,
+            person,
+        } => discard(api, &project, &proposal, person).await,
         ProjectCommand::ArchiveWork {
             project,
             work,
@@ -205,7 +314,12 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use plumage_client_app::{AskedQuestion, OpenWork, ProjectView};
-    use plumage_kernel::{ChatMessage, Project, Title, UnixMillis, Work, WorkState};
+    use std::collections::BTreeSet;
+
+    use plumage_kernel::{
+        ChatMessage, ChatProposal, DraftItem, Handled, Outcome, Project, Ruling, SentItem, Title,
+        UnixMillis, Work, WorkIdeas, WorkState,
+    };
 
     use super::view_text;
     use crate::questions::tests::question;
@@ -256,6 +370,7 @@ mod tests {
                 said("tokens", "heron", "Rotating at midnight."),
                 said("rail", "heron", "The rail ends in Settings."),
             ],
+            ideas: Vec::new(),
         }
     }
 
@@ -268,6 +383,76 @@ mod tests {
             "waits for your answer, asked 1 min ago: Should tokens rotate at midnight, or a day after they were made?\n"
         ));
         assert!(!text.contains("choices"));
+    }
+
+    #[test]
+    fn shows_a_pending_proposal_and_a_sent_item_under_the_chat_of_their_work() {
+        let draft = |name: &str| DraftItem {
+            name: name.parse().unwrap(),
+            title: Title::parse("Rotate at midnight").unwrap(),
+            decision: "tokens-d1".parse().unwrap(),
+            tags: BTreeSet::new(),
+            outcome: Outcome::parse("Tokens rotate.").unwrap(),
+            why: None,
+            repo: None,
+            checks: Vec::new(),
+            paths: Vec::new(),
+            out_of_scope: Vec::new(),
+            reads: BTreeSet::new(),
+            needs: BTreeSet::new(),
+            issues: BTreeSet::new(),
+            priority: false,
+        };
+        let mut ideas = WorkIdeas::none(&"tokens".parse().unwrap());
+        ideas.proposals.push(ChatProposal {
+            id: "tokens-p1".parse().unwrap(),
+            by: "heron".parse().unwrap(),
+            at: UnixMillis::new(100_000),
+            ruling: Some(Ruling {
+                decided: "Rotate at midnight".parse().unwrap(),
+                why: "One moment is easy to explain.".parse().unwrap(),
+                considered: vec!["A day after".parse().unwrap()],
+            }),
+            drafts: vec![draft("rotate-tokens")],
+            handled: None,
+        });
+        ideas.sent.push(SentItem {
+            draft: draft("earlier-item"),
+            by: "ana".parse().unwrap(),
+            at: UnixMillis::new(50_000),
+        });
+        let mut view = view();
+        view.ideas = vec![ideas];
+        let text = view_text(&view, false);
+        assert!(text.contains("decision: Rotate at midnight"));
+        assert!(text.contains("not taken: A day after"));
+        assert!(text.contains("draft rotate-tokens: Rotate at midnight"));
+        assert!(text.contains("plumage accept-proposal plumage tokens-p1"));
+        assert!(text.contains("plumage discard-proposal plumage tokens-p1"));
+        assert!(text.contains("sent earlier-item: Rotate at midnight"));
+        assert!(text.contains("--work tokens"));
+        let rail = text.find("heron on Side rail").unwrap();
+        assert!(text.find("tokens-p1").unwrap() < rail);
+    }
+
+    #[test]
+    fn leaves_out_a_proposal_somebody_handled() {
+        let mut ideas = WorkIdeas::none(&"tokens".parse().unwrap());
+        ideas.proposals.push(ChatProposal {
+            id: "tokens-p1".parse().unwrap(),
+            by: "heron".parse().unwrap(),
+            at: UnixMillis::new(100_000),
+            ruling: None,
+            drafts: Vec::new(),
+            handled: Some(Handled {
+                by: "ana".parse().unwrap(),
+                at: UnixMillis::new(110_000),
+                accepted: false,
+            }),
+        });
+        let mut view = view();
+        view.ideas = vec![ideas];
+        assert!(!view_text(&view, false).contains("tokens-p1"));
     }
 
     #[test]

@@ -140,6 +140,9 @@ void main() {
         home: Scaffold(
           body: Messages(
             onWork: (_) {},
+            isBusy: false,
+            onAcceptProposal: (_) {},
+            onDiscardProposal: (_) {},
             chat: ProjectDto(
               id: 'plumage',
               title: 'Plumage',
@@ -151,6 +154,8 @@ void main() {
                   isMe: false,
                   ago: 'just now',
                   text: '**Folding #158 in.** Keep `token.rs`.',
+                  proposals: [],
+                  sent: [],
                 ),
               ],
             ),

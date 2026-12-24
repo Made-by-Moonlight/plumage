@@ -736,7 +736,7 @@ fn filing_refused(error: &WriteReplyError) -> String {
         | WriteReplyError::Lost
         | WriteReplyError::TooLong { .. }
         | WriteReplyError::Placeholder
-        | WriteReplyError::OnlyText
+        | WriteReplyError::NoSplitInChat
         | WriteReplyError::Unfiled
         | WriteReplyError::Filed
         | WriteReplyError::NotWritten(_) => reply_refused(error),
@@ -796,9 +796,8 @@ fn reply_refused(error: &WriteReplyError) -> String {
         WriteReplyError::Placeholder => "Your reply was not written: it says nothing. Answer the \
              person in a few plain sentences, answer first, then call `reply` again."
             .to_owned(),
-        WriteReplyError::OnlyText => "In this chat you answer in words only: `ruling`, `drafts`, \
-             `threads` and `repos` have no place here. Call `reply` again with `text`, and `file_under` \
-             only if your brief asks for it."
+        WriteReplyError::NoSplitInChat => "In this chat you propose a `decision` and `drafts`, and \
+             `threads` and `repos` have no place here. Call `reply` again without them."
             .to_owned(),
         WriteReplyError::Unfiled => "Your answer was not written: the person wrote this without \
              naming work, so say where it goes. Set `file_under` to `work`, the id of the open work \
@@ -993,6 +992,14 @@ const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redun
      superseded: name it from `Other open work` or this one, say why, and let the person decide. \
      Never remove anything yourself.";
 
+const CHAT_PROPOSE: &str = "When the person and you have agreed on something, or they ask for a \
+     small, clear change, do not wait for a design thread: in the same answer put the decision in \
+     `decision` and the work items that carry it out in `drafts`, each with an outcome that can be \
+     checked and the one `repo` it changes. A draft with no new `decision` names the one it \
+     `carries_out`. Draft a small clear request at once, without asking \
+     first. A person accepts or discards what you propose: you cannot record a decision or put \
+     anything on the board. Propose nothing while the matter is still open.";
+
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
     let mut text = if brief.work.id.is_unfiled() {
@@ -1004,8 +1011,8 @@ fn chat_brief(job: &ChatJob) -> String {
              checkout of the latest default branch to read. Do not commit or push: nothing you \
              change there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
-             in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then \
-             end your turn.\n\n{THREAD_CONTENT}\n\n",
+             in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
+             what you propose in `decision` and `drafts` if anything. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
             job.plume,
             brief.work.label.as_str(),
             brief.work.id,
@@ -1057,6 +1064,12 @@ fn chat_brief(job: &ChatJob) -> String {
         .map(|other| format!("{}: {}", other.id, other.label.as_str()))
         .collect();
     content.list("Other open work", &others);
+    let held: Vec<String> = job
+        .repos
+        .iter()
+        .map(|repo| format!("{} ({})", repo.name, repo.remote.shown()))
+        .collect();
+    content.list("Repos this roost holds", &held);
     text.push_str(&content.0);
     text
 }
@@ -1071,9 +1084,9 @@ fn unfiled_brief(job: &ChatJob) -> String {
          `file_under` set to `{{\"work\": \"<its id>\"}}`. If it is about none of them, it starts \
          new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
          person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text`: \
-         {SHORT_SHAPE} Call `reply` once, with \
-         your answer in `text` and where it goes in `file_under`, and nothing else. Then end your \
-         turn.\n\n{THREAD_CONTENT}\n\n",
+         {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with \
+         your answer in `text`, where it goes in `file_under`, and what you propose in `decision` and \
+         `drafts` if anything. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
         job.plume,
         job.brief.project.title.as_str(),
         job.folder.display(),

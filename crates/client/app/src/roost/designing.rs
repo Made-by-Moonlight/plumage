@@ -9,9 +9,9 @@ use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, Doing,
-    HarnessSession as _, Place, ProjectApi as _, ProjectApiError, ReadingOrder, Replies as _,
-    Reply, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief, Workspaces as _,
-    full_reason,
+    HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
+    Replies as _, Reply, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
+    Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -254,11 +254,23 @@ impl<P: RoostPorts> Keeper<P> {
         let limits = self.ports.pace().clone();
         let plume = self.ledger.record().setup.plume;
         let why = match session.standing() {
-            Standing::Answered { work, text, filing } => {
+            Standing::Answered {
+                work,
+                text,
+                filing,
+                proposing,
+            } => {
                 let written = self
                     .ports
                     .projects()
-                    .answer_chat_reply(&brief.project.id, &work, &plume, &text, filing.as_ref())
+                    .answer_chat_reply(
+                        &brief.project.id,
+                        &work,
+                        &plume,
+                        &text,
+                        filing.as_ref(),
+                        &proposing,
+                    )
                     .await;
                 return match written {
                     Ok(_) => {
@@ -304,7 +316,14 @@ impl<P: RoostPorts> Keeper<P> {
         let written = self
             .ports
             .projects()
-            .answer_chat_reply(&brief.project.id, &brief.work.id, &plume, &text, None)
+            .answer_chat_reply(
+                &brief.project.id,
+                &brief.work.id,
+                &plume,
+                &text,
+                None,
+                &Proposing::default(),
+            )
             .await;
         written.map_err(|error| Trouble::server(&error))?;
         self.ledger.change(|record| record.tally.unfinished = 0)?;

@@ -1,7 +1,7 @@
 use plumage_client_app::{
     BoardApiError, BrainApiError, DesignApiError, ProjectApiError, ReplacedDraft,
 };
-use plumage_kernel::Fault;
+use plumage_kernel::{Fault, PlumeName};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, ErrorInfo, StatusExt};
@@ -62,15 +62,18 @@ fn design_bad(error: WireError) -> DesignApiError {
     DesignApiError::BadResponse(Fault::new(error))
 }
 
-fn proposal_handled(info: &ErrorInfo) -> DesignApiError {
+fn handler(info: &ErrorInfo) -> Result<(PlumeName, bool), WireError> {
     let accepted = match info.metadata.get("accepted").map(String::as_str) {
         Some("true") => true,
         Some("false") => false,
-        Some(_) | None => return design_bad(WireError::OtherReason(info.reason.clone())),
+        Some(_) | None => return Err(WireError::OtherReason(info.reason.clone())),
     };
-    named(info, "by", wire::plume).map_or_else(design_bad, |by| DesignApiError::ProposalHandled {
-        by,
-        accepted,
+    Ok((named(info, "by", wire::plume)?, accepted))
+}
+
+fn proposal_handled(info: &ErrorInfo) -> DesignApiError {
+    handler(info).map_or_else(design_bad, |(by, accepted)| {
+        DesignApiError::ProposalHandled { by, accepted }
     })
 }
 
@@ -339,6 +342,12 @@ fn project_bad(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
 }
 
+fn project_handled(info: &ErrorInfo) -> ProjectApiError {
+    handler(info).map_or_else(project_bad, |(by, accepted)| {
+        ProjectApiError::ProposalHandled { by, accepted }
+    })
+}
+
 pub fn into_project_error(status: Status) -> ProjectApiError {
     if status.code() == Code::Unimplemented {
         return ProjectApiError::Unimplemented;
@@ -353,6 +362,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
     let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
         return project_bad(WireError::UnknownReason(info.reason.clone()));
     };
+    let refusal = status.message().to_owned();
     match reason {
         ErrorReason::Unspecified => project_bad(WireError::NoReason),
         ErrorReason::InvalidField => ProjectApiError::InvalidFields(violated_fields(&details)),
@@ -367,18 +377,23 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
                 Err(error) => project_bad(error),
             },
         },
+        ErrorReason::ProposalNotFound => ProjectApiError::ProposalNotFound,
+        ErrorReason::ProposalHandled => project_handled(info),
         ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
         | ErrorReason::BrainEntryNotFound
         | ErrorReason::BrainEntryTooLong
         | ErrorReason::BrainNoRepo
         | ErrorReason::BrainBrokenPage => ProjectApiError::BrainRefused,
+        ErrorReason::ItemAlreadyExists
+        | ErrorReason::UnknownLinkedItem
+        | ErrorReason::DraftedTwice
+        | ErrorReason::NoRepo
+        | ErrorReason::DecisionNotFound => ProjectApiError::ProposalRefused(refusal),
         ErrorReason::ItemNotFound
-        | ErrorReason::ItemAlreadyExists
         | ErrorReason::UnknownVerifiedItem
         | ErrorReason::VerifiesAVerification
         | ErrorReason::MissingOutcome
-        | ErrorReason::UnknownLinkedItem
         | ErrorReason::ClaimedByOther
         | ErrorReason::ItemDone
         | ErrorReason::NeedsPerson
@@ -405,16 +420,11 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::TooLong
         | ErrorReason::ThreadNotFound
         | ErrorReason::ThreadClosed
-        | ErrorReason::DecisionNotFound
         | ErrorReason::DraftNotFound
         | ErrorReason::DraftSent
         | ErrorReason::NothingToSend
         | ErrorReason::NotFromAThread
-        | ErrorReason::ProposalNotFound
-        | ErrorReason::ProposalHandled
         | ErrorReason::OnlyProposes
-        | ErrorReason::DraftedTwice
-        | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::NotVerified
         | ErrorReason::ReplacesOtherDecision
