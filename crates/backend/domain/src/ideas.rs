@@ -1,12 +1,11 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_kernel::{
-    ChatProposal, Decision, DecisionId, DraftItem, Handled, ItemName, PlumeName, ProposalId,
-    Recorded, Ruling, SentItem, UnixMillis, WorkIdeas,
+    ChatProposal, Decision, DecisionId, DraftItem, Handled, ItemLevel, ItemName, PlumeName,
+    ProposalId, Recorded, Ruling, SentItem, UnixMillis, WorkIdeas,
 };
 
-use crate::thread::item_from_draft;
-use crate::{DefaultChecks, Item};
+use crate::{Brief, DefaultChecks, Item, ItemState, Links, Task};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatProposed {
@@ -159,12 +158,7 @@ pub fn accept(
                 .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
             ..draft.clone()
         };
-        items.push(item_from_draft(
-            &BTreeSet::new(),
-            &carried_out,
-            at,
-            defaults,
-        ));
+        items.push(item_from_draft(&carried_out, at, defaults));
         sent.push(SentItem {
             draft: carried_out,
             by: by.clone(),
@@ -197,13 +191,51 @@ pub fn discard(
     })
 }
 
+fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) -> Item {
+    let brief = defaults.fill(Brief {
+        outcome: Some(draft.outcome.clone()),
+        why: draft.why.clone(),
+        repo: draft.repo.clone(),
+        checks: draft.checks.clone(),
+        paths: draft.paths.clone(),
+        out_of_scope: draft.out_of_scope.clone(),
+        reads: draft.reads.clone(),
+        ..Brief::default()
+    });
+    Item {
+        name: draft.name.clone(),
+        title: draft.title.clone(),
+        task: Task::Work,
+        level: ItemLevel::default(),
+        priority: draft.priority,
+        tags: draft.tags.clone(),
+        brief,
+        links: Links {
+            needs: draft.needs.clone(),
+            decided_in: Some(draft.decision.clone()),
+            issues: draft.issues.clone(),
+            ..Links::default()
+        },
+        added_at: at,
+        state: ItemState::Open,
+        given_up_by: BTreeMap::new(),
+        built_by: BTreeSet::new(),
+        needs_person: false,
+        to_explain: None,
+        withdrawn: None,
+        claimed_before: false,
+        first_claimed_at: None,
+        worked: Some(std::time::Duration::ZERO),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use plumage_kernel::{
-        DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Ruling,
-        ThreadId, Title, UnixMillis, WorkId, WorkIdeas,
+        DecisionId, DraftItem, ItemName, Line, Outcome, PlumeName, Prose, RepoName, Ruling, Title,
+        UnixMillis, WorkId, WorkIdeas,
     };
 
     use super::{ChatProposalError, ChatProposed, ProposeError, accept, discard, propose};
@@ -241,7 +273,7 @@ mod tests {
         DraftItem {
             name: name(raw),
             title: Title::parse("Rotate tokens").unwrap(),
-            decision: DecisionId::of(&ThreadId::from_work(&work()), 1),
+            decision: DecisionId::of(&work(), 1),
             tags: BTreeSet::new(),
             outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
             why: None,
@@ -300,7 +332,7 @@ mod tests {
             &proposing(None, vec![draft("rotate", &[])]),
             &BTreeSet::new(),
         );
-        let unknown = DecisionId::of(&ThreadId::from_work(&work()), 1);
+        let unknown = DecisionId::of(&work(), 1);
         assert_eq!(refused, Err(ProposeError::UnknownDecision(unknown)));
     }
 
@@ -349,7 +381,7 @@ mod tests {
             vec![draft("rotate", &[]), draft("expire", &["rotate"])],
         ));
         let id = ideas.next_proposal();
-        let id = plumage_kernel::ProposalId::of(id.thread(), 1);
+        let id = plumage_kernel::ProposalId::of(id.work(), 1);
         let accepted = accept(
             &ideas,
             &id,
@@ -373,7 +405,7 @@ mod tests {
     #[test]
     fn accepting_refuses_what_cannot_go_on_the_board_and_takes_nothing() {
         let ideas = proposed_once(&proposing(Some(ruling()), vec![draft("rotate", &[])]));
-        let id = plumage_kernel::ProposalId::of(&ThreadId::from_work(&work()), 1);
+        let id = plumage_kernel::ProposalId::of(&work(), 1);
         let taken: BTreeSet<ItemName> = [name("rotate")].into();
         let accept = |ideas: &WorkIdeas, on_board: &BTreeSet<ItemName>| {
             accept(
@@ -406,8 +438,8 @@ mod tests {
     #[test]
     fn a_proposal_is_taken_or_put_aside_once() {
         let mut ideas = proposed_once(&proposing(Some(ruling()), vec![draft("rotate", &[])]));
-        let id = plumage_kernel::ProposalId::of(&ThreadId::from_work(&work()), 1);
-        let ghost = plumage_kernel::ProposalId::of(&ThreadId::from_work(&work()), 9);
+        let id = plumage_kernel::ProposalId::of(&work(), 1);
+        let ghost = plumage_kernel::ProposalId::of(&work(), 9);
         assert_eq!(
             discard(&ideas, &ghost, &ethan(), at(5)),
             Err(ChatProposalError::NoSuchProposal(ghost))

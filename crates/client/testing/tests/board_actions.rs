@@ -9,17 +9,17 @@ mod board_actions {
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
-        OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
+        OfferAgainError, PriceChange, PriceTextError, ProgressNote, ReportChecksError,
         ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
-        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, WithdrawItemError,
-        WithdrawQuestionError,
+        SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, VerifyAgainError,
+        WithdrawItemError, WithdrawQuestionError,
     };
     use plumage_client_domain::{Brief, CardState, ColumnKind, Links};
     use plumage_client_testing::{FakeBoardApi, FakeClock, InjectedFault};
     use plumage_kernel::{
         CheckCommand, CheckOutput, Choices, CommitId, Fault, ItemName, Line, Micros, Outcome,
         Phase, PlumeName, PlumePresence, PlumeRole, Prose, QuestionId, ReleaseReason, Remark,
-        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict,
+        RepoName, Statement, StatusSource, Tag, Title, UnixMillis, Verdict, VerifyAgainReason,
     };
 
     fn name(raw: &str) -> ItemName {
@@ -189,6 +189,44 @@ mod board_actions {
         block_on(actions.delete(&[name("second"), name("third")])).unwrap();
         let left = block_on(actions.load()).unwrap().card_count();
         assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn verifying_again_maps_every_api_error() {
+        let api = FakeBoardApi::new(UnixMillis::new(0));
+        let actions = BoardActions { api: &api };
+        let at = CommitId::parse(&"c".repeat(40)).unwrap();
+        let mut placed = Vec::new();
+        let verifying = [BoardApiError::NotVerified, BoardApiError::VerifiedTooOften];
+        for error in verifying.into_iter().chain(all_api_errors()) {
+            api.fail_next(error);
+            let reason = VerifyAgainReason::DiffChanged;
+            match block_on(actions.verify_again(&name("x"), &at, reason, &kit())) {
+                Err(VerifyAgainError::NotFound) => placed.push("not found"),
+                Err(VerifyAgainError::NotVerified) => placed.push("not verified"),
+                Err(VerifyAgainError::TooOften) => placed.push("too often"),
+                Err(VerifyAgainError::Contended) => placed.push("contended"),
+                Err(VerifyAgainError::InvalidFields(_)) => placed.push("invalid"),
+                Err(VerifyAgainError::BoardUnavailable) => placed.push("unavailable"),
+                Err(VerifyAgainError::ServerUnreachable(_)) => placed.push("unreachable"),
+                Err(VerifyAgainError::ServerMisbehaved(Some(_))) => placed.push("bad response"),
+                Err(VerifyAgainError::ServerMisbehaved(None)) => {}
+                Ok(_) => placed.push("ok"),
+            }
+        }
+        assert_eq!(
+            placed,
+            [
+                "not verified",
+                "too often",
+                "not found",
+                "contended",
+                "invalid",
+                "unavailable",
+                "unreachable",
+                "bad response"
+            ]
+        );
     }
 
     #[test]
@@ -1456,13 +1494,14 @@ mod board_actions {
 
         clock.set(UnixMillis::new(2000));
         let codex = plumage_kernel::Craft::parse("codex", None, None).unwrap();
-        block_on(api.take_reply(&Assignee {
+        api.note_plume(PlumePresence {
             craft: Some(codex.clone()),
             plume: PlumeName::parse("kite").unwrap(),
-            repos: vec![repo.clone()],
-            tags: Vec::new(),
-        }))
-        .unwrap();
+            role: PlumeRole::Designer,
+            repos: BTreeSet::from([repo.clone()]),
+            tags: BTreeSet::new(),
+            asked_at: UnixMillis::new(2000),
+        });
 
         assert_eq!(
             block_on(actions.plumes()).unwrap(),

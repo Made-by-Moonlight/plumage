@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, KeepChatReply, ListProjects, OpenWork, OtherWork, ProjectOpen,
-    ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork, RestoreWork, SayInProject,
-    StartProject, TakeWork, ThreadStore, WorkBrief,
+    DiscardChatProposal, ItemStore, KeepChatReply, ListProjects, OpenWork, OtherWork,
+    PresenceStore, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
+    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
 };
-use plumage_backend_domain::{ChatProposed, DefaultChecks, Lease};
+use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
     ChatFiling, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem, IssueRef, ItemName,
     Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Tag,
-    ThreadId, Title, Work, WorkId, WorkIdeas, WorkState,
+    Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -153,7 +153,7 @@ fn proposed_draft(
     let name = reader.one("drafts.name", ItemName::parse(&raw.name));
     let title = reader.one("drafts.title", Title::parse(&raw.title));
     let decision = if has_ruling && raw.decision.is_empty() {
-        Some(DecisionId::of(&ThreadId::from_work(work), 1))
+        Some(DecisionId::of(work, 1))
     } else {
         reader.one("drafts.decision", DecisionId::parse(&raw.decision))
     };
@@ -218,7 +218,7 @@ fn invalid(reader: &Reader) -> Status {
 #[tonic::async_trait]
 impl<S, C, B> ProjectService for ProjectHandler<S, C, B>
 where
-    S: ChatStore + ItemStore + ThreadStore + 'static,
+    S: ChatStore + ItemStore + PresenceStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
@@ -387,7 +387,6 @@ where
         RemoveWork {
             store: &*self.store,
             brain: &*self.brain,
-            clock: &*self.clock,
         }
         .run(&id, &on)
         .await
@@ -408,7 +407,6 @@ where
         RemoveProject {
             store: &*self.store,
             brain: &*self.brain,
-            clock: &*self.clock,
         }
         .run(&id)
         .await
@@ -420,17 +418,28 @@ where
         &self,
         request: Request<pb::TakeChatReplyRequest>,
     ) -> Result<Response<pb::TakeChatReplyResponse>, Status> {
+        let request = request.get_ref();
         let mut reader = Reader::default();
-        let plume = reader.one("plume", PlumeName::parse(&request.get_ref().plume));
-        let Some(plume) = plume else {
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let repos = reader.many("repos", &request.repos, RepoName::parse);
+        let tags = reader.many("tags", &request.tags, Tag::parse);
+        let craft = reader.craft(request.craft.as_ref());
+        let Some(plume) = plume.filter(|_| reader.violations.is_empty()) else {
             return Err(invalid(&reader));
+        };
+        let designer = Assignee {
+            plume,
+            repos,
+            tags,
+            explains_questions: false,
+            craft,
         };
         let taken = TakeWork {
             store: &*self.store,
             clock: &*self.clock,
             lease: &self.lease,
         }
-        .run(&plume)
+        .run(&designer)
         .await
         .map_err(|error| status::take_chat_reply(&error))?;
         Ok(Response::new(pb::TakeChatReplyResponse {

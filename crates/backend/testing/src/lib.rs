@@ -4,10 +4,10 @@ pub mod chat_store_contract;
 mod clock;
 mod item_store;
 pub mod item_store_contract;
+pub mod moved_design_contract;
 pub mod presence_store_contract;
 mod search;
 pub mod search_corpus;
-pub mod thread_store_contract;
 mod tracker;
 pub mod usage_store_contract;
 

@@ -530,7 +530,6 @@ mod tests {
             | Doing::ClearingUp
             | Doing::LookingForWork
             | Doing::Starting { .. }
-            | Doing::Replying { .. }
             | Doing::Answering { .. }
             | Doing::Paused { .. }
             | Doing::WaitingForUpdate

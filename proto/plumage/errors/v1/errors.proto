@@ -57,28 +57,27 @@ enum ErrorReason {
   ERROR_REASON_CONTEXT_ALREADY_WANTED = 27;
   // An item is not handed in while the question that ErrorInfo.metadata["question"] names is open.
   ERROR_REASON_QUESTION_OPEN = 28;
-  ERROR_REASON_THREAD_NOT_FOUND = 29;
-  // Nothing more is said, decided or drafted in a closed thread until it is reopened.
-  // ErrorInfo.metadata["by"] names who closed it.
-  ERROR_REASON_THREAD_CLOSED = 30;
-  // The thread has no such decision. ErrorInfo.metadata["decision"] names it, if a draft named it.
+  reserved 29;
+  reserved "ERROR_REASON_THREAD_NOT_FOUND";
+  reserved 30;
+  reserved "ERROR_REASON_THREAD_CLOSED";
+  // The work has no such decision. ErrorInfo.metadata["decision"] names the one a draft named.
   ERROR_REASON_DECISION_NOT_FOUND = 31;
-  // The thread has no draft that ErrorInfo.metadata["item"] names.
-  ERROR_REASON_DRAFT_NOT_FOUND = 32;
-  // The draft that ErrorInfo.metadata["item"] names was sent to the board and cannot change.
-  ERROR_REASON_DRAFT_SENT = 33;
-  // A thread without drafts was sent to the board.
-  ERROR_REASON_NOTHING_TO_SEND = 34;
-  // A question was decided in a thread, but its item did not come from one.
-  ERROR_REASON_NOT_FROM_A_THREAD = 35;
-  // A thread has no proposal with this id.
+  reserved 32;
+  reserved "ERROR_REASON_DRAFT_NOT_FOUND";
+  reserved 33;
+  reserved "ERROR_REASON_DRAFT_SENT";
+  reserved 34;
+  reserved "ERROR_REASON_NOTHING_TO_SEND";
+  reserved 35;
+  reserved "ERROR_REASON_NOT_FROM_A_THREAD";
+  // The work has no proposal with this id.
   ERROR_REASON_PROPOSAL_NOT_FOUND = 36;
   // A person already accepted the proposal or put it aside. ErrorInfo.metadata["by"] names them,
   // and metadata["accepted"] is "true" or "false".
   ERROR_REASON_PROPOSAL_HANDLED = 37;
-  // A plume that answered in the thread as its designer tried to decide, accept or send there.
-  // ErrorInfo.metadata["by"] names it.
-  ERROR_REASON_ONLY_PROPOSES = 38;
+  reserved 38;
+  reserved "ERROR_REASON_ONLY_PROPOSES";
   // A designer wrote or kept a reply that nobody waits for, or that it does not hold.
   // ErrorInfo.metadata["by"] names the plume that holds it, if one does.
   ERROR_REASON_REPLY_NOT_AWAITED = 39;
@@ -98,12 +97,10 @@ enum ErrorReason {
   ERROR_REASON_ITEM_NEEDED = 45;
   reserved 46;
   reserved "ERROR_REASON_NO_CHECKS";
-  // The big-picture thread drafts no work; start a feature thread that follows its decisions.
-  ERROR_REASON_BIG_PICTURE = 47;
-  // Accepting the proposal would replace drafts not sent yet that carry out other decisions.
-  // ErrorInfo.metadata["items"] names them, separated by spaces, and metadata["decisions"] the
-  // decision of each, in the same order. Accept again with replace set to go on.
-  ERROR_REASON_REPLACES_OTHER_DECISION = 48;
+  reserved 47;
+  reserved "ERROR_REASON_BIG_PICTURE";
+  reserved 48;
+  reserved "ERROR_REASON_REPLACES_OTHER_DECISION";
   // A plume's question or a designer's reply is longer than a person reads at a glance.
   // ErrorInfo.metadata["max"] is the most characters it may have. Say it shorter, and give the
   // detail when the person asks for it.
@@ -111,8 +108,8 @@ enum ErrorReason {
   // A draft names no repo, and every draft names the one repo it changes.
   // ErrorInfo.metadata["item"] names the draft.
   ERROR_REASON_NO_REPO = 50;
-  // A rework was asked for work that is not built, did not pass its verification, or was reworked
-  // since.
+  // A rework or another verification was asked for work that is not built, did not pass its
+  // verification, or was reworked since; or another verification for work that is being verified.
   ERROR_REASON_NOT_VERIFIED = 51;
   // A split was refused for what it asks: nothing to split into, a name given twice, a part that is
   // not work or has no checks or outcome, or links that loop. The status message says which.
@@ -135,4 +132,6 @@ enum ErrorReason {
   ERROR_REASON_PROJECT_NOT_FOUND = 59;
   // The project has no work with this id.
   ERROR_REASON_WORK_NOT_FOUND = 60;
+  // The work was verified as often as it may be, so a person looks at it instead.
+  ERROR_REASON_VERIFIED_TOO_OFTEN = 61;
 }

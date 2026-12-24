@@ -6,7 +6,7 @@ use plumage_kernel::{
     ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId, WorkIdeas,
 };
 
-use crate::draft_work::on_board;
+use crate::chat_ideas::on_board;
 use crate::{
     ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
     work_ideas,

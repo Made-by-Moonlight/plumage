@@ -9,18 +9,27 @@ mod chat_ideas {
         AnswerInChatError, ChatStore, DiscardChatProposal, DiscardChatProposalError, GetItem,
         IdeasWrite, ItemStore, ReadProject, ReadWorkBrief, SayInProject, TakeWork, WorkBrief,
     };
-    use plumage_backend_domain::{ChatProposed, DefaultChecks, Lease, ProposeError};
+    use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease, ProposeError};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
         ChatFiling, ChatProposal, DecisionId, DraftItem, FeatureItemState, ItemName, Line, Outcome,
-        PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, Ruling, ThreadId, Title,
-        UnixMillis, Work, WorkId, WorkState,
+        PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, Ruling, Title, UnixMillis,
+        Work, WorkId, WorkState,
     };
 
     const LEASE: Lease = Lease {
         ttl: Duration::from_secs(60),
     };
 
+    fn designer(plume: PlumeName) -> Assignee {
+        Assignee {
+            plume,
+            repos: std::collections::BTreeSet::new(),
+            tags: std::collections::BTreeSet::new(),
+            explains_questions: false,
+            craft: None,
+        }
+    }
     fn project() -> ProjectId {
         ProjectId::parse("plumage").unwrap()
     }
@@ -46,7 +55,7 @@ mod chat_ideas {
     }
 
     fn proposal_id(number: u32) -> ProposalId {
-        ProposalId::of(&ThreadId::from_work(&work()), number)
+        ProposalId::of(&work(), number)
     }
 
     fn stocked() -> InMemoryItemStore {
@@ -82,7 +91,7 @@ mod chat_ideas {
         DraftItem {
             name: name(raw),
             title: Title::parse("Rotate tokens").unwrap(),
-            decision: DecisionId::of(&ThreadId::from_work(&work()), 1),
+            decision: DecisionId::of(&work(), 1),
             tags: BTreeSet::new(),
             outcome: Outcome::parse("No token lives longer than a day.").unwrap(),
             why: None,
@@ -121,7 +130,7 @@ mod chat_ideas {
                 clock: &clock(at + 1),
                 lease: &LEASE,
             }
-            .run(&wren()),
+            .run(&designer(wren())),
         )
         .unwrap()
         .unwrap();
@@ -261,7 +270,7 @@ mod chat_ideas {
                 clock: &clock(6),
                 lease: &LEASE,
             }
-            .run(&wren()),
+            .run(&designer(wren())),
         )
         .unwrap()
         .unwrap();
@@ -462,7 +471,7 @@ mod chat_ideas {
             withdrawn: None,
             claimed_before: false,
             first_claimed_at: None,
-            worked: std::time::Duration::ZERO,
+            worked: Some(std::time::Duration::ZERO),
         };
         block_on(store.insert(&taken)).unwrap();
         assert!(matches!(
@@ -536,7 +545,7 @@ mod chat_ideas {
             elsewhere,
             Err(AcceptChatProposalError::UnknownProject)
         ));
-        let unfound = ProposalId::of(&ThreadId::parse("nowhere").unwrap(), 1);
+        let unfound = ProposalId::of(&WorkId::parse("nowhere").unwrap(), 1);
         assert!(matches!(
             accept(&store, &unfound),
             Err(AcceptChatProposalError::UnknownWork)
@@ -594,7 +603,7 @@ mod chat_ideas {
             ),
             Err(DiscardChatProposalError::UnknownProject)
         ));
-        let unfound = ProposalId::of(&ThreadId::parse("nowhere").unwrap(), 1);
+        let unfound = ProposalId::of(&WorkId::parse("nowhere").unwrap(), 1);
         assert!(matches!(
             discard(&store, &project(), &unfound, &ethan()),
             Err(DiscardChatProposalError::UnknownWork)

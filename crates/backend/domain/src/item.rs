@@ -45,6 +45,13 @@ impl Claim {
     fn is_live(&self, now: UnixMillis) -> bool {
         now < self.lapses_at()
     }
+
+    fn resumed_at(&self, now: UnixMillis) -> UnixMillis {
+        match self.term {
+            Term::Leased { .. } => self.claimed_at,
+            Term::Paused { .. } => now,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,7 +134,7 @@ pub struct Item {
     pub withdrawn: Option<Withdrawal>,
     pub claimed_before: bool,
     pub first_claimed_at: Option<UnixMillis>,
-    pub worked: Duration,
+    pub worked: Option<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -194,7 +201,7 @@ impl Item {
             withdrawn: None,
             claimed_before: false,
             first_claimed_at: None,
-            worked: Duration::ZERO,
+            worked: Some(Duration::ZERO),
         })
     }
 
@@ -265,7 +272,7 @@ impl Item {
                     question: question.id,
                 });
             }
-            ItemState::Claimed(claim) if &claim.plume == plume => claim.claimed_at,
+            ItemState::Claimed(claim) if &claim.plume == plume => claim.resumed_at(now),
             ItemState::Claimed(claim) => {
                 return Err(ClaimError::ClaimedByOther { by: claim.plume });
             }
@@ -306,6 +313,7 @@ impl Item {
     ) -> Result<Item, HoldError> {
         let claim = self.held_by(plume, now)?;
         Ok(self.with_state(ItemState::Claimed(Claim {
+            claimed_at: claim.resumed_at(now),
             renewed_at: now,
             term: Term::leased(now, lease),
             ..claim.clone()
@@ -326,7 +334,7 @@ impl Item {
             },
             paused @ Term::Paused { .. } => paused,
         };
-        Ok(self.with_state(ItemState::Claimed(Claim {
+        Ok(self.stopped(now).with_state(ItemState::Claimed(Claim {
             term,
             ..claim.clone()
         })))
@@ -773,7 +781,7 @@ mod tests {
         };
         assert!(paused.log(&plume("tawny"), at(1_000), note).is_ok());
         let released = paused.release(&plume("tawny"), at(1_000), ReleaseReason::PausedTooLong);
-        assert_eq!(released, Ok(claimed_once(990)));
+        assert_eq!(released, Ok(claimed_once(10)));
     }
 
     #[test]
@@ -805,7 +813,7 @@ mod tests {
         Item {
             claimed_before: true,
             first_claimed_at: Some(at(10)),
-            worked: Duration::from_secs(worked_secs),
+            worked: Some(Duration::from_secs(worked_secs)),
             ..work()
         }
     }

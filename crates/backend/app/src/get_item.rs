@@ -1,16 +1,12 @@
-use plumage_backend_domain::thread::{DesignShare, design_share};
 use plumage_backend_domain::{
-    Backlog, DesignUsage, Item, SessionUsage, Taking, Task, design_cost, item_cost, taking,
+    Backlog, DesignShare, DesignUsage, Item, SessionUsage, Taking, Task, design_cost, design_share,
+    item_cost, taking,
 };
 use plumage_kernel::{
-    Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, ThreadId, UnixMillis,
-    WorkId,
+    Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, UnixMillis, WorkId,
 };
 
-use crate::{
-    ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, ThreadStore, UsageStore,
-    work_ideas,
-};
+use crate::{ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, UsageStore, work_ideas};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
 /// only the plumes it is still not offered to as having given it up.
@@ -18,7 +14,7 @@ use crate::{
 pub struct ItemView {
     pub now: UnixMillis,
     pub detail: Detail,
-    /// The decision the item carries out, as it is worded now, if it came from a design thread.
+    /// The decision the item carries out, as it is worded now, if a piece of work sent it.
     pub decision: Option<Decision>,
     /// The items it needs that were withdrawn, so that it waits for good.
     pub waits_on_withdrawn: Vec<ItemName>,
@@ -30,9 +26,9 @@ pub struct ItemView {
     /// Every run of a session that worked on the item, oldest first, each priced from the price
     /// table as it stands now.
     pub sessions: Vec<PricedSession>,
-    /// Every run of a designer's session in a thread that is this item's alone, oldest first.
+    /// Every run of a designer's session in a piece of work that sent only this item, oldest first.
     pub design: Vec<PricedDesign>,
-    /// The design threads that sent this item together with others. Their cost is not in `cost`.
+    /// The pieces of work that sent this item together with others. Their cost is not in `cost`.
     pub shared_design: Vec<SharedDesign>,
     /// What every session in `sessions` and `design` cost, which includes the verifications and
     /// reworks of the item.
@@ -49,11 +45,11 @@ pub struct PricedDesign {
     pub cost: SessionCost,
 }
 
-/// A design thread that sent several items, and what it cost altogether.
+/// A piece of work that sent several items, and what its designers cost altogether.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedDesign {
-    pub thread: ThreadId,
-    /// How many items the thread sent, this one among them.
+    pub work: WorkId,
+    /// How many items the work sent, this one among them.
     pub items: u32,
     pub cost: ItemCost,
 }
@@ -87,7 +83,7 @@ pub struct GetItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<ItemView, GetItemError> {
         let now = self.clock.now();
         let detail = self
@@ -166,26 +162,17 @@ impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, 
     }
 }
 
-impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
-    /// The decision as it is worded now, in the design thread or the piece of work that recorded it.
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
+    /// The decision as it is worded now, in the piece of work that recorded it.
     async fn decision(
         &self,
         id: &DecisionId,
         name: &ItemName,
     ) -> Result<Option<Decision>, GetItemError> {
-        let in_thread = self
-            .store
-            .thread(id.thread())
-            .await
-            .map_err(unavailable)?
-            .and_then(|stored| stored.thread.decision(id).cloned());
-        if in_thread.is_some() {
-            return Ok(in_thread);
-        }
-        let work = WorkId::from_thread(id.thread());
+        let work = id.work();
         let mut first = None;
         for project in ChatStore::projects(self.store).await.map_err(unavailable)? {
-            let ideas = work_ideas(self.store, &project.id, &work)
+            let ideas = work_ideas(self.store, &project.id, work)
                 .await
                 .map_err(unavailable)?;
             let Some(found) = ideas.decision(id) else {
@@ -207,9 +194,9 @@ struct Costs {
     cost: ItemCost,
 }
 
-impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
-    /// What the item cost: its own runs and those of what verified or reworked it, and the design
-    /// threads that are its alone. Threads that sent it with other items are only listed.
+impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
+    /// What the item cost: its own runs and those of what verified or reworked it, and the designers
+    /// of work that sent only it. Work that sent it with other items is only listed.
     async fn costs(
         &self,
         name: &ItemName,
@@ -226,18 +213,24 @@ impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
         let mut designs = Vec::new();
         let mut shared_design = Vec::new();
         let prices = self.store.prices().await.map_err(unavailable)?;
-        for stored in self.store.threads().await.map_err(unavailable)? {
-            let thread = &stored.thread;
-            match design_share(thread, &all) {
+        let mut works = Vec::new();
+        for project in ChatStore::projects(self.store).await.map_err(unavailable)? {
+            let work = self.store.project_work(&project.id).await;
+            works.extend(work.map_err(unavailable)?.into_iter().map(|work| work.id));
+        }
+        works.sort();
+        works.dedup();
+        for work in &works {
+            match design_share(work, &all) {
                 DesignShare::Sole(sole) if family.contains(sole) => {
-                    let kept = self.store.design_usages(&thread.id).await;
+                    let kept = self.store.design_usages(work).await;
                     designs.extend(kept.map_err(unavailable)?);
                 }
                 DesignShare::Shared(sent) if sent.iter().any(|sent| family.contains(sent)) => {
-                    let kept = self.store.design_usages(&thread.id).await;
+                    let kept = self.store.design_usages(work).await;
                     let kept = kept.map_err(unavailable)?;
                     shared_design.push(SharedDesign {
-                        thread: thread.id.clone(),
+                        work: work.clone(),
                         items: u32::try_from(sent.len()).unwrap_or(u32::MAX),
                         cost: design_cost(&kept, &prices),
                     });

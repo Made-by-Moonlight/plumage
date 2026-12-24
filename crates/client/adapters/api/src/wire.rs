@@ -8,7 +8,7 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{
     AfterMerge, AskedQuestion, Brief, Card, CardState, CheckRun, Checked, GaveUp, ItemDetail,
-    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Taking,
+    Links, Pausing, ProgressEntry, RepoWanted, RunCost, SharedDesign, ShownStatus, Split, Taking,
     WorkResult,
 };
 use plumage_kernel::{
@@ -17,8 +17,8 @@ use plumage_kernel::{
     ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
     Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
     Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyWhen, Withdrawal,
+    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
+    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -76,8 +76,6 @@ pub enum WireError {
     NoReason,
     #[error("error reason {0:?} does not belong to this request")]
     OtherReason(String),
-    #[error("the response has no thread")]
-    MissingThread,
     #[error("the response has no project")]
     MissingProject,
     #[error("the response has no brief")]
@@ -102,8 +100,6 @@ pub enum WireError {
     UnknownLevel(i32),
     #[error("plume role {0} is not one this client knows")]
     UnknownPlumeRole(i32),
-    #[error("thread kind {0} is not one this client knows")]
-    UnknownThreadKind(i32),
     #[error("`{field}` holds {raw:?}, which is not a count")]
     BadCount { field: &'static str, raw: String },
     #[error("the response has no brain entry")]
@@ -138,8 +134,10 @@ pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> 
     CommitId::parse(raw).map_err(|source| WireError::BadCommit { field, source })
 }
 
-pub fn required_decision(sent: Option<&pb::Decision>) -> Result<Decision, WireError> {
-    decision(sent.ok_or(WireError::MissingDecision)?)
+pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
+    match reason {
+        VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
@@ -150,8 +148,8 @@ fn item_name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {
     ItemName::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
-fn thread_id(field: &'static str, raw: &str) -> Result<ThreadId, WireError> {
-    ThreadId::parse(raw).map_err(|source| WireError::BadName { field, source })
+fn work_id(field: &'static str, raw: &str) -> Result<WorkId, WireError> {
+    WorkId::parse(raw).map_err(|source| WireError::BadName { field, source })
 }
 
 pub fn plume(field: &'static str, raw: &str) -> Result<PlumeName, WireError> {
@@ -659,7 +657,7 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(|shared| {
                 Ok(SharedDesign {
-                    thread: thread_id("shared_design.thread", &shared.thread)?,
+                    work: work_id("shared_design.work", &shared.work)?,
                     items: shared.items,
                     cost: shared
                         .cost
@@ -670,9 +668,12 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .collect::<Result<_, WireError>>()?,
         taking: response.taking.as_ref().map(|sent| Taking {
             started_at: UnixMillis::new(sent.started_at_ms),
-            building: span(sent.building_ms),
-            checking: span(sent.checking_ms),
-            waiting: span(sent.waiting_ms),
+            total: span(sent.total_ms),
+            split: sent.split.as_ref().map(|split| Split {
+                building: span(split.building_ms),
+                checking: span(split.checking_ms),
+                waiting: span(split.waiting_ms),
+            }),
         }),
     })
 }
@@ -723,10 +724,10 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
             .as_deref()
             .map(|raw| item_name("sessions.item", raw))
             .transpose()?,
-        thread: sent
-            .thread
+        work: sent
+            .work
             .as_deref()
-            .map(|raw| thread_id("sessions.thread", raw))
+            .map(|raw| work_id("sessions.work", raw))
             .transpose()?,
         plume: plume("sessions.plume", &sent.plume)?,
         harness: sent.harness.clone(),
@@ -769,12 +770,12 @@ pub fn usage_request(
 }
 
 pub fn design_usage_request(
-    thread: &ThreadId,
+    work: &WorkId,
     plume: &PlumeName,
     run: &RunReport,
 ) -> pb::ReportDesignUsageRequest {
     pb::ReportDesignUsageRequest {
-        thread: thread.to_string(),
+        work: work.to_string(),
         plume: plume.to_string(),
         session: run.session.clone(),
         started_at_ms: run.started_at.get(),

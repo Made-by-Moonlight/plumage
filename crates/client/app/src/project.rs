@@ -1,6 +1,8 @@
 use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
+
+use crate::Assignee;
 use plumage_kernel::{
     ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
     ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
@@ -86,7 +88,7 @@ pub struct WorkBrief {
     pub decisions: Vec<Decision>,
     /// Oldest first.
     pub messages: Vec<ChatMessage>,
-    /// The board items sent from the work's thread, with where each stands.
+    /// The board items sent from the work, with where each stands.
     pub items: Vec<FeatureItem>,
     /// The questions about those items that are not settled, and the one the work waits on.
     pub questions: Vec<Question>,
@@ -197,7 +199,7 @@ pub trait ProjectApi: Send + Sync {
     /// holds, or else the one that waited longest. None if nothing waits.
     fn take_chat_reply(
         &self,
-        plume: &PlumeName,
+        designer: &Assignee,
     ) -> impl Future<Output = Result<Option<WorkBrief>, ProjectApiError>> + Send;
 
     /// Renews the designer's hold on the work, or lets go of it so that another designer may take

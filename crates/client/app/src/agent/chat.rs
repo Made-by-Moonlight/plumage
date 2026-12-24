@@ -46,9 +46,6 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Err(WriteReplyError::SessionOver);
         }
-        if !reply.threads.is_empty() || !reply.repos.is_empty() {
-            return Err(WriteReplyError::NoSplitInChat);
-        }
         reply_fits(&reply.text)?;
         let work: WorkId = brief.work.id.clone();
         match (work.is_unfiled(), &reply.filing) {

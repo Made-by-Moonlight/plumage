@@ -254,8 +254,8 @@ fn place(
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
-        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, ThreadId, Title, UnixMillis,
-        Withdrawal,
+        DecisionId, ItemKind, ItemName, Line, PlumeName, Remark, Title, UnixMillis, Withdrawal,
+        WorkId,
     };
 
     use super::NeedState;
@@ -417,9 +417,9 @@ mod tests {
 
     #[test]
     fn decisions_group_their_items_as_a_tree_of_needs() {
-        let thread = ThreadId::parse("merging").unwrap();
-        let first = DecisionId::of(&thread, 1);
-        let second = DecisionId::of(&thread, 2);
+        let work = WorkId::parse("merging").unwrap();
+        let first = DecisionId::of(&work, 1);
+        let second = DecisionId::of(&work, 2);
         let decided = |card: Card, id: &DecisionId| Card {
             decided_in: Some(id.clone()),
             ..card

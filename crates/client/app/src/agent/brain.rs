@@ -162,12 +162,6 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Err(BrainCallError::SessionOver);
         }
-        if let Some(thread) = &self.replying {
-            return Ok(Context::Design {
-                item: ItemName::from_thread(thread),
-                default_repo: self.seat.repo.name.clone(),
-            });
-        }
         if let Some(brief) = &self.chatting {
             return Ok(Context::Design {
                 item: ItemName::from_work(&brief.work.id),

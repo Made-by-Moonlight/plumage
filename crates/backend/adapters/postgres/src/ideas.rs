@@ -1,13 +1,13 @@
 use plumage_backend_app::{Change, ChatWriteError, IdeasWrite, ItemStoreError, UpdateError};
 use plumage_kernel::{
     ChatProposal, Decision, DecisionId, DraftItem, Handled, Line, PlumeName, ProjectId, ProposalId,
-    Prose, Recorded, Ruling, SentItem, ThreadId, UnixMillis, WorkId, WorkIdeas,
+    Prose, QuestionId, Recorded, Ruling, SentItem, UnixMillis, WorkId, WorkIdeas,
 };
 use sqlx::PgConnection;
 
 use crate::chat::{has_work, unwritable_chat};
-use crate::row::{CorruptRow, bad_name, bad_text, lines};
-use crate::thread::{DraftColumns, DraftRow, considered};
+use crate::draft::{DraftColumns, DraftRow, considered};
+use crate::row::{CorruptRow, bad_name, bad_text, lines, optional};
 use crate::{PgItemStore, apply_in, corrupt, unreadable};
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -19,6 +19,29 @@ struct DecisionRow {
     decided: String,
     why: String,
     considered: String,
+    answers: Option<String>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct EditRow {
+    work: String,
+    decision: i64,
+    by_name: String,
+    at: i64,
+    decided: String,
+    why: String,
+    considered: String,
+}
+
+impl EditRow {
+    fn into_recorded(self) -> Result<Recorded, CorruptRow> {
+        let row = format!("{}/{}", self.work, self.decision);
+        Ok(Recorded {
+            by: PlumeName::parse(&self.by_name).map_err(bad_name(&row, "by_name"))?,
+            at: UnixMillis::new(self.at),
+            ruling: ruling(&row, &self.decided, &self.why, &self.considered)?,
+        })
+    }
 }
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -60,17 +83,18 @@ fn ruling(row: &str, decided: &str, why: &str, considered: &str) -> Result<Rulin
 }
 
 impl DecisionRow {
-    fn into_decision(self, thread: &ThreadId) -> Result<Decision, CorruptRow> {
+    fn into_decision(self, work: &WorkId, edits: Vec<Recorded>) -> Result<Decision, CorruptRow> {
         let row = format!("{}/{}", self.work, self.number);
         Ok(Decision {
-            id: DecisionId::of(thread, number(&row, self.number)?),
-            answers: None,
+            id: DecisionId::of(work, number(&row, self.number)?),
+            answers: optional(self.answers.as_deref(), QuestionId::parse)
+                .map_err(bad_name(&row, "answers"))?,
             first: Recorded {
                 by: PlumeName::parse(&self.by_name).map_err(bad_name(&row, "by_name"))?,
                 at: UnixMillis::new(self.at),
                 ruling: ruling(&row, &self.decided, &self.why, &self.considered)?,
             },
-            edits: Vec::new(),
+            edits,
         })
     }
 }
@@ -78,7 +102,7 @@ impl DecisionRow {
 impl ProposalRow {
     fn into_proposal(
         self,
-        thread: &ThreadId,
+        work: &WorkId,
         drafts: Vec<DraftItem>,
     ) -> Result<ChatProposal, CorruptRow> {
         let row = format!("{}/p{}", self.work, self.number);
@@ -106,7 +130,7 @@ impl ProposalRow {
             }
         };
         Ok(ChatProposal {
-            id: ProposalId::of(thread, number(&row, self.number)?),
+            id: ProposalId::of(work, number(&row, self.number)?),
             by: PlumeName::parse(&self.by_name).map_err(bad_name(&row, "by_name"))?,
             at: UnixMillis::new(self.at),
             ruling: ruled,
@@ -119,21 +143,26 @@ impl ProposalRow {
 fn assembled(
     works: &[String],
     decisions: &[DecisionRow],
+    edits: &[EditRow],
     proposals: &[ProposalRow],
     drafts: &[IdeaDraftRow],
 ) -> Result<Vec<WorkIdeas>, CorruptRow> {
     let mut all = Vec::new();
     for raw in works {
         let work = WorkId::parse(raw).map_err(bad_name(raw, "work"))?;
-        let thread = ThreadId::from_work(&work);
         let mut ideas = WorkIdeas::none(&work);
         for row in decisions.iter().filter(|row| &row.work == raw) {
-            ideas.decisions.push(row.clone().into_decision(&thread)?);
+            let own = edits
+                .iter()
+                .filter(|edit| &edit.work == raw && edit.decision == row.number)
+                .map(|edit| edit.clone().into_recorded())
+                .collect::<Result<_, _>>()?;
+            ideas.decisions.push(row.clone().into_decision(&work, own)?);
         }
         let mut sent = Vec::new();
         let mut proposed = Vec::new();
         for row in drafts.iter().filter(|row| &row.work == raw) {
-            let (draft, sold) = row.draft.clone().into_draft(&thread)?;
+            let (draft, sold) = row.draft.clone().into_draft(&work)?;
             if let (Some(position), Some(item)) = (row.sent_position, sold) {
                 sent.push((position, item));
             }
@@ -145,9 +174,7 @@ fn assembled(
                 .filter(|(of, _)| *of == row.number)
                 .map(|(_, draft)| draft.clone())
                 .collect();
-            ideas
-                .proposals
-                .push(row.clone().into_proposal(&thread, own)?);
+            ideas.proposals.push(row.clone().into_proposal(&work, own)?);
         }
         sent.sort_by_key(|(position, _)| *position);
         ideas.sent = sent.into_iter().map(|(_, item)| item).collect();
@@ -184,7 +211,7 @@ async fn insert_proposal(
         return Err(ChatWriteError::Changed);
     }
     for (position, draft) in (0_i64..).zip(&proposal.drafts) {
-        let c = DraftColumns::of(draft, None);
+        let c = DraftColumns::of(draft);
         sqlx::query(
             "INSERT INTO chat_drafts (project, work, proposal, name, position, title, decision, tags, \
              outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues, priority) \
@@ -250,8 +277,8 @@ async fn record(
 ) -> Result<(), ChatWriteError> {
     let ruling = &decision.first.ruling;
     let inserted = sqlx::query(
-        "INSERT INTO chat_decisions (project, work, number, by_name, at, decided, why, considered) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING",
+        "INSERT INTO chat_decisions (project, work, number, by_name, at, decided, why, considered, \
+         answers) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT DO NOTHING",
     )
     .bind(project.as_str())
     .bind(work.as_str())
@@ -261,6 +288,7 @@ async fn record(
     .bind(ruling.decided.as_str())
     .bind(ruling.why.as_str())
     .bind(considered(ruling))
+    .bind(decision.answers.as_ref().map(QuestionId::as_str))
     .execute(connection)
     .await
     .map_err(unwritable_chat)?;
@@ -353,8 +381,16 @@ pub async fn read(
             .await
             .map_err(unreadable)?;
     let decisions: Vec<DecisionRow> = sqlx::query_as(
-        "SELECT work, number, by_name, at, decided, why, considered FROM chat_decisions \
+        "SELECT work, number, by_name, at, decided, why, considered, answers FROM chat_decisions \
          WHERE project = $1 ORDER BY number",
+    )
+    .bind(project.as_str())
+    .fetch_all(&store.pool)
+    .await
+    .map_err(unreadable)?;
+    let edits: Vec<EditRow> = sqlx::query_as(
+        "SELECT work, decision, by_name, at, decided, why, considered FROM chat_decision_edits \
+         WHERE project = $1 ORDER BY decision, number",
     )
     .bind(project.as_str())
     .fetch_all(&store.pool)
@@ -377,7 +413,7 @@ pub async fn read(
     .fetch_all(&store.pool)
     .await
     .map_err(unreadable)?;
-    assembled(&works, &decisions, &proposals, &drafts).map_err(corrupt)
+    assembled(&works, &decisions, &edits, &proposals, &drafts).map_err(corrupt)
 }
 
 pub async fn remove(
@@ -386,6 +422,14 @@ pub async fn remove(
     work: Option<&WorkId>,
 ) -> Result<(), ChatWriteError> {
     let work = work.map(WorkId::as_str);
+    sqlx::query(
+        "DELETE FROM chat_decision_edits WHERE project = $1 AND ($2::text IS NULL OR work = $2)",
+    )
+    .bind(project.as_str())
+    .bind(work)
+    .execute(&mut *connection)
+    .await
+    .map_err(unwritable_chat)?;
     sqlx::query("DELETE FROM chat_drafts WHERE project = $1 AND ($2::text IS NULL OR work = $2)")
         .bind(project.as_str())
         .bind(work)

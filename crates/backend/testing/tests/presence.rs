@@ -4,7 +4,7 @@ mod presence {
     use std::time::Duration;
 
     use futures_executor::block_on;
-    use plumage_backend_app::{AssignItem, ListPlumes, ListPlumesError, TakeReply};
+    use plumage_backend_app::{AssignItem, ListPlumes, ListPlumesError, TakeWork};
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{Craft, PlumeName, PlumeRole, RepoName, Tag, UnixMillis};
@@ -36,22 +36,19 @@ mod presence {
         };
         assert!(block_on(assign.run(&assignee)).unwrap().is_none());
         clock.advance(Duration::from_secs(2));
-        let take = TakeReply {
+        let take = TakeWork {
             store: &store,
             clock: &clock,
             lease: &LEASE,
         };
-        let barn = PlumeName::parse("barn").unwrap();
-        assert!(
-            block_on(take.run(
-                &barn,
-                &repos,
-                &tags(&["ui"]),
-                Some(&Craft::parse("codex", None, None).unwrap()),
-            ))
-            .unwrap()
-            .is_none()
-        );
+        let designer = Assignee {
+            craft: Some(Craft::parse("codex", None, None).unwrap()),
+            plume: PlumeName::parse("barn").unwrap(),
+            repos: repos.clone(),
+            tags: tags(&["ui"]),
+            explains_questions: false,
+        };
+        assert!(block_on(take.run(&designer)).unwrap().is_none());
         clock.advance(Duration::from_secs(1));
         let older = Assignee {
             craft: None,

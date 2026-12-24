@@ -33,7 +33,7 @@ Links
   decision       docs/repo-design.md
   decided in     token-lives-d1
 
-Decided in design thread token-lives
+Decided on work token-lives
   token-lives-d1, ana decided 1 min ago
   decided        Tokens live a day.
   why            A leak lasts no longer.

@@ -7,7 +7,6 @@ mod brain_graph;
 mod brain_layout;
 mod chain;
 mod cost;
-mod design;
 mod detail;
 mod guarded;
 mod lineage;
@@ -28,10 +27,9 @@ pub use chain::{Link, chain_for, first_usable};
 pub use cost::{
     MoneyError, date_label, dollars, parse_dollars, price_dollars, tokens_label, total_text,
 };
-pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
-    SharedDesign, ShownStatus, StatusRow, Taking, WorkResult,
+    SharedDesign, ShownStatus, Split, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
 pub use lineage::{

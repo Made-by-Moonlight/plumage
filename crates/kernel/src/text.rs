@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason};
+use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason, VerifyAgainReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -380,6 +380,16 @@ impl Prose {
         }
         .to_owned())
     }
+
+    /// For the progress log of a verification opened again on work that was already verified.
+    pub fn verification_opened_again(reason: VerifyAgainReason, commit: &CommitId) -> Self {
+        Self(match reason {
+            VerifyAgainReason::DiffChanged => format!(
+                "Opened because the diff of the verified work changed, so it is verified again \
+                 at commit {commit}."
+            ),
+        })
+    }
 }
 
 const MOST_OF_EACH_VERDICT: usize = 250;
@@ -574,8 +584,8 @@ mod tests {
         assert_eq!(Prose::parse(why.as_str()), Ok(why));
         let edited = Remark::edited_instead();
         assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
-        let thread = crate::ThreadId::parse(&"t".repeat(64)).unwrap();
-        let reworded = Remark::decision_reworded(&DecisionId::of(&thread, u32::MAX));
+        let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
+        let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
         for asked in [
             QuestionText::failed_again(),

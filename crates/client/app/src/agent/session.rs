@@ -9,23 +9,22 @@ use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, EntryName, ItemName, Line,
     PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
-    Stage as QuestionStage, Statement, Tag, ThreadId, UnixMillis, Verdict, WorkId,
+    Stage as QuestionStage, Statement, Tag, UnixMillis, Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
 use super::chat::ChatJob;
-use super::reply::DesignJob;
 use super::wording;
 use crate::crossing;
 use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
-    ClaimAction, Clock, DesignApiError, Draft, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing,
-    ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder,
-    SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting,
-    StartFrom, StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief,
-    WorkOrder, Workspaces, full_reason,
+    ClaimAction, Clock, Draft, JudgeItemError, Judgement, Leftovers, LoadBoardError, Needed,
+    Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
+    RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
+    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
+    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
+    Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -116,16 +115,6 @@ pub enum Standing {
     /// The server said the plume no longer holds the item.
     ClaimLost {
         item: ItemName,
-    },
-    /// A designer's agent was given its thread and has not replied yet.
-    Designing {
-        thread: ThreadId,
-        /// Set when the server could not be used for the agent's last call.
-        unheard: Option<String>,
-    },
-    /// The designer replied, and its session's one job is done.
-    Replied {
-        thread: ThreadId,
     },
     /// A designer's agent was given the work it answers in and has not answered yet.
     Chatting {
@@ -221,8 +210,6 @@ pub enum Whoami {
     RemoteUnreachable(ItemName),
     /// The session's one item is behind it.
     Done,
-    /// The plume is the designer of a thread and writes one reply in it.
-    Design(Box<DesignJob>),
     /// The plume is the designer of a piece of work and answers in its chat.
     Chat(Box<ChatJob>),
 }
@@ -236,8 +223,6 @@ pub enum WhoamiError {
     Renewing(#[source] ActOnClaimError),
     #[error("your item could not be read")]
     Reading(#[source] ShowItemError),
-    #[error("your thread could not be read")]
-    Replying(#[source] DesignApiError),
     #[error("the brain could not be read")]
     Brain(#[source] BrainApiError),
 }
@@ -504,8 +489,6 @@ pub struct AgentSession<B, W> {
     folder: PathBuf,
     pub(super) stage: Stage,
     unrecorded: Vec<Leftovers>,
-    /// Set for a designer's session, which writes one reply in this thread and does nothing else.
-    pub(super) replying: Option<ThreadId>,
     /// Set for a designer's session that answers in the chat of one piece of work.
     pub(super) chatting: Option<Box<WorkBrief>>,
     pub(super) watch: Option<StatusWatch>,
@@ -545,34 +528,10 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: None,
             chatting: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
-    }
-
-    /// A designer's session, which writes the reply the plume holds in one thread. Its folder is
-    /// a fresh checkout to read, made beforehand, which nothing is kept from.
-    pub fn replying(
-        board: B,
-        workspaces: W,
-        seat: Seat,
-        folder: PathBuf,
-        thread: ThreadId,
-    ) -> Self {
-        Self {
-            board,
-            workspaces,
-            seat,
-            folder,
-            stage: Stage::Waiting(Standing::NothingAsked),
-            unrecorded: Vec::new(),
-            replying: Some(thread),
-            chatting: None,
-            watch: None,
-            seen_entries: BTreeMap::new(),
-        }
     }
 
     /// A designer's session, which answers in the chat of one piece of work. Its folder is a fresh
@@ -591,7 +550,6 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder,
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
-            replying: None,
             chatting: Some(Box::new(brief)),
             watch: None,
             seen_entries: BTreeMap::new(),

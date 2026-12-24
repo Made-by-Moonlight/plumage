@@ -1,12 +1,12 @@
 use plumage_backend_domain::{EntryKind, ItemState, Task};
 use plumage_kernel::{
     CommitId, EntryDraft, EntryName, Fault, Line, NameError, PlumeName, ProjectId, Prose, RepoName,
-    TextError, ThreadId, WorkId, WorkState,
+    TextError, WorkId, WorkState,
 };
 
 use crate::{
-    Author, BrainStore, ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, ThreadStore,
-    WriteBrain, WriteBrainError,
+    Author, BrainStore, ChatStore, ChatWriteError, ItemStore, ItemStoreError, WriteBrain,
+    WriteBrainError, work_ideas,
 };
 
 /// Where and as whom what a removal keeps is written to the brain.
@@ -75,16 +75,14 @@ pub enum RemoveProjectError {
     Unavailable(#[source] Fault),
 }
 
-/// Removes a project with its work and chat. The decisions of each piece of work, which a thread of
-/// the same id holds, and a summary of the project are written to the brain first, so a failure
-/// there removes nothing.
-pub struct RemoveProject<'a, S, B, C> {
+/// Removes a project with its work and chat. The decisions of each piece of work and a summary of
+/// the project are written to the brain first, so a failure there removes nothing.
+pub struct RemoveProject<'a, S, B> {
     pub store: &'a S,
     pub brain: &'a B,
-    pub clock: &'a C,
 }
 
-impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveProject<'_, S, B, C> {
+impl<S: ChatStore + ItemStore, B: BrainStore> RemoveProject<'_, S, B> {
     pub async fn run(&self, project: &ProjectId) -> Result<(), RemoveProjectError> {
         let keeping = &keeping_of(self.store).await?;
         let found = known_project(self.store, project).await?;
@@ -105,13 +103,9 @@ impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveProj
             done,
             messages.len()
         );
-        let writer = WriteBrain {
-            brain: self.brain,
-            threads: self.store,
-            clock: self.clock,
-        };
+        let writer = WriteBrain { brain: self.brain };
         for removed in &work {
-            keep_decisions(&writer, self.store, &removed.id, keeping).await?;
+            keep_decisions(&writer, self.store, project, &removed.id, keeping).await?;
         }
         let name = EntryName::parse(&format!("{project}-summary"))
             .map_err(RemoveProjectError::Unnameable)?;
@@ -123,15 +117,14 @@ impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveProj
     }
 }
 
-/// Removes one piece of work with its messages. Its decisions, which a thread of the same id holds,
-/// and a summary of it are written to the brain first, so a failure there removes nothing.
-pub struct RemoveWork<'a, S, B, C> {
+/// Removes one piece of work with its messages. Its decisions and a summary of it are written to
+/// the brain first, so a failure there removes nothing.
+pub struct RemoveWork<'a, S, B> {
     pub store: &'a S,
     pub brain: &'a B,
-    pub clock: &'a C,
 }
 
-impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveWork<'_, S, B, C> {
+impl<S: ChatStore + ItemStore, B: BrainStore> RemoveWork<'_, S, B> {
     pub async fn run(&self, project: &ProjectId, work: &WorkId) -> Result<(), RemoveProjectError> {
         let keeping = &keeping_of(self.store).await?;
         let found = known_project(self.store, project).await?;
@@ -155,12 +148,8 @@ impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveWork
             state,
             messages.len()
         );
-        let writer = WriteBrain {
-            brain: self.brain,
-            threads: self.store,
-            clock: self.clock,
-        };
-        keep_decisions(&writer, self.store, work, keeping).await?;
+        let writer = WriteBrain { brain: self.brain };
+        keep_decisions(&writer, self.store, project, work, keeping).await?;
         let name = EntryName::parse(&format!("{project}-{work}-summary"))
             .map_err(RemoveProjectError::Unnameable)?;
         keep(&writer, keeping, name, EntryKind::Feature, &summary).await?;
@@ -182,17 +171,15 @@ async fn known_project<S: ChatStore>(
         .ok_or(RemoveProjectError::UnknownProject)
 }
 
-async fn keep_decisions<B: BrainStore, S: ThreadStore, C: Clock>(
-    writer: &WriteBrain<'_, B, S, C>,
+async fn keep_decisions<B: BrainStore, S: ChatStore>(
+    writer: &WriteBrain<'_, B>,
     store: &S,
+    project: &ProjectId,
     work: &WorkId,
     keeping: &Keeping,
 ) -> Result<(), RemoveProjectError> {
-    let id = ThreadId::parse(work.as_str()).map_err(RemoveProjectError::Unnameable)?;
-    let Some(stored) = store.thread(&id).await.map_err(read_fault)? else {
-        return Ok(());
-    };
-    for decision in &stored.thread.decisions {
+    let ideas = work_ideas(store, project, work).await.map_err(read_fault)?;
+    for decision in &ideas.decisions {
         let name =
             EntryName::parse(&decision.id.to_string()).map_err(RemoveProjectError::Unnameable)?;
         let ruling = decision.ruling();
@@ -202,8 +189,8 @@ async fn keep_decisions<B: BrainStore, S: ThreadStore, C: Clock>(
     Ok(())
 }
 
-async fn keep<B: BrainStore, T: ThreadStore, C: Clock>(
-    writer: &WriteBrain<'_, B, T, C>,
+async fn keep<B: BrainStore>(
+    writer: &WriteBrain<'_, B>,
     keeping: &Keeping,
     name: EntryName,
     kind: EntryKind,

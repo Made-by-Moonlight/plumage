@@ -1,12 +1,13 @@
 use plumage_client_domain::Guarded;
-use plumage_kernel::{BranchName, CommitId, ItemName, RepoName, Verdict};
+use plumage_kernel::{BranchName, CommitId, ItemName, RepoName, Verdict, VerifyAgainReason};
 
 use super::keeper::{Keeper, Rest};
 use super::pulling::{merging, opened};
 use super::trouble::Trouble;
 use crate::{
     CiState, Duty, Forge as _, MergeError, MergeMethod, Mergeability, MergeabilityError,
-    OpenPullRequestError, PullRequest, RepoSource, RoostPorts, Workspaces as _, full_reason,
+    OpenPullRequestError, PullRequest, RepoSource, RoostPorts, VerifyAgainError, Workspaces as _,
+    full_reason,
 };
 
 /// How trying to land a verified pull request ended.
@@ -17,6 +18,9 @@ pub(super) enum Landing {
     Waiting,
     /// It changes files its repo guards, so only a person merges it. Look again for their merge.
     Guarded(Vec<String>),
+    /// Its branch moved on to this commit, which changes more than the default branch brought in
+    /// since the verified one, for the reason given.
+    Changed(CommitId, String),
     /// It cannot be merged as it is.
     Blocked(String),
 }
@@ -74,7 +78,48 @@ impl<P: RoostPorts> Keeper<P> {
                 self.finished()?;
                 Ok(Rest::No)
             }
+            Landing::Changed(head, why) => self.verify_again(&work, &head, &why).await,
             Landing::Blocked(why) => self.not_merged(&work, &why),
+        }
+    }
+
+    /// Has work whose diff changed after it was verified verified again at its new head, which
+    /// merges it once that passes. Work is verified again only a few times, so a branch that keeps
+    /// changing is left for a person.
+    async fn verify_again(
+        &self,
+        work: &ItemName,
+        head: &CommitId,
+        why: &str,
+    ) -> Result<Rest, Trouble> {
+        let by = self.ledger.record().setup.plume;
+        let asked = self
+            .board()
+            .verify_again(work, head, VerifyAgainReason::DiffChanged, &by)
+            .await;
+        match asked {
+            Ok(verification) => {
+                self.notice(format!(
+                    "{work} changed after it was verified: {why}. {verification} verifies it \
+                     again at {head}, and it is merged once that passes"
+                ))?;
+                self.finished()?;
+                Ok(Rest::No)
+            }
+            Err(VerifyAgainError::TooOften) => self.not_merged(
+                work,
+                &format!("{why}, and it was verified again as often as it may be"),
+            ),
+            Err(VerifyAgainError::NotFound | VerifyAgainError::NotVerified) => {
+                self.not_merged(work, why)
+            }
+            Err(
+                error @ (VerifyAgainError::Contended
+                | VerifyAgainError::InvalidFields(_)
+                | VerifyAgainError::ServerUnreachable(_)
+                | VerifyAgainError::BoardUnavailable
+                | VerifyAgainError::ServerMisbehaved(_)),
+            ) => Err(Trouble::server(&error)),
         }
     }
 
@@ -112,22 +157,21 @@ impl<P: RoostPorts> Keeper<P> {
         let commit = if pull.head == *verified {
             verified
         } else {
-            let only_updated = match self
+            let moved = format!(
+                "the branch of pull request #{} moved on to {} with more than the default branch \
+                 since {verified} was verified",
+                pull.number, pull.head
+            );
+            match self
                 .ports
                 .workspaces()
                 .only_brings_in_default(repo, verified, &pull.head)
                 .await
             {
-                Ok(only_updated) => only_updated,
-                Err(MergeabilityError::UnknownCommit(_)) => false,
+                Ok(true) => {}
+                Ok(false) => return Ok(Landing::Changed(pull.head.clone(), moved)),
+                Err(MergeabilityError::UnknownCommit(_)) => return Ok(Landing::Blocked(moved)),
                 Err(error) => return Err(merging(error)),
-            };
-            if !only_updated {
-                return Ok(Landing::Blocked(format!(
-                    "the branch of pull request #{} moved on to {} with more than the default \
-                     branch since {verified} was verified",
-                    pull.number, pull.head
-                )));
             }
             &pull.head
         };

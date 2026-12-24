@@ -2,6 +2,7 @@ mod brain;
 mod commit_id;
 mod craft;
 mod curation;
+mod decision;
 mod fault;
 mod issue_ref;
 mod item_kind;
@@ -14,27 +15,28 @@ mod question;
 mod release_reason;
 mod rework_reason;
 mod text;
-mod thread;
 mod time;
 mod title;
 mod usage;
 mod verdict;
+mod verify_again_reason;
 mod verify_when;
 
 pub use brain::{
     BrainEntry, BrainField, BrainFreshness, BrainOverlap, EntryDraft, EntryKind, FeatureItem,
-    FeatureItemState, FeatureSummary, ThreadDecision,
+    FeatureItemState,
 };
 pub use commit_id::{CommitId, CommitIdError};
 pub use craft::Craft;
 pub use curation::{FieldChange, ItemEdit, ItemField, Withdrawal};
+pub use decision::{Awaited, Decision, DraftItem, Handled, Recorded, ReplyHold, Ruling, SentItem};
 pub use fault::Fault;
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
 pub use name::{
     DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId, Tag,
-    ThreadId, WorkId,
+    WorkId,
 };
 pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
@@ -47,13 +49,9 @@ pub use text::{
     HarnessName, Line, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName, Outcome,
     Prose, QuestionText, Remark, RepoName, TextError,
 };
-pub use thread::{
-    Awaited, Closing, Decision, DesignerSeen, DraftItem, DraftLabels, Handled, Message, Proposal,
-    ProposedRepo, ProposedThread, Recorded, Refusal, ReplyHold, Ruling, SentItem, Thread,
-    ThreadFiling, ThreadKind,
-};
 pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
+pub use verify_again_reason::VerifyAgainReason;
 pub use verify_when::VerifyWhen;

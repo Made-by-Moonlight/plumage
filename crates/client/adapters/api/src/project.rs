@@ -1,6 +1,6 @@
 use plumage_client_app::{
-    Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
-    ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
+    ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
     ChatFiling, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem, Handled,
@@ -403,13 +403,16 @@ impl ProjectApi for GrpcBoardApi {
 
     async fn take_chat_reply(
         &self,
-        plume: &PlumeName,
+        designer: &Assignee,
     ) -> Result<Option<WorkBrief>, ProjectApiError> {
         let response = self
             .project
             .clone()
             .take_chat_reply(pb::TakeChatReplyRequest {
-                plume: plume.to_string(),
+                plume: designer.plume.to_string(),
+                repos: designer.repos.iter().map(ToString::to_string).collect(),
+                tags: designer.tags.iter().map(ToString::to_string).collect(),
+                craft: designer.craft.as_ref().map(crate::wire::craft_to_wire),
             })
             .await
             .map_err(into_project_error)?

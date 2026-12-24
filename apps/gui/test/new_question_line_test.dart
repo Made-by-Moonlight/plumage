@@ -10,10 +10,8 @@ void main() {
     of: find.byKey(const Key('new-question-line')),
     matching: find.text('Open'),
   );
-  final none = designWith([thread(id: 'greeting')]);
-  final asking = designWith([
-    thread(id: 'greeting', asked: [first]),
-  ]);
+  final none = waitingOn([]);
+  final asking = waitingOn([first]);
 
   Finder rail(Section section) => find.byWidgetPredicate(
     (one) => one is RailLink && one.section == section,
@@ -27,10 +25,10 @@ void main() {
 
   testWidgets('shows on the board when a question arrives', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
+    await tester.pumpWidget(app(questions: none));
     expect(line, findsNothing);
 
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: asking));
 
     expect(line, findsOneWidget);
     expect(find.textContaining('Hello or hi?'), findsWidgets);
@@ -39,29 +37,29 @@ void main() {
 
   testWidgets('shows on the atlas when a question arrives', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
+    await tester.pumpWidget(app(questions: none));
     await tester.tap(rail(Section.atlas));
     await tester.pumpAndSettle();
 
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: asking));
 
     expect(line, findsOneWidget);
   });
 
   testWidgets('is not shown on first load', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: asking));
 
     expect(line, findsNothing);
   });
 
   testWidgets('is not shown while on design', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
+    await tester.pumpWidget(app(questions: none));
     await tester.tap(rail(Section.design));
     await tester.pumpAndSettle();
 
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: asking));
     expect(line, findsNothing);
 
     await tester.tap(rail(Section.board));
@@ -71,8 +69,8 @@ void main() {
 
   testWidgets('Open goes to the question and the line is gone', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: none));
+    await tester.pumpWidget(app(questions: asking));
 
     await tester.tap(openButton);
     await tester.pumpAndSettle();
@@ -86,23 +84,23 @@ void main() {
 
   testWidgets('dismiss removes the line and it stays gone', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: none));
+    await tester.pumpWidget(app(questions: asking));
 
     await tester.tap(find.byTooltip('Dismiss'));
     await tester.pumpAndSettle();
     expect(line, findsNothing);
 
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: asking));
     expect(line, findsNothing);
   });
 
   testWidgets('the line goes once the question is answered', (tester) async {
     await sized(tester);
-    await tester.pumpWidget(app(design: none));
-    await tester.pumpWidget(app(design: asking));
+    await tester.pumpWidget(app(questions: none));
+    await tester.pumpWidget(app(questions: asking));
 
-    await tester.pumpWidget(app(design: none));
+    await tester.pumpWidget(app(questions: none));
 
     expect(line, findsNothing);
   });

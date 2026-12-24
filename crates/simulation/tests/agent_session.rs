@@ -14,16 +14,15 @@ mod agent_session {
     };
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentCall, AgentSession, Beginning, BoardActions, BoardApi, BrainLearn, DesignApi,
-        Division, Draft, FilesKept, Handoff, Inquiry, Job, NewThread, RemoteAddress, RepoSource,
-        Seat, Standing, SubmitWorkError, Whoami,
+        AgentCall, AgentSession, Beginning, BoardActions, BoardApi, BrainLearn, Division, Draft,
+        FilesKept, Handoff, Inquiry, Job, RemoteAddress, RepoSource, Seat, Standing,
+        SubmitWorkError, Whoami,
     };
     use plumage_client_domain::{Brief, CardState, ItemDetail, Links};
     use plumage_client_git::{GitWorkspaces, Identity, Limits};
     use plumage_kernel::{
         CheckCommand, Choice, Choices, CommitId, EntryKind, EntryName, ItemName, Line, Outcome,
-        PlumeName, Prose, Question, RepoName, Ruling, Statement, Step, Tag, Title, UnixMillis,
-        Verdict,
+        PlumeName, Prose, Question, RepoName, Statement, Step, Tag, Title, UnixMillis, Verdict,
     };
     use tempfile::TempDir;
     use tonic::transport::server::TcpIncoming;
@@ -163,7 +162,6 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)
             | Whoami::Chat(_)) => {
                 panic!("expected an item, got {other:?}: {:?}", session.standing())
             }
@@ -381,7 +379,6 @@ mod agent_session {
             | Whoami::WorkspaceFailed(_)
             | Whoami::RemoteUnreachable(_)
             | Whoami::Done
-            | Whoami::Design(_)
             | Whoami::Chat(_)) => panic!("expected an item, got {other:?}"),
         }
     }
@@ -601,7 +598,7 @@ mod agent_session {
         .unwrap()
     }
 
-    async fn start_brain_world() -> (GrpcBoardApi, TempDir, PathBuf, plumage_kernel::ThreadId) {
+    async fn start_brain_world() -> (GrpcBoardApi, TempDir) {
         let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
         let brain = Arc::new(InMemoryBrainStore::new(FixedClock::at(UnixMillis::new(
@@ -638,31 +635,6 @@ mod agent_session {
         git(&author_dir, &["commit", "-qm", "Start"]);
         git(&author_dir, &["push", "-q", "../remote", "main"]);
 
-        let ana = PlumeName::parse("ana").unwrap();
-        let big = api.open_big_picture(&ana).await.unwrap();
-        api.record_decision(
-            &big.id,
-            &ana,
-            &Ruling {
-                decided: Line::parse("Greetings are polite.").unwrap(),
-                why: prose("Users appreciate it."),
-                considered: Vec::new(),
-            },
-        )
-        .await
-        .unwrap();
-        let feature = api
-            .start_thread(&NewThread {
-                title: Some(Title::parse("Greetings").unwrap()),
-                tags: vec![Tag::parse("greet").unwrap()],
-                repo: None,
-                reads: Vec::new(),
-                by: ana,
-                first: Some(prose("How should we greet users?")),
-                follows: Vec::new(),
-            })
-            .await
-            .unwrap();
         let draft = Draft {
             name: name("greeting"),
             title: Title::parse("Write the greeting").unwrap(),
@@ -678,7 +650,7 @@ mod agent_session {
             level: plumage_kernel::ItemLevel::Standard,
         };
         api.add(&draft).await.unwrap();
-        (api, home, author_dir, feature.id)
+        (api, home)
     }
 
     fn brain_seat(source: &RepoSource, who: &str) -> Seat {
@@ -693,8 +665,8 @@ mod agent_session {
     }
 
     #[tokio::test]
-    async fn briefs_designers_and_plumes_read_and_update_the_brain_over_grpc() {
-        let (api, home, author_dir, feature_id) = start_brain_world().await;
+    async fn plumes_read_and_update_the_brain_over_grpc() {
+        let (api, home) = start_brain_world().await;
         let workspaces = test_workspaces(&home);
         let source = RepoSource {
             name: RepoName::parse("greeter").unwrap(),
@@ -770,19 +742,6 @@ mod agent_session {
                 && !vbrief.text.contains("old-shout"),
             "{}",
             vbrief.text
-        );
-
-        let mut designer =
-            AgentSession::replying(api.clone(), workspaces, seat("owl"), author_dir, feature_id);
-        let dbrief = designer.answer(AgentCall::Whoami).await;
-        assert!(
-            !dbrief.failed
-                && dbrief.text.contains("Greetings are polite.")
-                && dbrief.text.contains("Features:")
-                && dbrief.text.contains("Greeting says hello.")
-                && !dbrief.text.contains("old-shout"),
-            "{}",
-            dbrief.text
         );
     }
 }
