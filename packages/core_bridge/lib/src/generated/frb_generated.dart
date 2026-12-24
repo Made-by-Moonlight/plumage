@@ -2539,24 +2539,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
-      subtitle: dco_decode_String(arr[1]),
-      kind: dco_decode_card_kind(arr[2]),
-      level: dco_decode_card_level(arr[3]),
-      priority: dco_decode_bool(arr[4]),
-      status: dco_decode_card_status(arr[5]),
-      holder: dco_decode_opt_String(arr[6]),
-      holderCraft: dco_decode_opt_String(arr[7]),
-      when: dco_decode_String(arr[8]),
-      tags: dco_decode_list_String(arr[9]),
-      questionId: dco_decode_opt_String(arr[10]),
-      withdrawn: dco_decode_bool(arr[11]),
-      linkLines: dco_decode_list_String(arr[12]),
-      waitsSummary: dco_decode_opt_String(arr[13]),
-      chain: dco_decode_list_String(arr[14]),
+      title: dco_decode_String(arr[1]),
+      subtitle: dco_decode_String(arr[2]),
+      kind: dco_decode_card_kind(arr[3]),
+      level: dco_decode_card_level(arr[4]),
+      priority: dco_decode_bool(arr[5]),
+      status: dco_decode_card_status(arr[6]),
+      holder: dco_decode_opt_String(arr[7]),
+      holderCraft: dco_decode_opt_String(arr[8]),
+      when: dco_decode_String(arr[9]),
+      tags: dco_decode_list_String(arr[10]),
+      questionId: dco_decode_opt_String(arr[11]),
+      withdrawn: dco_decode_bool(arr[12]),
+      linkLines: dco_decode_list_String(arr[13]),
+      waitsSummary: dco_decode_opt_String(arr[14]),
+      chain: dco_decode_list_String(arr[15]),
     );
   }
 
@@ -4223,6 +4224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto sse_decode_card_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_name = sse_decode_String(deserializer);
+    var var_title = sse_decode_String(deserializer);
     var var_subtitle = sse_decode_String(deserializer);
     var var_kind = sse_decode_card_kind(deserializer);
     var var_level = sse_decode_card_level(deserializer);
@@ -4239,6 +4241,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_chain = sse_decode_list_String(deserializer);
     return CardDto(
       name: var_name,
+      title: var_title,
       subtitle: var_subtitle,
       kind: var_kind,
       level: var_level,
@@ -6319,6 +6322,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_card_dto(CardDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.name, serializer);
+    sse_encode_String(self.title, serializer);
     sse_encode_String(self.subtitle, serializer);
     sse_encode_card_kind(self.kind, serializer);
     sse_encode_card_level(self.level, serializer);

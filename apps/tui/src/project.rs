@@ -8,7 +8,7 @@ use plumage_kernel::{ChatMessage, Title, UnixMillis, WorkState};
 use crate::ProjectCommand;
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
-use crate::questions::question_rows;
+use crate::questions::{needs, question_rows};
 
 fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     let question = &asked.question;
@@ -16,9 +16,9 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
     if more {
         let rows: String = question_rows(question, now).into_iter().flatten().collect();
         return format!(
-            "      {} asked {ago} ago, about {}\n{rows}",
-            question.id,
-            asked.title.as_str()
+            "      {}: {}, asked {ago} ago\n{rows}",
+            asked.title.as_str(),
+            needs(question)
         );
     }
     let line = question

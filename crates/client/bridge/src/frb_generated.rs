@@ -2955,6 +2955,7 @@ impl SseDecode for crate::api::CardDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
         let mut var_subtitle = <String>::sse_decode(deserializer);
         let mut var_kind = <crate::api::CardKind>::sse_decode(deserializer);
         let mut var_level = <crate::api::CardLevel>::sse_decode(deserializer);
@@ -2971,6 +2972,7 @@ impl SseDecode for crate::api::CardDto {
         let mut var_chain = <Vec<String>>::sse_decode(deserializer);
         return crate::api::CardDto {
             name: var_name,
+            title: var_title,
             subtitle: var_subtitle,
             kind: var_kind,
             level: var_level,
@@ -5403,6 +5405,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::CardDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
             self.subtitle.into_into_dart().into_dart(),
             self.kind.into_into_dart().into_dart(),
             self.level.into_into_dart().into_dart(),
@@ -7139,6 +7142,7 @@ impl SseEncode for crate::api::CardDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.subtitle, serializer);
         <crate::api::CardKind>::sse_encode(self.kind, serializer);
         <crate::api::CardLevel>::sse_encode(self.level, serializer);

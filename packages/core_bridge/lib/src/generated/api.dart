@@ -311,6 +311,7 @@ enum BoardPulse { changed, lost }
 
 class CardDto {
   final String name;
+  final String title;
   final String subtitle;
   final CardKind kind;
   final CardLevel level;
@@ -328,6 +329,7 @@ class CardDto {
 
   const CardDto({
     required this.name,
+    required this.title,
     required this.subtitle,
     required this.kind,
     required this.level,
@@ -347,6 +349,7 @@ class CardDto {
   @override
   int get hashCode =>
       name.hashCode ^
+      title.hashCode ^
       subtitle.hashCode ^
       kind.hashCode ^
       level.hashCode ^
@@ -368,6 +371,7 @@ class CardDto {
       other is CardDto &&
           runtimeType == other.runtimeType &&
           name == other.name &&
+          title == other.title &&
           subtitle == other.subtitle &&
           kind == other.kind &&
           level == other.level &&

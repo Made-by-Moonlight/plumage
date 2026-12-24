@@ -172,7 +172,6 @@ mod top_bar {
                 "Plumage",
                 "Connected to plumage.test:7777",
                 "On this computer",
-                "Nothing is being built: no work is ready",
                 "token-rotation: being built",
                 "token-rotation: being checked",
                 "--",
@@ -218,6 +217,10 @@ mod top_bar {
                 "[Waiting for your answer: Rotate plume tokens daily, Rotate plume tokens daily]",
                 "On this computer",
             ]
+        );
+        assert_eq!(
+            lines(&panel)[4],
+            "Nothing is being built until you answer the waiting questions"
         );
         assert_eq!(scene.choose(Choice::OpenQuestions), Next::OpenQuestions);
         scene.bar.can_open(Some(Window::Terminal));
@@ -283,7 +286,7 @@ mod top_bar {
             (starting, "token-rotation: being built", Look::Fine),
             (
                 thread,
-                "Design chat the-tray-menu: a reply is being written",
+                "A reply in the design chat is being written",
                 Look::Fine,
             ),
             (awaiting, "token-rotation: being checked", Look::Fine),

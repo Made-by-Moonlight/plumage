@@ -51,7 +51,7 @@ void main() {
     expect(find.text('In progress'), findsOneWidget);
     expect(find.text('Done in the last day'), findsOneWidget);
     expect(find.text('Waiting on a design decision'), findsNothing);
-    expect(find.text('token-rotation'), findsOneWidget);
+    expect(find.text('Rotate plume tokens daily'), findsOneWidget);
     expect(find.text('in progress'), findsOneWidget);
     expect(find.text('Checks token-rotation'), findsOneWidget);
     expect(find.text('unclaimed'), findsOneWidget);
@@ -70,6 +70,7 @@ void main() {
   testWidgets('a priority card carries a priority marker', (tester) async {
     const urgent = CardDto(
       name: 'token-renewal-frame',
+      title: 'Renew tokens in a frame',
       subtitle: 'Rotate plume tokens daily',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -103,6 +104,7 @@ void main() {
   testWidgets('a card shows the craft its holder worked with', (tester) async {
     const crafted = CardDto(
       name: 'token-rotation',
+      title: 'Rotate plume tokens daily',
       subtitle: 'Rotate plume tokens daily',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -140,7 +142,7 @@ void main() {
   });
 
   group('an item on the board', () {
-    final card = find.text('verify-token-rotation');
+    final card = find.text('Checks token-rotation');
 
     Future<FakeBoardDesk> openItem(
       WidgetTester tester, {
@@ -280,7 +282,7 @@ void main() {
 
     testWidgets('shows who found it and edits its chips', (tester) async {
       final desk = await openItem(tester);
-      expect(find.text('found by heron in plume-identity-p1'), findsOneWidget);
+      expect(find.text('found in plume-identity-p1'), findsOneWidget);
       expect(find.widgetWithText(InputChip, 'plumage'), findsOneWidget);
       expect(find.byTooltip('Remove plumage'), findsNothing);
       expect(find.byTooltip('Replace plumage'), findsOneWidget);
@@ -434,6 +436,7 @@ void main() {
                 cards: [
                   CardDto(
                     name: 'old-plan',
+                    title: 'Old plan',
                     subtitle: 'Withdrawn: The plan changed.',
                     kind: CardKind.work,
                     level: CardLevel.standard,
@@ -471,6 +474,7 @@ void main() {
                 cards: [
                   CardDto(
                     name: 'quick-fix',
+                    title: 'Small fix',
                     subtitle: 'Small fix',
                     kind: CardKind.work,
                     level: CardLevel.light,
@@ -484,6 +488,7 @@ void main() {
                   ),
                   CardDto(
                     name: 'normal-task',
+                    title: 'Normal task',
                     subtitle: 'Normal task',
                     kind: CardKind.work,
                     level: CardLevel.standard,
@@ -497,6 +502,7 @@ void main() {
                   ),
                   CardDto(
                     name: 'hard-plan',
+                    title: 'Think it through',
                     subtitle: 'Think it through',
                     kind: CardKind.work,
                     level: CardLevel.deep,
@@ -523,6 +529,7 @@ void main() {
   group('links on the board', () {
     const port = CardDto(
       name: 'port',
+      title: 'The forge port',
       subtitle: 'The forge port',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -537,6 +544,7 @@ void main() {
     );
     const adapter = CardDto(
       name: 'adapter',
+      title: 'The forge adapter',
       subtitle: 'The forge adapter',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -550,6 +558,7 @@ void main() {
     );
     const budget = CardDto(
       name: 'budget',
+      title: 'The CI budget',
       subtitle: 'The CI budget',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -564,6 +573,7 @@ void main() {
     );
     const alone = CardDto(
       name: 'alone',
+      title: 'Unrelated',
       subtitle: 'Unrelated',
       kind: CardKind.work,
       level: CardLevel.standard,
@@ -630,14 +640,19 @@ void main() {
       roomy(tester);
       await tester.pumpWidget(app(board: linked));
 
-      Focus.of(tester.element(find.text('adapter'))).requestFocus();
+      Focus.of(tester.element(find.text('The forge adapter'))).requestFocus();
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
       await tester.pump();
 
       expect(find.textContaining('Chain of '), findsOneWidget);
       final dimmed = [
-        for (final name in ['adapter', 'budget', 'port', 'alone'])
+        for (final name in [
+          'The forge adapter',
+          'The CI budget',
+          'The forge port',
+          'Unrelated',
+        ])
           opacityOf(tester, name),
       ];
       expect(dimmed.where((opacity) => opacity < 1), hasLength(1));
@@ -646,7 +661,7 @@ void main() {
       await tester.pump();
 
       expect(find.textContaining('Chain of '), findsNothing);
-      expect(opacityOf(tester, 'alone'), 1);
+      expect(opacityOf(tester, 'Unrelated'), 1);
     });
 
     testWidgets('a button picks the chain and Clear drops it', (tester) async {
@@ -657,13 +672,13 @@ void main() {
       await tester.pump();
 
       expect(find.text('Chain of adapter'), findsOneWidget);
-      expect(opacityOf(tester, 'alone'), lessThan(1));
+      expect(opacityOf(tester, 'Unrelated'), lessThan(1));
 
       await tester.tap(find.text('Clear'));
       await tester.pump();
 
       expect(find.text('Chain of adapter'), findsNothing);
-      expect(opacityOf(tester, 'alone'), 1);
+      expect(opacityOf(tester, 'Unrelated'), 1);
     });
 
     testWidgets('By decision lists each decision with its items below it', (
@@ -675,9 +690,12 @@ void main() {
       await tester.pump();
 
       expect(find.text('Merge verified work'), findsOneWidget);
-      expect(find.text('port · done'), findsOneWidget);
-      expect(find.text('adapter · unclaimed'), findsOneWidget);
-      expect(find.text('budget · unclaimed · waits on 1 item'), findsOneWidget);
+      expect(find.text('The forge port · done'), findsOneWidget);
+      expect(find.text('The forge adapter · unclaimed'), findsOneWidget);
+      expect(
+        find.text('The CI budget · unclaimed · waits on 1 item'),
+        findsOneWidget,
+      );
       expect(find.text('Open'), findsNothing);
     });
   });
@@ -690,7 +708,7 @@ void main() {
       find.text(failureMessage(BoardFailure.serverUnreachable)),
       findsOneWidget,
     );
-    expect(find.text('token-rotation'), findsOneWidget);
+    expect(find.text('Rotate plume tokens daily'), findsOneWidget);
   });
 
   testWidgets('offers to start Plumage only where it is stopped', (

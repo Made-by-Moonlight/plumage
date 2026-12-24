@@ -88,6 +88,7 @@ pub enum ColumnId {
 
 pub struct CardDto {
     pub name: String,
+    pub title: String,
     pub subtitle: String,
     pub kind: CardKind,
     pub level: CardLevel,
@@ -584,6 +585,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
     let links = view.links.get(&card.name);
     CardDto {
         name: card.name.to_string(),
+        title: card.title.as_str().to_owned(),
         subtitle: card.subtitle(),
         kind: match card.kind {
             ItemKind::Work => CardKind::Work,
@@ -1983,10 +1985,15 @@ fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
                 Step::Answered(answer) => format!("answered: {answer}"),
                 Step::Withdrawn(reason) => format!("withdrawn: {reason}"),
             };
-            row(&format!("  {}", turn.by), said)
+            row("  latest", said)
         });
+        let waits = match question.stage() {
+            Stage::AwaitsPerson => "waits for your answer",
+            Stage::AwaitsPlume { .. } => "waits for more context, nothing for you to do yet",
+            Stage::Settled(_) => "settled",
+        };
         let asked = row(
-            question.id.as_str(),
+            waits,
             format!(
                 "{}, asked {}",
                 question.statement().question,
@@ -2651,7 +2658,7 @@ mod tests {
             waiting_rows(&once),
             vec![(
                 "given back".to_owned(),
-                "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+                "A plume that gave it up is not offered it for 30 min more, unless it changes first".to_owned(),
             )]
         );
 
@@ -2670,7 +2677,7 @@ mod tests {
         flagged.progress = vec![ProgressEntry {
             plume: snowy.clone(),
             at: UnixMillis::new(100_000),
-            done: Prose::given_up_by_several(&[&snowy, &wren]),
+            done: Prose::given_up_by_several(2),
             learned: None,
             left: None,
             branch: None,
@@ -2681,17 +2688,16 @@ mod tests {
             vec![
                 (
                     "needs a person".to_owned(),
-                    "snowy, wren each gave this item up, so no plume may take it until a person \
-                     allows it."
+                    "2 plumes each gave this feature up, so no plume may take it until a person allows it."
                         .to_owned(),
                 ),
                 (
                     "given back".to_owned(),
-                    "snowy is not offered it for 45 min more, unless it changes first".to_owned(),
+                    "A plume that gave it up is not offered it for 45 min more, unless it changes first".to_owned(),
                 ),
                 (
                     String::new(),
-                    "wren is not offered it for 30 min more, unless it changes first".to_owned(),
+                    "A plume that gave it up is not offered it for 30 min more, unless it changes first".to_owned(),
                 ),
             ]
         );

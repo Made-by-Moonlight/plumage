@@ -131,9 +131,9 @@ pub fn item_text(item: &ItemDetail) -> String {
     } = item;
     [
         format!(
-            "{}: {}\n{}\n",
-            card.name,
+            "{} ({})\n{}\n",
             card.title.as_str(),
+            card.name,
             state(card, *now)
         ),
         withdrawn_text(card),
@@ -495,11 +495,11 @@ mod tests {
             until: UnixMillis::new(120_000 + 30 * 60_000),
         }];
         insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
-          given back     wren is not offered it for 30 min more, unless it changes first
+          given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
 
         Scope
           level          standard
@@ -522,7 +522,7 @@ mod tests {
             },
         ];
         insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting

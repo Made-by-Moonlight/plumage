@@ -367,9 +367,14 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
                     menu.push(text("On this computer"));
                 }
                 let paused = mood == Mood::Paused;
+                let all_idle = roost
+                    .plumes
+                    .iter()
+                    .all(|plume| matches!(plume.doing, Doing::Idle));
                 let lines = roost
                     .plumes
                     .iter()
+                    .filter(|plume| all_idle || !matches!(plume.doing, Doing::Idle))
                     .map(|plume| plume_line(plume, paused, now, &seen))
                     .fold(Vec::<String>::new(), |mut lines, line| {
                         if !lines.contains(&line) {
@@ -588,7 +593,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::Starting { item } | Doing::Working { item } => {
             format!("{}: being built", feature(item))
         }
-        Doing::Replying { thread } => format!("Design chat {thread}: a reply is being written"),
+        Doing::Replying { .. } => "A reply in the design chat is being written".to_owned(),
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
             format!("{}: being checked", feature(item))
         }
@@ -608,9 +613,10 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
 }
 
 fn idle_line(waiting: &[Title]) -> String {
-    match waiting_questions(waiting) {
-        Some(waiting) => format!("Nothing is being built. {waiting}"),
-        None => "Nothing is being built: no work is ready".to_owned(),
+    if waiting.is_empty() {
+        "Nothing is being built: no work is ready".to_owned()
+    } else {
+        "Nothing is being built until you answer the waiting questions".to_owned()
     }
 }
 

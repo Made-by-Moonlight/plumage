@@ -2,7 +2,7 @@
 source: apps/tui/src/detail.rs
 expression: item_text(&item)
 ---
-token-rotation: Rotate plume tokens daily
+Rotate plume tokens daily (token-rotation)
 unclaimed, withdrawn by kit 1 min ago
 
 Withdrawn

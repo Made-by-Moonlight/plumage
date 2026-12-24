@@ -20,15 +20,15 @@ fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
 pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>> {
     let mut all = Vec::from(statement_rows(&question.opening.statement));
     for turn in &question.later {
-        let (by, ago) = (&turn.by, age_label(now, turn.at));
-        let said = |did: &str| Some(format!("  {by} {did} {ago} ago\n"));
+        let ago = age_label(now, turn.at);
+        let said = |did: &str| Some(format!("  {did} {ago} ago\n"));
         match &turn.step {
             Step::Stated(statement) => {
-                all.push(said("explained"));
+                all.push(said("explained again"));
                 all.extend(statement_rows(statement));
             }
             Step::MoreWanted(missing) => {
-                all.push(said("wanted more context"));
+                all.push(said("more context was wanted"));
                 let missing = missing.as_ref().map(|missing| plain(missing.as_str()));
                 all.push(row("missing", missing.as_ref()));
             }
@@ -37,7 +37,7 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
                 all.push(row("answer", Some(&plain(answer.as_str()))));
             }
             Step::Withdrawn(reason) => {
-                all.push(said("withdrew it"));
+                all.push(said("withdrawn"));
                 all.push(row("why", Some(&plain(reason.as_str()))));
             }
         }
@@ -45,7 +45,7 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
     all
 }
 
-fn needs(question: &Question) -> &'static str {
+pub fn needs(question: &Question) -> &'static str {
     match question.stage() {
         Stage::AwaitsPerson => "waits for your answer",
         Stage::AwaitsPlume { .. } => "waits for more context, nothing for you to do yet",

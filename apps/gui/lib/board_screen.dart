@@ -379,7 +379,7 @@ class WaitingRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        card.name,
+                        card.title,
                         style: TextStyle(
                           color: colors.text,
                           fontFamily: 'monospace',
@@ -634,7 +634,7 @@ class CardBody extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                card.name,
+                card.title,
                 style: TextStyle(
                   color: colors.text,
                   fontFamily: 'monospace',
@@ -662,8 +662,10 @@ class CardBody extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 4),
-        Text(card.subtitle, style: TextStyle(color: colors.text2)),
+        if (card.subtitle != card.title) ...[
+          const SizedBox(height: 4),
+          Text(card.subtitle, style: TextStyle(color: colors.text2)),
+        ],
         if (card.tags.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -817,7 +819,7 @@ class DecisionRow extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Text(
-                  [card.name, state, ?summary].join(' · '),
+                  [card.title, state, ?summary].join(' · '),
                   style: TextStyle(
                     color: selected ? colors.accent : colors.text2,
                     fontFamily: 'monospace',

@@ -15,6 +15,7 @@ import 'package:plumage_gui/settings_screen.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
+  title: 'Greeting',
   subtitle: 'Paused on: Hello or hi?',
   kind: CardKind.work,
   level: CardLevel.standard,
@@ -35,6 +36,7 @@ const columns = [
     cards: [
       CardDto(
         name: 'token-rotation',
+        title: 'Rotate plume tokens daily',
         subtitle: 'Rotate plume tokens daily',
         kind: CardKind.work,
         level: CardLevel.standard,
@@ -55,6 +57,7 @@ const columns = [
     cards: [
       CardDto(
         name: 'verify-token-rotation',
+        title: 'Checks token-rotation',
         subtitle: 'Checks token-rotation',
         kind: CardKind.verification,
         level: CardLevel.standard,
@@ -1553,6 +1556,7 @@ CardDto _showcaseCard(
   String? questionId,
 }) => CardDto(
   name: name,
+  title: subtitle,
   subtitle: subtitle,
   kind: kind,
   level: CardLevel.standard,

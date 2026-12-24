@@ -42,6 +42,7 @@ Future<void> _openFocus(
 CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
     CardDto(
       name: name,
+      title: subtitle,
       subtitle: subtitle,
       kind: CardKind.work,
       level: CardLevel.standard,
