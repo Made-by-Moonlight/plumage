@@ -107,6 +107,7 @@ mod designer_chat {
                 &work_id(work),
                 &prose("Here you go."),
                 None,
+                None,
             ),
         )
     }
@@ -230,6 +231,7 @@ mod designer_chat {
                 &work_id("store"),
                 &prose("x"),
                 None,
+                None,
             ),
         );
         assert!(matches!(elsewhere, Err(AnswerInChatError::UnknownProject)));
@@ -299,6 +301,7 @@ mod designer_chat {
                 work,
                 &prose("Filed it."),
                 Some(filing),
+                None,
             ),
         )
     }

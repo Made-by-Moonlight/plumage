@@ -6,8 +6,9 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    Awaited, ChatMessage, DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence,
-    Project, ProjectId, QuestionId, RepoName, Thread, ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, ChatProposal, Decision, DesignerSeen, Fault, Handled, IssueRef, ItemName,
+    PlumeName, PlumePresence, Project, ProjectId, ProposalId, QuestionId, RepoName, SentItem,
+    Thread, ThreadId, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -296,10 +297,30 @@ pub enum ChatWriteError {
     UnknownProject,
     #[error("the piece of work is not in the project")]
     UnknownWork,
-    #[error("the piece of work no longer waits as it did")]
+    #[error("the piece of work is no longer as it was read")]
     Changed,
     #[error("the chat store is unavailable")]
     Unavailable(#[source] Fault),
+}
+
+/// One step in the decisions and proposals of a piece of work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdeasWrite {
+    /// Adds a proposal, which must be the work's next.
+    Propose(ChatProposal),
+    /// Marks the proposal as taken, records its decision if it has one, and files its drafts as
+    /// sent, each carrying out the decision it names. The proposal must not be handled yet.
+    Accept {
+        proposal: ProposalId,
+        decision: Option<Decision>,
+        sent: Vec<SentItem>,
+        handled: Handled,
+    },
+    /// Marks the proposal as put aside. It must not be handled yet.
+    Discard {
+        proposal: ProposalId,
+        handled: Handled,
+    },
 }
 
 /// Where projects, their pieces of work and the messages filed under them live. Every adapter
@@ -320,6 +341,13 @@ pub trait ChatStore: Send + Sync {
         project: &ProjectId,
         only: Option<&WorkId>,
     ) -> impl Future<Output = Result<Vec<ChatMessage>, ItemStoreError>> + Send;
+
+    /// The decisions, proposals and sent items of each piece of the project's work that has any,
+    /// in the order the work was added; none for a project the store lacks.
+    fn work_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<WorkIdeas>, ItemStoreError>> + Send;
 
     fn add_project(
         &self,
@@ -362,6 +390,17 @@ pub trait ChatStore: Send + Sync {
         expected: Option<&Awaited>,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
+    /// Makes one step in the work's decisions and proposals, and every change to items with it, or
+    /// none of them if any cannot be made, in one transaction. Fails with `Changed` and stores
+    /// nothing if the work's proposals are not as the step expects, or an item's name is taken.
+    fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
     /// Puts the work away or brings it back, all of it or none, keeping every message and the
     /// state of each piece. Fails with `UnknownWork` if the project lacks any of them.
     fn set_archived(
@@ -371,14 +410,14 @@ pub trait ChatStore: Send + Sync {
         archived: bool,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Deletes the work with its messages, in one transaction.
+    /// Deletes the work with its messages, decisions and proposals, in one transaction.
     fn remove_work(
         &self,
         project: &ProjectId,
         work: &WorkId,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Deletes the project with its work and messages, in one transaction.
+    /// Deletes the project with its work, messages, decisions and proposals, in one transaction.
     fn remove_project(
         &self,
         project: &ProjectId,

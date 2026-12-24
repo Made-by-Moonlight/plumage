@@ -106,6 +106,11 @@ const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
 const UNFILED: &str = "unfiled-";
 
 impl WorkId {
+    /// The work named as this decision or proposal names it.
+    pub fn from_thread(thread: &ThreadId) -> Self {
+        Self(thread.0.clone())
+    }
+
     /// The work that keeps a message a person wrote without naming work, written at `at`, until
     /// the designer files it under the work it is about.
     pub fn unfiled(at: UnixMillis) -> Self {
@@ -137,6 +142,12 @@ impl WorkId {
 }
 
 impl ThreadId {
+    /// A work id and a thread id share the same rules, so the decisions and proposals of a piece
+    /// of work are named from its id as a thread's are.
+    pub fn from_work(work: &WorkId) -> Self {
+        Self(work.0.clone())
+    }
+
     /// The name for a thread with this title: its words in lowercase joined by `-`, then `-2`,
     /// `-3` and so on when `number` is more than 1. `thread` stands in for a title without words.
     pub fn from_title(title: &str, number: u32) -> Self {
