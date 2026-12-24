@@ -20,11 +20,11 @@ mod designer {
         InjectedFault,
     };
     use plumage_kernel::{
-        AnswerText, Awaited, BrainEntry, Choice, Choices, Closing, CommitId, Decision, DecisionId,
-        DraftItem, EntryKind, EntryName, Fault, ItemName, Line, Message, PlumeName, Project,
-        ProjectId, ProposedRepo, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem, Settled,
-        Stage, Statement, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage,
-        UnixMillis, Work, WorkId, WorkState,
+        AnswerText, Awaited, BrainEntry, ChatFiling, Choice, Choices, Closing, CommitId, Decision,
+        DecisionId, DraftItem, EntryKind, EntryName, Fault, ItemName, Line, Message, PlumeName,
+        Project, ProjectId, ProposedRepo, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem,
+        Settled, Stage, Statement, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title,
+        TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -120,6 +120,7 @@ mod designer {
             }],
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         }
     }
 
@@ -481,10 +482,10 @@ mod designer {
         assert!(!failed);
         assert!(text.contains("file_thread") && text.contains("untitled"));
         for asked_for in [
-            "one or two plain sentences",
-            "Markdown table",
-            "your pick and why, in one sentence",
-            "Leave out file paths, function names and API detail",
+            "the way a colleague answers in a chat",
+            "Ask at most one question",
+            "never the plume",
+            "never a placeholder",
             "over 1,200 characters",
             "up to 4,000 characters",
         ] {
@@ -1027,6 +1028,7 @@ mod designer {
             drafts: Vec::new(),
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         }
     }
 
@@ -1037,7 +1039,7 @@ mod designer {
     fn said(ports: &FakeRoostPorts, raw: &str) {
         block_on(ports.projects.say_in_project(
             &project(),
-            &WorkId::parse(raw).unwrap(),
+            Some(&WorkId::parse(raw).unwrap()),
             &sam(),
             &Prose::parse("What now?").unwrap(),
         ))
@@ -1119,6 +1121,17 @@ mod designer {
         })) else {
             panic!("a chat designer holds no item");
         };
+        for nothing in ["placeholder", "Placeholder.", " TODO "] {
+            assert!(matches!(
+                session.answer_in_chat(&chat_reply(nothing)),
+                Err(WriteReplyError::Placeholder)
+            ));
+        }
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply(&"w".repeat(1_201))),
+            Err(WriteReplyError::TooLong { max: 1_200 })
+        ));
+        assert!(matches!(session.standing(), Standing::Chatting { .. }));
         session.answer_in_chat(&chat_reply("Hello.")).unwrap();
         assert!(matches!(session.standing(), Standing::Answered { .. }));
         assert!(matches!(
@@ -1134,6 +1147,106 @@ mod designer {
         assert!(matches!(
             session.answer_in_chat(&chat_reply("Hello.")),
             Err(WriteReplyError::NotADesigner)
+        ));
+    }
+
+    fn filed_reply(text: &str, filing: ChatFiling) -> Reply {
+        Reply {
+            filing: Some(filing),
+            ..chat_reply(text)
+        }
+    }
+
+    #[test]
+    fn a_designer_files_a_message_that_named_no_work_under_new_work_and_answers_there() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            None,
+            &sam(),
+            &Prose::parse("Plumes could wear hats.").unwrap(),
+        ))
+        .unwrap();
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(filed_reply(
+                "Hats it is.",
+                ChatFiling::New(Title::parse("Plume hats").unwrap()),
+            ))),
+        ]));
+
+        run_roost(&ports);
+
+        let hats = WorkId::parse("plume-hats").unwrap();
+        assert_eq!(
+            ports.projects.work(&project(), &hats).unwrap().awaited,
+            None
+        );
+        let view = block_on(ports.projects.read_work_brief(&project(), &hats)).unwrap();
+        let said: Vec<&str> = view
+            .messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
+        assert_eq!(said, ["Plumes could wear hats.", "Hats it is."]);
+    }
+
+    #[test]
+    fn an_unfiled_message_is_answered_only_once_filed_and_filed_work_is_not_filed_again() {
+        let ports = chat_ports();
+        block_on(ports.projects.say_in_project(
+            &project(),
+            None,
+            &sam(),
+            &Prose::parse("And the tui?").unwrap(),
+        ))
+        .unwrap();
+        let brief = block_on(ports.projects.take_chat_reply(&owl()))
+            .unwrap()
+            .unwrap();
+        assert!(brief.work.id.is_unfiled());
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let AgentAnswer { text, .. } = block_on(session.answer(AgentCall::Whoami));
+        assert!(
+            text.contains("without naming") && text.contains("file_under"),
+            "{text}"
+        );
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply("Sure.")),
+            Err(WriteReplyError::Unfiled)
+        ));
+        let tui = ChatFiling::Into(WorkId::parse("tui").unwrap());
+        session
+            .answer_in_chat(&filed_reply("Sure.", tui.clone()))
+            .unwrap();
+        assert!(matches!(
+            session.standing(),
+            Standing::Answered { filing: Some(filing), .. } if filing == tui
+        ));
+
+        said(&ports, "store");
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        let mut filed = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        assert!(matches!(
+            filed.answer_in_chat(&filed_reply("Sure.", tui)),
+            Err(WriteReplyError::Filed)
         ));
     }
 }

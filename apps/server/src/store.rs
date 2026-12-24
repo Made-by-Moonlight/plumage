@@ -337,6 +337,19 @@ impl ChatStore for AnyStore {
         }
     }
 
+    async fn refile_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &Work,
+        expected: Option<&Awaited>,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.refile_work(project, from, into, expected).await,
+            AnyStore::Postgres(store) => store.refile_work(project, from, into, expected).await,
+        }
+    }
+
     async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ChatWriteError> {
         match self {
             AnyStore::Sqlite(store) => store.remove_work(project, work).await,

@@ -281,7 +281,7 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiBoardClientSayInProject({
     required BoardClient that,
     required String project,
-    required String work,
+    String? work,
     required String text,
   });
 
@@ -1837,7 +1837,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<void> crateApiBoardClientSayInProject({
     required BoardClient that,
     required String project,
-    required String work,
+    String? work,
     required String text,
   }) {
     return handler.executeNormal(
@@ -1849,7 +1849,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(project, serializer);
-          sse_encode_String(work, serializer);
+          sse_encode_opt_String(work, serializer);
           sse_encode_String(text, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -8211,7 +8211,7 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<void> sayInProject({
     required String project,
-    required String work,
+    String? work,
     required String text,
   }) => RustLib.instance.api.crateApiBoardClientSayInProject(
     that: this,

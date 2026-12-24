@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_kernel::{PlumeName, Prose, WorkId};
 
-use super::reply::WriteReplyError;
+use super::reply::{WriteReplyError, reply_fits};
 use super::session::{AgentSession, Stage, Standing, Whoami};
 use crate::{BoardApi, Reply, RepoSource, WorkBrief, Workspaces};
 
@@ -53,9 +53,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         {
             return Err(WriteReplyError::OnlyText);
         }
+        reply_fits(&reply.text)?;
         let work: WorkId = brief.work.id.clone();
+        match (work.is_unfiled(), &reply.filing) {
+            (true, None) => return Err(WriteReplyError::Unfiled),
+            (false, Some(_)) => return Err(WriteReplyError::Filed),
+            (true, Some(_)) | (false, None) => {}
+        }
         let text: Prose = reply.text.clone();
-        self.stage = Stage::Over(Standing::Answered { work, text });
+        let filing = reply.filing.clone();
+        self.stage = Stage::Over(Standing::Answered { work, text, filing });
         Ok(())
     }
 }

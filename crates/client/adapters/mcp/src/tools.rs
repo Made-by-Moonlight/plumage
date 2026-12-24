@@ -5,10 +5,11 @@ use plumage_client_app::{
 };
 use plumage_client_domain::{Brief, Links};
 use plumage_kernel::{
-    AnswerText, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError, DecisionId,
-    DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase, ProposedRepo,
-    ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling, Statement,
-    StatusSource, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    AnswerText, ChatFiling, CheckCommand, Choice, Choices, ChoicesError, CommitId, CommitIdError,
+    DecisionId, DraftItem, EntryKind, EntryName, ItemName, Line, NameError, Outcome, Phase,
+    ProposedRepo, ProposedThread, Prose, QuestionId, QuestionText, Remark, RepoName, Ruling,
+    Statement, StatusSource, Tag, TextError, ThreadFiling, ThreadId, Title, TitleError, Verdict,
+    WorkId,
 };
 use rmcp::model::Tool;
 use serde::Deserialize;
@@ -44,6 +45,7 @@ const READS: &str = "reads";
 const DECISION: &str = "decision";
 const DRAFTS: &str = "drafts";
 const THREADS: &str = "threads";
+const FILE_UNDER: &str = "file_under";
 const VERDICT: &str = "verdict";
 const CHOICES: &str = "choices";
 
@@ -86,6 +88,10 @@ pub(crate) enum CallProblem {
          `carries_out`"
     )]
     NoDecision(String),
+    #[error(
+        "`file_under` names either the `work` it goes under or the `title` of new work, not both"
+    )]
+    FileUnder,
 }
 
 #[derive(Deserialize)]
@@ -188,6 +194,14 @@ struct ReplyArguments {
     drafts: Option<Vec<DraftArgument>>,
     threads: Option<Vec<ThreadArgument>>,
     repos: Option<Vec<RepoArgument>>,
+    file_under: Option<FileUnderArgument>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileUnderArgument {
+    work: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -447,7 +461,18 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
                 })
             })
             .collect::<Result<_, CallProblem>>()?,
+        filing: arguments.file_under.map(chat_filing).transpose()?,
     })
+}
+
+fn chat_filing(file_under: FileUnderArgument) -> Result<ChatFiling, CallProblem> {
+    match (file_under.work, file_under.title) {
+        (Some(work), None) => Ok(ChatFiling::Into(name("work", WorkId::parse(&work))?)),
+        (None, Some(title)) => Ok(ChatFiling::New(
+            Title::parse(&title).map_err(CallProblem::Title)?,
+        )),
+        (Some(_), Some(_)) | (None, None) => Err(CallProblem::FileUnder),
+    }
 }
 
 fn answered(arguments: AnswerArguments) -> Result<AgentCall, CallProblem> {
@@ -1039,16 +1064,16 @@ fn file_thread_tool() -> Tool {
 fn reply_tool() -> Tool {
     tool(
         REPLY,
-        "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
+        "Designer only: answer in your design thread, once, in `text`, as a colleague would in a chat. You \
          may propose one decision and the work items that carry it out, or feature threads to \
          split the conversation into; a person accepts, edits or discards them. This ends your \
          work: end your turn afterwards.",
         &[(
             "text",
-            "Your answer in Markdown, read at a glance: one or two plain sentences on what you \
-             propose or what needs deciding, the options as a short list or a table, then your \
-             pick and why in a sentence. No file paths or function names unless asked. At most \
-             1,200 characters, or 4,000 when the person asked for more detail.",
+            "Your answer as a colleague would say it: a few plain sentences, answer first, at \
+             most one question, no headings, lists, tables, file names or ids unless asked, and \
+             never a placeholder. At most 1,200 characters, or 4,000 when the person asked for \
+             more detail.",
         )],
         &[
             (
@@ -1078,6 +1103,12 @@ fn reply_tool() -> Tool {
                 REPOS,
                 "Repos the work lives in that your roost does not hold, each with its `name` and \
                  the `remote` it is cloned from. Accepted, they are added to the roost.",
+            ),
+            (
+                FILE_UNDER,
+                "Only in a project's chat, when your brief says the message is not filed yet: \
+                 where it goes, and your answer with it. Either `work`, the id of the open work \
+                 it is about, or `title`, a short label for new work when it is about none.",
             ),
         ],
     )
@@ -1181,6 +1212,15 @@ fn field_schema(field: &str, meaning: &str) -> Value {
             });
             json!({"type": "array", "items": items, "description": meaning})
         }
+        FILE_UNDER => json!({
+            "type": "object",
+            "properties": {
+                "work": {"type": "string"},
+                "title": {"type": "string"},
+            },
+            "additionalProperties": false,
+            "description": meaning,
+        }),
         THREADS => {
             let lines = json!({"type": "array", "items": {"type": "string"}});
             let items = json!({
@@ -1227,7 +1267,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
-    use plumage_kernel::{Phase, Verdict};
+    use plumage_kernel::{ChatFiling, Phase, Title, Verdict, WorkId};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -1426,6 +1466,31 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(reply.threads[0].follows.len(), 1);
+        let into_work = json!({"text": "Filed.", "file_under": {"work": "chat-store"}});
+        let AgentCall::Reply(reply) = parse("reply", object(into_work)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(
+            reply.filing,
+            Some(ChatFiling::Into(WorkId::parse("chat-store").unwrap()))
+        );
+        let named = json!({"text": "New.", "file_under": {"title": "Dark mode"}});
+        let AgentCall::Reply(reply) = parse("reply", object(named)).unwrap() else {
+            panic!("not a reply");
+        };
+        assert_eq!(
+            reply.filing,
+            Some(ChatFiling::New(Title::parse("Dark mode").unwrap()))
+        );
+        for both in [
+            json!({"text": "x", "file_under": {"work": "a", "title": "A"}}),
+            json!({"text": "x", "file_under": {}}),
+        ] {
+            assert!(matches!(
+                parse("reply", object(both)),
+                Err(CallProblem::FileUnder)
+            ));
+        }
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),
@@ -1446,7 +1511,8 @@ mod tests {
                 | CallProblem::Choices(_)
                 | CallProblem::Phase(_)
                 | CallProblem::Commit { .. }
-                | CallProblem::NoDecision(_) => "other",
+                | CallProblem::NoDecision(_)
+                | CallProblem::FileUnder => "other",
             };
             assert_eq!(named, problem);
         }

@@ -24,11 +24,9 @@ pub struct PlumeSetup {
 impl PlumeSetup {
     /// What the plume's work is recorded with. A setup whose names are not words records nothing.
     pub fn craft(&self) -> Option<Craft> {
-        let parsed = Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref());
-        if let Ok(craft) = parsed {
-            return Some(craft);
-        }
-        None
+        Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref())
+            .into_iter()
+            .next()
     }
 
     pub(crate) fn assignee(&self, repos: Vec<RepoName>) -> Assignee {

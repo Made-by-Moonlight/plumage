@@ -65,11 +65,21 @@ mod project_api {
     #[test]
     fn the_work_that_waited_longest_is_taken_with_a_line_for_the_other() {
         let (clock, api) = served();
-        block_on(api.say_in_project(&project(), &work("beta"), &plume("sam"), &prose("first")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("beta")),
+            &plume("sam"),
+            &prose("first"),
+        ))
+        .unwrap();
         clock.set(UnixMillis::new(2_000));
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("second")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("second"),
+        ))
+        .unwrap();
         let brief = block_on(api.take_chat_reply(&plume("designer")))
             .unwrap()
             .unwrap();
@@ -82,8 +92,13 @@ mod project_api {
     #[test]
     fn another_designer_takes_the_other_work_while_the_lease_runs_and_this_one_after() {
         let (clock, api) = served();
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("hi")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
         block_on(api.take_chat_reply(&plume("one")))
             .unwrap()
             .unwrap();
@@ -102,8 +117,13 @@ mod project_api {
     #[test]
     fn keeping_renews_the_lease_and_letting_go_frees_the_work() {
         let (clock, api) = served();
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("hi")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
         block_on(api.take_chat_reply(&plume("one")))
             .unwrap()
             .unwrap();
@@ -128,8 +148,13 @@ mod project_api {
     #[test]
     fn answering_files_the_message_and_clears_the_wait() {
         let (clock, api) = served();
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("hi")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
         block_on(api.take_chat_reply(&plume("one")))
             .unwrap()
             .unwrap();
@@ -139,6 +164,7 @@ mod project_api {
             &work("alpha"),
             &plume("one"),
             &prose("hello"),
+            None,
         ))
         .unwrap();
         assert_eq!(message.by, plume("one"));
@@ -155,8 +181,13 @@ mod project_api {
     #[test]
     fn keeping_or_answering_without_the_hold_is_refused() {
         let (_, api) = served();
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("hi")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
         let kept = block_on(api.keep_chat_reply(&project(), &work("alpha"), &plume("one"), false));
         assert!(matches!(kept, Err(ProjectApiError::NotHeld { by: None })));
         block_on(api.take_chat_reply(&plume("one")))
@@ -167,6 +198,7 @@ mod project_api {
             &work("alpha"),
             &plume("two"),
             &prose("no"),
+            None,
         ));
         match answered {
             Err(ProjectApiError::NotHeld { by }) => assert_eq!(by, Some(plume("one"))),
@@ -177,8 +209,13 @@ mod project_api {
     #[test]
     fn a_brief_is_read_without_taking_and_unknowns_are_named() {
         let (_, api) = served();
-        block_on(api.say_in_project(&project(), &work("alpha"), &plume("sam"), &prose("hi")))
-            .unwrap();
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
         let brief = block_on(api.read_work_brief(&project(), &work("alpha"))).unwrap();
         assert_eq!(brief.work.id, work("alpha"));
         assert!(

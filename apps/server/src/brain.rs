@@ -171,7 +171,7 @@ fn brain_entry(entry: &BrainEntry) -> pb::BrainEntry {
         confirmed_by: entry
             .confirmed_by
             .as_ref()
-            .map_or_else(String::new, ToString::to_string),
+            .map_or_else(Default::default, ToString::to_string),
         stale: entry.stale,
         over_limit: entry.over_limit,
         retired: entry.retired,

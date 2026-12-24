@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::UnixMillis;
+
 /// Why a string is not a valid name.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NameError {
@@ -100,6 +102,39 @@ name_type!(
 );
 
 const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
+
+const UNFILED: &str = "unfiled-";
+
+impl WorkId {
+    /// The work that keeps a message a person wrote without naming work, written at `at`, until
+    /// the designer files it under the work it is about.
+    pub fn unfiled(at: UnixMillis) -> Self {
+        Self(format!("{UNFILED}{}", at.get().max(0)))
+    }
+
+    /// Whether this work only keeps a message the designer has not filed yet.
+    pub fn is_unfiled(&self) -> bool {
+        self.0.starts_with(UNFILED)
+    }
+
+    /// The name of new work with this title, as a thread's is made, so that its thread shares it.
+    /// A name taken by unfiled work is never given.
+    pub fn from_title(title: &str, number: u32) -> Self {
+        let name = ThreadId::from_title(title, number).0;
+        if name.starts_with(UNFILED) {
+            Self(
+                format!("work-{name}")
+                    .chars()
+                    .take(MAX_NAME_LEN)
+                    .collect::<String>()
+                    .trim_end_matches('-')
+                    .to_owned(),
+            )
+        } else {
+            Self(name)
+        }
+    }
+}
 
 impl ThreadId {
     /// The name for a thread with this title: its words in lowercase joined by `-`, then `-2`,
@@ -336,6 +371,21 @@ mod tests {
         DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId,
         Tag, ThreadId, WorkId,
     };
+    use crate::UnixMillis;
+
+    #[test]
+    fn unfiled_work_is_told_apart_and_never_named_from_a_title() {
+        let unfiled = WorkId::unfiled(UnixMillis::new(1_700));
+        assert_eq!(unfiled.as_str(), "unfiled-1700");
+        assert!(unfiled.is_unfiled());
+        assert_eq!(WorkId::from_title("Chat store", 2).as_str(), "chat-store-2");
+        assert!(!WorkId::from_title("Chat store", 1).is_unfiled());
+        let named = WorkId::from_title("Unfiled ideas", 1);
+        assert_eq!(named.as_str(), "work-unfiled-ideas");
+        assert!(!named.is_unfiled());
+        let long = WorkId::from_title(&format!("unfiled {}", "word ".repeat(40)), u32::MAX);
+        assert!(WorkId::parse(long.as_str()).is_ok());
+    }
 
     #[test]
     fn a_project_and_its_work_are_named_like_items() {

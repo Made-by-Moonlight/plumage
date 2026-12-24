@@ -145,6 +145,79 @@ async fn has_work(
     Ok(found.is_some())
 }
 
+async fn insert_work(connection: &mut SqliteConnection, work: &Work) -> Result<(), ChatWriteError> {
+    sqlx::query(
+            "INSERT INTO chat_work (project, id, position, label, done, waiting, archived, awaited_at, held_by, \
+                 held_since, held_until) \
+             VALUES (?1, ?2, \
+                 (SELECT COALESCE(MAX(position), 0) + 1 FROM chat_work WHERE project = ?1), \
+                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        )
+        .bind(work.project.as_str())
+        .bind(work.id.as_str())
+        .bind(work.label.as_str())
+        .bind(work.state == WorkState::Done)
+        .bind(work.waiting.as_ref().map(QuestionId::as_str))
+        .bind(work.archived)
+        .bind(work.awaited.as_ref().map(|awaited| awaited.asked_at.get()))
+        .bind(held(work).map(|hold| hold.by.as_str()))
+        .bind(held(work).map(|hold| hold.since.get()))
+        .bind(held(work).map(|hold| hold.until.get()))
+        .execute(connection)
+        .await
+        .map_err(unwritable_chat)?;
+    Ok(())
+}
+
+async fn swap_awaited_on(
+    connection: &mut SqliteConnection,
+    project: &ProjectId,
+    work: &WorkId,
+    expected: Option<&Awaited>,
+    next: Option<&Awaited>,
+) -> Result<bool, ChatWriteError> {
+    sqlx::query(
+        "UPDATE chat_work SET awaited_at = ?5, held_by = ?6, held_since = ?7, held_until = ?8 \
+             WHERE project = ?1 AND id = ?2 \
+             AND awaited_at IS ?3 AND held_by IS ?4 AND held_since IS ?9 AND held_until IS ?10",
+    )
+    .bind(project.as_str())
+    .bind(work.as_str())
+    .bind(expected.map(|awaited| awaited.asked_at.get()))
+    .bind(
+        expected
+            .and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.by.as_str()),
+    )
+    .bind(next.map(|awaited| awaited.asked_at.get()))
+    .bind(
+        next.and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.by.as_str()),
+    )
+    .bind(
+        next.and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.since.get()),
+    )
+    .bind(
+        next.and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.until.get()),
+    )
+    .bind(
+        expected
+            .and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.since.get()),
+    )
+    .bind(
+        expected
+            .and_then(|awaited| awaited.hold.as_ref())
+            .map(|hold| hold.until.get()),
+    )
+    .execute(connection)
+    .await
+    .map(|done| done.rows_affected() == 1)
+    .map_err(unwritable_chat)
+}
+
 fn held(work: &Work) -> Option<&ReplyHold> {
     work.awaited.as_ref()?.hold.as_ref()
 }
@@ -233,26 +306,7 @@ impl ChatStore for SqliteItemStore {
         if has_work(&mut transaction, &work.project, &work.id).await? {
             return Err(ChatWriteError::AlreadyExists);
         }
-        sqlx::query(
-            "INSERT INTO chat_work (project, id, position, label, done, waiting, archived, awaited_at, held_by, \
-                 held_since, held_until) \
-             VALUES (?1, ?2, \
-                 (SELECT COALESCE(MAX(position), 0) + 1 FROM chat_work WHERE project = ?1), \
-                 ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        )
-        .bind(work.project.as_str())
-        .bind(work.id.as_str())
-        .bind(work.label.as_str())
-        .bind(work.state == WorkState::Done)
-        .bind(work.waiting.as_ref().map(QuestionId::as_str))
-        .bind(work.archived)
-        .bind(work.awaited.as_ref().map(|awaited| awaited.asked_at.get()))
-        .bind(held(work).map(|hold| hold.by.as_str()))
-        .bind(held(work).map(|hold| hold.since.get()))
-        .bind(held(work).map(|hold| hold.until.get()))
-        .execute(&mut *transaction)
-        .await
-        .map_err(unwritable_chat)?;
+        insert_work(&mut transaction, work).await?;
         transaction.commit().await.map_err(unwritable_chat)
     }
 
@@ -283,49 +337,10 @@ impl ChatStore for SqliteItemStore {
         expected: Option<&Awaited>,
         next: Option<&Awaited>,
     ) -> Result<(), ChatWriteError> {
-        let swapped = sqlx::query(
-            "UPDATE chat_work SET awaited_at = ?5, held_by = ?6, held_since = ?7, held_until = ?8 \
-             WHERE project = ?1 AND id = ?2 \
-             AND awaited_at IS ?3 AND held_by IS ?4 AND held_since IS ?9 AND held_until IS ?10",
-        )
-        .bind(project.as_str())
-        .bind(work.as_str())
-        .bind(expected.map(|awaited| awaited.asked_at.get()))
-        .bind(
-            expected
-                .and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.by.as_str()),
-        )
-        .bind(next.map(|awaited| awaited.asked_at.get()))
-        .bind(
-            next.and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.by.as_str()),
-        )
-        .bind(
-            next.and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.since.get()),
-        )
-        .bind(
-            next.and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.until.get()),
-        )
-        .bind(
-            expected
-                .and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.since.get()),
-        )
-        .bind(
-            expected
-                .and_then(|awaited| awaited.hold.as_ref())
-                .map(|hold| hold.until.get()),
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(unwritable_chat)?;
-        if swapped.rows_affected() == 1 {
+        let mut connection = self.pool.acquire().await.map_err(unwritable_chat)?;
+        if swap_awaited_on(&mut connection, project, work, expected, next).await? {
             return Ok(());
         }
-        let mut connection = self.pool.acquire().await.map_err(unwritable_chat)?;
         if has_work(&mut connection, project, work).await? {
             Err(ChatWriteError::Changed)
         } else {
@@ -359,6 +374,50 @@ impl ChatStore for SqliteItemStore {
         .execute(&mut *transaction)
         .await
         .map_err(unwritable_chat)?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn refile_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &Work,
+        expected: Option<&Awaited>,
+    ) -> Result<(), ChatWriteError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unwritable_chat)?;
+        if into.project != *project || !has_work(&mut transaction, project, from).await? {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        if !has_work(&mut transaction, project, &into.id).await? {
+            insert_work(&mut transaction, into).await?;
+        } else if !swap_awaited_on(
+            &mut transaction,
+            project,
+            &into.id,
+            expected,
+            into.awaited.as_ref(),
+        )
+        .await?
+        {
+            return Err(ChatWriteError::Changed);
+        }
+        sqlx::query("UPDATE chat_messages SET work = ?3 WHERE project = ?1 AND work = ?2")
+            .bind(project.as_str())
+            .bind(from.as_str())
+            .bind(into.id.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        sqlx::query("DELETE FROM chat_work WHERE project = ?1 AND id = ?2")
+            .bind(project.as_str())
+            .bind(from.as_str())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
         transaction.commit().await.map_err(unwritable_chat)
     }
 

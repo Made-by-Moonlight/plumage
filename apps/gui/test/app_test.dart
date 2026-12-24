@@ -957,6 +957,27 @@ void main() {
       expect(find.byKey(const Key('work-tray-on-mac')), findsNothing);
     });
 
+    testWidgets(
+      'a message in the whole chat names no work for the designer to file',
+      (tester) async {
+        final desk = FakeProjectDesk();
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+
+        expect(find.textContaining('the designer files it'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('project-message')),
+          'Plumes could wear hats.',
+        );
+        await tester.tap(find.byKey(const Key('project-send')));
+        await tester.pumpAndSettle();
+        expect(
+          desk.calls,
+          contains('say plumage unnamed Plumes could wear hats.'),
+        );
+      },
+    );
+
     testWidgets('New starts a project from the first message', (tester) async {
       final desk = FakeProjectDesk();
       await tester.pumpWidget(app(projectDesk: desk));

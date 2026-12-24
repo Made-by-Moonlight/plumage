@@ -153,9 +153,21 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             person,
         } => {
             let said = api
-                .say_in_project(&project, &work, &named(person), &text)
+                .say_in_project(&project, Some(&work), &named(person), &text)
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
+        }
+        ProjectCommand::Say {
+            project,
+            text,
+            person,
+        } => {
+            let said = api
+                .say_in_project(&project, None, &named(person), &text)
+                .await;
+            say(said.map(|_| {
+                format!("said in {project}; the designer files it under the work it is about")
+            }))
         }
         ProjectCommand::ArchiveWork {
             project,

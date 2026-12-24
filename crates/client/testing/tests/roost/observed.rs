@@ -118,7 +118,8 @@ fn issue_after(steps: impl IntoIterator<Item = FakeStep>, wait: std::time::Durat
         .every_agent(agent([WHOAMI].into_iter().chain(steps)));
     world.doing_after(wait);
     let said = world.0.board.status_of(&name("a")).unwrap();
-    said.issue.map_or_default(|line| line.as_str().to_owned())
+    said.issue
+        .map_or_else(Default::default, |line| line.as_str().to_owned())
 }
 
 #[test]

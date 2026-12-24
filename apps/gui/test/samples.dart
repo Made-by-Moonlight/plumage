@@ -364,8 +364,8 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String work, String text) =>
-      did('say $project $work $text');
+  Future<ProjectFailure?> say(String project, String? work, String text) =>
+      did('say $project ${work ?? 'unnamed'} $text');
 
   @override
   Future<ProjectArchived> archive(

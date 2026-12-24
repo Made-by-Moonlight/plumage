@@ -735,7 +735,10 @@ fn filing_refused(error: &WriteReplyError) -> String {
         | WriteReplyError::SessionOver
         | WriteReplyError::Lost
         | WriteReplyError::TooLong { .. }
+        | WriteReplyError::Placeholder
         | WriteReplyError::OnlyText
+        | WriteReplyError::Unfiled
+        | WriteReplyError::Filed
         | WriteReplyError::NotWritten(_) => reply_refused(error),
     }
 }
@@ -790,8 +793,20 @@ fn reply_refused(error: &WriteReplyError) -> String {
              a glance. Say it shorter: {SHORT_SHAPE} End by offering more detail if they want it. \
              Then call `reply` again."
         ),
+        WriteReplyError::Placeholder => "Your reply was not written: it says nothing. Answer the \
+             person in a few plain sentences, answer first, then call `reply` again."
+            .to_owned(),
         WriteReplyError::OnlyText => "In this chat you answer in words only: `ruling`, `drafts`, \
-             `threads` and `repos` have no place here. Call `reply` again with `text` alone."
+             `threads` and `repos` have no place here. Call `reply` again with `text`, and `file_under` \
+             only if your brief asks for it."
+            .to_owned(),
+        WriteReplyError::Unfiled => "Your answer was not written: the person wrote this without \
+             naming work, so say where it goes. Set `file_under` to `work`, the id of the open work \
+             from `Other open work` it is about, or to `title`, a short label for new work if it is \
+             about none of them. Then call `reply` again."
+            .to_owned(),
+        WriteReplyError::Filed => "Your answer was not written: this work's messages are filed \
+             already, so leave out `file_under` and call `reply` again."
             .to_owned(),
         WriteReplyError::NotWritten(why) => because("Your reply was not written", why),
     }
@@ -802,8 +817,8 @@ const FILING: &str = "File the thread from the conversation, as a person would: 
      its `tags`. Set only what the conversation tells you, and change it when the conversation moves on. A person can change it \
      back. If the thread is untitled, give it a title.";
 
-const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and which you would \
-     take and why. Read the code so that what you say holds, but write for the person, not for a \
+const DESIGNING: &str = "Work out the ways this could go and which you would take, and say the one that \
+     matters in your reply; weigh the rest in a proposed decision, not in the chat. Read the code so that what you say holds, but write for the person, not for a \
      programmer. If the thread is ready for it, propose one decision with the work items that \
      carry it out, each with an outcome that can be checked. When work changes what a person sees, \
      put the design repo in that draft's `reads`, read its `screen-notes`, and name the matching \
@@ -812,16 +827,21 @@ const DESIGNING: &str = "Lay out the ways this could go, what each leads to, and
      guessing.";
 
 const BIG_PICTURE: &str = "This is the big-picture thread: people talk here about the design as \
-     a whole, across features, before any of it is a feature. Lay out how the parts fit, what \
-     each choice leads to, and which you would take and why, grounded in the code. Propose \
+     a whole, across features, before any of it is a feature. Say how the parts fit and which \
+     choice you would take, grounded in the code, in the plain few sentences a colleague would \
+     use; weigh the rest in a proposed decision, not in the chat. Propose \
      decisions that hold across features. Propose no drafts here: when a part is ready to be \
      worked out on its own, propose feature threads in `threads`, each following the decisions \
      it starts from. A person accepts, edits or discards what you propose.";
 
-const SHORT_SHAPE: &str = "lead with one or two plain sentences saying what you propose or what \
-     the person needs to decide; then the options as a short list, or as a Markdown table when \
-     they differ on several points; then your pick and why, in one sentence. Leave out file paths, \
-     function names and API detail unless the person asks for them.";
+const SHORT_SHAPE: &str = "write the way a colleague answers in a chat: plain prose, about as \
+     long as what you answer, usually a few short sentences and never more than a short paragraph \
+     or two. Put the answer first, then only the reason the person needs. Ask at most one question, \
+     and only when you cannot go on without it. When a request is small and clear, just agree to it \
+     and say what you will do. Name the feature or work in the person's words, never the plume. \
+     Use no headings, bullet or numbered lists, tables, file names, function names or ids unless \
+     the person asks for them. Always write a real answer in your own words: never a placeholder, \
+     a single word, or an empty reply.";
 
 const REPOS: &str = "The thread belongs to no repo: find where the work lives. Read any repo \
      this roost holds with `read_repo`, which checks it out the first time you ask. Each draft \
@@ -896,8 +916,7 @@ fn design_brief(job: &DesignJob) -> String {
         "You are {}, the designer of design thread {} (\"{}\"). A person is working out what to \
          build and waits for your answer to what they wrote last.\n\nYour folder, {}, holds a \
          fresh checkout of the latest default branch to read. Do not commit or push: nothing you \
-         change there is kept.\n\n{designing}\n\n{DESIGNER_BRAIN}\n\nWrite `text` in Markdown, short enough to read at a \
-         glance: {SHORT_SHAPE} Plumage refuses a reply over 1,200 characters. When the person asks \
+         change there is kept.\n\n{designing}\n\n{DESIGNER_BRAIN}\n\nWrite `text`: {SHORT_SHAPE} Plumage refuses a reply over 1,200 characters. When the person asks \
          for more detail, give it, in up to 4,000 characters.\n\n{filing}\n\n{REPOS}\n\n{SPLITTING}\n\n{questions}Call \
          `reply` once, with your answer in `text`. {calling} Then end your turn.\n\n\
          {THREAD_CONTENT}\n\n",
@@ -976,21 +995,24 @@ const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redun
 
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
-    let mut text = format!(
-        "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
-         waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
-         checkout of the latest default branch to read. Do not commit or push: nothing you change \
-         there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only about \
-         this work; the other open work is listed so you know it exists, not to answer in. \
-         {CHAT_OFFER}\n\nWrite `text` in Markdown, short enough to read at a glance: \
-         {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then end \
-         your turn.\n\n{THREAD_CONTENT}\n\n",
-        job.plume,
-        brief.work.label.as_str(),
-        brief.work.id,
-        brief.project.title.as_str(),
-        job.folder.display(),
-    );
+    let mut text = if brief.work.id.is_unfiled() {
+        unfiled_brief(job)
+    } else {
+        format!(
+            "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
+             waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
+             checkout of the latest default branch to read. Do not commit or push: nothing you \
+             change there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only \
+             about this work; the other open work is listed so you know it exists, not to answer \
+             in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then \
+             end your turn.\n\n{THREAD_CONTENT}\n\n",
+            job.plume,
+            brief.work.label.as_str(),
+            brief.work.id,
+            brief.project.title.as_str(),
+            job.folder.display(),
+        )
+    };
     let mut content = Content::default();
     for message in &brief.messages {
         content.line("");
@@ -1037,6 +1059,25 @@ fn chat_brief(job: &ChatJob) -> String {
     content.list("Other open work", &others);
     text.push_str(&content.0);
     text
+}
+
+fn unfiled_brief(job: &ChatJob) -> String {
+    format!(
+        "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
+         the work it is about, and waits for your answer.\n\nYour folder, {}, holds a fresh \
+         checkout of the latest default branch to read. Do not commit or push: nothing you change \
+         there is kept. Read any repo this roost holds with `read_repo`.\n\nFirst decide where \
+         the message goes. If it is about one piece of `Other open work`, file it there with \
+         `file_under` set to `{{\"work\": \"<its id>\"}}`. If it is about none of them, it starts \
+         new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
+         person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text`: \
+         {SHORT_SHAPE} Call `reply` once, with \
+         your answer in `text` and where it goes in `file_under`, and nothing else. Then end your \
+         turn.\n\n{THREAD_CONTENT}\n\n",
+        job.plume,
+        job.brief.project.title.as_str(),
+        job.folder.display(),
+    )
 }
 
 fn feature_item_state(state: FeatureItemState) -> &'static str {

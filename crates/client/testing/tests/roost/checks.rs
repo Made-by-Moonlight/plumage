@@ -42,7 +42,7 @@ impl World {
         checked.runs[0]
             .output
             .as_ref()
-            .map_or_default(CheckOutput::to_string)
+            .map_or_else(Default::default, CheckOutput::to_string)
     }
 
     fn submitted(&self, raw: &str) -> Option<CommitId> {

@@ -189,6 +189,15 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.file_message(project, message).await
         }
+        async fn refile_work(
+            &self,
+            project: &ProjectId,
+            from: &WorkId,
+            into: &Work,
+            expected: Option<&plumage_kernel::Awaited>,
+        ) -> Result<(), ChatWriteError> {
+            self.store.refile_work(project, from, into, expected).await
+        }
         async fn set_archived(
             &self,
             project: &ProjectId,
@@ -1770,6 +1779,7 @@ mod board {
             drafts: drafts.iter().map(|name| drafted(name)).collect(),
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         }
     }
 
@@ -2671,6 +2681,7 @@ mod board {
             drafts: Vec::new(),
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         };
         world.api.reply(&started.id, &owl(), &reply).await.unwrap();
 
@@ -2884,6 +2895,7 @@ mod board {
             drafts: Vec::new(),
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         };
         world.api.reply(&thread.id, &owl(), &reply).await.unwrap();
         let still_open = world.api.open_questions(&thread.id).await.unwrap();

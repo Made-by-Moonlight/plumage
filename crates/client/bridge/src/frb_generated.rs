@@ -2120,7 +2120,7 @@ fn wire__crate__api__BoardClient_say_in_project_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
             >>::sse_decode(&mut deserializer);
             let api_project = <String>::sse_decode(&mut deserializer);
-            let api_work = <String>::sse_decode(&mut deserializer);
+            let api_work = <Option<String>>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -2142,7 +2142,7 @@ fn wire__crate__api__BoardClient_say_in_project_impl(
                     let output_ok = crate::api::BoardClient::say_in_project(
                         &*api_that_guard,
                         &api_project,
-                        &api_work,
+                        api_work,
                         &api_text,
                     )?;
                     std::result::Result::Ok(output_ok)

@@ -58,7 +58,7 @@ mod roost {
         let test = std::env::current_exe().unwrap();
         test.ancestors()
             .map(|built| built.join("examples/roost_helper"))
-            .find(|helper| helper.exists())
+            .find(|helper| helper.is_file())
             .unwrap()
     }
 

@@ -7,9 +7,9 @@ use std::time::Duration;
 
 use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
-    BrainEntry, BranchName, CommitId, Craft, Decision, EntryName, ItemName, Line, PlumeName, Prose,
-    Question, QuestionId, ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage,
-    Statement, Tag, ThreadId, UnixMillis, Verdict, WorkId,
+    BrainEntry, BranchName, ChatFiling, CommitId, Craft, Decision, EntryName, ItemName, Line,
+    PlumeName, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName, Settled,
+    Stage as QuestionStage, Statement, Tag, ThreadId, UnixMillis, Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
@@ -135,6 +135,8 @@ pub enum Standing {
     Answered {
         work: WorkId,
         text: Prose,
+        /// Where a message written without naming work goes, before the answer is written there.
+        filing: Option<ChatFiling>,
     },
 }
 

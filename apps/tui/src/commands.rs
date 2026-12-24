@@ -146,7 +146,7 @@ fn draft(args: AddArgs, title: Title) -> Draft {
         name: args.name,
         title,
         verifies: args.verifies,
-        level: args.level.map_or_default(Into::into),
+        level: args.level.map_or_else(Default::default, Into::into),
         tags: args.tags,
         brief: Brief {
             outcome: args.outcome,

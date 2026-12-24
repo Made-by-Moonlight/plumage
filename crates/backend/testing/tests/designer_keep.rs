@@ -60,7 +60,7 @@ mod designer_keep {
             }
             .run(
                 &project(),
-                &work_id(work),
+                Some(&work_id(work)),
                 &plume("sam"),
                 &Prose::parse("hello").unwrap(),
             ),
