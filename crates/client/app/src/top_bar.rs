@@ -583,6 +583,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::Answering { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
+            | Doing::WaitingForUpdate
             | Doing::Held { .. }
             | Doing::Faulty { .. }
             | Doing::Removing { .. }
@@ -602,6 +603,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         }
         Doing::LookingForWork => "Looking for work".to_owned(),
         Doing::Idle => idle_line(&seen.waiting),
+        Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),
         Doing::Held { until, .. } => {
             format!("Nothing started, next try in {}", age_label(*until, now))
         }

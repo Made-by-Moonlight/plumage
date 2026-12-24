@@ -50,6 +50,9 @@ pub enum Doing {
         /// Why the server does not know about the pause yet.
         untold: Option<String>,
     },
+    /// A new release waits to be installed. The plume finished what it held and takes nothing
+    /// new until that is done.
+    WaitingForUpdate,
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -96,6 +99,7 @@ impl Doing {
                     untold.unwrap_or_default()
                 )
             }
+            Self::WaitingForUpdate => "waiting for an update to be installed".to_owned(),
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -129,6 +133,7 @@ impl Doing {
             | Self::Replying { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
+            | Self::WaitingForUpdate
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
         }
@@ -147,6 +152,7 @@ impl Doing {
             | Self::LookingForWork
             | Self::Idle
             | Self::Paused { .. }
+            | Self::WaitingForUpdate
             | Self::Held { .. }
             | Self::Faulty { .. }
             | Self::Removing { .. }
@@ -168,6 +174,7 @@ impl Doing {
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
             | Self::Paused { .. }
+            | Self::WaitingForUpdate
             | Self::Removing { waiting: None }
             | Self::Stopped => false,
         }
@@ -308,6 +315,13 @@ pub trait RoostControl: Send + Sync {
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
+
+    /// Has every plume finish what it holds and take nothing new, so that an update can be
+    /// installed, or take work again. A pause stays as it was. It is fine to ask twice.
+    fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Ends every build, check and verification on this machine at once, and starts none until
     /// [`resume`](Self::resume). Designers go on answering in design threads. Workspaces stay as
