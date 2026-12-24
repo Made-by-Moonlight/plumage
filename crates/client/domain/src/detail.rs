@@ -186,8 +186,7 @@ impl ItemDetail {
             .iter()
             .map(|gave_up| {
                 format!(
-                    "{} is not offered it for {} more, unless it changes first",
-                    gave_up.plume,
+                    "A plume that gave it up is not offered it for {} more, unless it changes first",
                     age_label(gave_up.until, self.now)
                 )
             })
@@ -209,13 +208,8 @@ impl ItemDetail {
                     return Some(entry.done.to_string());
                 }
                 if self.card.given_up.len() >= 2 {
-                    let givers: Vec<&PlumeName> = self
-                        .card
-                        .given_up
-                        .iter()
-                        .map(|gave_up| &gave_up.plume)
-                        .collect();
-                    return Some(Prose::given_up_by_several(&givers).to_string());
+                    let givers = self.card.given_up.len();
+                    return Some(Prose::given_up_by_several(givers).to_string());
                 }
                 Some("No plume may take this item until a person allows it.".to_owned())
             }
@@ -375,8 +369,8 @@ mod tests {
         assert_eq!(
             open.given_back(),
             [
-                "snowy is not offered it for 30 min more, unless it changes first",
-                "tawny is not offered it for 15 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 30 min more, unless it changes first",
+                "A plume that gave it up is not offered it for 15 min more, unless it changes first",
             ]
         );
     }
@@ -393,7 +387,7 @@ mod tests {
         recorded.progress = vec![ProgressEntry {
             plume: snowy.clone(),
             at: UnixMillis::new(55 * MINUTE),
-            done: Prose::given_up_by_several(&[&snowy, &tawny]),
+            done: Prose::given_up_by_several(2),
             learned: None,
             left: None,
             branch: None,
@@ -402,8 +396,7 @@ mod tests {
         assert_eq!(
             recorded.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 
@@ -422,8 +415,7 @@ mod tests {
         assert_eq!(
             from_give_ups.needs_person_reason().as_deref(),
             Some(
-                "snowy, tawny each gave this item up, so no plume may take it until a person \
-                 allows it."
+                "2 plumes each gave this feature up, so no plume may take it until a person allows it."
             )
         );
 

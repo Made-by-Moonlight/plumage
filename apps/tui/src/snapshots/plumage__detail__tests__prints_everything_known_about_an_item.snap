@@ -2,8 +2,8 @@
 source: apps/tui/src/detail.rs
 expression: item_text(&item)
 ---
-token-rotation: Rotate plume tokens daily
-tawny using claude opus (high), renewed 20 s ago
+Rotate plume tokens daily (token-rotation)
+in progress with claude opus (high), renewed 20 s ago
 
 Goal
   outcome        No token lives longer than a day.
@@ -41,22 +41,22 @@ Decided in design thread token-lives
   answers        token-rotation-q1
 
 Questions
-  token-rotation-q1, ethan-tawny asked 1 min ago
+  token-rotation-q1, asked 1 min ago; settled
   question       Should tokens rotate at midnight,
                  or a day after they were made?
   matters        It decides when people are signed out.
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn wanted more context 50 s ago
+  more context was wanted 50 s ago
   missing        Who is signed in at midnight?
-  snowy explained 40 s ago
+  explained again 40 s ago
   question       When should tokens rotate?
   matters        It decides when people are signed out.
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn answered 30 s ago
+  answered 30 s ago
   answer         At midnight.
                  In UTC.
 

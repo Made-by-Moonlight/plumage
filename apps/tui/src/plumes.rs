@@ -12,7 +12,7 @@ use plumage_client_app::{
 };
 
 use crate::watching::Following;
-use plumage_kernel::{ItemCost, PlumeName, UnixMillis};
+use plumage_kernel::{ItemCost, PlumeName, Title, UnixMillis};
 
 use crate::{PlumeCommand, RepoCommand, SpawnArgs};
 
@@ -42,6 +42,15 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
     local_midnight_in(now, jiff::tz::TimeZone::system())
 }
 
+fn waiting_for_person(board: &BoardView) -> Vec<Title> {
+    board
+        .waiting
+        .cards
+        .iter()
+        .map(|card| card.title.clone())
+        .collect()
+}
+
 fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
     let columns = std::iter::once(&board.waiting).chain(&board.columns);
     let mut counts = BTreeMap::new();
@@ -57,6 +66,7 @@ fn given_back(board: &BoardView) -> BTreeMap<PlumeName, usize> {
 fn plumes_text(
     roost: &RoostStatus,
     given_back: &BTreeMap<PlumeName, usize>,
+    waiting: &[Title],
     today: Option<&BTreeMap<PlumeName, ItemCost>>,
     now: UnixMillis,
 ) -> String {
@@ -109,6 +119,18 @@ fn plumes_text(
         }
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
+    }
+    let every_plume_idle = !roost.plumes.is_empty()
+        && roost
+            .plumes
+            .iter()
+            .all(|plume| matches!(plume.doing, Doing::Idle));
+    if every_plume_idle && !waiting.is_empty() {
+        let titles: Vec<&str> = waiting.iter().map(Title::as_str).collect();
+        lines.push(format!(
+            "every plume is idle until you answer the questions on: {}",
+            titles.join(", ")
+        ));
     }
     lines.join("\n") + "\n"
 }
@@ -349,14 +371,16 @@ async fn act(
         PlumeCommand::Plumes => {
             let status = roost.status().await.map_err(refused)?;
             let loaded = BoardActions { api: board }.load().await;
-            let skipping =
-                loaded.map_or_else(|_unreachable| BTreeMap::new(), |view| given_back(&view));
+            let (skipping, waiting) = match &loaded {
+                Ok(view) => (given_back(view), waiting_for_person(view)),
+                Err(_unreachable) => (BTreeMap::new(), Vec::new()),
+            };
             let current = now();
             let since = local_midnight(current);
             let costs = BoardActions { api: board }.plume_costs(since).await;
             Ok(match costs {
-                Ok(costs) => plumes_text(&status, &skipping, Some(&costs), current),
-                Err(_unreachable) => plumes_text(&status, &skipping, None, current),
+                Ok(costs) => plumes_text(&status, &skipping, &waiting, Some(&costs), current),
+                Err(_unreachable) => plumes_text(&status, &skipping, &waiting, None, current),
             })
         }
         PlumeCommand::Watch { name, .. } => {
@@ -582,6 +606,7 @@ mod tests {
         insta::assert_snapshot!(plumes_text(
             &running,
             &BTreeMap::new(),
+            &[],
             None,
             UnixMillis::new(1_000)
         ));
@@ -593,7 +618,7 @@ mod tests {
             identity: None,
             repos: Vec::new(),
         };
-        insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), None, UnixMillis::new(0)), @r"
+        insta::assert_snapshot!(plumes_text(&empty, &BTreeMap::new(), &[], None, UnixMillis::new(0)), @r"
         no harness is here
         no plumes here yet; add one with `plumage spawn`
         no repos here yet; add one with `plumage repo add NAME REMOTE`
@@ -651,7 +676,7 @@ mod tests {
             identity: None,
             repos: repos(),
         };
-        insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), None, now), @r"
+        insta::assert_snapshot!(plumes_text(&roost, &given_back(&board), &[], None, now), @r"
         kite           claude       -                idle, nothing on the board is for it
             commits as: nobody yet; `plumage identity` says how to set one
         wren           claude       -                idle, skipping 2 items it gave back
@@ -722,14 +747,14 @@ mod tests {
             ),
         ];
         let later = UnixMillis::new(7_200_000);
-        insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), None, later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(plumes), &BTreeMap::new(), &[], None, later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         snowy          claude       -                paused
             commits as: nobody yet; `plumage identity` says how to set one
         tawny          claude       plumage          paused, keeping token-rotation; its claim could not be looked after: the server could not be reached
             commits as: nobody yet; `plumage identity` says how to set one
         ");
-        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), None, later), @r"
+        insta::assert_snapshot!(plumes_text(&paused(Vec::new()), &BTreeMap::new(), &[], None, later), @r"
         paused since 2 h ago; carry on with `plumage resume`
         no plumes here yet; add one with `plumage spawn`
         ");
@@ -772,13 +797,41 @@ mod tests {
             ),
         ]);
         let now = UnixMillis::new(0);
-        let shown = plumes_text(&roost, &BTreeMap::new(), Some(&today), now);
+        let shown = plumes_text(&roost, &BTreeMap::new(), &[], Some(&today), now);
         assert!(shown.contains("finch"));
         assert!(shown.contains("    today: $1.05\n"));
         assert!(shown.contains("    today: $0.00\n"));
         assert!(shown.contains("    today: $3.40 + 2 not reported\n"));
-        let unknown = plumes_text(&roost, &BTreeMap::new(), None, now);
+        let unknown = plumes_text(&roost, &BTreeMap::new(), &[], None, now);
         assert!(!unknown.contains("today"));
+    }
+
+    #[test]
+    fn names_the_features_waiting_when_every_plume_is_idle() {
+        let idle = |name: &str| PlumeStatus {
+            plume: name.parse().unwrap(),
+            harness: "claude".to_owned(),
+            repo: None,
+            doing: Doing::Idle,
+            identity: None,
+            notices: Vec::new(),
+        };
+        let roost = RoostStatus {
+            paused: None,
+            plumes: vec![idle("kite"), idle("wren")],
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            identity: None,
+            repos: repos(),
+        };
+        let waiting = [
+            Title::parse("Rotate plume tokens daily").unwrap(),
+            Title::parse("Side rail").unwrap(),
+        ];
+        let shown = plumes_text(&roost, &BTreeMap::new(), &waiting, None, UnixMillis::new(0));
+        assert!(shown.contains(
+            "every plume is idle until you answer the questions on: Rotate plume tokens daily, Side rail\n"
+        ));
     }
 
     #[test]

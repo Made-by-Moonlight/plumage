@@ -8,7 +8,7 @@ use plumage_kernel::{ItemEdit, UnixMillis};
 use crate::commands::field_word;
 
 use crate::design::decision_text;
-use crate::questions::question_rows;
+use crate::questions::{needs, question_rows};
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
     let body: String = rows.into_iter().flatten().collect();
@@ -131,9 +131,9 @@ pub fn item_text(item: &ItemDetail) -> String {
     } = item;
     [
         format!(
-            "{}: {}\n{}\n",
-            card.name,
+            "{} ({})\n{}\n",
             card.title.as_str(),
+            card.name,
             state(card, *now)
         ),
         withdrawn_text(card),
@@ -170,10 +170,10 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Questions",
             questions.iter().flat_map(|question| {
                 let asked = format!(
-                    "  {}, {} asked {} ago\n",
+                    "  {}, asked {} ago; {}\n",
                     question.id,
-                    question.asked_by(),
-                    age_label(*now, question.opening.at)
+                    age_label(*now, question.opening.at),
+                    needs(question)
                 );
                 std::iter::once(Some(asked)).chain(question_rows(question, *now))
             }),
@@ -253,9 +253,11 @@ fn status_text(item: &ItemDetail) -> String {
 
 fn waiting_text(item: &ItemDetail) -> String {
     let waits = item.waits_for_repos();
+    let person = item.needs_person_reason();
     section(
         "Waiting",
         [
+            row("needs a person", person.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
         ],
@@ -496,11 +498,11 @@ mod tests {
             until: UnixMillis::new(120_000 + 30 * 60_000),
         }];
         insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting
-          given back     wren is not offered it for 30 min more, unless it changes first
+          given back     A plume that gave it up is not offered it for 30 min more, unless it changes first
 
         Scope
           level          standard
@@ -523,7 +525,7 @@ mod tests {
             },
         ];
         insta::assert_snapshot!(item_text(&item), @r"
-        token-rotation: Rotate plume tokens daily
+        Rotate plume tokens daily (token-rotation)
         unclaimed, added 2 min ago
 
         Waiting

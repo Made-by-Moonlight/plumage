@@ -379,7 +379,7 @@ class WaitingRow extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        card.name,
+                        card.title,
                         style: TextStyle(
                           color: colors.text,
                           fontFamily: 'monospace',
@@ -559,12 +559,11 @@ class BoardCard extends StatelessWidget {
       CardStatus.open || CardStatus.waiting =>
         card.withdrawn ? colors.attention : colors.textMuted,
     };
-    final holderName =
-        card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final holderName = _stateName(card);
     final holderCraft = card.holderCraft;
     final holder = holderCraft == null
         ? holderName
-        : '$holderName using $holderCraft';
+        : '$holderName with $holderCraft';
     return Semantics(
       button: true,
       child: Material(
@@ -635,7 +634,7 @@ class CardBody extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                card.name,
+                card.title,
                 style: TextStyle(
                   color: colors.text,
                   fontFamily: 'monospace',
@@ -663,8 +662,10 @@ class CardBody extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 4),
-        Text(card.subtitle, style: TextStyle(color: colors.text2)),
+        if (card.subtitle != card.title) ...[
+          const SizedBox(height: 4),
+          Text(card.subtitle, style: TextStyle(color: colors.text2)),
+        ],
         if (card.tags.isNotEmpty) ...[
           const SizedBox(height: 8),
           Wrap(
@@ -800,7 +801,7 @@ class DecisionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final card = row.card;
-    final state = card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final state = _stateName(card);
     final summary = card.waitsSummary;
     return Padding(
       padding: EdgeInsets.only(left: row.depth * 20.0),
@@ -818,7 +819,7 @@ class DecisionRow extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Text(
-                  [card.name, state, ?summary].join(' · '),
+                  [card.title, state, ?summary].join(' · '),
                   style: TextStyle(
                     color: selected ? colors.accent : colors.text2,
                     fontFamily: 'monospace',
@@ -838,4 +839,11 @@ class DecisionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _stateName(CardDto card) {
+  if (card.holder != null) {
+    return card.status == CardStatus.done ? 'done' : 'in progress';
+  }
+  return card.withdrawn ? 'withdrawn' : 'unclaimed';
 }

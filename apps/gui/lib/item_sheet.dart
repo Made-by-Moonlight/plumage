@@ -227,8 +227,7 @@ class _ItemSheetState extends State<ItemSheet> {
   }
 
   Future<void> move(ItemDto shown, String repo) async {
-    final holder = shown.heldBy;
-    if (holder != null) {
+    if (shown.isHeld) {
       final colors = PlumageTheme.of(context);
       final go = await showDialog<bool>(
         context: context,
@@ -239,7 +238,7 @@ class _ItemSheetState extends State<ItemSheet> {
             style: TextStyle(color: colors.text, fontSize: 18),
           ),
           content: Text(
-            '$holder is working on it. Moving it gives it back: their '
+            'Work on it is under way. Moving it gives it back: the '
             'unfinished work stops, and it starts again in $repo.',
             style: TextStyle(color: colors.text2),
           ),
@@ -269,7 +268,7 @@ class _ItemSheetState extends State<ItemSheet> {
       reads: null,
       repo: repo,
       level: null,
-      giveBack: holder != null,
+      giveBack: shown.isHeld,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Moved to $repo.');
   }
@@ -351,8 +350,7 @@ class _ItemSheetState extends State<ItemSheet> {
                     tags: shown.tags,
                   ),
                   onlyRepo: !shown.canChange,
-                  onChanged:
-                      (shown.canChange || shown.heldBy != null) && !isBusy
+                  onChanged: (shown.canChange || shown.isHeld) && !isBusy
                       ? (labels) => unawaited(relabel(shown, labels))
                       : null,
                 ),
@@ -524,10 +522,9 @@ class ItemHeading extends StatelessWidget {
               child: Semantics(
                 header: true,
                 child: Text(
-                  name,
+                  shown?.title ?? name,
                   style: TextStyle(
                     color: colors.text,
-                    fontFamily: 'monospace',
                     fontWeight: FontWeight.w600,
                     fontSize: 16,
                   ),
@@ -538,7 +535,14 @@ class ItemHeading extends StatelessWidget {
         ),
         if (shown != null) ...[
           const SizedBox(height: 4),
-          Text(shown.title, style: TextStyle(color: colors.text2)),
+          Text(
+            name,
+            style: TextStyle(
+              color: colors.text2,
+              fontFamily: 'monospace',
+              fontSize: 13,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             shown.state,
