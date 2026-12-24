@@ -3,12 +3,12 @@ use std::collections::BTreeMap;
 use plumage_backend_domain::{Item, Lease, take_work};
 use plumage_kernel::{
     ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumeName, Project, ProjectId, Question,
-    Stage, ThreadId, Title, Work, WorkId, WorkState,
+    Stage, Title, Work, WorkId, WorkState,
 };
 
 use crate::brain_brief::item_state;
 use crate::{
-    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, ThreadStore,
+    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, work_ideas,
 };
 
 /// One line about a piece of work the designer is not answering in.
@@ -24,11 +24,11 @@ pub struct OtherWork {
 pub struct WorkBrief {
     pub project: Project,
     pub work: Work,
-    /// Those of the thread that shares the work's id, in the order they were recorded.
+    /// Those recorded in the work, in the order they were recorded.
     pub decisions: Vec<Decision>,
     /// Oldest first.
     pub messages: Vec<ChatMessage>,
-    /// The board items sent from that thread, with where each stands.
+    /// The board items sent from the work, with where each stands.
     pub items: Vec<FeatureItem>,
     /// The questions about those items that are not settled, and the one the work waits on.
     pub questions: Vec<Question>,
@@ -53,7 +53,7 @@ pub struct TakeWork<'a, S, C> {
     pub lease: &'a Lease,
 }
 
-impl<S: ChatStore + ItemStore + ThreadStore, C: Clock> TakeWork<'_, S, C> {
+impl<S: ChatStore + ItemStore, C: Clock> TakeWork<'_, S, C> {
     pub async fn run(&self, plume: &PlumeName) -> Result<Option<WorkBrief>, TakeWorkError> {
         let now = self.clock.now();
         for _ in 0..MAX_ATTEMPTS {
@@ -115,41 +115,33 @@ fn unreadable(error: ItemStoreError) -> TakeWorkError {
     }
 }
 
-pub(crate) async fn work_brief<S: ChatStore + ItemStore + ThreadStore>(
+pub(crate) async fn work_brief<S: ChatStore + ItemStore>(
     store: &S,
     project: Project,
     work: Work,
     siblings: &[Work],
 ) -> Result<WorkBrief, ItemStoreError> {
     let messages = store.chat_messages(&project.id, Some(&work.id)).await?;
-    let thread = match ThreadId::parse(work.id.as_str()) {
-        Ok(id) => store.thread(&id).await?,
-        Err(_) => None,
-    };
+    let ideas = work_ideas(store, &project.id, &work.id).await?;
     let listed = store.list().await?;
     let items: BTreeMap<&ItemName, &Item> = listed
         .iter()
         .map(|stored| (&stored.item.name, &stored.item))
         .collect();
-    let mut decisions = Vec::new();
-    let mut featured = Vec::new();
-    if let Some(stored) = thread {
-        decisions = stored.thread.decisions;
-        featured = stored
-            .thread
-            .sent
-            .iter()
-            .map(|sent| FeatureItem {
-                name: sent.draft.name.clone(),
-                title: sent.draft.title.clone(),
-                state: items
-                    .get(&sent.draft.name)
-                    .map_or(plumage_kernel::FeatureItemState::Open, |item| {
-                        item_state(item)
-                    }),
-            })
-            .collect();
-    }
+    let featured: Vec<FeatureItem> = ideas
+        .sent
+        .iter()
+        .map(|sent| FeatureItem {
+            name: sent.draft.name.clone(),
+            title: sent.draft.title.clone(),
+            state: items
+                .get(&sent.draft.name)
+                .map_or(plumage_kernel::FeatureItemState::Open, |item| {
+                    item_state(item)
+                }),
+        })
+        .collect();
+    let decisions = ideas.decisions;
     let mut questions: Vec<Question> = store
         .questions(0)
         .await?
@@ -204,7 +196,7 @@ pub struct ReadWorkBrief<'a, S> {
     pub store: &'a S,
 }
 
-impl<S: ChatStore + ItemStore + ThreadStore> ReadWorkBrief<'_, S> {
+impl<S: ChatStore + ItemStore> ReadWorkBrief<'_, S> {
     pub async fn run(
         &self,
         project: &ProjectId,

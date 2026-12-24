@@ -1,4 +1,7 @@
-use crate::{Awaited, PlumeName, ProjectId, Prose, QuestionId, Title, UnixMillis, WorkId};
+use crate::{
+    Awaited, Decision, DecisionId, DraftItem, Handled, PlumeName, ProjectId, ProposalId, Prose,
+    QuestionId, Ruling, SentItem, ThreadId, Title, UnixMillis, WorkId,
+};
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
 /// uses.
@@ -51,4 +54,64 @@ pub enum ChatFiling {
     Into(WorkId),
     /// Under new work with this label, named from it.
     New(Title),
+}
+
+/// What a designer suggests in the chat of a piece of work. None of it counts until a person
+/// accepts it: the decision is then recorded under the person's name, and the drafts go on the
+/// board, linked to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatProposal {
+    pub id: ProposalId,
+    pub by: PlumeName,
+    pub at: UnixMillis,
+    /// A decision to record. When there is one, every draft carries it out, and is given its id
+    /// once it is recorded.
+    pub ruling: Option<Ruling>,
+    /// Work to draft. Without a ruling, each names a decision the work has.
+    pub drafts: Vec<DraftItem>,
+    pub handled: Option<Handled>,
+}
+
+/// The decisions, proposals and board items of one piece of work, kept with the work and named
+/// from its id: `<work>-d1`, `<work>-p1`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkIdeas {
+    pub work: WorkId,
+    /// In the order they were recorded.
+    pub decisions: Vec<Decision>,
+    /// In the order they were made.
+    pub proposals: Vec<ChatProposal>,
+    /// On the board, in the order they were sent.
+    pub sent: Vec<SentItem>,
+}
+
+impl WorkIdeas {
+    pub fn none(work: &WorkId) -> Self {
+        Self {
+            work: work.clone(),
+            decisions: Vec::new(),
+            proposals: Vec::new(),
+            sent: Vec::new(),
+        }
+    }
+
+    pub fn proposal(&self, id: &ProposalId) -> Option<&ChatProposal> {
+        self.proposals.iter().find(|proposal| &proposal.id == id)
+    }
+
+    pub fn decision(&self, id: &DecisionId) -> Option<&Decision> {
+        self.decisions.iter().find(|decision| &decision.id == id)
+    }
+
+    /// The id the next proposal gets.
+    pub fn next_proposal(&self) -> ProposalId {
+        let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
+        ProposalId::of(&ThreadId::from_work(&self.work), count.saturating_add(1))
+    }
+
+    /// The id the next decision gets.
+    pub fn next_decision(&self) -> DecisionId {
+        let count = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
+        DecisionId::of(&ThreadId::from_work(&self.work), count.saturating_add(1))
+    }
 }

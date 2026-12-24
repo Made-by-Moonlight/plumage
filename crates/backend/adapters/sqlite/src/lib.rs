@@ -1,6 +1,7 @@
 mod chat;
 mod edit;
 mod history;
+mod ideas;
 mod question;
 mod row;
 mod thread;

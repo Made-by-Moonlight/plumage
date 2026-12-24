@@ -41,9 +41,16 @@ service ProjectService {
   rpc KeepChatReply(KeepChatReplyRequest) returns (KeepChatReplyResponse);
   // The designer that holds a piece of work answers in its chat, which clears the mark that the
   // work waits for the designer. Unfiled work is first filed, in one step, under the work named.
+  // The answer may propose a decision and drafts, which count once a person accepts them.
   rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
+  // A person takes what a designer proposed in a piece of work, in one step: its decision is
+  // recorded as `<work>-dN` under their name and its drafts go on the board linked to it, all or
+  // none. Taking it again changes nothing.
+  rpc AcceptChatProposal(AcceptChatProposalRequest) returns (AcceptChatProposalResponse);
+  // A person puts aside what a designer proposed. Doing it again changes nothing.
+  rpc DiscardChatProposal(DiscardChatProposalRequest) returns (DiscardChatProposalResponse);
 }
 
 enum WorkState {
@@ -98,6 +105,66 @@ message ReadProjectResponse {
   repeated OpenWork open = 3;
   // Oldest first.
   repeated ChatMessage messages = 4;
+  // The decisions, proposals and sent items of the work shown, for each that has any.
+  repeated WorkIdeas ideas = 5;
+}
+
+// A work item a designer drafts in the chat of a piece of work. Empty strings and lists mean not
+// given.
+message ChatDraft {
+  // What it is called on the board.
+  string name = 1;
+  string title = 2;
+  // The decision of the work it carries out, such as `chat-store-d1`. Ignored in a proposal that
+  // has a ruling.
+  string decision = 3;
+  repeated string tags = 4;
+  string outcome = 5;
+  string why = 6;
+  // The one repo the item changes. A proposed draft must name it.
+  string repo = 7;
+  // Left empty, the repo's default checks apply.
+  repeated string checks = 8;
+  repeated string paths = 9;
+  repeated string out_of_scope = 10;
+  // Items on the board, or other drafts of the proposal, to finish first.
+  repeated string needs = 11;
+  // Other repos to read beside the item's own.
+  repeated string reads = 12;
+  // Tracker issues the work is about, as issue URLs.
+  repeated string issues = 13;
+  // True when the item is taken before others once it is sent.
+  bool priority = 14;
+}
+
+message SentDraft {
+  ChatDraft draft = 1;
+  string by = 2;
+  int64 at_ms = 3;
+}
+
+// What a designer suggests in a piece of work. None of it counts until a person accepts it.
+message ChatProposal {
+  // Such as `chat-store-p1`.
+  string id = 1;
+  string by = 2;
+  int64 at_ms = 3;
+  // A decision to record, which the drafts then carry out. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 4;
+  repeated ChatDraft drafts = 5;
+  // Empty until a person accepts it or puts it aside.
+  string handled_by = 6;
+  int64 handled_at_ms = 7;
+  bool accepted = 8;
+}
+
+// What a piece of work has decided, proposed and sent to the board.
+message WorkIdeas {
+  string work = 1;
+  // In the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 2;
+  repeated ChatProposal proposals = 3;
+  repeated SentDraft sent = 4;
 }
 
 message SayInProjectRequest {
@@ -226,6 +293,10 @@ message AnswerChatReplyRequest {
     // The label of new work for them, which is named from it.
     string new_work = 6;
   }
+  // A decision to propose. Not set if it proposes none.
+  plumage.board.v1.Ruling ruling = 7;
+  // Drafts to propose. With a ruling they carry it out and their decision is ignored.
+  repeated ChatDraft drafts = 8;
 }
 
 message AnswerChatReplyResponse {
@@ -240,3 +311,25 @@ message ReadWorkBriefRequest {
 message ReadWorkBriefResponse {
   WorkBrief brief = 1;
 }
+
+message AcceptChatProposalRequest {
+  string project = 1;
+  // The proposal's id, such as `chat-store-p1`.
+  string id = 2;
+  string by = 3;
+}
+
+message AcceptChatProposalResponse {
+  // The decision it recorded. Not set if it proposed none or an earlier accept recorded it.
+  optional plumage.board.v1.Decision decision = 1;
+  // The items this put on the board; empty if an earlier accept already had.
+  repeated string items = 2;
+}
+
+message DiscardChatProposalRequest {
+  string project = 1;
+  string id = 2;
+  string by = 3;
+}
+
+message DiscardChatProposalResponse {}
