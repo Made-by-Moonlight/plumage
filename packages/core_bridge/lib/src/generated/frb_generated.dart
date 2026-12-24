@@ -2921,7 +2921,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       withdrawn: dco_decode_opt_box_autoadd_withdrawn_dto(arr[5]),
       canChange: dco_decode_bool(arr[6]),
       canDelete: dco_decode_bool(arr[7]),
-      heldBy: dco_decode_opt_String(arr[8]),
+      isHeld: dco_decode_bool(arr[8]),
       current: dco_decode_edit_input(arr[9]),
       sections: dco_decode_list_section_dto(arr[10]),
       repo: dco_decode_opt_String(arr[11]),
@@ -3558,19 +3558,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   QuestionDto dco_decode_question_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return QuestionDto(
       id: dco_decode_String(arr[0]),
       item: dco_decode_String(arr[1]),
       itemTitle: dco_decode_String(arr[2]),
       outcome: dco_decode_opt_String(arr[3]),
-      plume: dco_decode_String(arr[4]),
-      age: dco_decode_String(arr[5]),
-      stage: dco_decode_question_stage(arr[6]),
-      awaitedPlume: dco_decode_opt_String(arr[7]),
-      statement: dco_decode_statement_dto(arr[8]),
-      turns: dco_decode_list_turn_dto(arr[9]),
+      age: dco_decode_String(arr[4]),
+      stage: dco_decode_question_stage(arr[5]),
+      awaitedContext: dco_decode_opt_String(arr[6]),
+      statement: dco_decode_statement_dto(arr[7]),
+      turns: dco_decode_list_turn_dto(arr[8]),
     );
   }
 
@@ -3782,12 +3781,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WaitingDto dco_decode_waiting_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
     return WaitingDto(
       questionId: dco_decode_String(arr[0]),
-      by: dco_decode_String(arr[1]),
-      statement: dco_decode_statement_dto(arr[2]),
+      statement: dco_decode_statement_dto(arr[1]),
     );
   }
 
@@ -4634,7 +4632,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_withdrawn = sse_decode_opt_box_autoadd_withdrawn_dto(deserializer);
     var var_canChange = sse_decode_bool(deserializer);
     var var_canDelete = sse_decode_bool(deserializer);
-    var var_heldBy = sse_decode_opt_String(deserializer);
+    var var_isHeld = sse_decode_bool(deserializer);
     var var_current = sse_decode_edit_input(deserializer);
     var var_sections = sse_decode_list_section_dto(deserializer);
     var var_repo = sse_decode_opt_String(deserializer);
@@ -4651,7 +4649,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       withdrawn: var_withdrawn,
       canChange: var_canChange,
       canDelete: var_canDelete,
-      heldBy: var_heldBy,
+      isHeld: var_isHeld,
       current: var_current,
       sections: var_sections,
       repo: var_repo,
@@ -5675,10 +5673,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_item = sse_decode_String(deserializer);
     var var_itemTitle = sse_decode_String(deserializer);
     var var_outcome = sse_decode_opt_String(deserializer);
-    var var_plume = sse_decode_String(deserializer);
     var var_age = sse_decode_String(deserializer);
     var var_stage = sse_decode_question_stage(deserializer);
-    var var_awaitedPlume = sse_decode_opt_String(deserializer);
+    var var_awaitedContext = sse_decode_opt_String(deserializer);
     var var_statement = sse_decode_statement_dto(deserializer);
     var var_turns = sse_decode_list_turn_dto(deserializer);
     return QuestionDto(
@@ -5686,10 +5683,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       item: var_item,
       itemTitle: var_itemTitle,
       outcome: var_outcome,
-      plume: var_plume,
       age: var_age,
       stage: var_stage,
-      awaitedPlume: var_awaitedPlume,
+      awaitedContext: var_awaitedContext,
       statement: var_statement,
       turns: var_turns,
     );
@@ -5905,13 +5901,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WaitingDto sse_decode_waiting_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_questionId = sse_decode_String(deserializer);
-    var var_by = sse_decode_String(deserializer);
     var var_statement = sse_decode_statement_dto(deserializer);
-    return WaitingDto(
-      questionId: var_questionId,
-      by: var_by,
-      statement: var_statement,
-    );
+    return WaitingDto(questionId: var_questionId, statement: var_statement);
   }
 
   @protected
@@ -6618,7 +6609,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_withdrawn_dto(self.withdrawn, serializer);
     sse_encode_bool(self.canChange, serializer);
     sse_encode_bool(self.canDelete, serializer);
-    sse_encode_opt_String(self.heldBy, serializer);
+    sse_encode_bool(self.isHeld, serializer);
     sse_encode_edit_input(self.current, serializer);
     sse_encode_list_section_dto(self.sections, serializer);
     sse_encode_opt_String(self.repo, serializer);
@@ -7512,10 +7503,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.item, serializer);
     sse_encode_String(self.itemTitle, serializer);
     sse_encode_opt_String(self.outcome, serializer);
-    sse_encode_String(self.plume, serializer);
     sse_encode_String(self.age, serializer);
     sse_encode_question_stage(self.stage, serializer);
-    sse_encode_opt_String(self.awaitedPlume, serializer);
+    sse_encode_opt_String(self.awaitedContext, serializer);
     sse_encode_statement_dto(self.statement, serializer);
     sse_encode_list_turn_dto(self.turns, serializer);
   }
@@ -7674,7 +7664,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_waiting_dto(WaitingDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.questionId, serializer);
-    sse_encode_String(self.by, serializer);
     sse_encode_statement_dto(self.statement, serializer);
   }
 

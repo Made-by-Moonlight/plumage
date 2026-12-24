@@ -303,10 +303,9 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
     let asked = view.questions.iter().map(|asked| {
         let question = &asked.question;
         let first = format!(
-            "  {} about {}, {} asked {} ago\n",
+            "  {} about {}, asked {} ago\n",
             question.id,
             question.item,
-            question.asked_by(),
             age_label(now, question.opening.at)
         );
         std::iter::once(Some(first))

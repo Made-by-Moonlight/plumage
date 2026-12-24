@@ -1,5 +1,5 @@
 use plumage_client_app::{AskedQuestion, QuestionsView, age_label};
-use plumage_kernel::{Question, Statement, Step, UnixMillis};
+use plumage_kernel::{Question, Stage, Statement, Step, UnixMillis};
 
 use crate::detail::{row, rows};
 use crate::markdown::plain;
@@ -45,6 +45,14 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
     all
 }
 
+fn needs(question: &Question) -> &'static str {
+    match question.stage() {
+        Stage::AwaitsPerson => "waits for your answer",
+        Stage::AwaitsPlume { .. } => "waits for more context, nothing for you to do yet",
+        Stage::Settled(_) => "settled",
+    }
+}
+
 fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
     let question = &asked.question;
     let rows = [
@@ -55,9 +63,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
     .chain(question_rows(question, now));
     let rows: String = rows.flatten().collect();
     format!(
-        "\n{}  {} asked {} ago\n{rows}",
+        "\n{}: {}, {}, asked {} ago\n{rows}",
+        asked.title.as_str(),
         question.id,
-        question.asked_by(),
+        needs(question),
         age_label(now, question.opening.at),
     )
 }
@@ -72,7 +81,7 @@ pub fn questions_text(view: &QuestionsView) -> String {
         text.push_str(&asked_text(asked, view.now));
     }
     for asked in &view.unclear {
-        text.extend(["\n", &asked.awaited_plume(), "\n"]);
+        text.extend(["\n", &asked.awaited_context(), "\n"]);
         text.push_str(&asked_text(asked, view.now));
     }
     if !view.settled.is_empty() {

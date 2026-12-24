@@ -559,12 +559,11 @@ class BoardCard extends StatelessWidget {
       CardStatus.open || CardStatus.waiting =>
         card.withdrawn ? colors.attention : colors.textMuted,
     };
-    final holderName =
-        card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final holderName = _stateName(card);
     final holderCraft = card.holderCraft;
     final holder = holderCraft == null
         ? holderName
-        : '$holderName using $holderCraft';
+        : '$holderName with $holderCraft';
     return Semantics(
       button: true,
       child: Material(
@@ -800,7 +799,7 @@ class DecisionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final card = row.card;
-    final state = card.holder ?? (card.withdrawn ? 'withdrawn' : 'unclaimed');
+    final state = _stateName(card);
     final summary = card.waitsSummary;
     return Padding(
       padding: EdgeInsets.only(left: row.depth * 20.0),
@@ -838,4 +837,11 @@ class DecisionRow extends StatelessWidget {
       ),
     );
   }
+}
+
+String _stateName(CardDto card) {
+  if (card.holder != null) {
+    return card.status == CardStatus.done ? 'done' : 'in progress';
+  }
+  return card.withdrawn ? 'withdrawn' : 'unclaimed';
 }

@@ -5,7 +5,7 @@ expression: "render(&Screen\n{\n    server: \"http://127.0.0.1:7457\", board: So
 "Board  http://127.0.0.1:7457                                                                    "
 "2 items                                                                                         "
 "Waiting on a design decision 1──────────────────────────────────────────────────────────────────"
-"◇ token-rotation  ethan-tawny asked 1 min ago                                                   "
+"◇ token-rotation  waits for your answer, asked 1 min ago                                        "
 "  Paused on: Should tokens rotate at midnight, or a day after they were made?                   "
 "                                                                                                "
 "In progress 0────────────────── Open 1────────────────────────── Done in the last day 0─────────"
