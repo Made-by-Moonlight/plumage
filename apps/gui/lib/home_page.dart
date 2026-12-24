@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:core_bridge/core_bridge.dart';
+import 'package:core_bridge/core_bridge.dart' as core show updates;
 import 'package:material_ui/material_ui.dart';
 
 import 'app_shell.dart';
@@ -11,6 +12,7 @@ import 'failures.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
 import 'settings_screen.dart';
+import 'updates.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({
@@ -216,6 +218,7 @@ class _HomePageState extends State<HomePage> {
       pricesDesk: ClientPricesDesk(client: () => client),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
+      updatesDesk: const ClientUpdatesDesk(),
       offer: StartOffer(
         server: serverHere,
         isStarting: isStarting,
@@ -481,6 +484,39 @@ class ClientPricesDesk implements PricesDesk {
       return (price: await current.setPrice(input: input), failure: null);
     } on PriceFailure catch (failure) {
       return (price: null, failure: failure);
+    }
+  }
+}
+
+class ClientUpdatesDesk implements UpdatesDesk {
+  const ClientUpdatesDesk();
+
+  @override
+  Future<UpdatesState> updates() async {
+    try {
+      return (updates: await core.updates(), failure: null);
+    } on UpdatesFailure catch (failure) {
+      return (updates: null, failure: failure.reason);
+    }
+  }
+
+  @override
+  Future<String?> turn({required bool isOn}) async {
+    try {
+      await setUpdates(isOn: isOn);
+      return null;
+    } on UpdatesFailure catch (failure) {
+      return failure.reason;
+    }
+  }
+
+  @override
+  Future<String?> restart() async {
+    try {
+      await restartApp();
+      return null;
+    } on UpdatesFailure catch (failure) {
+      return failure.reason;
     }
   }
 }

@@ -1,4 +1,5 @@
 mod stored;
+mod updates;
 
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -14,6 +15,8 @@ use plumage_kernel::{Fault, PlumeName, UnixMillis};
 use serde::Serialize;
 
 use stored::{Loaded, Stored, StoredPause, StoredRepos, StoredRoostIdentity, StoredToolchain};
+
+pub use updates::{UPDATES, UpdateFile};
 
 pub const PAUSED: &str = "_paused.json";
 pub const TOOLCHAIN: &str = "_toolchain.settings";

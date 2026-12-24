@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub mod brain;
 pub mod project;
+pub mod updates;
 
 use crate::brain_state::BrainState;
 use crate::frb_generated::StreamSink;
