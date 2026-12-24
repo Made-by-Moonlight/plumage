@@ -1,9 +1,9 @@
 use plumage_client_app::{
     OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView, age_label,
 };
-use plumage_kernel::{ChatMessage, PlumeName, ProjectId, Prose, Title, WorkId, WorkState};
+use plumage_kernel::{ChatMessage, ProjectId, Prose, Title, WorkId, WorkState};
 
-use super::{BoardClient, runtime};
+use super::{BoardClient, person, runtime};
 
 pub enum ProjectProblem {
     RuntimeUnavailable,
@@ -170,17 +170,15 @@ impl BoardClient {
         &self,
         project: &str,
         work: &str,
-        by: &str,
         text: &str,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work_id(work)?;
-        let by = PlumeName::parse(by).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
-            .block_on(self.api.say_in_project(&project, &work, &by, &text))
+            .block_on(self.api.say_in_project(&project, &work, &person(), &text))
             .map(|_said| ())
             .map_err(|error| api_failure(&error))
     }

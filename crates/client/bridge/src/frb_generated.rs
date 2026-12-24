@@ -2005,7 +2005,6 @@ fn wire__crate__api__BoardClient_say_in_project_impl(
             >>::sse_decode(&mut deserializer);
             let api_project = <String>::sse_decode(&mut deserializer);
             let api_work = <String>::sse_decode(&mut deserializer);
-            let api_by = <String>::sse_decode(&mut deserializer);
             let api_text = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
@@ -2028,7 +2027,6 @@ fn wire__crate__api__BoardClient_say_in_project_impl(
                         &*api_that_guard,
                         &api_project,
                         &api_work,
-                        &api_by,
                         &api_text,
                     )?;
                     std::result::Result::Ok(output_ok)

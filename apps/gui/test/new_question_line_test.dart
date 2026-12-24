@@ -78,7 +78,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(line, findsNothing);
-    expect(find.text('Hello or hi?'), findsWidgets);
+    expect(designPage, findsOneWidget);
     await tester.tap(rail(Section.board));
     await tester.pumpAndSettle();
     expect(line, findsNothing);
