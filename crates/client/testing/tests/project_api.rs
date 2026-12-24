@@ -3,10 +3,13 @@ mod project_api {
     use std::time::Duration;
 
     use futures_executor::block_on;
-    use plumage_client_app::{ProjectApi, ProjectApiError};
+    use plumage_client_app::{ProjectApi, ProjectApiError, Proposing};
     use plumage_client_testing::{FakeClock, FakeProjectApi};
+    use std::collections::BTreeSet;
+
     use plumage_kernel::{
-        PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
+        DraftItem, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName, Ruling,
+        Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     const LEASE: Duration = Duration::from_mins(5);
@@ -165,6 +168,7 @@ mod project_api {
             &plume("one"),
             &prose("hello"),
             None,
+            &Proposing::default(),
         ))
         .unwrap();
         assert_eq!(message.by, plume("one"));
@@ -199,6 +203,7 @@ mod project_api {
             &plume("two"),
             &prose("no"),
             None,
+            &Proposing::default(),
         ));
         match answered {
             Err(ProjectApiError::NotHeld { by }) => assert_eq!(by, Some(plume("one"))),
@@ -231,5 +236,115 @@ mod project_api {
             unknown_project,
             Err(ProjectApiError::UnknownProject)
         ));
+    }
+
+    fn proposing(repo: Option<&str>) -> Proposing {
+        Proposing {
+            ruling: Some(Ruling {
+                decided: "Plant in May.".parse().unwrap(),
+                why: prose("Frost."),
+                considered: Vec::new(),
+            }),
+            drafts: vec![DraftItem {
+                name: ItemName::parse("plant").unwrap(),
+                title: Title::parse("Plant").unwrap(),
+                decision: "alpha-d0".parse().unwrap(),
+                tags: BTreeSet::new(),
+                outcome: Outcome::parse("Planted.").unwrap(),
+                why: None,
+                repo: repo.map(|raw| RepoName::parse(raw).unwrap()),
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                reads: BTreeSet::new(),
+                needs: BTreeSet::new(),
+                issues: BTreeSet::new(),
+                priority: false,
+            }],
+        }
+    }
+
+    fn held_and_answered(
+        api: &FakeProjectApi,
+        proposing: &Proposing,
+    ) -> Result<(), ProjectApiError> {
+        block_on(api.say_in_project(
+            &project(),
+            Some(&work("alpha")),
+            &plume("sam"),
+            &prose("hi"),
+        ))
+        .unwrap();
+        block_on(api.take_chat_reply(&plume("one")))
+            .unwrap()
+            .unwrap();
+        block_on(api.answer_chat_reply(
+            &project(),
+            &work("alpha"),
+            &plume("one"),
+            &prose("ok"),
+            None,
+            proposing,
+        ))
+        .map(|_| ())
+    }
+
+    #[test]
+    fn a_proposal_is_accepted_once_and_discarded_never_after() {
+        let (_, api) = served();
+        held_and_answered(&api, &proposing(Some("garden"))).unwrap();
+        let view = block_on(api.read_project(&project(), Some(&work("alpha")), false)).unwrap();
+        let proposal = view.ideas[0].proposals[0].clone();
+        assert_eq!(proposal.drafts[0].decision.to_string(), "alpha-d1");
+        let accepted =
+            block_on(api.accept_chat_proposal(&project(), &proposal.id, &plume("sam"))).unwrap();
+        assert_eq!(accepted.items, vec![ItemName::parse("plant").unwrap()]);
+        let again =
+            block_on(api.accept_chat_proposal(&project(), &proposal.id, &plume("sam"))).unwrap();
+        assert_eq!(again.items.len(), 0);
+        let discarded =
+            block_on(api.discard_chat_proposal(&project(), &proposal.id, &plume("sam")));
+        assert!(matches!(
+            discarded,
+            Err(ProjectApiError::ProposalHandled { accepted: true, .. })
+        ));
+    }
+
+    #[test]
+    fn a_discarded_proposal_cannot_be_accepted_and_unknowns_are_named() {
+        let (_, api) = served();
+        held_and_answered(&api, &proposing(Some("garden"))).unwrap();
+        let view = block_on(api.read_project(&project(), Some(&work("alpha")), false)).unwrap();
+        let id = view.ideas[0].proposals[0].id.clone();
+        block_on(api.discard_chat_proposal(&project(), &id, &plume("sam"))).unwrap();
+        let accepted = block_on(api.accept_chat_proposal(&project(), &id, &plume("sam")));
+        assert!(matches!(
+            accepted,
+            Err(ProjectApiError::ProposalHandled {
+                accepted: false,
+                ..
+            })
+        ));
+        let missing = "alpha-p9".parse().unwrap();
+        let none = block_on(api.accept_chat_proposal(&project(), &missing, &plume("sam")));
+        assert!(matches!(none, Err(ProjectApiError::ProposalNotFound)));
+        let elsewhere = "gamma-p1".parse().unwrap();
+        let unknown = block_on(api.accept_chat_proposal(&project(), &elsewhere, &plume("sam")));
+        assert!(matches!(unknown, Err(ProjectApiError::UnknownWork)));
+    }
+
+    #[test]
+    fn a_draft_without_a_repo_or_a_known_decision_is_refused() {
+        let (_, api) = served();
+        let no_repo = held_and_answered(&api, &proposing(None));
+        assert!(matches!(no_repo, Err(ProjectApiError::ProposalRefused(_))));
+        let mut unknown = proposing(Some("garden"));
+        unknown.ruling = None;
+        let refused = held_and_answered(&api, &unknown);
+        assert!(matches!(refused, Err(ProjectApiError::ProposalRefused(_))));
+        let mut twice = proposing(Some("garden"));
+        twice.drafts.push(twice.drafts[0].clone());
+        let refused = held_and_answered(&api, &twice);
+        assert!(matches!(refused, Err(ProjectApiError::ProposalRefused(_))));
     }
 }

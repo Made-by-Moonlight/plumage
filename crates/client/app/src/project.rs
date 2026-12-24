@@ -2,8 +2,8 @@ use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Decision, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose,
-    Question, Title, UnixMillis, Work, WorkId,
+    ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
+    ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -22,6 +22,25 @@ pub struct ProjectView {
     pub open: Vec<OpenWork>,
     /// Oldest first; of one piece of work when the view was filtered by it.
     pub messages: Vec<ChatMessage>,
+    /// The decisions, proposals and sent items of each piece of work that has any.
+    pub ideas: Vec<WorkIdeas>,
+}
+
+/// What a designer proposes in an answer in a work's chat, for a person to accept.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Proposing {
+    pub ruling: Option<Ruling>,
+    /// With a ruling, each carries it out whatever decision it names.
+    pub drafts: Vec<DraftItem>,
+}
+
+/// What accepting a proposal did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    /// The decision it recorded. None if it proposed none, or an earlier accept recorded it.
+    pub decision: Option<Decision>,
+    /// The items it put on the board; none if an earlier accept already had.
+    pub items: Vec<ItemName>,
 }
 
 /// A project with the work of it that is not done.
@@ -82,6 +101,13 @@ pub enum ProjectApiError {
     UnknownProject,
     #[error("the project has no work with this id")]
     UnknownWork,
+    #[error("the work has no proposal with this id")]
+    ProposalNotFound,
+    #[error("{by} already {} this proposal", if *.accepted { "took" } else { "put aside" })]
+    ProposalHandled { by: PlumeName, accepted: bool },
+    /// Something in the proposal has to change: a name on the board, an unknown need, no repo.
+    #[error("the proposal was refused: {0}")]
+    ProposalRefused(String),
     #[error("others kept writing in the chat; try again")]
     Contended,
     #[error("the work is not held by this designer: {}", .by.as_ref().map_or_else(|| "nobody holds it".to_owned(), |by| format!("{by} answers in it")))]
@@ -186,7 +212,7 @@ pub trait ProjectApi: Send + Sync {
 
     /// The designer that holds the work answers in its chat, which clears the mark that the work
     /// waits for the designer. Unfiled work is first filed as `filing` says, and the answer goes
-    /// there.
+    /// there. What it proposes is kept for a person to accept.
     fn answer_chat_reply(
         &self,
         project: &ProjectId,
@@ -194,7 +220,25 @@ pub trait ProjectApi: Send + Sync {
         plume: &PlumeName,
         text: &Prose,
         filing: Option<&ChatFiling>,
+        proposing: &Proposing,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
+
+    /// A person takes what a designer proposed: its decision is recorded under their name and its
+    /// drafts go on the board linked to it, all or none. Taking it again changes nothing.
+    fn accept_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Accepted, ProjectApiError>> + Send;
+
+    /// A person puts aside what a designer proposed. Doing it again changes nothing.
+    fn discard_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// What a designer needs to answer in one piece of work, without taking it.
     fn read_work_brief(
