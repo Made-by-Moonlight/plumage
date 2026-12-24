@@ -144,7 +144,7 @@ mod project_chat {
                 store,
                 clock: &clock(),
             }
-            .run(project, &work_id(work), &plume(), &prose(text)),
+            .run(project, Some(&work_id(work)), &plume(), &prose(text)),
         )
         .unwrap();
     }
@@ -171,7 +171,8 @@ mod project_chat {
             clock: &clock(),
         };
 
-        let said = block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("hello"))).unwrap();
+        let said =
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("hello"))).unwrap();
 
         assert_eq!(said.at, UnixMillis::new(10));
         assert_eq!(
@@ -179,16 +180,21 @@ mod project_chat {
             vec![said]
         );
         assert!(matches!(
-            block_on(say_in.run(&id, &work_id("gui"), &plume(), &prose("x"))),
+            block_on(say_in.run(&id, Some(&work_id("gui")), &plume(), &prose("x"))),
             Err(SayInProjectError::UnknownWork)
         ));
         assert!(matches!(
-            block_on(say_in.run(&project("other"), &work_id("store"), &plume(), &prose("x"))),
+            block_on(say_in.run(
+                &project("other"),
+                Some(&work_id("store")),
+                &plume(),
+                &prose("x")
+            )),
             Err(SayInProjectError::UnknownProject)
         ));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("x"))),
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
             Err(SayInProjectError::Unavailable(_))
         ));
     }
@@ -373,11 +379,11 @@ mod project_chat {
         };
 
         assert!(matches!(
-            block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("x"))),
+            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
             Err(SayInProjectError::Archived)
         ));
         block_on(RestoreWork { store: &store }.run(&id, &[work_id("store")])).unwrap();
-        block_on(say_in.run(&id, &work_id("store"), &plume(), &prose("x"))).unwrap();
+        block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))).unwrap();
     }
 
     fn decide(store: &InMemoryItemStore, work: &str, why: &str) {

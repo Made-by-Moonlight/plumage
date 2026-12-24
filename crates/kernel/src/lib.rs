@@ -38,7 +38,7 @@ pub use name::{
 };
 pub use phase::{Phase, StatusSource};
 pub use presence::{PlumePresence, PlumeRole};
-pub use project::{ChatMessage, Project, Work, WorkState};
+pub use project::{ChatFiling, ChatMessage, Project, Work, WorkState};
 pub use question::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;

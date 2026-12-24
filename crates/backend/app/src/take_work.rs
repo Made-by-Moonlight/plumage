@@ -32,7 +32,7 @@ pub struct WorkBrief {
     pub items: Vec<FeatureItem>,
     /// The questions about those items that are not settled, and the one the work waits on.
     pub questions: Vec<Question>,
-    /// In the order the work was added.
+    /// In the order the work was added, leaving out work that keeps a message not filed yet.
     pub others: Vec<OtherWork>,
 }
 
@@ -167,7 +167,12 @@ pub(crate) async fn work_brief<S: ChatStore + ItemStore + ThreadStore>(
     }
     let others = siblings
         .iter()
-        .filter(|other| other.id != work.id && other.state == WorkState::Open && !other.archived)
+        .filter(|other| {
+            other.id != work.id
+                && !other.id.is_unfiled()
+                && other.state == WorkState::Open
+                && !other.archived
+        })
         .map(|other| OtherWork {
             id: other.id.clone(),
             label: other.label.clone(),

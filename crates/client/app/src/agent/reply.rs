@@ -49,6 +49,12 @@ pub enum WriteReplyError {
     /// In a work's chat the designer answers in words only.
     #[error("a chat answer is text only: leave out the ruling, drafts, threads and repos")]
     OnlyText,
+    /// A message written without naming work has to be filed under the work it is about.
+    #[error("say which work the message goes under")]
+    Unfiled,
+    /// Only a message written without naming work is filed by the designer.
+    #[error("this work's messages are filed already")]
+    Filed,
     /// Sending the same again may work.
     #[error("the reply was not written")]
     NotWritten(#[source] DesignApiError),

@@ -43,3 +43,12 @@ pub struct ChatMessage {
     pub at: UnixMillis,
     pub text: Prose,
 }
+
+/// Where the designer files a message that a person wrote without naming work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatFiling {
+    /// Under open work of the project that it is about.
+    Into(WorkId),
+    /// Under new work with this label, named from it.
+    New(Title),
+}

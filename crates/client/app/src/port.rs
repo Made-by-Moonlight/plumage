@@ -5,11 +5,11 @@ use plumage_client_domain::{
     AskedQuestion, Brief, Card, CheckRun, ItemDetail, Links, MoneyError, ThreadView, parse_dollars,
 };
 use plumage_kernel::{
-    AnswerText, BranchName, CommitId, Craft, Decision, DecisionId, DesignerSeen, DraftItem,
-    DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName, PlumePresence,
-    ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark,
-    RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling, ThreadId, Title,
-    TokenUsage, UnixMillis, Verdict,
+    AnswerText, BranchName, ChatFiling, CommitId, Craft, Decision, DecisionId, DesignerSeen,
+    DraftItem, DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName,
+    PlumePresence, ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId,
+    ReleaseReason, Remark, RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling,
+    ThreadId, Title, TokenUsage, UnixMillis, Verdict,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -809,6 +809,9 @@ pub struct Reply {
     pub threads: Vec<ProposedThread>,
     /// Repos its roost does not hold that the work lives in, added once a person accepts.
     pub repos: Vec<ProposedRepo>,
+    /// Only in a project's chat, for a message a person wrote without naming work: the work it
+    /// goes under, where the answer is written.
+    pub filing: Option<ChatFiling>,
 }
 
 /// The design threads as a designer plume sees them: the one reply it writes, held on a lease.

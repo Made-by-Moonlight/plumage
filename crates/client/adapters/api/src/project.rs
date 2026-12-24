@@ -3,8 +3,8 @@ use plumage_client_app::{
     ProjectView, WorkBrief,
 };
 use plumage_kernel::{
-    ChatMessage, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work,
-    WorkId, WorkState,
+    ChatFiling, ChatMessage, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Title,
+    UnixMillis, Work, WorkId, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -169,7 +169,7 @@ impl ProjectApi for GrpcBoardApi {
     async fn say_in_project(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         said: &Prose,
     ) -> Result<ChatMessage, ProjectApiError> {
@@ -178,7 +178,7 @@ impl ProjectApi for GrpcBoardApi {
             .clone()
             .say_in_project(pb::SayInProjectRequest {
                 project: project.to_string(),
-                work: work.to_string(),
+                work: work.map(ToString::to_string).unwrap_or_default(),
                 by: by.to_string(),
                 text: said.to_string(),
             })
@@ -337,7 +337,16 @@ impl ProjectApi for GrpcBoardApi {
         work: &WorkId,
         plume: &PlumeName,
         text: &Prose,
+        filing: Option<&ChatFiling>,
     ) -> Result<ChatMessage, ProjectApiError> {
+        let file_under = filing.map(|filing| match filing {
+            ChatFiling::Into(work) => {
+                pb::answer_chat_reply_request::FileUnder::Into(work.to_string())
+            }
+            ChatFiling::New(label) => {
+                pb::answer_chat_reply_request::FileUnder::NewWork(label.as_str().to_owned())
+            }
+        });
         let response = self
             .project
             .clone()
@@ -346,6 +355,7 @@ impl ProjectApi for GrpcBoardApi {
                 work: work.to_string(),
                 plume: plume.to_string(),
                 text: text.to_string(),
+                file_under,
             })
             .await
             .map_err(into_project_error)?
