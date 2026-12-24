@@ -16,6 +16,7 @@ fn judges(verdict: Verdict) -> FakeAgent {
         summary: prose("Seen it."),
         verdict: Some(verdict),
         commit: None,
+        evidence: None,
     });
     agent([WHOAMI, judge])
 }
@@ -25,7 +26,7 @@ impl World {
         let commit = self
             .0
             .workspaces
-            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+            .push_beside_default(&repo(), "elsewhere", "feature", "done")
             .unwrap();
         let barn = plume("barn");
         let submission = Submission {
@@ -37,6 +38,24 @@ impl World {
         self.0.board.finish(&name("a"));
         self.0.forge.push(&branch(), &commit);
         self.0.forge.report_ci(&commit, CiState::Passed);
+        self.add_verification("verify-a", Some("a"));
+        commit
+    }
+
+    fn delivered_by_default_branch(&self) -> CommitId {
+        let commit = self
+            .0
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+            .unwrap();
+        let barn = plume("barn");
+        let submission = Submission {
+            summary: prose("The parts did it."),
+            final_commit: Some(commit.clone()),
+        };
+        block_on(self.0.board.claim(&name("a"), &barn)).unwrap();
+        block_on(self.0.board.submit(&name("a"), &barn, &submission)).unwrap();
+        self.0.board.finish(&name("a"));
         self.add_verification("verify-a", Some("a"));
         commit
     }
@@ -61,6 +80,30 @@ fn work_a_verifier_passed_is_merged_by_rebase_exactly_as_verified() {
     assert_eq!(merges[0].method, MergeMethod::Rebase);
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn work_the_default_branch_already_delivered_is_finished_when_verified_without_a_merge() {
+    let world = World::with_item("a");
+    world.delivered_by_default_branch();
+
+    let status = world.verify_with(Verdict::Pass);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.0.forge.pulls().len(), 0);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn work_the_default_branch_already_delivered_is_not_finished_when_it_fails_verification() {
+    let world = World::with_item("a");
+    world.delivered_by_default_branch();
+
+    world.verify_with(Verdict::Fail);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
 }
 
 #[test]
@@ -181,13 +224,22 @@ fn checks_that_have_not_finished_hold_the_merge_until_they_have() {
     assert!(matches!(world.record().duty, Duty::Merging { .. }));
 }
 
-fn behind_until_updated(world: &World) -> CommitId {
-    world.built_by_someone_else();
-    let updated = world
+fn brought_up_to_date(world: &World, head: &CommitId, text: &str) -> CommitId {
+    let main = world
         .0
         .workspaces
-        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated")
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "main-moved", text)
         .unwrap();
+    world
+        .0
+        .workspaces
+        .push_onto(&repo(), "elsewhere", &[head.clone(), main], "feature", text)
+        .unwrap()
+}
+
+fn behind_until_updated(world: &World) -> CommitId {
+    let built = world.built_by_someone_else();
+    let updated = brought_up_to_date(world, &built, "updated");
     world.0.forge.fall_behind_on_next_merge(&updated);
     updated
 }
@@ -223,11 +275,7 @@ fn a_branch_that_was_behind_is_merged_at_its_updated_head_once_its_checks_pass()
 fn a_branch_that_falls_behind_twice_is_still_merged_at_its_last_head() {
     let world = World::with_item("a");
     let first = behind_until_updated(&world);
-    let second = world
-        .0
-        .workspaces
-        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated again")
-        .unwrap();
+    let second = brought_up_to_date(&world, &first, "updated again");
     world.0.forge.fall_behind_on_next_merge(&second);
     world.0.forge.report_ci(&first, CiState::Passed);
     world.0.forge.report_ci(&second, CiState::Passed);
@@ -457,12 +505,8 @@ fn verified_work_of_a_repo_without_ci_is_merged() {
 #[test]
 fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_checks_pass() {
     let world = World::with_item("a");
-    world.built_by_someone_else();
-    let updated = world
-        .0
-        .workspaces
-        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "main moved")
-        .unwrap();
+    let built = world.built_by_someone_else();
+    let updated = brought_up_to_date(&world, &built, "main moved");
     world.0.forge.push(&branch(), &updated);
 
     world.verify_with(Verdict::Pass);
@@ -577,12 +621,8 @@ fn a_branch_that_keeps_changing_is_verified_again_only_so_often_and_then_left_fo
 #[test]
 fn a_branch_that_moved_while_it_was_being_merged_is_merged_at_its_new_head_without_a_person() {
     let world = World::with_item("a");
-    world.built_by_someone_else();
-    let updated = world
-        .0
-        .workspaces
-        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated")
-        .unwrap();
+    let built = world.built_by_someone_else();
+    let updated = brought_up_to_date(&world, &built, "updated");
     world.0.forge.move_branch_before_next_merge(&updated);
     world.0.forge.report_ci(&updated, CiState::Passed);
 

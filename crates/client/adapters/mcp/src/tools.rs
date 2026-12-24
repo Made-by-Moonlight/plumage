@@ -111,6 +111,7 @@ struct SubmitArguments {
     summary: String,
     verdict: Option<VerdictArgument>,
     commit: Option<String>,
+    evidence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -433,8 +434,10 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
                 summary,
                 verdict,
                 commit,
+                evidence,
             } = read(arguments)?;
             Ok(AgentCall::Submit {
+                evidence: optional("evidence", evidence)?,
                 summary: prose("summary", &summary)?,
                 verdict: verdict.map(|verdict| match verdict {
                     VerdictArgument::Pass => Verdict::Pass,
@@ -624,6 +627,12 @@ fn submit_tool() -> Tool {
                 "commit",
                 "Builder only, for files you could not commit yourself: the subject line of \
                      the commit Plumage makes of them, worded as this repo words its commits.",
+            ),
+            (
+                "evidence",
+                "Builder only, when the default branch already makes the outcome true and you \
+                     changed nothing: how you know, point by point. Without it, work that \
+                     changes nothing is refused.",
             ),
         ],
     )
@@ -1371,6 +1380,25 @@ mod tests {
         ] {
             let call = parse("submit", object(arguments)).unwrap();
             assert!(matches!(call, AgentCall::Submit { verdict, .. } if verdict == expected));
+        }
+    }
+
+    #[test]
+    fn evidence_is_read_from_its_own_field_and_blank_evidence_is_none() {
+        for (arguments, expected) in [
+            (json!({"summary": "x"}), None),
+            (json!({"summary": "x", "evidence": "  "}), None),
+            (
+                json!({"summary": "x", "evidence": "Merged."}),
+                Some("Merged."),
+            ),
+        ] {
+            let call = parse("submit", object(arguments)).unwrap();
+            assert!(matches!(
+                call,
+                AgentCall::Submit { evidence, .. }
+                    if evidence.as_ref().map(plumage_kernel::Prose::as_str) == expected
+            ));
         }
     }
 

@@ -298,3 +298,20 @@ async fn a_head_the_forge_made_after_two_updates_is_still_an_update_of_the_first
 
     assert!(matches!(only, Ok(true)), "{only:?}");
 }
+
+#[tokio::test]
+async fn a_commit_is_on_the_default_branch_only_where_the_default_branch_holds_it() {
+    let bench = Bench::new();
+    let beside = published_work(&bench).await;
+    let tip = CommitId::parse(&git(&bench.remote(), &["rev-parse", "refs/heads/main"])).unwrap();
+
+    let beside_changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &beside)
+        .await
+        .unwrap();
+    let tip_changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &tip)
+        .await
+        .unwrap();
+
+    assert!(!beside_changes.on_default);
+    assert!(tip_changes.on_default);
+}

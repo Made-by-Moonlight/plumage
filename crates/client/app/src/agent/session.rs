@@ -1268,7 +1268,33 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary, subject).await,
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, None).await,
+        }
+    }
+
+    /// Like [`submit`](Self::submit), and a builder may add the evidence that the default branch
+    /// already makes the item's outcome true. Work that changes nothing is handed in with it, as
+    /// the default branch's latest commit, and is checked and verified there like any other work.
+    /// Without it, work that changes nothing is refused.
+    pub async fn submit_or_deliver(
+        &mut self,
+        summary: Prose,
+        verdict: Option<Verdict>,
+        subject: Option<&Line>,
+        evidence: Option<Prose>,
+    ) -> Result<(), SubmitWorkError> {
+        let Some(evidence) = evidence else {
+            return self.submit(summary, verdict, subject).await;
+        };
+        let assignment = self.assignment().map_err(|missing| match missing {
+            NoItem::Yet => SubmitWorkError::NoItemYet,
+            NoItem::Anymore => SubmitWorkError::SessionOver,
+        })?;
+        let item = assignment.item.card.name.clone();
+        match (&assignment.job, verdict) {
+            (Job::Verify { .. }, verdict) => self.submit(summary, verdict, subject).await,
+            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, Some(evidence)).await,
         }
     }
 
@@ -1277,6 +1303,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         item: ItemName,
         summary: Prose,
         subject: Option<&Line>,
+        evidence: Option<Prose>,
     ) -> Result<(), SubmitWorkError> {
         let captured = self.workspaces.save_submitted(&self.place(), subject).await;
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
@@ -1298,12 +1325,18 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             Some(_) | None => {}
         }
-        if reach.default.is_some() && reach.own.is_empty() {
-            return Err(SubmitWorkError::NothingChanged);
-        }
+        let (summary, final_commit) = match (reach.default, reach.own.is_empty(), evidence) {
+            (Some(default), true, Some(evidence)) => {
+                (Prose::delivered_by_main(&summary, &evidence), Some(default))
+            }
+            (Some(_), true, None) => return Err(SubmitWorkError::NothingChanged),
+            (Some(_) | None, false, Some(_) | None) | (None, true, Some(_) | None) => {
+                (summary, captured.commit)
+            }
+        };
         let submission = Submission {
             summary: summary.clone(),
-            final_commit: captured.commit,
+            final_commit,
         };
         let submitted = BoardActions { api: &self.board }
             .submit(&item, &self.seat.plume, &submission)

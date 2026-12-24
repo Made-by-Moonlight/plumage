@@ -31,6 +31,9 @@ impl<P: RoostPorts> Keeper<P> {
     ) -> Result<Ready, Trouble> {
         let repo = self.source(&self.repo_of(item).await?)?;
         let name = &item.card.name;
+        if self.is_on_default(&repo, commit).await? {
+            return Ok(Ready::Yes(Some(commit.clone())));
+        }
         let pull = if item.brief.verify.after_merge() {
             let branch = BranchName::for_item(name);
             let title = self.pull_title(&repo, item, commit).await?;
@@ -120,6 +123,20 @@ impl<P: RoostPorts> Keeper<P> {
             CiState::Failed => Ok(Ready::Blocked(
                 self.failed_again(&repo, commit, pull.number).await,
             )),
+        }
+    }
+
+    /// Whether the commit is already part of the default branch, as work is that the default
+    /// branch already delivered. There is nothing to open a pull request for or to merge.
+    pub(super) async fn is_on_default(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<bool, Trouble> {
+        match self.ports.workspaces().changes(repo, commit).await {
+            Ok(changes) => Ok(changes.on_default),
+            Err(MergeabilityError::UnknownCommit(_)) => Ok(false),
+            Err(error) => Err(merging(error)),
         }
     }
 

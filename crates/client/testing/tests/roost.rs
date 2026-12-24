@@ -89,6 +89,7 @@ mod roost {
             summary: prose("Done."),
             verdict: None,
             commit: None,
+            evidence: None,
         })
     }
 
@@ -559,6 +560,7 @@ mod roost {
             summary: prose("Seen it."),
             verdict: Some(Verdict::Pass),
             commit: None,
+            evidence: None,
         });
         agent([WHOAMI, verdict])
     }
@@ -744,6 +746,7 @@ mod roost {
                 summary: prose("Seen it."),
                 verdict: Some(verdict),
                 commit: None,
+                evidence: None,
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([
