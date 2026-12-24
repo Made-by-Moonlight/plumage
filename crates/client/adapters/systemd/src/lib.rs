@@ -136,6 +136,12 @@ impl ServiceManager for SystemdUnits {
             ),
         }
     }
+
+    async fn restart(&self, program: Program) -> Result<(), ServiceError> {
+        let unit = self.needed(program)?;
+        let options = ["restart", "--no-block"];
+        self.ask(&options, unit.name.as_ref()).await.map(|_| ())
+    }
 }
 
 #[cfg(test)]

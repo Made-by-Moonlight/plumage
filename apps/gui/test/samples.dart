@@ -12,6 +12,7 @@ import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/settings_screen.dart';
+import 'package:plumage_gui/updates.dart';
 
 const waitingCard = CardDto(
   name: 'greeting',
@@ -184,6 +185,7 @@ PlumageApp app({
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
   BrainDesk? brainDesk,
+  UpdatesDesk? updatesDesk,
   PlumageColors colors = PlumageColors.night,
   ServerHere server = ServerHere.unknown,
   bool isStarting = false,
@@ -207,6 +209,7 @@ PlumageApp app({
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
+    updatesDesk: updatesDesk,
     offer: StartOffer(
       server: server,
       isStarting: isStarting,
@@ -1795,3 +1798,34 @@ ThreadDto rotateThread() => const ThreadDto(
   designing: DesigningKind.off,
   openProposals: [],
 );
+
+class FakeUpdatesDesk implements UpdatesDesk {
+  FakeUpdatesDesk({this.isOn = true, this.last, this.restartWords});
+
+  bool isOn;
+  String? last;
+  String? restartWords;
+  String? refusal;
+  int restarts = 0;
+
+  @override
+  Future<UpdatesState> updates() async => (
+    updates: UpdatesDto(isOn: isOn, last: last, restart: restartWords),
+    failure: null,
+  );
+
+  @override
+  Future<String?> turn({required bool isOn}) async {
+    if (refusal != null) {
+      return refusal;
+    }
+    this.isOn = isOn;
+    return null;
+  }
+
+  @override
+  Future<String?> restart() async {
+    restarts += 1;
+    return refusal;
+  }
+}

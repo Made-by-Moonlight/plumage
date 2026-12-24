@@ -14,6 +14,7 @@ mod roost_control;
 mod roost_ports;
 mod sandbox;
 mod services;
+mod updates;
 pub mod workspace_contract;
 mod workspaces;
 
@@ -31,6 +32,7 @@ pub use roost_control::FakeRoostControl;
 pub use roost_ports::{FakeRoostPorts, LEASE};
 pub use sandbox::FakeSandbox;
 pub use services::FakeServices;
+pub use updates::{FakeBoardBackup, FakePackages, FakeUpdateNotes};
 pub use workspaces::FakeWorkspaces;
 
 #[derive(Debug, thiserror::Error)]
