@@ -12,9 +12,9 @@ mod chat_ideas {
     use plumage_backend_domain::{ChatProposed, DefaultChecks, Lease, ProposeError};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        ChatProposal, DecisionId, DraftItem, FeatureItemState, ItemName, Line, Outcome, PlumeName,
-        Project, ProjectId, ProposalId, Prose, RepoName, Ruling, ThreadId, Title, UnixMillis, Work,
-        WorkId, WorkState,
+        ChatFiling, ChatProposal, DecisionId, DraftItem, FeatureItemState, ItemName, Line, Outcome,
+        PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, Ruling, ThreadId, Title,
+        UnixMillis, Work, WorkId, WorkState,
     };
 
     const LEASE: Lease = Lease {
@@ -236,6 +236,139 @@ mod chat_ideas {
                 .iter()
                 .all(|message| message.by != wren())
         );
+    }
+
+    #[test]
+    fn an_answer_that_files_and_proposes_badly_leaves_the_unfiled_work_as_it_was() {
+        let store = stocked();
+        let unfiled = block_on(
+            SayInProject {
+                store: &store,
+                clock: &clock(5),
+            }
+            .run(
+                &project(),
+                None,
+                &ethan(),
+                &Prose::parse("Rotate daily?").unwrap(),
+            ),
+        )
+        .unwrap()
+        .work;
+        block_on(
+            TakeWork {
+                store: &store,
+                clock: &clock(6),
+                lease: &LEASE,
+            }
+            .run(&wren()),
+        )
+        .unwrap()
+        .unwrap();
+        let ghost = ChatProposed {
+            ruling: None,
+            drafts: vec![draft("rotate", &[])],
+        };
+        let answer = |filing: &ChatFiling| {
+            block_on(
+                AnswerInChat {
+                    store: &store,
+                    clock: &clock(7),
+                }
+                .run(
+                    &wren(),
+                    &project(),
+                    &unfiled,
+                    &Prose::parse("Yes.").unwrap(),
+                    Some(filing),
+                    Some(&ghost),
+                ),
+            )
+        };
+        let new = ChatFiling::New(Title::parse("Dark mode").unwrap());
+        let into = ChatFiling::Into(work());
+        for filing in [&new, &into] {
+            assert!(matches!(
+                answer(filing),
+                Err(AnswerInChatError::BadProposal(
+                    ProposeError::UnknownDecision(_)
+                ))
+            ));
+        }
+        let ids: Vec<WorkId> = block_on(store.project_work(&project()))
+            .unwrap()
+            .into_iter()
+            .map(|found| found.id)
+            .collect();
+        assert_eq!(ids, vec![work(), unfiled.clone()]);
+        assert_eq!(
+            block_on(store.chat_messages(&project(), Some(&unfiled)))
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn an_item_reads_the_decision_of_the_project_that_sent_it_when_two_share_a_work_id() {
+        let store = stocked();
+        let earlier = ProjectId::parse("aardvark").unwrap();
+        block_on(store.add_project(&Project {
+            id: earlier.clone(),
+            title: Title::parse("Aardvark").unwrap(),
+            created_at: UnixMillis::new(1),
+        }))
+        .unwrap();
+        block_on(store.add_work(&Work {
+            id: work(),
+            project: earlier.clone(),
+            label: Title::parse("Tokens").unwrap(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: None,
+        }))
+        .unwrap();
+        let other_ruling = Ruling {
+            decided: Line::parse("Tokens never expire").unwrap(),
+            why: Prose::parse("Simplicity.").unwrap(),
+            considered: Vec::new(),
+        };
+        block_on(store.write_ideas(
+            &earlier,
+            &work(),
+            &IdeasWrite::Propose(ChatProposal {
+                id: proposal_id(1),
+                by: wren(),
+                at: UnixMillis::new(4),
+                ruling: Some(other_ruling.clone()),
+                drafts: Vec::new(),
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        block_on(
+            AcceptChatProposal {
+                store: &store,
+                clock: &clock(8),
+                default_checks: &DefaultChecks::default(),
+            }
+            .run(&earlier, &proposal_id(1), &ethan()),
+        )
+        .unwrap();
+        answer_proposing(&store, 10, &proposed(vec![draft("rotate", &[])])).unwrap();
+        accept(&store, &proposal_id(1)).unwrap();
+        let seen = block_on(
+            GetItem {
+                store: &store,
+                clock: &clock(70),
+            }
+            .run(&name("rotate")),
+        )
+        .unwrap();
+        assert_eq!(seen.decision.unwrap().ruling().decided, ruling().decided);
+        assert_ne!(ruling().decided, other_ruling.decided);
     }
 
     #[test]
