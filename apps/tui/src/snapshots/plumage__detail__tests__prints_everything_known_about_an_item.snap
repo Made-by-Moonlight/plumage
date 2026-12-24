@@ -41,7 +41,7 @@ Decided in design thread token-lives
   answers        token-rotation-q1
 
 Questions
-  token-rotation-q1, asked 1 min ago
+  token-rotation-q1, asked 1 min ago; settled
   question       Should tokens rotate at midnight,
                  or a day after they were made?
   matters        It decides when people are signed out.

@@ -43,10 +43,10 @@ fn local_midnight(now: UnixMillis) -> UnixMillis {
 }
 
 fn waiting_for_person(board: &BoardView) -> Vec<Title> {
-    let columns = std::iter::once(&board.waiting).chain(&board.columns);
-    columns
-        .flat_map(|column| &column.cards)
-        .filter(|card| card.needs_person)
+    board
+        .waiting
+        .cards
+        .iter()
         .map(|card| card.title.clone())
         .collect()
 }
@@ -120,10 +120,11 @@ fn plumes_text(
         let notices = plume.notices.iter();
         lines.extend(notices.map(|notice| format!("    note: {notice}")));
     }
-    let every_plume_idle = roost
-        .plumes
-        .iter()
-        .all(|plume| matches!(plume.doing, Doing::Idle));
+    let every_plume_idle = !roost.plumes.is_empty()
+        && roost
+            .plumes
+            .iter()
+            .all(|plume| matches!(plume.doing, Doing::Idle));
     if every_plume_idle && !waiting.is_empty() {
         let titles: Vec<&str> = waiting.iter().map(Title::as_str).collect();
         lines.push(format!(

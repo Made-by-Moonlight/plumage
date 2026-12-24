@@ -24,6 +24,8 @@ pub struct PlumeRow {
     pub activity: PlumeActivity,
     pub doing: String,
     pub running_on: Option<String>,
+    /// Whether the plume is waiting for work, not stopped, paused or busy.
+    pub awaiting_work: bool,
     /// What this plume spent since local midnight, or `None` when costs could not be loaded.
     pub today: Option<ItemCost>,
 }
@@ -63,6 +65,7 @@ impl PlumesView {
                     activity: PlumeActivity::Idle,
                     doing: "not running".to_owned(),
                     running_on: None,
+                    awaiting_work: false,
                     today: Some(*cost),
                 });
             }
@@ -84,13 +87,13 @@ impl PlumesView {
             .iter_mut()
             .filter(|row| row.running_on.is_some())
             .collect();
-        if local.is_empty() || local.iter().any(|row| row.activity != PlumeActivity::Idle) {
+        if local.is_empty() || local.iter().any(|row| !row.awaiting_work) {
             return;
         }
-        let columns = std::iter::once(&board.waiting).chain(&board.columns);
-        let titles: Vec<&str> = columns
-            .flat_map(|column| &column.cards)
-            .filter(|card| card.needs_person)
+        let titles: Vec<&str> = board
+            .waiting
+            .cards
+            .iter()
             .map(|card| card.title.as_str())
             .collect();
         if titles.is_empty() {
@@ -146,6 +149,7 @@ fn from_roost(
         activity: activity_of(&status.doing),
         doing: status.doing.short_words(now),
         running_on: Some(status.harness.clone()),
+        awaiting_work: matches!(status.doing, Doing::Idle),
         today: costs.map(|by_plume| by_plume.get(&status.plume).copied().unwrap_or_default()),
     }
 }
@@ -164,6 +168,7 @@ fn from_presence(
             age_label(now, seen.asked_at)
         ),
         running_on: None,
+        awaiting_work: false,
         today: costs.map(|by_plume| by_plume.get(&seen.plume).copied().unwrap_or_default()),
     }
 }

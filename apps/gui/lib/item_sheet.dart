@@ -522,10 +522,9 @@ class ItemHeading extends StatelessWidget {
               child: Semantics(
                 header: true,
                 child: Text(
-                  name,
+                  shown?.title ?? name,
                   style: TextStyle(
                     color: colors.text,
-                    fontFamily: 'monospace',
                     fontWeight: FontWeight.w600,
                     fontSize: 16,
                   ),
@@ -536,7 +535,14 @@ class ItemHeading extends StatelessWidget {
         ),
         if (shown != null) ...[
           const SizedBox(height: 4),
-          Text(shown.title, style: TextStyle(color: colors.text2)),
+          Text(
+            name,
+            style: TextStyle(
+              color: colors.text2,
+              fontFamily: 'monospace',
+              fontSize: 13,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             shown.state,

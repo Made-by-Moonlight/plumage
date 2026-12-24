@@ -8,7 +8,7 @@ use plumage_kernel::{ItemEdit, UnixMillis};
 use crate::commands::field_word;
 
 use crate::design::decision_text;
-use crate::questions::question_rows;
+use crate::questions::{needs, question_rows};
 
 fn section(heading: &str, rows: impl IntoIterator<Item = Option<String>>) -> String {
     let body: String = rows.into_iter().flatten().collect();
@@ -170,9 +170,10 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Questions",
             questions.iter().flat_map(|question| {
                 let asked = format!(
-                    "  {}, asked {} ago\n",
+                    "  {}, asked {} ago; {}\n",
                     question.id,
-                    age_label(*now, question.opening.at)
+                    age_label(*now, question.opening.at),
+                    needs(question)
                 );
                 std::iter::once(Some(asked)).chain(question_rows(question, *now))
             }),
@@ -252,9 +253,11 @@ fn status_text(item: &ItemDetail) -> String {
 
 fn waiting_text(item: &ItemDetail) -> String {
     let waits = item.waits_for_repos();
+    let person = item.needs_person_reason();
     section(
         "Waiting",
         [
+            row("needs a person", person.as_ref()),
             row("why", waits.as_ref()),
             rows("given back", &item.given_back()),
         ],
