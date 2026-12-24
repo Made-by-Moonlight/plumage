@@ -97,6 +97,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) rerun: Option<CommitId>,
     /// The commit without any reported check, and since when it was seen so.
     pub(super) without_checks: Option<(CommitId, UnixMillis)>,
+    /// The commit whose pull request was last given a title, and that title.
+    pub(super) titled: Option<(CommitId, String)>,
     /// The verified commit whose pull request branch the forge was asked to bring up to date.
     /// Its head has moved on since, and only that move is accepted.
     pub(super) updated: Option<CommitId>,
@@ -135,6 +137,7 @@ impl<P: RoostPorts> Keeper<P> {
             awaiting: None,
             rerun: None,
             without_checks: None,
+            titled: None,
             updated: None,
             pull_news: None,
             next_trial: None,

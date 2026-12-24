@@ -4,6 +4,7 @@ mod error;
 mod guarded;
 mod repo;
 mod scaffold;
+mod semantic;
 mod violation;
 
 use std::error::Error;
@@ -25,9 +26,10 @@ const CHECKS: &[(&str, Check)] = &[
     ("dart", checks::dart::run),
     ("apps", checks::apps::run),
     ("markdown", checks::markdown::run),
+    ("commits", semantic::check),
 ];
 
-const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown]\n       repo guarded-diff <base-ref>\n       repo new adapter <backend|client> <name>";
+const USAGE: &str = "usage: repo check [rules|boundaries|manifests|comments|errors|harnesses|dart|apps|markdown|commits]\n       repo guarded-diff <base-ref>\n       repo next-version\n       repo title <pull request title>\n       repo new adapter <backend|client> <name>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +37,8 @@ fn main() -> ExitCode {
         [command] if command == "check" => check(None),
         [command, only] if command == "check" => check(Some(only)),
         [command, base] if command == "guarded-diff" => guarded_diff(base),
+        [command] if command == "next-version" => next_version(),
+        [command, title] if command == "title" => title_check(title),
         [command, kind, side, name] if command == "new" && kind == "adapter" => {
             new_adapter(side, name)
         }
@@ -98,6 +102,26 @@ fn guarded_diff(base: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(None) => ExitCode::SUCCESS,
+        Err(error) => report_error(&error),
+    }
+}
+
+fn title_check(title: &str) -> ExitCode {
+    match semantic::title_violation(title) {
+        Some(violation) => {
+            println!("{violation}");
+            ExitCode::FAILURE
+        }
+        None => ExitCode::SUCCESS,
+    }
+}
+
+fn next_version() -> ExitCode {
+    match Repo::load().and_then(|repo| semantic::next_version(&repo)) {
+        Ok(next) => {
+            print!("{next}");
+            ExitCode::SUCCESS
+        }
         Err(error) => report_error(&error),
     }
 }

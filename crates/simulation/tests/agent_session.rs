@@ -209,7 +209,7 @@ mod agent_session {
         std::fs::write(folder.join("greeting"), "hello").unwrap();
         git(&folder, &["commit", "-qam", "Greet"]);
         snowy
-            .submit(prose("The greeting is there."), None)
+            .submit(prose("The greeting is there."), None, None)
             .await
             .unwrap();
         assert!(matches!(snowy.standing(), Standing::Submitted { .. }));
@@ -244,7 +244,7 @@ mod agent_session {
             prose("The greeting is there.")
         );
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hello");
-        barn.submit(prose("It is there."), Some(Verdict::Pass))
+        barn.submit(prose("It is there."), Some(Verdict::Pass), None)
             .await
             .unwrap();
         let verdict = world.item("verify-greeting").await.result.unwrap();
@@ -293,7 +293,7 @@ mod agent_session {
         };
         let to_explain = assignment.item.card.to_explain.unwrap();
         assert!(to_explain.ends_with(&person, &Step::MoreWanted(Some(missing))));
-        let guess = again.submit(prose("Hello, I guess."), None).await;
+        let guess = again.submit(prose("Hello, I guess."), None, None).await;
         assert!(matches!(guess, Err(SubmitWorkError::QuestionOpen { .. })));
         let second = inquiry("Which word greets children?", "Only children read it.");
         assert_eq!(again.ask(second).await.unwrap(), asked);
@@ -315,7 +315,10 @@ mod agent_session {
         let saved = std::fs::read(folder.join("greeting")).unwrap();
         assert_eq!(saved, b"to be named");
         std::fs::write(folder.join("greeting"), answer.as_str()).unwrap();
-        snowy.submit(prose("It says it."), None).await.unwrap();
+        snowy
+            .submit(prose("It says it."), None, None)
+            .await
+            .unwrap();
         let verification = world.checks_pass("greeting", "snowy").await;
         let (commit, greeting) = verify(&world, "barn", Verdict::Pass).await;
         assert_eq!(greeting, "Hello");
@@ -330,7 +333,10 @@ mod agent_session {
         std::fs::write(folder.join("greeting"), text).unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-qm", "Greet"]);
-        session.submit(prose("It is there."), None).await.unwrap();
+        session
+            .submit(prose("It is there."), None, None)
+            .await
+            .unwrap();
         let commit = CommitId::parse(&git(&folder, &["rev-parse", "HEAD"])).unwrap();
         (job, commit)
     }
@@ -342,7 +348,7 @@ mod agent_session {
         };
         let greeting = std::fs::read_to_string(folder.join("greeting")).unwrap();
         let reasons = prose("The greeting is too short.");
-        session.submit(reasons, Some(verdict)).await.unwrap();
+        session.submit(reasons, Some(verdict), None).await.unwrap();
         assert!(matches!(session.standing(), Standing::Judged { .. }));
         (commit, greeting)
     }
@@ -384,11 +390,14 @@ mod agent_session {
         std::fs::write(folder.join(expected), expected).unwrap();
         git(&folder, &["add", "."]);
         git(&folder, &["commit", "-qm", expected]);
-        built.submit(prose("It is there."), None).await.unwrap();
+        built
+            .submit(prose("It is there."), None, None)
+            .await
+            .unwrap();
         let verification = world.checks_pass(expected, builder).await;
         let (mut checking, _folder) = world.session(verifier).await;
         assert_eq!(assigned(&mut checking).await, name(&verification));
-        let verdict = checking.submit(prose("It is there."), Some(Verdict::Pass));
+        let verdict = checking.submit(prose("It is there."), Some(Verdict::Pass), None);
         verdict.await.unwrap();
     }
 
@@ -740,7 +749,7 @@ mod agent_session {
             assert!(!builder.answer(call).await.failed);
         }
         builder
-            .submit(prose("Greeting written and brain updated."), None)
+            .submit(prose("Greeting written and brain updated."), None, None)
             .await
             .unwrap();
         BoardActions { api: &api }

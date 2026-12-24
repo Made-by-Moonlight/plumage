@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision,
-    EntryKind, EntryName, FeatureItemState, FeatureSummary, ItemName, PlumeName, Proposal, Prose,
-    Question, QuestionId, Remark, RepoName, Stage, Statement, Step, Tag, Thread, ThreadDecision,
-    ThreadFiling, ThreadKind, Turn, Verdict,
+    EntryKind, EntryName, FeatureItemState, FeatureSummary, ItemName, Line, PlumeName, Proposal,
+    Prose, Question, QuestionId, Remark, RepoName, Stage, Statement, Step, Tag, Thread,
+    ThreadDecision, ThreadFiling, ThreadKind, Turn, Verdict,
 };
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
@@ -53,6 +53,8 @@ pub enum AgentCall {
         summary: Prose,
         /// Only a verifier has one, and it must.
         verdict: Option<Verdict>,
+        /// What to call the commit Plumage makes of files the agent could not commit itself.
+        commit: Option<Line>,
     },
     Ask(Inquiry),
     /// The question this session was to explain needs no answer.
@@ -265,7 +267,11 @@ impl<B: BoardApi + Replies + BrainApi, W: Workspaces> AgentSession<B, W> {
                 Ok(()) => AgentAnswer::done(STATUS_KEPT.to_owned()),
                 Err(error) => AgentAnswer::failed(status_refused(&error)),
             },
-            AgentCall::Submit { summary, verdict } => match self.submit(summary, verdict).await {
+            AgentCall::Submit {
+                summary,
+                verdict,
+                commit,
+            } => match self.submit(summary, verdict, commit.as_ref()).await {
                 Ok(()) if verdict.is_some() => {
                     AgentAnswer::done(format!("Your verdict is recorded. {END}"))
                 }
@@ -1573,7 +1579,8 @@ fn build_steps(
          1. Work only in that folder, and make the item's outcome true. Nothing more.\n\
          2. Run the item's checks until they pass.\n\
          3. Commit on that branch. If you are not allowed to write to `.git`, leave the files as \
-         they are: Plumage commits them when you submit. Do not push, merge or open a pull \
+         they are and give `submit` a `commit`, the subject line for them: Plumage commits them \
+         when you submit. Word it as this repo words its commits. Do not push, merge or open a pull \
          request.\n\
          4. Call `submit` and say what is now true. Then end your turn. Plumage runs the checks \
          again, in a clean copy without the files git ignores.\n\n\

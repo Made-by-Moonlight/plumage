@@ -65,6 +65,7 @@ jobs:
         with:
           install_args: just protoc flutter
           cache: false
+      - run: tools/release/set-version.sh "$VERSION"
       - run: just package aarch64-apple-darwin
       - run: just package-app
       - name: Run the tray for 10 seconds

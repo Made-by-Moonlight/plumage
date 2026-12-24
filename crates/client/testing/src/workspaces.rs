@@ -11,7 +11,7 @@ use plumage_client_app::{
     ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
     UnsavedWork, WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
 use crate::InjectedFault;
 use crate::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -526,10 +526,13 @@ impl FakeWorkspaces {
     }
 
     pub fn change_in_every_commit(&self, files: &[&str], rules: Option<&str>) {
-        self.world().changes_found = Changes {
-            files: files.iter().map(PathBuf::from).collect(),
-            rules: rules.map(str::to_owned),
-        };
+        let mut world = self.world();
+        world.changes_found.files = files.iter().map(PathBuf::from).collect();
+        world.changes_found.rules = rules.map(str::to_owned);
+    }
+
+    pub fn commit_every_change_as(&self, subjects: &[&str]) {
+        self.world().changes_found.subjects = subjects.iter().map(|&s| s.to_owned()).collect();
     }
 
     pub fn fail_next_mergeability(&self, error: MergeabilityError) {
@@ -1348,6 +1351,7 @@ impl Workspaces for FakeWorkspaces {
     fn save_submitted(
         &self,
         place: &Place,
+        _subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send {
         ready(self.save_submitted_now(place))
     }

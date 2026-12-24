@@ -10,6 +10,7 @@ use plumage_client_app::{
     CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
     RepoSource,
 };
+use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
 
 use crate::fault::GithubFault;
@@ -164,6 +165,7 @@ impl GithubForge {
         &self,
         repo: &Repository,
         branch: &BranchName,
+        title: &str,
     ) -> Result<Option<PullRequest>, OpenPullRequestError> {
         let endpoint = format!("{}/pulls", repo.api_prefix());
         let head_filter = format!("head={}:{}", repo.owner, branch.as_str());
@@ -194,6 +196,9 @@ impl GithubForge {
             .collect();
         if let Some(pos) = matching.iter().position(PullRequestSummary::is_open) {
             let open = matching.swap_remove(pos);
+            if is_semantic(title) && open.title.as_deref().is_some_and(|is| !is_semantic(is)) {
+                self.retitle(repo, open.number, title).await?;
+            }
             return open.into_pull_request().map(Some).map_err(open_unavailable);
         }
         if let Some(pos) = matching.iter().position(PullRequestSummary::is_merged) {
@@ -204,6 +209,25 @@ impl GithubForge {
                 .map_err(open_unavailable);
         }
         Ok(None)
+    }
+
+    async fn retitle(
+        &self,
+        repo: &Repository,
+        number: u64,
+        title: &str,
+    ) -> Result<(), OpenPullRequestError> {
+        let endpoint = format!("{}/pulls/{number}", repo.api_prefix());
+        let field = format!("title={title}");
+        self.gh
+            .api(
+                &repo.host,
+                &endpoint,
+                ["-X", "PATCH", endpoint.as_str(), "-f", field.as_str()],
+            )
+            .await
+            .map_err(map_open_failure)?;
+        Ok(())
     }
 
     async fn default_branch(&self, repo: &Repository) -> Result<String, OpenPullRequestError> {
@@ -272,7 +296,7 @@ impl GithubForge {
                 ref errors,
                 ..
             }) if is_pull_already_exists(message, errors) => {
-                if let Some(existing) = self.find_existing_pull(repo, branch).await? {
+                if let Some(existing) = self.find_existing_pull(repo, branch, title).await? {
                     Ok(existing)
                 } else {
                     Err(open_unavailable(GithubFault::Api {
@@ -413,7 +437,7 @@ impl Forge for GithubForge {
         title: &str,
     ) -> Result<PullRequest, OpenPullRequestError> {
         let parsed = Repository::parse(&repo.remote).map_err(open_unavailable)?;
-        if let Some(existing) = self.find_existing_pull(&parsed, branch).await? {
+        if let Some(existing) = self.find_existing_pull(&parsed, branch, title).await? {
             return Ok(existing);
         }
         let base = self.default_branch(&parsed).await?;

@@ -417,6 +417,7 @@ mod designer {
         let submit = AgentCall::Submit {
             summary: "Done.".parse().unwrap(),
             verdict: None,
+            commit: None,
         };
         let AgentAnswer { failed: true, .. } = block_on(session.answer(submit)) else {
             panic!("a designer cannot submit");

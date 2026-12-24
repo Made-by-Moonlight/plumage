@@ -21,6 +21,7 @@ pub struct FakeMerge {
 #[derive(Debug, Default)]
 struct World {
     pulls: Vec<PullRequest>,
+    titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
     ci: HashMap<CommitId, CiState>,
     conflicting: HashSet<BranchName>,
@@ -45,6 +46,10 @@ pub struct FakeForge(Arc<Mutex<World>>);
 impl FakeForge {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn titles(&self) -> Vec<String> {
+        self.world().titles.clone()
     }
 
     pub fn following(workspaces: &FakeWorkspaces) -> Self {
@@ -140,7 +145,11 @@ impl FakeForge {
 }
 
 impl FakeForge {
-    fn opened(&self, branch: &BranchName) -> Result<PullRequest, OpenPullRequestError> {
+    fn opened(
+        &self,
+        branch: &BranchName,
+        title: &str,
+    ) -> Result<PullRequest, OpenPullRequestError> {
         let mut world = self.world();
         if let Some(error) = world.open_failures.pop_front() {
             return Err(error);
@@ -173,6 +182,7 @@ impl FakeForge {
             merge_commit: None,
         };
         world.pulls.push(pull.clone());
+        world.titles.push(title.to_owned());
         Ok(pull)
     }
 
@@ -278,9 +288,9 @@ impl Forge for FakeForge {
         &self,
         _repo: &RepoSource,
         branch: &BranchName,
-        _title: &str,
+        title: &str,
     ) -> impl Future<Output = Result<PullRequest, OpenPullRequestError>> + Send {
-        ready(self.opened(branch))
+        ready(self.opened(branch, title))
     }
 
     fn ci_at(

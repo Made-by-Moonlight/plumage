@@ -46,6 +46,25 @@ fn a_green_mergeable_pull_request_opens_the_verification() {
 }
 
 #[test]
+fn a_pull_request_is_titled_by_the_kind_of_its_commits() {
+    let world = World::with_pull_request();
+    world
+        .0
+        .workspaces
+        .commit_every_change_as(&["Fix a golden", "feat: rotate tokens"]);
+    world.0.harnesses.every_agent(builder());
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    let title = world.item("a").card.title;
+    assert_eq!(
+        world.0.forge.titles(),
+        [format!("feat: {}", title.as_str())]
+    );
+}
+
+#[test]
 fn a_conflict_goes_back_to_the_same_plume_and_item_and_nothing_is_verified() {
     let world = World::with_pull_request();
     world

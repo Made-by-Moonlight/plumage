@@ -15,6 +15,7 @@ fn judges(verdict: Verdict) -> FakeAgent {
     let judge = FakeStep::Call(AgentCall::Submit {
         summary: prose("Seen it."),
         verdict: Some(verdict),
+        commit: None,
     });
     agent([WHOAMI, judge])
 }
