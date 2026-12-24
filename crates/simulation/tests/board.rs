@@ -940,7 +940,7 @@ mod board {
             &held.state,
             CardState::Claimed { craft, .. } if craft.as_ref() == Some(&builder)
         ));
-        assert_eq!(held.hands(), "tawny using claude opus (high)");
+        assert_eq!(held.hands(), "in progress with claude opus (high)");
 
         let built_at = commit("a1");
         world
@@ -969,7 +969,7 @@ mod board {
             .await
             .unwrap();
         let verified = world.card("verify-token-rotation").await;
-        assert_eq!(verified.hands(), "snowy using codex");
+        assert_eq!(verified.hands(), "done with codex");
 
         let listed = BoardActions { api: &world.api }.plumes().await.unwrap();
         let crafts: Vec<_> = listed
@@ -990,7 +990,7 @@ mod board {
         let world = World::start();
         world.add_here("plain").await;
         world.assign("tawny").await;
-        assert_eq!(world.card("plain").await.hands(), "tawny");
+        assert_eq!(world.card("plain").await.hands(), "in progress");
     }
 
     #[tokio::test]
@@ -3017,7 +3017,7 @@ mod board {
         };
         assert_eq!(
             on_the_board().await,
-            (true, "barn asked 0 s ago".to_owned())
+            (true, "waits for your answer, asked 0 s ago".to_owned())
         );
         let question = format!("{stuck}-q1");
         assert!(matches!(

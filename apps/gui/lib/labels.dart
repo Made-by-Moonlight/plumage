@@ -188,9 +188,9 @@ class LabelsView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (foundBy case final foundBy?)
+        if (foundBy != null && from != null)
           Text(
-            from == null ? 'found by $foundBy' : 'found by $foundBy in $from',
+            'found in $from',
             style: TextStyle(color: colors.textMuted, fontSize: 11),
           ),
         ChipRow(

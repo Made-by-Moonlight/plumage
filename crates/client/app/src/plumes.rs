@@ -4,7 +4,8 @@ use plumage_client_domain::age_label;
 use plumage_kernel::{ItemCost, PlumeName, PlumePresence, UnixMillis};
 
 use crate::{
-    BoardActions, BoardApi, Doing, ListPlumesError, PlumeStatus, RoostControl, RoostStatus,
+    BoardActions, BoardApi, BoardView, Doing, ListPlumesError, PlumeStatus, RoostControl,
+    RoostStatus,
 };
 
 /// How a plume's status dot is coloured in the Plumes screen.
@@ -74,6 +75,37 @@ impl PlumesView {
     }
 }
 
+impl PlumesView {
+    /// When every plume on this machine is idle and features wait for a person's answer, says so
+    /// on each idle plume, naming those features.
+    pub fn say_what_idle_plumes_wait_for(&mut self, board: &BoardView) {
+        let local: Vec<&mut PlumeRow> = self
+            .plumes
+            .iter_mut()
+            .filter(|row| row.running_on.is_some())
+            .collect();
+        if local.is_empty() || local.iter().any(|row| row.activity != PlumeActivity::Idle) {
+            return;
+        }
+        let columns = std::iter::once(&board.waiting).chain(&board.columns);
+        let titles: Vec<&str> = columns
+            .flat_map(|column| &column.cards)
+            .filter(|card| card.needs_person)
+            .map(|card| card.title.as_str())
+            .collect();
+        if titles.is_empty() {
+            return;
+        }
+        let words = format!(
+            "idle until you answer the questions on: {}",
+            titles.join(", ")
+        );
+        for row in local {
+            row.doing.clone_from(&words);
+        }
+    }
+}
+
 /// Loads the Plumes screen from this machine's roost (when available) and the board server.
 pub struct PlumesActions<'a, A, R> {
     pub board: &'a A,
@@ -96,12 +128,11 @@ impl<A: BoardApi, R: RoostControl> PlumesActions<'_, A, R> {
         let actions = BoardActions { api: self.board };
         let presence = actions.plumes().await?;
         let costs = actions.plume_costs(since).await?;
-        Ok(PlumesView::build(
-            roost.as_ref(),
-            &presence,
-            Some(&costs),
-            now,
-        ))
+        let mut view = PlumesView::build(roost.as_ref(), &presence, Some(&costs), now);
+        if let Ok(board) = actions.load().await {
+            view.say_what_idle_plumes_wait_for(&board);
+        }
+        Ok(view)
     }
 }
 

@@ -2,8 +2,7 @@ use std::path::PathBuf;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    AnswerText, DecisionId, PlumeName, Question, QuestionId, RepoName, Thread, ThreadFiling,
-    ThreadId,
+    AnswerText, DecisionId, PlumeName, QuestionId, RepoName, Thread, ThreadFiling, ThreadId,
 };
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
@@ -244,7 +243,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         &mut self,
         question: &QuestionId,
         answer: &AnswerText,
-    ) -> Result<Question, RecordAnswerError> {
+    ) -> Result<AskedQuestion, RecordAnswerError> {
         let Some(thread) = self.replying.clone() else {
             return Err(RecordAnswerError::NotADesigner);
         };
@@ -253,11 +252,15 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         }
         let open = self.board.open_questions(&thread).await;
         let open = open.map_err(RecordAnswerError::Unread)?;
-        if !open.iter().any(|asked| &asked.question.id == question) {
+        let Some(asked) = open
+            .into_iter()
+            .find(|asked| &asked.question.id == question)
+        else {
             return Err(RecordAnswerError::NotAsked(question.clone()));
-        }
+        };
         let recorded = self.board.answer(question, &self.seat.plume, answer).await;
-        recorded.map_err(answer_refused)
+        let question = recorded.map_err(answer_refused)?;
+        Ok(AskedQuestion { question, ..asked })
     }
 
     /// Writes the designer's answer, with what it proposes for a person to accept. This is the

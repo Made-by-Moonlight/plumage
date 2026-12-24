@@ -357,9 +357,10 @@ class NewQuestionLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final titles = arrived.map((one) => one.itemTitle).toSet().join(', ');
     final words = arrived.length == 1
-        ? 'New question: ${arrived.first.statement.question}'
-        : '${arrived.length} new questions are waiting';
+        ? '${arrived.first.itemTitle} waits for your answer: ${arrived.first.statement.question}'
+        : '${arrived.length} new questions wait for your answer, on: $titles';
     return Container(
       key: const Key('new-question-line'),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
