@@ -27,6 +27,9 @@ pub struct Work {
     pub state: WorkState,
     /// The question of a plume that waits for a person's answer, if one does.
     pub waiting: Option<QuestionId>,
+    /// Put away: left out of the chat, the work list and the designer's brief until a person asks
+    /// for archived work. It keeps its state, question and messages, and can be brought back.
+    pub archived: bool,
 }
 
 /// Something said in a project's chat, filed under the piece of work it is about.

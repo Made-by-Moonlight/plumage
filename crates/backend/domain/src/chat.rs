@@ -140,6 +140,7 @@ mod tests {
             label: Title::parse(raw).unwrap(),
             state: WorkState::Open,
             waiting: None,
+            archived: false,
         }
     }
 

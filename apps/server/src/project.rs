@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    BrainStore, ChatStore, Clock, ItemStore, ListProjects, OpenWork, ProjectOpen, ProjectView,
-    ReadProject, RemoveProject, RemoveWork, SayInProject, StartProject, ThreadStore,
+    ArchiveWork, Archived, BrainStore, ChatStore, Clock, ItemStore, ListProjects, OpenWork,
+    ProjectOpen, ProjectView, ReadProject, RemoveProject, RemoveWork, RestoreWork, SayInProject,
+    StartProject, ThreadStore,
 };
 use plumage_kernel::{
     ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
@@ -49,6 +50,7 @@ fn work(work: &Work) -> pb::Work {
         }
         .into(),
         waiting: wire::text(work.waiting.as_ref()),
+        archived: work.archived,
     }
 }
 
@@ -97,13 +99,13 @@ where
 {
     async fn list_projects(
         &self,
-        _request: Request<pb::ListProjectsRequest>,
+        request: Request<pb::ListProjectsRequest>,
     ) -> Result<Response<pb::ListProjectsResponse>, Status> {
         let listed = ListProjects {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run()
+        .run(request.get_ref().archived)
         .await
         .map_err(|error| status::list_projects(&error))?;
         Ok(Response::new(pb::ListProjectsResponse {
@@ -154,7 +156,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, only.as_ref())
+        .run(&id, only.as_ref(), request.archived)
         .await
         .map_err(|error| status::read_project(&error))?;
         Ok(Response::new(view(&read)))
@@ -183,6 +185,64 @@ where
         Ok(Response::new(pb::SayInProjectResponse {
             message: Some(message(&filed)),
         }))
+    }
+
+    async fn archive_work(
+        &self,
+        request: Request<pb::ArchiveWorkRequest>,
+    ) -> Result<Response<pb::ArchiveWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work: Vec<WorkId> = request
+            .work
+            .iter()
+            .filter_map(|raw| reader.one("work", WorkId::parse(raw)))
+            .collect();
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        let archived = ArchiveWork {
+            store: &*self.store,
+        }
+        .run(&id, &work, request.anyway)
+        .await
+        .map_err(|error| status::archive_work(&error))?;
+        let waiting = match archived {
+            Archived::Done => Vec::new(),
+            Archived::Waiting(waiting) => waiting.iter().map(ToString::to_string).collect(),
+        };
+        Ok(Response::new(pb::ArchiveWorkResponse { waiting }))
+    }
+
+    async fn restore_work(
+        &self,
+        request: Request<pb::RestoreWorkRequest>,
+    ) -> Result<Response<pb::RestoreWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let work: Vec<WorkId> = request
+            .work
+            .iter()
+            .filter_map(|raw| reader.one("work", WorkId::parse(raw)))
+            .collect();
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
+        RestoreWork {
+            store: &*self.store,
+        }
+        .run(&id, &work)
+        .await
+        .map_err(|error| status::restore_work(&error))?;
+        Ok(Response::new(pb::RestoreWorkResponse {}))
     }
 
     async fn remove_work(

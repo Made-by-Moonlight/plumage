@@ -34,6 +34,7 @@ fn work(project: &str, raw: &str) -> Result<Work, Breach> {
         label: valid(Title::parse("Chat storage"))?,
         state: WorkState::Open,
         waiting: None,
+        archived: false,
     })
 }
 
@@ -170,6 +171,54 @@ async fn files_messages_under_work<S: ChatStore>(store: &S) -> Result<(), Breach
     )
 }
 
+async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "archives work all or none, keeps its messages and brings it back";
+    let plumage = project_id("plumage")?;
+    let both = [work_id("first")?, work_id("second")?];
+    let before = must(store.project_work(&plumage).await, check)?;
+    let messages = must(store.chat_messages(&plumage, None).await, check)?;
+
+    let lost = store
+        .set_archived(&plumage, &[work_id("first")?, work_id("third")?], true)
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    let unchanged = must(store.project_work(&plumage).await, check)?;
+    ensure(unchanged == before, check, &unchanged)?;
+
+    must(store.set_archived(&plumage, &both, true).await, check)?;
+    let away = must(store.project_work(&plumage).await, check)?;
+    ensure(away.iter().all(|work| work.archived), check, &away)?;
+    let kept = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(kept == messages, check, &kept)?;
+    let other = must(store.project_work(&project_id("other")?).await, check)?;
+    ensure(other == vec![work("other", "second")?], check, &other)?;
+
+    let replaced = Work {
+        label: valid(Title::parse("Chat storage again"))?,
+        ..work("plumage", "first")?
+    };
+    must(store.replace_work(&replaced).await, check)?;
+    let still = must(store.project_work(&plumage).await, check)?;
+    ensure(still.iter().all(|work| work.archived), check, &still)?;
+
+    must(store.set_archived(&plumage, &both, false).await, check)?;
+    let back = must(store.project_work(&plumage).await, check)?;
+    ensure(back.iter().all(|work| !work.archived), check, &back)?;
+    must(
+        store
+            .replace_work(&Work {
+                label: valid(Title::parse("Chat storage"))?,
+                ..work("plumage", "first")?
+            })
+            .await,
+        check,
+    )
+}
+
 async fn removes_work_with_its_messages<S: ChatStore>(store: &S) -> Result<(), Breach> {
     let check = "removes a piece of work with its messages and nothing else";
     let plumage = project_id("plumage")?;
@@ -236,6 +285,7 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     keeps_projects_apart(store).await?;
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
+    archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await
 }
