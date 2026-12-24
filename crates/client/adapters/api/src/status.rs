@@ -200,6 +200,7 @@ fn design_reason(reason: ErrorReason, info: &ErrorInfo, details: &ErrorDetails) 
         | ErrorReason::LeaseExpired
         | ErrorReason::SplitRefused
         | ErrorReason::NotVerified
+        | ErrorReason::VerifiedTooOften
         | ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
         | ErrorReason::BrainEntryNotFound
@@ -292,6 +293,8 @@ fn board_reason(
         ErrorReason::ChecksOnVerification => BoardApiError::ChecksOnVerification,
         ErrorReason::NotSubmitted => BoardApiError::NotSubmitted,
         ErrorReason::ChecksDiffer => BoardApiError::ChecksDiffer,
+        ErrorReason::NotVerified => BoardApiError::NotVerified,
+        ErrorReason::VerifiedTooOften => BoardApiError::VerifiedTooOften,
         ErrorReason::SplitRefused => BoardApiError::SplitRefused(message.to_owned()),
         ErrorReason::NotClaimed => BoardApiError::NotClaimed,
         ErrorReason::LeaseExpired => BoardApiError::LeaseExpired,
@@ -326,7 +329,6 @@ fn board_reason(
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::ReplacesOtherDecision
-        | ErrorReason::NotVerified
         | ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
         | ErrorReason::BrainEntryNotFound
@@ -427,6 +429,7 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::OnlyProposes
         | ErrorReason::BigPicture
         | ErrorReason::NotVerified
+        | ErrorReason::VerifiedTooOften
         | ErrorReason::ReplacesOtherDecision
         | ErrorReason::SplitRefused => project_bad(WireError::OtherReason(info.reason.clone())),
     }
@@ -518,6 +521,7 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
         | ErrorReason::NotVerified
+        | ErrorReason::VerifiedTooOften
         | ErrorReason::ReplacesOtherDecision
         | ErrorReason::ProjectNotFound
         | ErrorReason::WorkNotFound

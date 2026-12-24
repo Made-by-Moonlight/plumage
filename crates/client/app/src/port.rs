@@ -9,7 +9,7 @@ use plumage_kernel::{
     DraftItem, DraftLabels, Fault, ItemCost, ItemLevel, ItemName, Micros, Phase, PlumeName,
     PlumePresence, ProposalId, ProposedRepo, ProposedThread, Prose, Question, QuestionId,
     ReleaseReason, Remark, RepoName, Ruling, Statement, StatusSource, Tag, Thread, ThreadFiling,
-    ThreadId, Title, TokenUsage, UnixMillis, Verdict,
+    ThreadId, Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason,
 };
 use plumage_kernel::{CheckCommand, ItemEdit, Line, Outcome};
 
@@ -330,6 +330,10 @@ pub enum BoardApiError {
     NotClaimed,
     #[error("the claim lapsed before it was renewed")]
     LeaseExpired,
+    #[error("this is not work that was verified and left as it was")]
+    NotVerified,
+    #[error("this work was verified again as often as it may be")]
+    VerifiedTooOften,
     #[error("other plumes kept changing this item")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -433,6 +437,16 @@ pub trait BoardApi: Send + Sync {
         plume: &PlumeName,
         judgement: &Judgement,
     ) -> impl Future<Output = Result<Option<ItemName>, BoardApiError>> + Send;
+
+    /// Opens another verification of verified work that changed before it landed, at `commit`,
+    /// and returns it. Asking again for the same commit and reason returns the one opened before.
+    fn verify_again(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<ItemName, BoardApiError>> + Send;
 
     /// Says how the checks of submitted work went, one run for each check the item names.
     /// `commit` must be the one submitted last. When the work is verified after merge,

@@ -111,8 +111,8 @@ enum ErrorReason {
   // A draft names no repo, and every draft names the one repo it changes.
   // ErrorInfo.metadata["item"] names the draft.
   ERROR_REASON_NO_REPO = 50;
-  // A rework was asked for work that is not built, did not pass its verification, or was reworked
-  // since.
+  // A rework or another verification was asked for work that is not built, did not pass its
+  // verification, or was reworked since; or another verification for work that is being verified.
   ERROR_REASON_NOT_VERIFIED = 51;
   // A split was refused for what it asks: nothing to split into, a name given twice, a part that is
   // not work or has no checks or outcome, or links that loop. The status message says which.
@@ -135,4 +135,6 @@ enum ErrorReason {
   ERROR_REASON_PROJECT_NOT_FOUND = 59;
   // The project has no work with this id.
   ERROR_REASON_WORK_NOT_FOUND = 60;
+  // The work was verified as often as it may be, so a person looks at it instead.
+  ERROR_REASON_VERIFIED_TOO_OFTEN = 61;
 }

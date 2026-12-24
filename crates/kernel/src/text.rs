@@ -1,7 +1,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason};
+use crate::{CommitId, DecisionId, ItemName, QuestionId, ReworkReason, VerifyAgainReason};
 
 /// Why a piece of text cannot be kept on an item.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -379,6 +379,16 @@ impl Prose {
             ReworkReason::CiFailed => "Opened because the checks failed for the verified work.",
         }
         .to_owned())
+    }
+
+    /// For the progress log of a verification opened again on work that was already verified.
+    pub fn verification_opened_again(reason: VerifyAgainReason, commit: &CommitId) -> Self {
+        Self(match reason {
+            VerifyAgainReason::DiffChanged => format!(
+                "Opened because the diff of the verified work changed, so it is verified again \
+                 at commit {commit}."
+            ),
+        })
     }
 }
 

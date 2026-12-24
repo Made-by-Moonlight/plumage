@@ -34,7 +34,7 @@ mod board {
         ItemName, Line, Micros, Outcome, PlumeName, PlumePresence, PlumeRole, Project, ProjectId,
         ProposalId, ProposedThread, Prose, Question, QuestionId, ReleaseReason, Remark, RepoName,
         Ruling, SessionCost, Stage, Statement, Step, Tag, ThreadFiling, ThreadId, ThreadKind,
-        Title, TokenUsage, UnixMillis, Verdict, VerifyWhen, Work, WorkId,
+        Title, TokenUsage, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Work, WorkId,
     };
     use plumage_protocol::board::v1 as pb;
     use plumage_protocol::board::v1::board_service_client::BoardServiceClient;
@@ -656,6 +656,13 @@ mod board {
                 .judge(&item(name), &PlumeName::parse(plume).unwrap(), &judgement)
                 .await?;
             Ok(rework.map(|rework| rework.to_string()))
+        }
+
+        async fn verify_again(&self, work: &str, at: CommitId) -> Result<String, BoardApiError> {
+            let by = PlumeName::parse("kite").unwrap();
+            let reason = VerifyAgainReason::DiffChanged;
+            let verification = self.api.verify_again(&item(work), &at, reason, &by).await?;
+            Ok(verification.to_string())
         }
 
         async fn build(&self, name: &str, plume: &str) -> String {
@@ -1723,6 +1730,18 @@ mod board {
         }
     }
 
+    async fn verify_too_often(world: &World) -> Result<(), BoardApiError> {
+        let mut verification = world.build("work", "tawny").await;
+        for again in ["c1", "c2"] {
+            world.claim(&verification, "snowy").await?;
+            world.judge(&verification, "snowy", Verdict::Pass).await?;
+            verification = world.verify_again("work", commit(again)).await?;
+        }
+        world.claim(&verification, "snowy").await?;
+        world.judge(&verification, "snowy", Verdict::Pass).await?;
+        world.verify_again("work", commit("c3")).await.map(|_| ())
+    }
+
     async fn rework_unverified_work(world: &World) -> String {
         let mut raw = BoardServiceClient::connect(world.url.clone())
             .await
@@ -2075,6 +2094,7 @@ mod board {
             ErrorReason::BrainBrokenPage => Some(InBrain::BrokenPage),
             ErrorReason::Unspecified
             | ErrorReason::NotVerified
+            | ErrorReason::VerifiedTooOften
             | ErrorReason::InvalidField
             | ErrorReason::ItemNotFound
             | ErrorReason::ItemAlreadyExists
@@ -2162,6 +2182,7 @@ mod board {
             }
             ErrorReason::Unspecified
             | ErrorReason::NotVerified
+            | ErrorReason::VerifiedTooOften
             | ErrorReason::InvalidField
             | ErrorReason::ItemNotFound
             | ErrorReason::ItemAlreadyExists
@@ -2242,6 +2263,7 @@ mod board {
                 return in_thread(InThread::ReplacesOtherDecision).await;
             }
             ErrorReason::NotVerified => return Tried::Raw(rework_unverified_work(world).await),
+            ErrorReason::VerifiedTooOften => verify_too_often(world).await,
             ErrorReason::SplitRefused => split_into_nothing(world).await,
             ErrorReason::BrainUnavailable
             | ErrorReason::BrainUnreachable
@@ -2335,6 +2357,8 @@ mod board {
             Err(BoardApiError::ChecksOnVerification) => "ChecksOnVerification".to_owned(),
             Err(BoardApiError::NotSubmitted) => "NotSubmitted".to_owned(),
             Err(BoardApiError::ChecksDiffer) => "ChecksDiffer".to_owned(),
+            Err(BoardApiError::NotVerified) => "NotVerified".to_owned(),
+            Err(BoardApiError::VerifiedTooOften) => "VerifiedTooOften".to_owned(),
             Err(BoardApiError::NotClaimed) => "NotClaimed".to_owned(),
             Err(BoardApiError::LeaseExpired) => "LeaseExpired".to_owned(),
             Err(BoardApiError::Contended) => "Contended".to_owned(),
@@ -2448,6 +2472,7 @@ mod board {
                 "ERROR_REASON_BRAIN_BROKEN_PAGE -> Err(BrokenPage(EntryName(\"tokens\")))",
                 "ERROR_REASON_PROJECT_NOT_FOUND -> NotFound",
                 "ERROR_REASON_WORK_NOT_FOUND -> NotFound",
+                "ERROR_REASON_VERIFIED_TOO_OFTEN -> VerifiedTooOften",
             ]
         );
     }

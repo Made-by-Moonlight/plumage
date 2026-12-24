@@ -7,7 +7,7 @@ use plumage_backend_app::{
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
     PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage,
     RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem,
-    ThreadStore, Tracker, UsageStore, WithdrawItem, WithdrawQuestion,
+    ThreadStore, Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -865,6 +865,31 @@ where
         .map_err(|error| status::open_rework(&error))?;
         Ok(Response::new(pb::OpenReworkResponse {
             rework: rework.to_string(),
+        }))
+    }
+
+    async fn verify_again(
+        &self,
+        request: Request<pb::VerifyAgainRequest>,
+    ) -> Result<Response<pb::VerifyAgainResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let work = reader.one("work", ItemName::parse(&request.work));
+        let commit = reader.one("commit", CommitId::parse(&request.commit));
+        let reason = reader.one("reason", wire::verify_again_reason(request.reason));
+        let by = reader.one("by", PlumeName::parse(&request.by));
+        let (Some(work), Some(commit), Some(reason), Some(by)) = (work, commit, reason, by) else {
+            return Err(status::invalid(&reader.violations));
+        };
+        let verification = VerifyAgain {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&work, &commit, reason, &by)
+        .await
+        .map_err(|error| status::verify_again(&error))?;
+        Ok(Response::new(pb::VerifyAgainResponse {
+            verification: verification.to_string(),
         }))
     }
 

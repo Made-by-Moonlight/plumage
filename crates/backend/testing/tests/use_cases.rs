@@ -13,7 +13,8 @@ mod board {
         OfferAgainError, OpenRework, OpenReworkError, RecordDecision, RepoWanted, ReportChecks,
         ReportChecksError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
         Revision, SaveProgress, SaveProgressError, StartThread, Submission, SubmitItem,
-        SubmitItemError, TakeError, UpdateError, WithdrawQuestion, WithdrawQuestionError,
+        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion,
+        WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -23,7 +24,7 @@ mod board {
     use plumage_kernel::{
         CheckCommand, Choices, CommitId, ItemName, Line, Outcome, Phase, PlumeName, Prose,
         QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, StatusSource,
-        Title, UnixMillis, Verdict, VerifyWhen,
+        Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
     };
 
     const LEASE: Lease = Lease {
@@ -361,6 +362,21 @@ mod board {
                 clock: &self.clock,
             };
             block_on(open.run(&name(raw), &commit(digit), reason, &plume("kite")))
+        }
+
+        fn verify_again(&self, raw: &str, digit: &str) -> Result<ItemName, VerifyAgainError> {
+            let again = VerifyAgain {
+                store: &self.store,
+                clock: &self.clock,
+            };
+            let reason = VerifyAgainReason::DiffChanged;
+            block_on(again.run(&name(raw), &commit(digit), reason, &plume("kite")))
+        }
+
+        fn pass(&self, verification: &ItemName) {
+            self.claim(verification.as_str(), "snowy").unwrap();
+            let passed = self.judge(verification.as_str(), "snowy", Verdict::Pass);
+            assert_eq!(passed.unwrap(), None);
         }
 
         fn verified(&self, raw: &str) {
@@ -1367,6 +1383,94 @@ mod board {
             Err(OpenReworkError::NotVerified)
         ));
         assert_eq!(world.board().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn work_whose_diff_changed_is_verified_again_once_for_a_commit() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        world.store.lose_next_updates(2);
+        for _ in 0..2 {
+            let again = world.verify_again("x", "c");
+            assert_eq!(again.unwrap(), name("verify-x-2"));
+        }
+        assert_eq!(world.board().unwrap().len(), 3);
+
+        let verification = world.detail("verify-x-2");
+        assert_eq!(verification.item.task, Task::Verify(name("x")));
+        assert_eq!(verification.item.brief.base_commit, Some(commit("c")));
+        assert_eq!(verification.item.state, ItemState::Open);
+        let note = &verification.progress[0].note;
+        assert_eq!(note.commit, Some(commit("c")));
+        assert_eq!(
+            note.done,
+            Prose::verification_opened_again(VerifyAgainReason::DiffChanged, &commit("c"))
+        );
+        assert!(matches!(
+            world.verify_again("x", "d"),
+            Err(VerifyAgainError::NotVerified)
+        ));
+
+        world.pass(&name("verify-x-2"));
+        assert_eq!(world.verify_again("x", "c").unwrap(), name("verify-x-2"));
+        assert_eq!(world.board().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn work_is_verified_again_only_so_often() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        for digit in ["c", "d"] {
+            let again = world.verify_again("x", digit).unwrap();
+            world.pass(&again);
+        }
+        assert!(matches!(
+            world.verify_again("x", "e"),
+            Err(VerifyAgainError::TooOften)
+        ));
+        assert_eq!(world.board().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn only_verified_work_is_verified_again() {
+        let world = World::new();
+        assert!(matches!(
+            world.verify_again("x", "c"),
+            Err(VerifyAgainError::NotFound)
+        ));
+        world.add_here("x", Task::Work);
+        let verification = world.build("x", "tawny");
+        assert!(matches!(
+            world.verify_again("x", "c"),
+            Err(VerifyAgainError::NotVerified)
+        ));
+        world.claim(verification.as_str(), "snowy").unwrap();
+        world
+            .judge(verification.as_str(), "snowy", Verdict::Fail)
+            .unwrap();
+        assert!(matches!(
+            world.verify_again("x", "c"),
+            Err(VerifyAgainError::NotVerified)
+        ));
+    }
+
+    #[test]
+    fn verifying_again_fails_when_the_board_does() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.verified("x");
+        world.store.lose_next_updates(3);
+        assert!(matches!(
+            world.verify_again("x", "c"),
+            Err(VerifyAgainError::Contended)
+        ));
+        world.store.set_unavailable(true);
+        assert!(matches!(
+            world.verify_again("x", "c"),
+            Err(VerifyAgainError::Unavailable(_))
+        ));
     }
 
     #[test]

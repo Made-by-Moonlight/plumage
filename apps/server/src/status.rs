@@ -16,7 +16,7 @@ use plumage_backend_app::{
     ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError, OfferAgainError,
     OpenReworkError, ReadLinkedIssuesError, ReportChecksError, ReportDesignUsageError,
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-    SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+    SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_backend_domain::ProposeError;
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
@@ -184,6 +184,23 @@ pub fn offer_again(error: &OfferAgainError) -> Status {
             status(Code::Aborted, ErrorReason::Contended, error.to_string())
         }
         OfferAgainError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn verify_again(error: &VerifyAgainError) -> Status {
+    let message = error.to_string();
+    match error {
+        VerifyAgainError::NotFound => status(Code::NotFound, ErrorReason::ItemNotFound, message),
+        VerifyAgainError::NotVerified => {
+            status(Code::FailedPrecondition, ErrorReason::NotVerified, message)
+        }
+        VerifyAgainError::TooOften => status(
+            Code::FailedPrecondition,
+            ErrorReason::VerifiedTooOften,
+            message,
+        ),
+        VerifyAgainError::Contended => status(Code::Aborted, ErrorReason::Contended, message),
+        VerifyAgainError::Unavailable(fault) => unavailable(fault),
     }
 }
 
@@ -1231,7 +1248,8 @@ mod tests {
         ListBoardError, ListPlumeCostsError, ListPlumesError, ListPricesError, ListQuestionsError,
         OfferAgainError, OpenReworkError, ReportChecksError, ReportDesignUsageError,
         ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
-        SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
+        SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
+        WithdrawQuestionError,
     };
     use plumage_backend_domain::{LinkError, Replaced};
     use plumage_kernel::{DecisionId, Fault, ItemName, PlumeName, QuestionId};
@@ -1469,6 +1487,32 @@ mod tests {
             (
                 "SetPriceError::Unavailable",
                 super::set_price(&SetPriceError::Unavailable(fault())),
+            ),
+        ]));
+    }
+
+    #[test]
+    fn maps_verify_again_errors() {
+        insta::assert_snapshot!(table(&[
+            (
+                "VerifyAgainError::NotFound",
+                super::verify_again(&VerifyAgainError::NotFound),
+            ),
+            (
+                "VerifyAgainError::NotVerified",
+                super::verify_again(&VerifyAgainError::NotVerified),
+            ),
+            (
+                "VerifyAgainError::TooOften",
+                super::verify_again(&VerifyAgainError::TooOften),
+            ),
+            (
+                "VerifyAgainError::Contended",
+                super::verify_again(&VerifyAgainError::Contended),
+            ),
+            (
+                "VerifyAgainError::Unavailable",
+                super::verify_again(&VerifyAgainError::Unavailable(fault())),
             ),
         ]));
     }
