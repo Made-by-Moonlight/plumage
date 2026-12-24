@@ -1,7 +1,7 @@
 use plumage_backend_app::{ChatStore, ChatWriteError};
 use plumage_kernel::{
-    ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, Title, UnixMillis, Work, WorkId,
-    WorkState,
+    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold, Title,
+    UnixMillis, Work, WorkId, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -35,6 +35,7 @@ fn work(project: &str, raw: &str) -> Result<Work, Breach> {
         state: WorkState::Open,
         waiting: None,
         archived: false,
+        awaited: None,
     })
 }
 
@@ -268,6 +269,86 @@ async fn removes_a_project_with_all_of_it<S: ChatStore>(store: &S) -> Result<(),
     must(store.remove_project(&project_id("other")?).await, check)
 }
 
+async fn swaps_the_designer_wait_only_from_what_it_was<S: ChatStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let check = "swaps what work waits for the designer only if it is as expected";
+    let plumage = project_id("plumage")?;
+    let id = work_id("first")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    must(store.add_work(&work("plumage", "first")?).await, check)?;
+
+    let asked = Awaited {
+        asked_at: UnixMillis::new(7),
+        hold: None,
+    };
+    let held = Awaited {
+        asked_at: UnixMillis::new(7),
+        hold: Some(ReplyHold {
+            by: valid(PlumeName::parse("wren"))?,
+            since: UnixMillis::new(9),
+            until: UnixMillis::new(19),
+        }),
+    };
+    must(
+        store.swap_awaited(&plumage, &id, None, Some(&asked)).await,
+        check,
+    )?;
+    let stale = store.swap_awaited(&plumage, &id, None, Some(&held)).await;
+    ensure(matches!(stale, Err(ChatWriteError::Changed)), check, &stale)?;
+    must(
+        store
+            .swap_awaited(&plumage, &id, Some(&asked), Some(&held))
+            .await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().and_then(|stored| stored.awaited.as_ref()) == Some(&held),
+        check,
+        &found,
+    )?;
+
+    let mut renamed = work("plumage", "first")?;
+    renamed.label = valid(Title::parse("Renamed"))?;
+    must(store.replace_work(&renamed).await, check)?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().and_then(|stored| stored.awaited.as_ref()) == Some(&held),
+        check,
+        &found,
+    )?;
+
+    let wrong = store.swap_awaited(&plumage, &id, Some(&asked), None).await;
+    ensure(matches!(wrong, Err(ChatWriteError::Changed)), check, &wrong)?;
+    must(
+        store.swap_awaited(&plumage, &id, Some(&held), None).await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first().is_some_and(|stored| stored.awaited.is_none()),
+        check,
+        &found,
+    )?;
+
+    let unknown = store
+        .swap_awaited(&plumage, &work_id("second")?, None, None)
+        .await;
+    ensure(
+        matches!(unknown, Err(ChatWriteError::UnknownWork)),
+        check,
+        &unknown,
+    )?;
+
+    let mut waiting = work("plumage", "second")?;
+    waiting.awaited = Some(held);
+    must(store.add_work(&waiting).await, check)?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(found.get(1) == Some(&waiting), check, &found)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
 pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
     let check = "takes no design thread for a project";
     let projects = must(store.projects().await, check)?;
@@ -287,5 +368,6 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     files_messages_under_work(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
-    removes_a_project_with_all_of_it(store).await
+    removes_a_project_with_all_of_it(store).await?;
+    swaps_the_designer_wait_only_from_what_it_was(store).await
 }
