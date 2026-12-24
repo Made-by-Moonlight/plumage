@@ -539,7 +539,10 @@ enum DesignCommand {
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
     #[command(about = "List the projects with their open work and the questions waiting.")]
-    Projects,
+    Projects {
+        #[arg(long, help = "Print each waiting question in full, not in one line")]
+        more: bool,
+    },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
     #[command(
@@ -550,6 +553,8 @@ enum ProjectCommand {
         project: ProjectId,
         #[arg(long, help = "Print only the chat of this piece of work")]
         work: Option<WorkId>,
+        #[arg(long, help = "Print each waiting question in full, not in one line")]
+        more: bool,
     },
     #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
     SayInProject {
