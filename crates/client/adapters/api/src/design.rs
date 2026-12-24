@@ -289,8 +289,7 @@ fn filing_request(id: &ThreadId, filing: &ThreadFiling) -> pb::FileThreadRequest
         title: filing
             .title
             .as_ref()
-            .map(|title| title.as_str().to_owned())
-            .unwrap_or_default(),
+            .map_or_else(Default::default, |title| title.as_str().to_owned()),
         tags: filing.tags.as_ref().map(names),
         repo: filing.repo.as_ref().map(|repo| sent(repo.as_ref())),
         reads: filing.reads.as_ref().map(names),
@@ -350,8 +349,7 @@ impl Replies for GrpcBoardApi {
                 repo: assignee
                     .repos
                     .first()
-                    .map(ToString::to_string)
-                    .unwrap_or_default(),
+                    .map_or_else(Default::default, ToString::to_string),
                 repos: assignee.repos.iter().map(ToString::to_string).collect(),
                 tags: assignee.tags.iter().map(ToString::to_string).collect(),
                 craft: assignee.craft.as_ref().map(craft_to_wire),
@@ -391,7 +389,7 @@ impl Replies for GrpcBoardApi {
             .threads
             .into_iter()
             .find(|view| &view.thread.id == id);
-        let asked = view.map(|view| view.questions).unwrap_or_default();
+        let asked = view.map_or_else(Default::default, |view| view.questions);
         Ok(asked
             .into_iter()
             .filter(|asked| match asked.question.stage() {
@@ -508,8 +506,7 @@ impl DesignApi for GrpcBoardApi {
                 title: new
                     .title
                     .as_ref()
-                    .map(|title| title.as_str().to_owned())
-                    .unwrap_or_default(),
+                    .map_or_else(Default::default, |title| title.as_str().to_owned()),
                 tags: new.tags.iter().map(ToString::to_string).collect(),
                 repo: sent(new.repo.as_ref()),
                 by: new.by.to_string(),

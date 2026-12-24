@@ -457,8 +457,9 @@ impl<'a> Backlog<'a> {
     pub fn reworks_listed(&self, work: &ItemName) -> Vec<&'a ItemName> {
         self.items
             .get_key_value(work)
-            .map(|(work, _)| self.reworks_of(work).map(|item| &item.name).collect())
-            .unwrap_or_default()
+            .map_or_else(Vec::new, |(work, _)| {
+                self.reworks_of(work).map(|item| &item.name).collect()
+            })
     }
 
     pub fn rework_after(

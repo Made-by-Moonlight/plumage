@@ -25,8 +25,8 @@ impl PlumeSetup {
     /// What the plume's work is recorded with. A setup whose names are not words records nothing.
     pub fn craft(&self) -> Option<Craft> {
         Craft::parse(&self.harness, self.model.as_deref(), self.effort.as_deref())
-            .map(Some)
-            .unwrap_or_default()
+            .into_iter()
+            .next()
     }
 
     pub(crate) fn assignee(&self, repos: Vec<RepoName>) -> Assignee {

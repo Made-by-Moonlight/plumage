@@ -196,8 +196,7 @@ impl<'a> Call<'a> {
     fn name(&self) -> String {
         self.args
             .first()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .map_or_else(Default::default, |arg| arg.to_string_lossy().into_owned())
     }
 }
 
