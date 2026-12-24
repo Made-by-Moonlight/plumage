@@ -442,6 +442,90 @@ mod agent_session {
         assert_eq!(std::fs::read(folder.join("greeting")).unwrap(), b"hel");
     }
 
+    #[tokio::test]
+    async fn a_split_item_whose_parts_reached_main_is_delivered_by_evidence_alone() {
+        let world = World::start();
+        world.add("greeting", None).await;
+        let needs = Links {
+            needs: vec![name("greeting")],
+            ..Links::default()
+        };
+        world.add_linked("farewell", None, needs).await;
+        let (mut tawny, _) = world.session("tawny").await;
+        job(&mut tawny).await;
+        let division = Division {
+            parts: vec![
+                piece("greeting-word", &[]),
+                piece("greeting-page", &["greeting-word"]),
+            ],
+            note: Handoff {
+                done: prose("Split it."),
+                learned: None,
+                left: Some(prose("Put the pieces together.")),
+            },
+        };
+        tawny.split(division).await.unwrap();
+        finish_piece(&world, "snowy", "barn", "greeting-word").await;
+        finish_piece(&world, "owl", "wren", "greeting-page").await;
+
+        let author = world.home.path().join("author");
+        for part in ["greeting-word", "greeting-page"] {
+            std::fs::write(author.join(part), part).unwrap();
+        }
+        git(&author, &["add", "."]);
+        git(&author, &["commit", "-qm", "Merge the parts"]);
+        git(&author, &["push", "-q", "../remote", "main"]);
+        let tip = git(&world.home.path().join("remote"), &["rev-parse", "main"]);
+
+        let (mut parent, folder) = world.session("kite").await;
+        assert!(matches!(job(&mut parent).await, Job::Build { .. }));
+        assert!(folder.join("greeting-page").exists());
+        let refused = parent
+            .submit_or_deliver(prose("Nothing left to do."), None, None, None)
+            .await;
+        assert!(matches!(refused, Err(SubmitWorkError::NothingChanged)));
+        let evidence = prose("Both parts are on main, so the greeting exists.");
+        parent
+            .submit_or_deliver(prose("Delivered by its parts."), None, None, Some(evidence))
+            .await
+            .unwrap();
+        let result = world.item("greeting").await.result.unwrap();
+        assert_eq!(result.final_commit.unwrap().as_str(), tip);
+        assert!(
+            result
+                .summary
+                .as_str()
+                .contains("Both parts are on main, so the greeting exists.")
+        );
+
+        let verification = world.checks_pass("greeting", "kite").await;
+        assert_eq!(verification, "verify-greeting");
+        let (mut checking, folder) = world.session("heron").await;
+        let Job::Verify { commit, work, .. } = job(&mut checking).await else {
+            panic!("expected a review");
+        };
+        assert_eq!(commit.as_str(), tip);
+        assert!(folder.join("greeting-word").exists());
+        assert!(
+            work.result
+                .unwrap()
+                .summary
+                .as_str()
+                .contains("Both parts are on main")
+        );
+        checking
+            .submit(prose("It is there."), Some(Verdict::Pass), None)
+            .await
+            .unwrap();
+
+        assert!(matches!(
+            world.item("greeting").await.card.state,
+            CardState::Done { .. }
+        ));
+        let (mut next, _) = world.session("ibis").await;
+        assert_eq!(assigned(&mut next).await, name("farewell"));
+    }
+
     async fn has_no_work(world: &World, who: &str) -> bool {
         let (mut session, _) = world.session(who).await;
         matches!(session.whoami().await, Ok(Whoami::NoWork))
