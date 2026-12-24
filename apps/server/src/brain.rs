@@ -3,9 +3,9 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use plumage_backend_app::{
-    Author, Brain, BrainStore, BrainStoreError, BriefBrain, Cached, Clock, DesignerBrain, Edit,
-    Embedder, EmbedderError, Freshness, ItemStore, Kept, Overlap, Ranking, SearchBrain,
-    ThreadStore, VectorCache, VectorCacheError, WriteBrain, Written,
+    Author, Brain, BrainStore, BrainStoreError, BriefBrain, Cached, ChatStore, Clock,
+    DesignerBrain, Edit, Embedder, EmbedderError, Freshness, ItemStore, Kept, Overlap, Ranking,
+    SearchBrain, ThreadStore, VectorCache, VectorCacheError, WriteBrain, Written,
 };
 use plumage_backend_brain_embedder::Model2VecEmbedder;
 use plumage_backend_domain::{
@@ -346,7 +346,7 @@ fn listing(brain: Brain, now_ms: i64) -> pb::ListBrainResponse {
 #[tonic::async_trait]
 impl<S, C, B, E, V> BrainService for BrainHandler<S, C, B, E, V>
 where
-    S: ItemStore + ThreadStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + 'static,
     C: Clock + 'static,
     B: BrainStore + 'static,
     E: Embedder + 'static,

@@ -194,6 +194,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     only = null;
     chat = null;
     refused = null;
+    asking = const [];
+    picked = {};
+    isPicking = false;
   });
 
   Future<void> run(Future<ProjectFailure?> Function() call) async {
@@ -497,7 +500,7 @@ class ProjectsList extends StatelessWidget {
               InkWell(
                 key: Key('work-${work.id}'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => isPicking
+                onTap: () => isPicking && project.id == selected
                     ? onPick(work.id)
                     : onChoose(project.id, work: work.id),
                 child: Container(
@@ -510,7 +513,7 @@ class ProjectsList extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      if (isPicking)
+                      if (isPicking && project.id == selected)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: Icon(
