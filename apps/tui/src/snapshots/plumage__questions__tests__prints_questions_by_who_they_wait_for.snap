@@ -4,7 +4,7 @@ expression: questions_text(&view)
 ---
 1 question waits for an answer. Use `plumage answer <id> <answer>`, or `plumage more-context <id>` if it does not say enough.
 
-token-rotation-q2  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-rotation-q2, waits for your answer, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -14,9 +14,9 @@ token-rotation-q2  ethan-tawny asked 1 min ago
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
 
-Waiting for snowy to explain
+Rotate plume tokens daily: waiting for more context on its question, nothing for you to do yet
 
-token-size-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-size-q1, waits for more context, nothing for you to do yet, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -30,7 +30,7 @@ token-size-q1  ethan-tawny asked 1 min ago
 
 Settled last
 
-token-rotation-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-rotation-q1, settled, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -51,7 +51,7 @@ token-rotation-q1  ethan-tawny asked 1 min ago
   answer         At midnight.
                  In UTC.
 
-sign-in-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: sign-in-q1, settled, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,

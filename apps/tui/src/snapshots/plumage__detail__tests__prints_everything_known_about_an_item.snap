@@ -3,7 +3,7 @@ source: apps/tui/src/detail.rs
 expression: item_text(&item)
 ---
 token-rotation: Rotate plume tokens daily
-tawny using claude opus (high), renewed 20 s ago
+in progress with claude opus (high), renewed 20 s ago
 
 Goal
   outcome        No token lives longer than a day.
@@ -41,7 +41,7 @@ Decided in design thread token-lives
   answers        token-rotation-q1
 
 Questions
-  token-rotation-q1, ethan-tawny asked 1 min ago
+  token-rotation-q1, asked 1 min ago
   question       Should tokens rotate at midnight,
                  or a day after they were made?
   matters        It decides when people are signed out.
