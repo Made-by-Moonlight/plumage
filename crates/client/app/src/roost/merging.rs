@@ -5,8 +5,8 @@ use super::keeper::{Keeper, Rest};
 use super::pulling::{merging, opened};
 use super::trouble::Trouble;
 use crate::{
-    CiState, Duty, Forge as _, MergeError, MergeMethod, Mergeability, OpenPullRequestError,
-    PullRequest, RepoSource, RoostPorts, Workspaces as _, full_reason,
+    CiState, Duty, Forge as _, MergeError, MergeMethod, Mergeability, MergeabilityError,
+    OpenPullRequestError, PullRequest, RepoSource, RoostPorts, Workspaces as _, full_reason,
 };
 
 /// How trying to land a verified pull request ended.
@@ -60,13 +60,6 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Err(error) => return Err(opened(error)),
         };
-        if pull.head != commit && !pull.merged && !self.brought_up_to_date(&commit) {
-            let why = format!(
-                "the branch of {work} is at {} and no longer at {commit}, which was verified",
-                pull.head
-            );
-            return self.not_merged(&work, &why);
-        }
         match self.land(&source, &commit, &pull).await? {
             Landing::Merged(_) => {
                 self.finished()?;
@@ -116,13 +109,19 @@ impl<P: RoostPorts> Keeper<P> {
         if pull.merged {
             return Ok(Landing::Merged(pull.merge_commit.clone()));
         }
-        let commit = if self.brought_up_to_date(verified) && pull.head != *verified {
-            let only_updated = self
+        let commit = if pull.head == *verified {
+            verified
+        } else {
+            let only_updated = match self
                 .ports
                 .workspaces()
                 .only_brings_in_default(repo, verified, &pull.head)
                 .await
-                .map_err(merging)?;
+            {
+                Ok(only_updated) => only_updated,
+                Err(MergeabilityError::UnknownCommit(_)) => false,
+                Err(error) => return Err(merging(error)),
+            };
             if !only_updated {
                 return Ok(Landing::Blocked(format!(
                     "the branch of pull request #{} moved on to {} with more than the default \
@@ -131,8 +130,6 @@ impl<P: RoostPorts> Keeper<P> {
                 )));
             }
             &pull.head
-        } else {
-            verified
         };
         let changes = self
             .ports
