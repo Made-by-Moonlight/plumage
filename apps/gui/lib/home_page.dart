@@ -7,9 +7,9 @@ import 'app_shell.dart';
 import 'atlas_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
-import 'design_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
+import 'project_screen.dart';
 import 'settings_screen.dart';
 
 class HomePage extends StatefulWidget {
@@ -42,6 +42,7 @@ class _HomePageState extends State<HomePage> {
   StreamSubscription<BoardPulse>? pulses;
   bool isLoading = false;
   bool isStale = false;
+  int revision = 0;
 
   @override
   void initState() {
@@ -94,6 +95,9 @@ class _HomePageState extends State<HomePage> {
           loadPlumes(current),
         ]);
       } while (isStale && mounted);
+      if (mounted) {
+        setState(() => revision += 1);
+      }
     } finally {
       isLoading = false;
     }
@@ -205,7 +209,8 @@ class _HomePageState extends State<HomePage> {
       atlasFailure: atlasFailure,
       plumes: plumes,
       plumesFailure: plumesFailure,
-      desk: ClientDesk(client: () => client, reload: load),
+      projectDesk: ClientProjectDesk(client: () => client, reload: load),
+      revision: revision,
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),
       pricesDesk: ClientPricesDesk(client: () => client),
@@ -222,30 +227,15 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-DesignProblem designProblemOf(AnswerProblem problem) => switch (problem) {
-  AnswerProblem.blank => DesignProblem.blank,
-  AnswerProblem.tooLong => DesignProblem.tooLong,
-  AnswerProblem.unreadable => DesignProblem.unreadable,
-  AnswerProblem.questionGone => DesignProblem.questionGone,
-  AnswerProblem.alreadyAnswered => DesignProblem.alreadyAnswered,
-  AnswerProblem.withdrawn => DesignProblem.withdrawn,
-  AnswerProblem.contextAlreadyWanted => DesignProblem.alreadyAnswered,
-  AnswerProblem.contended => DesignProblem.contended,
-  AnswerProblem.runtimeUnavailable => DesignProblem.runtimeUnavailable,
-  AnswerProblem.serverUnreachable => DesignProblem.serverUnreachable,
-  AnswerProblem.boardUnavailable => DesignProblem.boardUnavailable,
-  AnswerProblem.serverMisbehaved => DesignProblem.serverMisbehaved,
-};
-
-class ClientDesk implements DesignDesk {
-  const ClientDesk({required this.client, required this.reload});
+class ClientProjectDesk implements ProjectDesk {
+  const ClientProjectDesk({required this.client, required this.reload});
 
   final BoardClient? Function() client;
   final Future<void> Function() reload;
 
-  static const away = DesignFailure(problem: DesignProblem.serverUnreachable);
+  static const away = ProjectFailure(problem: ProjectProblem.serverUnreachable);
 
-  Future<DesignFailure?> call(
+  Future<ProjectFailure?> call(
     Future<void> Function(BoardClient client) action,
   ) async {
     final current = client();
@@ -254,108 +244,69 @@ class ClientDesk implements DesignDesk {
     }
     try {
       await action(current);
-    } on DesignFailure catch (failure) {
+    } on ProjectFailure catch (failure) {
       return failure;
-    } on AnswerFailure catch (failure) {
-      return DesignFailure(
-        problem: designProblemOf(failure.problem),
-        by: failure.settledBy,
-      );
     }
     unawaited(reload());
     return null;
   }
 
   @override
-  Future<Started> startThread(
-    String first,
-    String tags, {
-    List<String> follows = const [],
-  }) async {
-    String? started;
-    final failure = await call((client) async {
-      started = await client.startThread(
-        first: first,
-        tags: tags,
-        follows: follows,
+  Future<ProjectList> list() async {
+    final current = client();
+    if (current == null) {
+      return (projects: null, failure: away);
+    }
+    try {
+      return (projects: await current.listProjects(), failure: null);
+    } on ProjectFailure catch (failure) {
+      return (projects: null, failure: failure);
+    }
+  }
+
+  @override
+  Future<ProjectRead> read(String project, {String? only}) async {
+    final current = client();
+    if (current == null) {
+      return (project: null, failure: away);
+    }
+    try {
+      return (
+        project: await current.readProject(project: project, only: only),
+        failure: null,
       );
-    });
-    return (thread: started, failure: failure);
+    } on ProjectFailure catch (failure) {
+      return (project: null, failure: failure);
+    }
   }
 
   @override
-  Future<Started> openBigPicture() async {
-    String? opened;
-    final failure = await call((client) async {
-      opened = await client.openBigPicture();
-    });
-    return (thread: opened, failure: failure);
+  Future<ProjectStarted> start(String title) async {
+    final current = client();
+    if (current == null) {
+      return (project: null, failure: away);
+    }
+    try {
+      final started = await current.startProject(title: title);
+      unawaited(reload());
+      return (project: started, failure: null);
+    } on ProjectFailure catch (failure) {
+      return (project: null, failure: failure);
+    }
   }
 
   @override
-  Future<DesignFailure?> rename(String thread, String title) =>
-      call((client) => client.renameThread(thread: thread, title: title));
-
-  @override
-  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
-      call((client) => client.switchDesignAgent(thread: thread, on_: on));
-
-  @override
-  Future<DesignFailure?> accept(
-    String proposal,
-    RulingInput? edited, {
-    bool replace = false,
-    List<LabelsInput> labels = const [],
-  }) => call(
-    (client) => client.acceptProposal(
-      proposal: proposal,
-      edited: edited,
-      replace: replace,
-      labels: labels,
-    ),
+  Future<ProjectFailure?> say(String project, String work, String text) => call(
+    (client) => client.sayInProject(project: project, work: work, text: text),
   );
 
   @override
-  Future<DesignFailure?> putAside(String proposal) =>
-      call((client) => client.discardProposal(proposal: proposal));
+  Future<ProjectFailure?> removeWork(String project, String work) =>
+      call((client) => client.removeWork(project: project, work: work));
 
   @override
-  Future<DesignFailure?> say(String thread, String text) =>
-      call((client) => client.say(thread: thread, text: text));
-
-  @override
-  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
-      call((client) => client.closeThread(thread: thread, reopen: reopen));
-
-  @override
-  Future<DesignFailure?> decide(String thread, RulingInput ruling) =>
-      call((client) => client.recordDecision(thread: thread, ruling: ruling));
-
-  @override
-  Future<DesignFailure?> edit(String decision, RulingInput ruling) =>
-      call((client) => client.editDecision(decision: decision, ruling: ruling));
-
-  @override
-  Future<DesignFailure?> draft(String thread, DraftInput draft) =>
-      call((client) => client.draftWork(thread: thread, draft: draft));
-
-  @override
-  Future<DesignFailure?> discard(String thread, String name) =>
-      call((client) => client.discardDraft(thread: thread, name: name));
-
-  @override
-  Future<SentItems> send(String thread) async {
-    var items = <String>[];
-    final failure = await call((client) async {
-      items = await client.sendDrafts(thread: thread);
-    });
-    return (items: items, failure: failure);
-  }
-
-  @override
-  Future<DesignFailure?> moreContext(String question) => call(
-    (client) => client.requestContext(questionId: question, missing: ''),
-  );
+  Future<ProjectFailure?> removeProject(String project) =>
+      call((client) => client.removeProject(project: project));
 }
 
 class ClientBoardDesk implements BoardDesk {

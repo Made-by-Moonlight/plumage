@@ -7,11 +7,10 @@ import 'atlas_screen.dart';
 import 'board_screen.dart';
 import 'brain_desk.dart';
 import 'brain_screen.dart';
-import 'design_screen.dart';
 import 'failures.dart';
-import 'focus_view.dart';
 import 'item_sheet.dart';
 import 'plumes_screen.dart';
+import 'project_screen.dart';
 import 'rail.dart';
 import 'settings_screen.dart';
 
@@ -27,7 +26,8 @@ class AppShell extends StatefulWidget {
     required this.atlasFailure,
     this.plumes,
     this.plumesFailure,
-    required this.desk,
+    required this.projectDesk,
+    this.revision = 0,
     required this.boardDesk,
     required this.atlasDesk,
     required this.pricesDesk,
@@ -46,7 +46,8 @@ class AppShell extends StatefulWidget {
   final BoardFailure? atlasFailure;
   final PlumesDto? plumes;
   final BoardFailure? plumesFailure;
-  final DesignDesk desk;
+  final ProjectDesk projectDesk;
+  final int revision;
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
   final PricesDesk pricesDesk;
@@ -59,24 +60,11 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-String? threadAsking(DesignDto? design, String question) {
-  for (final thread in design?.threads ?? const <ThreadDto>[]) {
-    if (thread.entries.any((entry) => entry.question?.id == question)) {
-      return thread.id;
-    }
-  }
-  return null;
-}
-
 class _AppShellState extends State<AppShell> {
-  final DesignTexts texts = DesignTexts();
   Section section = Section.board;
   bool showsPlumes = false;
-  String? thread;
-  bool looksForQuestions = false;
   AtlasView atlasView = AtlasView.clusters;
   String? focusedArea;
-  String? discussTag;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
 
@@ -86,15 +74,12 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
-      looksForQuestions = true;
-      openLongestWaiting();
     }
   }
 
   @override
   void didUpdateWidget(AppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
-    openLongestWaiting();
     noticeArrivals();
   }
 
@@ -118,53 +103,19 @@ class _AppShellState extends State<AppShell> {
     arrived = kept.values.toList();
   }
 
-  void openLongestWaiting() {
-    final waiting = widget.design?.longestWaiting;
-    if (!looksForQuestions || widget.design == null) {
-      return;
-    }
-    looksForQuestions = false;
-    if (waiting != null) {
-      thread = waiting;
-    }
-  }
-
-  @override
-  void dispose() {
-    texts.dispose();
-    super.dispose();
-  }
-
-  void discuss(String tag) {
-    final design = widget.design;
-    if (design == null) {
-      return;
-    }
-    final existing = threadFor(design, tag);
-    setState(() {
-      section = Section.design;
-      arrived = [];
-      if (existing == null) {
-        discussTag = tag;
-      } else {
-        discussTag = null;
-        thread = existing.id;
-      }
-    });
-  }
+  void discuss(String tag) => setState(() {
+    section = Section.design;
+    arrived = [];
+  });
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
     arrived = [];
-    discussTag = null;
-    thread = threadAsking(widget.design, id) ?? thread;
   });
 
   void openDesign(String id) => setState(() {
     section = Section.design;
     arrived = [];
-    discussTag = null;
-    thread = id;
   });
 
   @override
@@ -229,16 +180,10 @@ class _AppShellState extends State<AppShell> {
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
                     ),
-                    Section.design => DesignScreen(
-                      design: widget.design,
+                    Section.design => ProjectScreen(
+                      desk: widget.projectDesk,
+                      revision: widget.revision,
                       failure: widget.designFailure,
-                      offer: widget.offer,
-                      texts: texts,
-                      selected: thread,
-                      discussTag: discussTag,
-                      onDiscussStarted: () => setState(() => discussTag = null),
-                      onSelect: (id) => setState(() => thread = id),
-                      desk: widget.desk,
                     ),
                     Section.settings =>
                       showsPlumes

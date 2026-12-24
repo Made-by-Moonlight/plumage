@@ -4,7 +4,7 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'design_screen.dart';
+import 'form_dialog.dart';
 import 'labels.dart';
 import 'markdown_text.dart';
 

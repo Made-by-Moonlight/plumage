@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:plumage_gui/atlas_lineage.dart';
 import 'package:plumage_gui/atlas_screen.dart';
-import 'package:plumage_gui/design_screen.dart';
+import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/main.dart';
 import 'package:plumage_gui/rail.dart';
@@ -731,7 +731,7 @@ void main() {
     await show(isStarting: true);
     expect(find.text('Starting Plumage…'), findsOneWidget);
     expect(start, findsNothing);
-    await tester.tap(rail(Section.design));
+    await tester.tap(rail(Section.board));
     await tester.pump();
     await show(failure: null, startFailure: 'the roost did not start');
     expect(find.textContaining('the roost did not start'), findsOneWidget);
@@ -761,761 +761,141 @@ void main() {
     await tester.tap(find.text('Paused on: Hello or hi?'));
     await tester.pump();
 
-    expect(find.text('tawny asks about greeting, 3 min ago'), findsOneWidget);
-    expect(find.text('Hello or hi?'), findsWidgets);
-    expect(find.text('The readme uses both words.'), findsOneWidget);
-    expect(find.text('Hello: A formal page.'), findsOneWidget);
-    expect(find.text('Answer here'), findsNothing);
-    expect(find.widgetWithText(OutlinedButton, 'Hello'), findsNothing);
+    expect(designPage, findsOneWidget);
   });
 
   group('design', () {
-    final composer = find.byWidgetPredicate(
-      (one) =>
-          one is TextField &&
-          one.decoration?.hintText?.startsWith('Think out loud') == true,
-    );
-    String composed(WidgetTester tester) =>
-        tester.widget<TextField>(composer).controller!.text;
-    Finder field(String label) => find.byWidgetPredicate(
-      (one) => one is TextField && one.decoration?.labelText == label,
-    );
-
     Future<void> openDesign(WidgetTester tester) async {
       await tester.tap(rail(Section.design));
-      await tester.pump();
+      await tester.pumpAndSettle();
     }
 
-    test('explains every design failure', () {
-      final messages = DesignProblem.values
+    test('explains every project failure', () {
+      final messages = ProjectProblem.values
           .map(
-            (problem) => designFailureMessage(DesignFailure(problem: problem)),
+            (problem) =>
+                projectFailureMessage(ProjectFailure(problem: problem)),
           )
           .toSet();
-      expect(messages, hasLength(DesignProblem.values.length));
-      expect(
-        designFailureMessage(
-          const DesignFailure(problem: DesignProblem.closed, by: 'ana'),
-        ),
-        contains('ana closed'),
-      );
+      expect(messages, hasLength(ProjectProblem.values.length));
     });
 
-    for (final width in [800.0, 1440.0]) {
-      testWidgets('fits a ${width.toInt()} px window', (tester) async {
-        tester.view.physicalSize = Size(width, 700);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final asked = [first, answered, unclear];
-        await tester.pumpWidget(
-          app(
-            design: designWith([
-              thread(asked: asked),
-              thread(id: 'old', title: 'Where brains live', closedBy: 'ana'),
-            ]),
+    testWidgets('lists projects with their open work and the one chat', (
+      tester,
+    ) async {
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+
+      expect(find.text('Projects'), findsOneWidget);
+      expect(find.byKey(const Key('new-project')), findsOneWidget);
+      expect(find.byKey(const Key('work-plume-status')), findsOneWidget);
+      expect(find.byKey(const Key('work-tray-on-mac')), findsOneWidget);
+      expect(
+        find.byKey(const Key('message-work-plume-status')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsOneWidget);
+      expect(
+        find.text('Should a plume with no status yet show a blank line?'),
+        findsOneWidget,
+      );
+      expect(find.text('wren asks · plume status'), findsOneWidget);
+      expect(find.text('Every plume row shows it.'), findsNothing);
+      await tester.tap(find.byKey(const Key('ask-more-plume-status')));
+      await tester.pump();
+      expect(find.text('Every plume row shows it.'), findsOneWidget);
+      expect(find.text('Blank line → The row stays quiet.'), findsOneWidget);
+      await tester.tap(find.text('Less'));
+      await tester.pump();
+      expect(find.text('Every plume row shows it.'), findsNothing);
+      expect(find.byKey(const Key('message-me')), findsOneWidget);
+      expect(find.byKey(const Key('message-other')), findsOneWidget);
+    });
+
+    testWidgets('a work label on a message filters the chat', (tester) async {
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('message-work-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing plume status only'), findsOneWidget);
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsNothing);
+    });
+
+    testWidgets('a work label filters the chat and Remove clears the work', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('work-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing plume status only'), findsOneWidget);
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsNothing);
+
+      await tester.enterText(
+        find.byKey(const Key('project-message')),
+        'Nothing.',
+      );
+      await tester.tap(find.byKey(const Key('project-send')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('say plumage plume-status Nothing.'));
+
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('remove work plumage plume-status'));
+      expect(find.text('Showing plume status only'), findsNothing);
+      expect(find.textContaining('does not know this piece'), findsNothing);
+      expect(find.byKey(const Key('work-plume-status')), findsNothing);
+      expect(find.byKey(const Key('work-tray-on-mac')), findsOneWidget);
+    });
+
+    testWidgets('Whole chat leaves the filter', (tester) async {
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('work-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Whole chat ×'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsOneWidget);
+    });
+
+    testWidgets('New starts a project from the first message', (tester) async {
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('new-project')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('What are you working on?'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('project-message')),
+        'A bill splitter',
+      );
+      await tester.tap(find.byKey(const Key('project-send')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('start A bill splitter'));
+    });
+
+    testWidgets('Remove project asks the server and says when refused', (
+      tester,
+    ) async {
+      final desk = FakeProjectDesk(
+        failure: const ProjectFailure(problem: ProjectProblem.brainRefused),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.tap(find.text('Remove project'));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('remove project plumage'));
+      expect(
+        find.text(
+          projectFailureMessage(
+            const ProjectFailure(problem: ProjectProblem.brainRefused),
           ),
-        );
-        await openDesign(tester);
-        expect(find.text('Plume identity at scale'), findsWidgets);
-        expect(find.text('From the swarm'), findsOneWidget);
-        final recorded = find.text(
-          'Decision recorded: Rotate plume tokens daily',
-        );
-        await tester.dragUntilVisible(
-          recorded,
-          find.byType(ListView).at(1),
-          const Offset(0, 200),
-        );
-        expect(recorded, findsOneWidget);
-        if (width < 1000) {
-          await tester.tap(find.textContaining('Plan ('));
-          await tester.pump();
-        }
-        expect(find.text('Send 1 item to the board'), findsOneWidget);
-        expect(find.text('New work for the board'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-      });
-    }
-
-    testWidgets('counts the waiting questions on the rail and each thread', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(asked: [first, second]),
-            thread(id: 'old', title: 'Where brains live', asked: [answered]),
-          ]),
         ),
-      );
-      expect(
-        find.descendant(of: mark, matching: find.text('2')),
         findsOneWidget,
       );
-      expect(
-        find.bySemanticsLabel('Design, 2 wait for your answer'),
-        findsOneWidget,
-      );
-      await openDesign(tester);
-      final waiting = find.byKey(const Key('waiting-plume-identity'));
-      expect(
-        find.descendant(of: waiting, matching: find.text('2 questions wait')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('waiting-old')), findsNothing);
-      await tester.pumpWidget(app(design: designWith([thread()])));
-      expect(mark, findsNothing);
-    });
-
-    testWidgets('a question is a message answered in the thread itself', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(asked: [first, answered]),
-          ]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      expect(find.text('tawny asks about greeting, 3 min ago'), findsWidgets);
-      expect(find.text('Hi: A casual page.'), findsOneWidget);
-      expect(
-        find.text('barn answered 3 min ago: The short one.'),
-        findsOneWidget,
-      );
-      expect(find.text('Answer here'), findsNothing);
-      expect(find.text('Answer, no decision'), findsNothing);
-      final answering = find.byWidgetPredicate(
-        (one) =>
-            one is TextField &&
-            one.decoration?.hintText ==
-                'Answer the waiting question in your own words',
-      );
-      expect(answering, findsOneWidget);
-
-      await tester.enterText(answering, 'Hello, for everyone.');
-      await tester.pump();
-      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
-      await tester.pump();
-      expect(desk.calls, ['say plume-identity Hello, for everyone.']);
-
-      expect(moreContext, findsOneWidget);
-      await tapOn(tester, moreContext);
-      await tester.pumpAndSettle();
-      expect(desk.calls.last, 'more context greeting-q1');
-      expect(find.textContaining('Asked for more context'), findsOneWidget);
-    });
-
-    testWidgets('opens on the thread whose question waited longest', (
-      tester,
-    ) async {
-      await tester.pumpWidget(
-        app(
-          opensOnQuestions: true,
-          design: designWith([
-            thread(asked: [second]),
-            thread(
-              id: 'old',
-              title: 'Where brains live',
-              drafts: const [],
-              asked: [first],
-            ),
-          ], longestWaiting: 'old'),
-        ),
-      );
-      expect(find.text('Where brains live'), findsWidgets);
-      expect(find.text('Hello: A formal page.'), findsOneWidget);
-    });
-
-    testWidgets('the big picture starts feature threads and drafts nothing', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(app(design: designWith(const []), desk: desk));
-      await openDesign(tester);
-      await tester.tap(find.text('Open the big picture'));
-      await tester.pumpAndSettle();
-      expect(desk.calls, ['open the big picture']);
-      desk.calls.clear();
-
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(),
-            thread(
-              id: 'big-picture',
-              title: 'The big picture',
-              drafts: const [],
-              bigPicture: true,
-            ),
-          ]),
-          desk: desk,
-        ),
-      );
-      await tester.tap(find.text('The big picture').first);
-      await tester.pumpAndSettle();
-      expect(find.text('Open the big picture'), findsNothing);
-      expect(find.textContaining('Big picture ·'), findsOneWidget);
-      expect(find.text('Draft work'), findsNothing);
-      expect(find.text('Nothing to send yet'), findsNothing);
-      expect(find.text('Name and file'), findsNothing);
-      await tester.tap(find.text('Start a feature from this'));
-      await tester.pumpAndSettle();
-      expect(find.text('New feature thread'), findsOneWidget);
-      await tester.enterText(
-        field('What do you want to work out?'),
-        'How tokens rotate.',
-      );
-      await tester.tap(find.text('Start the thread'));
-      await tester.pumpAndSettle();
-      expect(desk.calls, [
-        'start How tokens rotate.| following plume-identity-d1',
-      ]);
-    });
-
-    testWidgets('a person goes from a new thread to items on the board', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(app(design: designWith(const []), desk: desk));
-      await openDesign(tester);
-      expect(
-        find.text('Start a thread to work out what to build.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('New thread'));
-      await tester.pumpAndSettle();
-      expect(find.text('Title'), findsNothing);
-      expect(find.text('Design agent answers'), findsNothing);
-      await tester.enterText(
-        field('What do you want to work out?'),
-        'How should plumes prove who they are?',
-      );
-      await tester.tap(find.text('Start the thread'));
-      await tester.pumpAndSettle();
-      expect(desk.calls, ['start How should plumes prove who they are?|']);
-      desk.calls.clear();
-
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(title: 'How should plumes prove…', untitled: true),
-          ]),
-          desk: desk,
-        ),
-      );
-      expect(find.text('untitled: the designer names it'), findsOneWidget);
-      expect(find.text('Name and file'), findsNothing);
-      await tester.tap(find.byTooltip('Click to rename'));
-      await tester.pumpAndSettle();
-      final renaming = find.byKey(const ValueKey('rename the thread'));
-      await tester.enterText(renaming, 'Plume identity at scale');
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      expect(desk.calls, ['rename plume-identity Plume identity at scale']);
-
-      await tester.pumpWidget(
-        app(
-          design: designWith([thread(drafts: const [])]),
-          desk: desk,
-        ),
-      );
-      await tester.enterText(composer, 'Rotate plume tokens daily');
-      await tester.pump();
-      await tester.tap(
-        find.widgetWithText(OutlinedButton, 'Record a decision'),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<TextField>(field('What was decided, in one line'))
-            .controller!
-            .text,
-        'Rotate plume tokens daily',
-      );
-      await tester.enterText(
-        field('Why'),
-        'It limits a leaked token to a day.',
-      );
-      await tester.enterText(
-        field('What else was considered, one per line'),
-        'Hourly\n\nLifetime tokens',
-      );
-      await tester.tap(find.text('Record it'));
-      await tester.pumpAndSettle();
-      expect(
-        desk.calls.last,
-        'decide plume-identity Rotate plume tokens daily',
-      );
-      expect(desk.rulings.last.considered, ['Hourly', 'Lifetime tokens']);
-      expect(composed(tester), '');
-      expect(find.text('Decision recorded.'), findsOneWidget);
-
-      await tester.tap(find.text('Draft work'));
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<TextField>(
-              find.byWidgetPredicate(
-                (one) =>
-                    one is TextField &&
-                    one.decoration?.labelText?.startsWith(
-                          'Decision it carries out',
-                        ) ==
-                        true,
-              ),
-            )
-            .controller!
-            .text,
-        'plume-identity-d1',
-      );
-      await tester.enterText(
-        field('Name on the board, such as token-rotation'),
-        'token-rotation',
-      );
-      await tester.enterText(field('Title'), 'Rotate plume tokens daily');
-      await tester.enterText(
-        field('Outcome: what is true once it is done'),
-        'No token lives longer than a day.',
-      );
-      await tester.tap(find.text('Keep the draft'));
-      await tester.pumpAndSettle();
-      expect(desk.calls.last, 'draft plume-identity token-rotation');
-      expect(desk.drafts.last.outcome, 'No token lives longer than a day.');
-
-      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
-      await tester.tap(find.text('Send 1 item to the board'));
-      await tester.pump();
-      expect(desk.calls.last, 'send plume-identity');
-      expect(find.textContaining('Plumes can claim them now'), findsOneWidget);
-    });
-
-    testWidgets('what is typed is kept for each thread until it is sent', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk(
-        failure: const DesignFailure(problem: DesignProblem.serverUnreachable),
-      );
-      final both = designWith([
-        thread(),
-        thread(id: 'brains', title: 'Where brains live'),
-      ]);
-      await tester.pumpWidget(app(design: both, desk: desk));
-      await openDesign(tester);
-      await tester.enterText(composer, 'Daily, over the connection.');
-      await tester.pump();
-      await tester.tap(find.widgetWithText(FilledButton, 'Send'));
-      await tester.pump();
-      expect(find.textContaining('cannot be reached'), findsOneWidget);
-      expect(composed(tester), 'Daily, over the connection.');
-      await tester.tap(find.text('Where brains live'));
-      await tester.pump();
-      expect(composed(tester), '');
-      await tester.tap(rail(Section.board));
-      await tester.pump();
-      await openDesign(tester);
-      await tester.tap(find.text('Plume identity at scale').first);
-      await tester.pump();
-      expect(composed(tester), 'Daily, over the connection.');
-
-      desk.failure = null;
-      await tester.showKeyboard(composer);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-      await tester.pump();
-      expect(desk.calls.last, 'say plume-identity Daily, over the connection.');
-      expect(composed(tester), '');
-    });
-
-    testWidgets('Enter sends, Shift+Enter adds a line, IME composition holds', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(),
-            thread(
-              id: 'big-picture',
-              title: 'The big picture',
-              drafts: const [],
-              bigPicture: true,
-            ),
-          ]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      expect(
-        find.text('Enter sends. Shift+Enter adds a line.'),
-        findsOneWidget,
-      );
-      await tester.enterText(composer, 'First line');
-      await tester.showKeyboard(composer);
-      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.pump();
-      expect(desk.calls.where((one) => one.startsWith('say')), isEmpty);
-
-      final controller = tester.widget<TextField>(composer).controller!;
-      controller.value = const TextEditingValue(
-        text: 'nihon',
-        selection: TextSelection.collapsed(offset: 5),
-        composing: TextRange(start: 0, end: 5),
-      );
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(desk.calls.where((one) => one.startsWith('say')), isEmpty);
-
-      controller.value = const TextEditingValue(
-        text: 'Sent by enter',
-        selection: TextSelection.collapsed(offset: 13),
-      );
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(desk.calls.last, 'say plume-identity Sent by enter');
-      expect(composed(tester), '');
-
-      await tester.tap(find.text('The big picture').first);
-      await tester.pumpAndSettle();
-      await tester.enterText(composer, 'Big one');
-      await tester.showKeyboard(composer);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(desk.calls.last, 'say big-picture Big one');
-    });
-
-    testWidgets(
-      'a decision is worded anew and its earlier wording stays visible',
-      (tester) async {
-        tester.view.physicalSize = const Size(1440, 900);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final desk = FakeDesk();
-        await tester.pumpWidget(
-          app(design: designWith([thread()]), desk: desk),
-        );
-        await openDesign(tester);
-        expect(
-          find.textContaining(
-            'Earlier wording, ana 5 min ago: Rotate plume tokens weekly',
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.textContaining(
-            'Also considered: Hourly rotation; Lifetime tokens.',
-          ),
-          findsOneWidget,
-        );
-        await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
-        await tester.pumpAndSettle();
-        expect(
-          tester
-              .widget<TextField>(
-                field('What else was considered, one per line'),
-              )
-              .controller!
-              .text,
-          'Hourly rotation\nLifetime tokens',
-        );
-        await tester.enterText(
-          field('What was decided, in one line'),
-          'Rotate tokens every day',
-        );
-        await tester.tap(find.text('Keep the new wording'));
-        await tester.pumpAndSettle();
-        expect(desk.calls, ['edit plume-identity-d1 Rotate tokens every day']);
-      },
-    );
-
-    testWidgets('the design agent can be switched on, with the reason', (
-      tester,
-    ) async {
-      final desk = FakeDesk();
-      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
-      await openDesign(tester);
-      expect(find.text('Design agent: off'), findsOneWidget);
-      expect(find.byTooltip(agentReason), findsOneWidget);
-      await tester.tap(find.byType(Switch));
-      await tester.pump();
-      expect(desk.calls, ['agent plume-identity on']);
-    });
-
-    testWidgets('says plainly when no designer will reply', (tester) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        app(
-          design: designWith([thread(designing: DesigningKind.nobodyAround)]),
-        ),
-      );
-      await openDesign(tester);
-      expect(
-        find.text('Design agent: on, but nobody will reply'),
-        findsOneWidget,
-      );
-      expect(find.text(nobodyAround), findsOneWidget);
-    });
-
-    testWidgets('a proposal is accepted, edited or put aside', (tester) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(designing: DesigningKind.ready, proposed: [proposal]),
-          ]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      expect(find.textContaining('Proposed by owl'), findsNWidgets(2));
-      expect(find.text('Proposed by the designer'), findsOneWidget);
-      expect(
-        find.widgetWithText(FilledButton, 'Accept and send 1 item'),
-        findsNWidgets(2),
-      );
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
-      );
-      await tester.pump();
-      await tester.tap(find.widgetWithText(TextButton, 'Discard').first);
-      await tester.pump();
-      await tester.tap(find.widgetWithText(OutlinedButton, 'Edit').first);
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextField, 'What was decided, in one line'),
-        'Rotate tokens every day',
-      );
-      await tester.tap(find.text('Accept as edited'));
-      await tester.pumpAndSettle();
-      expect(desk.calls, [
-        'accept plume-identity-p1 as proposed',
-        'put aside plume-identity-p1',
-        'accept plume-identity-p1 Rotate tokens every day',
-      ]);
-    });
-
-    testWidgets('a thread is renamed in place and Esc keeps the old name', (
-      tester,
-    ) async {
-      final desk = FakeDesk();
-      await tester.pumpWidget(app(design: designWith([thread()]), desk: desk));
-      await openDesign(tester);
-      await tester.tap(find.byTooltip('Click to rename'));
-      await tester.pumpAndSettle();
-      final renaming = find.byKey(const ValueKey('rename the thread'));
-      await tester.enterText(renaming, 'Something else');
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      expect(renaming, findsNothing);
-      expect(desk.calls, isEmpty);
-    });
-
-    testWidgets('a proposed draft is filed with chips before it is accepted', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(proposed: [proposal]),
-          ]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      expect(find.text('found by owl'), findsOneWidget);
-      final labels = find.byKey(const ValueKey('labels token-rotation'));
-      Finder within(Finder finder) =>
-          find.descendant(of: labels, matching: finder);
-      expect(within(find.widgetWithText(InputChip, 'plumage')), findsOne);
-      expect(within(find.widgetWithText(InputChip, 'auth')), findsOne);
-      await tester.tap(within(find.byKey(const ValueKey('+ tags'))));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        within(find.byKey(const ValueKey('add tags'))),
-        'security,',
-      );
-      await tester.pumpAndSettle();
-      expect(within(find.widgetWithText(InputChip, 'security')), findsOne);
-      await tester.tap(within(find.byTooltip('Remove auth')));
-      await tester.pumpAndSettle();
-      await tester.tap(within(find.byTooltip('Replace plumage')));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        within(find.byKey(const ValueKey('add changes'))),
-        'design',
-      );
-      await tester.testTextInput.receiveAction(TextInputAction.done);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
-      );
-      await tester.pumpAndSettle();
-      final sent = desk.labelled.single.single;
-      expect(sent.name, 'token-rotation');
-      expect(sent.tags, ['security']);
-      expect(sent.repo, 'design');
-      expect(sent.reads, isEmpty);
-    });
-
-    testWidgets('accepting over another decision\'s drafts asks first', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk()
-        ..firstAccept = const DesignFailure(
-          problem: DesignProblem.replacesOtherDecision,
-          named: 'token-rotation (plume-identity-d1)',
-        );
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(proposed: [proposal]),
-          ]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      await tester.tap(
-        find.widgetWithText(FilledButton, 'Accept and send 1 item').first,
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Replace drafts of another decision?'), findsOneWidget);
-      expect(
-        find.textContaining('token-rotation (plume-identity-d1)'),
-        findsOneWidget,
-      );
-      await tester.tap(find.widgetWithText(FilledButton, 'Replace them'));
-      await tester.pumpAndSettle();
-      expect(desk.calls, [
-        'accept plume-identity-p1 refused',
-        'accept plume-identity-p1 as proposed replacing',
-      ]);
-    });
-
-    testWidgets('a proposal that could not go says why', (tester) async {
-      const refused = ProposalDto(
-        id: 'plume-identity-p1',
-        by: 'owl',
-        age: '1 min ago',
-        considered: [],
-        drafts: [tokenDraft],
-        threads: [],
-        repos: [],
-        accepted: false,
-        refusedBy: 'ana',
-        refusal: 'token-rotation names no checks',
-      );
-      await tester.pumpWidget(
-        app(
-          design: designWith([
-            thread(proposed: [refused]),
-          ]),
-        ),
-      );
-      await openDesign(tester);
-      expect(
-        find.textContaining(
-          'Not accepted when ana tried: token-rotation '
-          'names no checks.',
-        ),
-        findsWidgets,
-      );
-    });
-
-    testWidgets('a designer message is marked as the plume\'s', (tester) async {
-      final said = ThreadDto(
-        id: 'plume-identity',
-        title: 'Plume identity at scale',
-        untitled: false,
-        bigPicture: false,
-        follows: const [],
-        tags: const [],
-        reads: const [],
-        startedBy: 'ana',
-        active: 'now',
-        summary: '',
-        entries: const [
-          EntryDto(
-            kind: EntryKind.message,
-            message: MessageDto(
-              by: 'owl',
-              age: 'now',
-              text: 'Two ways to go.',
-              designer: true,
-            ),
-          ),
-        ],
-        decisions: const [],
-        openQuestions: const [],
-        drafts: const [],
-        sent: const [],
-        designAgent: true,
-        designing: DesigningKind.writing,
-        designingBy: 'owl',
-        openProposals: const [],
-      );
-      await tester.pumpWidget(app(design: designWith([said])));
-      await openDesign(tester);
-      expect(find.text('owl, designer plume, now'), findsOneWidget);
-      expect(
-        find.text('Design agent: owl is writing a reply…'),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('a closed thread can be reopened and takes no new words', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final desk = FakeDesk();
-      await tester.pumpWidget(
-        app(
-          design: designWith([thread(closedBy: 'ana')]),
-          desk: desk,
-        ),
-      );
-      await openDesign(tester);
-      expect(composer, findsNothing);
-      expect(find.textContaining('This thread is closed'), findsOneWidget);
-      await tester.tap(find.text('Reopen thread'));
-      await tester.pump();
-      expect(desk.calls, ['reopen plume-identity']);
     });
   });
 
@@ -1871,11 +1251,7 @@ void main() {
           find.widgetWithText(FilledButton, 'Open in design'),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Where brains live'), findsWidgets);
-        expect(
-          find.text('Decision recorded: Store brains in SQLite locally'),
-          findsOneWidget,
-        );
+        expect(designPage, findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1917,7 +1293,7 @@ void main() {
           find.text('Should a rejoining plume keep a rotated token?'),
         );
         await tester.pumpAndSettle();
-        expect(find.text('tawny asks about greeting, 3 min ago'), findsWidgets);
+        expect(designPage, findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

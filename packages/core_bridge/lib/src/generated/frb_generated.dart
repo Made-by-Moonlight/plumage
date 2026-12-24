@@ -266,7 +266,6 @@ abstract class RustLibApi extends BaseApi {
     required BoardClient that,
     required String project,
     required String work,
-    required String by,
     required String text,
   });
 
@@ -1731,7 +1730,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required BoardClient that,
     required String project,
     required String work,
-    required String by,
     required String text,
   }) {
     return handler.executeNormal(
@@ -1744,7 +1742,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(project, serializer);
           sse_encode_String(work, serializer);
-          sse_encode_String(by, serializer);
           sse_encode_String(text, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1758,7 +1755,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_project_failure,
         ),
         constMeta: kCrateApiBoardClientSayInProjectConstMeta,
-        argValues: [that, project, work, by, text],
+        argValues: [that, project, work, text],
         apiImpl: this,
       ),
     );
@@ -1767,7 +1764,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiBoardClientSayInProjectConstMeta =>
       const TaskConstMeta(
         debugName: "BoardClient_say_in_project",
-        argNames: ["that", "project", "work", "by", "text"],
+        argNames: ["that", "project", "work", "text"],
       );
 
   @override
@@ -2396,6 +2393,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto dco_decode_box_autoadd_waiting_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_waiting_dto(raw);
+  }
+
+  @protected
   WithdrawnDto dco_decode_box_autoadd_withdrawn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_withdrawn_dto(raw);
@@ -2579,13 +2582,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ChatMessageDto dco_decode_chat_message_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ChatMessageDto(
       work: dco_decode_String(arr[0]),
       by: dco_decode_String(arr[1]),
-      ago: dco_decode_String(arr[2]),
-      text: dco_decode_String(arr[3]),
+      isMe: dco_decode_bool(arr[2]),
+      ago: dco_decode_String(arr[3]),
+      text: dco_decode_String(arr[4]),
     );
   }
 
@@ -3352,6 +3356,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto? dco_decode_opt_box_autoadd_waiting_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_waiting_dto(raw);
+  }
+
+  @protected
   WithdrawnDto? dco_decode_opt_box_autoadd_withdrawn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_withdrawn_dto(raw);
@@ -3769,6 +3779,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto dco_decode_waiting_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return WaitingDto(
+      questionId: dco_decode_String(arr[0]),
+      by: dco_decode_String(arr[1]),
+      statement: dco_decode_statement_dto(arr[2]),
+    );
+  }
+
+  @protected
   WithdrawnDto dco_decode_withdrawn_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3800,13 +3823,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WorkDto dco_decode_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return WorkDto(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
-      waitingQuestion: dco_decode_opt_String(arr[2]),
-      waitingAbout: dco_decode_opt_String(arr[3]),
+      waiting: dco_decode_opt_box_autoadd_waiting_dto(arr[2]),
     );
   }
 
@@ -4053,6 +4075,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto sse_decode_box_autoadd_waiting_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_waiting_dto(deserializer));
+  }
+
+  @protected
   WithdrawnDto sse_decode_box_autoadd_withdrawn_dto(
     SseDeserializer deserializer,
   ) {
@@ -4256,11 +4284,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_work = sse_decode_String(deserializer);
     var var_by = sse_decode_String(deserializer);
+    var var_isMe = sse_decode_bool(deserializer);
     var var_ago = sse_decode_String(deserializer);
     var var_text = sse_decode_String(deserializer);
     return ChatMessageDto(
       work: var_work,
       by: var_by,
+      isMe: var_isMe,
       ago: var_ago,
       text: var_text,
     );
@@ -5410,6 +5440,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto? sse_decode_opt_box_autoadd_waiting_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_waiting_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   WithdrawnDto? sse_decode_opt_box_autoadd_withdrawn_dto(
     SseDeserializer deserializer,
   ) {
@@ -5859,6 +5902,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  WaitingDto sse_decode_waiting_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_questionId = sse_decode_String(deserializer);
+    var var_by = sse_decode_String(deserializer);
+    var var_statement = sse_decode_statement_dto(deserializer);
+    return WaitingDto(
+      questionId: var_questionId,
+      by: var_by,
+      statement: var_statement,
+    );
+  }
+
+  @protected
   WithdrawnDto sse_decode_withdrawn_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_by = sse_decode_String(deserializer);
@@ -5889,14 +5945,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_label = sse_decode_String(deserializer);
-    var var_waitingQuestion = sse_decode_opt_String(deserializer);
-    var var_waitingAbout = sse_decode_opt_String(deserializer);
-    return WorkDto(
-      id: var_id,
-      label: var_label,
-      waitingQuestion: var_waitingQuestion,
-      waitingAbout: var_waitingAbout,
-    );
+    var var_waiting = sse_decode_opt_box_autoadd_waiting_dto(deserializer);
+    return WorkDto(id: var_id, label: var_label, waiting: var_waiting);
   }
 
   @protected
@@ -6152,6 +6202,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_waiting_dto(
+    WaitingDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_waiting_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_withdrawn_dto(
     WithdrawnDto self,
     SseSerializer serializer,
@@ -6311,6 +6370,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.work, serializer);
     sse_encode_String(self.by, serializer);
+    sse_encode_bool(self.isMe, serializer);
     sse_encode_String(self.ago, serializer);
     sse_encode_String(self.text, serializer);
   }
@@ -7254,6 +7314,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_waiting_dto(
+    WaitingDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_waiting_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_withdrawn_dto(
     WithdrawnDto? self,
     SseSerializer serializer,
@@ -7598,6 +7671,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_waiting_dto(WaitingDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.questionId, serializer);
+    sse_encode_String(self.by, serializer);
+    sse_encode_statement_dto(self.statement, serializer);
+  }
+
+  @protected
   void sse_encode_withdrawn_dto(WithdrawnDto self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.by, serializer);
@@ -7620,8 +7701,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.label, serializer);
-    sse_encode_opt_String(self.waitingQuestion, serializer);
-    sse_encode_opt_String(self.waitingAbout, serializer);
+    sse_encode_opt_box_autoadd_waiting_dto(self.waiting, serializer);
   }
 }
 
@@ -7859,13 +7939,11 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
   Future<void> sayInProject({
     required String project,
     required String work,
-    required String by,
     required String text,
   }) => RustLib.instance.api.crateApiBoardClientSayInProject(
     that: this,
     project: project,
     work: work,
-    by: by,
     text: text,
   );
 
