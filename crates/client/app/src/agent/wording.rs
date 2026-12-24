@@ -735,6 +735,7 @@ fn filing_refused(error: &WriteReplyError) -> String {
         | WriteReplyError::SessionOver
         | WriteReplyError::Lost
         | WriteReplyError::TooLong { .. }
+        | WriteReplyError::Placeholder
         | WriteReplyError::OnlyText
         | WriteReplyError::Unfiled
         | WriteReplyError::Filed
@@ -792,6 +793,9 @@ fn reply_refused(error: &WriteReplyError) -> String {
              a glance. Say it shorter: {SHORT_SHAPE} End by offering more detail if they want it. \
              Then call `reply` again."
         ),
+        WriteReplyError::Placeholder => "Your reply was not written: it says nothing. Answer the \
+             person in a few plain sentences, answer first, then call `reply` again."
+            .to_owned(),
         WriteReplyError::OnlyText => "In this chat you answer in words only: `ruling`, `drafts`, \
              `threads` and `repos` have no place here. Call `reply` again with `text`, and `file_under` \
              only if your brief asks for it."
@@ -823,8 +827,9 @@ const DESIGNING: &str = "Work out the ways this could go and which you would tak
      guessing.";
 
 const BIG_PICTURE: &str = "This is the big-picture thread: people talk here about the design as \
-     a whole, across features, before any of it is a feature. Lay out how the parts fit, what \
-     each choice leads to, and which you would take and why, grounded in the code. Propose \
+     a whole, across features, before any of it is a feature. Say how the parts fit and which \
+     choice you would take, grounded in the code, in the plain few sentences a colleague would \
+     use; weigh the rest in a proposed decision, not in the chat. Propose \
      decisions that hold across features. Propose no drafts here: when a part is ready to be \
      worked out on its own, propose feature threads in `threads`, each following the decisions \
      it starts from. A person accepts, edits or discards what you propose.";

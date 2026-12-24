@@ -1121,6 +1121,17 @@ mod designer {
         })) else {
             panic!("a chat designer holds no item");
         };
+        for nothing in ["placeholder", "Placeholder.", " TODO "] {
+            assert!(matches!(
+                session.answer_in_chat(&chat_reply(nothing)),
+                Err(WriteReplyError::Placeholder)
+            ));
+        }
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply(&"w".repeat(1_201))),
+            Err(WriteReplyError::TooLong { max: 1_200 })
+        ));
+        assert!(matches!(session.standing(), Standing::Chatting { .. }));
         session.answer_in_chat(&chat_reply("Hello.")).unwrap();
         assert!(matches!(session.standing(), Standing::Answered { .. }));
         assert!(matches!(
