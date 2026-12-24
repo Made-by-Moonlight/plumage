@@ -6,6 +6,7 @@
 import 'api.dart';
 import 'api/brain.dart';
 import 'api/project.dart';
+import 'api/updates.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -548,6 +549,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void dco_decode_unit(dynamic raw);
+
+  @protected
+  UpdatesDto dco_decode_updates_dto(dynamic raw);
+
+  @protected
+  UpdatesFailure dco_decode_updates_failure(dynamic raw);
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
@@ -1153,6 +1160,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_decode_unit(SseDeserializer deserializer);
+
+  @protected
+  UpdatesDto sse_decode_updates_dto(SseDeserializer deserializer);
+
+  @protected
+  UpdatesFailure sse_decode_updates_failure(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
@@ -1906,6 +1919,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_updates_dto(UpdatesDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_updates_failure(
+    UpdatesFailure self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

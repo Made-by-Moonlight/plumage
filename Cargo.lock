@@ -2855,6 +2855,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-homebrew"
+version = "0.0.0"
+dependencies = [
+ "plumage-client-app",
+ "plumage-client-testing",
+ "plumage-kernel",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "plumage-client-mcp"
 version = "0.0.0"
 dependencies = [
@@ -2877,6 +2891,7 @@ dependencies = [
 name = "plumage-client-records"
 version = "0.0.0"
 dependencies = [
+ "futures-executor",
  "plumage-client-app",
  "plumage-client-testing",
  "plumage-kernel",
@@ -3022,6 +3037,8 @@ dependencies = [
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",
+ "plumage-client-homebrew",
+ "plumage-client-records",
  "plumage-client-systemd",
  "plumage-client-testing",
  "plumage-kernel",
@@ -3068,6 +3085,8 @@ dependencies = [
  "plumage-client-api",
  "plumage-client-app",
  "plumage-client-control",
+ "plumage-client-homebrew",
+ "plumage-client-records",
  "plumage-client-systemd",
  "plumage-kernel",
  "tokio",

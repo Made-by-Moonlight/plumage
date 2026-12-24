@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,6 +15,7 @@ import 'plumes_screen.dart';
 import 'project_screen.dart';
 import 'rail.dart';
 import 'settings_screen.dart';
+import 'updates.dart';
 
 class AppShell extends StatefulWidget {
   const AppShell({
@@ -35,6 +38,8 @@ class AppShell extends StatefulWidget {
     required this.offer,
     this.opensOnQuestions = false,
     this.brainRefresh,
+    this.updatesDesk,
+    this.updatesRefresh = const Duration(minutes: 5),
   });
 
   final String server;
@@ -55,6 +60,8 @@ class AppShell extends StatefulWidget {
   final StartOffer offer;
   final bool opensOnQuestions;
   final Duration? brainRefresh;
+  final UpdatesDesk? updatesDesk;
+  final Duration updatesRefresh;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -67,6 +74,8 @@ class _AppShellState extends State<AppShell> {
   String? focusedArea;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
+  String? restartWords;
+  Timer? updatesTimer;
 
   @override
   void initState() {
@@ -75,6 +84,31 @@ class _AppShellState extends State<AppShell> {
     if (widget.opensOnQuestions) {
       section = Section.design;
     }
+    if (widget.updatesDesk != null) {
+      unawaited(lookForRestart());
+      updatesTimer = Timer.periodic(
+        widget.updatesRefresh,
+        (_) => unawaited(lookForRestart()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    updatesTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> lookForRestart() async {
+    final desk = widget.updatesDesk;
+    if (desk == null) {
+      return;
+    }
+    final state = await desk.updates();
+    if (!mounted) {
+      return;
+    }
+    setState(() => restartWords = state.updates?.restart);
   }
 
   @override
@@ -154,6 +188,8 @@ class _AppShellState extends State<AppShell> {
                     widget.clusters?.areas ?? const [],
                   ),
                 ),
+                if (restartWords case final words?)
+                  RestartLine(words: words, desk: widget.updatesDesk!),
                 if (section != Section.design && arrived.isNotEmpty)
                   NewQuestionLine(
                     arrived: arrived,
@@ -194,6 +230,7 @@ class _AppShellState extends State<AppShell> {
                             )
                           : SettingsScreen(
                               desk: widget.pricesDesk,
+                              updatesDesk: widget.updatesDesk,
                               onOpenPlumes: () =>
                                   setState(() => showsPlumes = true),
                             ),
