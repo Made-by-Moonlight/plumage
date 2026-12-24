@@ -182,6 +182,7 @@ void main() {
           state: 'unclaimed, waits for a person to allow it',
           canChange: true,
           canDelete: false,
+          isHeld: false,
           current: EditInput(repo: 'plumage', giveBack: false),
           repo: 'plumage',
           reads: [],

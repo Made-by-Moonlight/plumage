@@ -268,7 +268,7 @@ class _ItemSheetState extends State<ItemSheet> {
       reads: null,
       repo: repo,
       level: null,
-      giveBack: holder != null,
+      giveBack: shown.isHeld,
     );
     await act(() => widget.desk.edit(widget.name, changes), 'Moved to $repo.');
   }

@@ -556,6 +556,7 @@ class FakeBoardDesk implements BoardDesk {
         canChange: false,
         canDelete: item.canDelete,
         current: item.current,
+        isHeld: false,
         sections: item.sections,
         repo: item.repo,
         reads: item.reads,
