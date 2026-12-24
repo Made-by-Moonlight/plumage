@@ -213,6 +213,7 @@ mod tests {
                 state: WorkState::Open,
                 waiting: asked.as_ref().map(|asked| asked.question.id.clone()),
                 archived: false,
+                awaited: None,
             },
             asked,
         }

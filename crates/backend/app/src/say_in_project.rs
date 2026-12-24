@@ -1,6 +1,9 @@
-use plumage_kernel::{ChatMessage, Fault, PlumeName, ProjectId, Prose, WorkId};
+use plumage_backend_domain::ask_designer;
+use plumage_kernel::{
+    ChatMessage, Fault, PlumeName, ProjectId, Prose, UnixMillis, WorkId, WorkState,
+};
 
-use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError};
+use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError, MAX_ATTEMPTS};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SayInProjectError {
@@ -14,7 +17,8 @@ pub enum SayInProjectError {
     Unavailable(#[source] Fault),
 }
 
-/// Somebody says something in a project's chat, filed under one of its pieces of work.
+/// A person says something in a project's chat, filed under one of its pieces of work, which
+/// then waits for the designer to answer it unless the work is done.
 pub struct SayInProject<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -60,10 +64,56 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
                 ChatWriteError::UnknownProject => SayInProjectError::UnknownProject,
                 ChatWriteError::UnknownWork => SayInProjectError::UnknownWork,
                 ChatWriteError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
-                ChatWriteError::AlreadyExists => {
-                    SayInProjectError::Unavailable(Fault::new(ChatWriteError::AlreadyExists))
+                error @ (ChatWriteError::AlreadyExists | ChatWriteError::Changed) => {
+                    SayInProjectError::Unavailable(Fault::new(error))
                 }
             })?;
+        self.mark_waiting(project, work, message.at).await?;
         Ok(message)
+    }
+
+    async fn mark_waiting(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        at: UnixMillis,
+    ) -> Result<(), SayInProjectError> {
+        for _ in 0..MAX_ATTEMPTS {
+            let stored = self
+                .store
+                .project_work(project)
+                .await
+                .map_err(|error| match error {
+                    ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
+                })?;
+            let Some(found) = stored.iter().find(|found| &found.id == work) else {
+                return Err(SayInProjectError::UnknownWork);
+            };
+            if found.state == WorkState::Done {
+                return Ok(());
+            }
+            let asked = ask_designer(found, at);
+            match self
+                .store
+                .swap_awaited(project, work, found.awaited.as_ref(), Some(&asked))
+                .await
+            {
+                Ok(()) => return Ok(()),
+                Err(ChatWriteError::Changed) => {}
+                Err(ChatWriteError::UnknownProject) => {
+                    return Err(SayInProjectError::UnknownProject);
+                }
+                Err(ChatWriteError::UnknownWork) => return Err(SayInProjectError::UnknownWork),
+                Err(ChatWriteError::Unavailable(fault)) => {
+                    return Err(SayInProjectError::Unavailable(fault));
+                }
+                Err(error @ ChatWriteError::AlreadyExists) => {
+                    return Err(SayInProjectError::Unavailable(Fault::new(error)));
+                }
+            }
+        }
+        Err(SayInProjectError::Unavailable(Fault::new(
+            ChatWriteError::Changed,
+        )))
     }
 }

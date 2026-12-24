@@ -3,6 +3,7 @@
 mod act_on_claim;
 mod add_item;
 mod allow_item;
+mod answer_in_chat;
 mod answer_question;
 mod archive_work;
 mod ask_question;
@@ -52,11 +53,13 @@ mod start_project;
 mod start_thread;
 mod submit_item;
 mod suggest_item;
+mod take_work;
 mod withdraw_question;
 
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use allow_item::{AllowItem, AllowItemError};
+pub use answer_in_chat::{AnswerInChat, AnswerInChatError};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
 pub use archive_work::{ArchiveWork, ArchiveWorkError, Archived, RestoreWork, RestoreWorkError};
 pub use ask_question::{AskQuestion, AskQuestionError};
@@ -126,6 +129,7 @@ pub use start_project::{StartProject, StartProjectError};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use suggest_item::SuggestItem;
+pub use take_work::{OtherWork, TakeWork, TakeWorkError, WorkBrief};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.

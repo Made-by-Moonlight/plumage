@@ -173,6 +173,15 @@ mod board {
         async fn replace_work(&self, work: &Work) -> Result<(), ChatWriteError> {
             self.store.replace_work(work).await
         }
+        async fn swap_awaited(
+            &self,
+            project: &ProjectId,
+            work: &WorkId,
+            expected: Option<&plumage_kernel::Awaited>,
+            next: Option<&plumage_kernel::Awaited>,
+        ) -> Result<(), ChatWriteError> {
+            self.store.swap_awaited(project, work, expected, next).await
+        }
         async fn file_message(
             &self,
             project: &ProjectId,

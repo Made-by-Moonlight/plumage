@@ -443,7 +443,7 @@ fn gather_threads(
     (decisions, features)
 }
 
-fn item_state(item: &Item) -> FeatureItemState {
+pub(crate) fn item_state(item: &Item) -> FeatureItemState {
     if item.withdrawn.is_some() {
         return FeatureItemState::Withdrawn;
     }

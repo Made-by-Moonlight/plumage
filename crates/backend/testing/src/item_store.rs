@@ -15,8 +15,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    ChatMessage, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, Project, ProjectId,
-    QuestionId, RepoName, ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, Project,
+    ProjectId, QuestionId, RepoName, ThreadId, UnixMillis, Work, WorkId,
 };
 
 use crate::InjectedFault;
@@ -484,8 +484,31 @@ impl ChatStore for InMemoryItemStore {
                 .find(|stored| stored.project == work.project && stored.id == work.id)
                 .ok_or(ChatWriteError::UnknownWork)?;
             let archived = stored.archived;
+            let awaited = stored.awaited.take();
             *stored = work.clone();
             stored.archived = archived;
+            stored.awaited = awaited;
+            Ok(())
+        }))
+    }
+
+    fn swap_awaited(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        expected: Option<&Awaited>,
+        next: Option<&Awaited>,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.chat_write(|chats| {
+            let stored = chats
+                .work
+                .iter_mut()
+                .find(|stored| &stored.project == project && &stored.id == work)
+                .ok_or(ChatWriteError::UnknownWork)?;
+            if self.take_stale() || stored.awaited.as_ref() != expected {
+                return Err(ChatWriteError::Changed);
+            }
+            stored.awaited = next.cloned();
             Ok(())
         }))
     }

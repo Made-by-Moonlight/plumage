@@ -6,8 +6,8 @@ use plumage_backend_domain::{
 };
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
-    ChatMessage, DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence, Project,
-    ProjectId, QuestionId, RepoName, Thread, ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, DesignerSeen, Fault, IssueRef, ItemName, PlumeName, PlumePresence,
+    Project, ProjectId, QuestionId, RepoName, Thread, ThreadId, UnixMillis, Work, WorkId,
 };
 
 /// The time now. Comes in through a port so tests and simulations control it.
@@ -296,6 +296,8 @@ pub enum ChatWriteError {
     UnknownProject,
     #[error("the piece of work is not in the project")]
     UnknownWork,
+    #[error("the piece of work no longer waits as it did")]
+    Changed,
     #[error("the chat store is unavailable")]
     Unavailable(#[source] Fault),
 }
@@ -328,8 +330,18 @@ pub trait ChatStore: Send + Sync {
     fn add_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Takes the place of the stored work of the same project and id, except for whether it is
-    /// archived.
+    /// archived and whether the designer is awaited.
     fn replace_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Sets what the work waits for the designer as `next`, only if it is `expected` now: else
+    /// fails with `Changed` and stores nothing.
+    fn swap_awaited(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        expected: Option<&Awaited>,
+        next: Option<&Awaited>,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Adds a message after the project's others, filed under work the project has.
     fn file_message(
