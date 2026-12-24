@@ -1064,16 +1064,16 @@ fn file_thread_tool() -> Tool {
 fn reply_tool() -> Tool {
     tool(
         REPLY,
-        "Designer only: answer in your design thread, once. Lay out the options in `text`. You \
+        "Designer only: answer in your design thread, once, in `text`, as a colleague would in a chat. You \
          may propose one decision and the work items that carry it out, or feature threads to \
          split the conversation into; a person accepts, edits or discards them. This ends your \
          work: end your turn afterwards.",
         &[(
             "text",
-            "Your answer in Markdown, read at a glance: one or two plain sentences on what you \
-             propose or what needs deciding, the options as a short list or a table, then your \
-             pick and why in a sentence. No file paths or function names unless asked. At most \
-             1,200 characters, or 4,000 when the person asked for more detail.",
+            "Your answer as a colleague would say it: a few plain sentences, answer first, at \
+             most one question, no headings, lists, tables, file names or ids unless asked, and \
+             never a placeholder. At most 1,200 characters, or 4,000 when the person asked for \
+             more detail.",
         )],
         &[
             (

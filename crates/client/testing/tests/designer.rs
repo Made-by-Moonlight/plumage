@@ -482,10 +482,10 @@ mod designer {
         assert!(!failed);
         assert!(text.contains("file_thread") && text.contains("untitled"));
         for asked_for in [
-            "one or two plain sentences",
-            "Markdown table",
-            "your pick and why, in one sentence",
-            "Leave out file paths, function names and API detail",
+            "the way a colleague answers in a chat",
+            "Ask at most one question",
+            "never the plume",
+            "never a placeholder",
             "over 1,200 characters",
             "up to 4,000 characters",
         ] {
