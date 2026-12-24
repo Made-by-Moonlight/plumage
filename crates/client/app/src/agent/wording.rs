@@ -1065,8 +1065,8 @@ fn unfiled_brief(job: &ChatJob) -> String {
          the message goes. If it is about one piece of `Other open work`, file it there with \
          `file_under` set to `{{\"work\": \"<its id>\"}}`. If it is about none of them, it starts \
          new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
-         person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text` \
-         in Markdown, short enough to read at a glance: {SHORT_SHAPE} Call `reply` once, with \
+         person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text`: \
+         {SHORT_SHAPE} Call `reply` once, with \
          your answer in `text` and where it goes in `file_under`, and nothing else. Then end your \
          turn.\n\n{THREAD_CONTENT}\n\n",
         job.plume,
