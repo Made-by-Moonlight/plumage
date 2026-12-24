@@ -9,11 +9,11 @@ pub struct AskedQuestion {
 }
 
 impl AskedQuestion {
-    pub fn awaited_plume(&self) -> String {
-        match &self.explainer {
-            Some(plume) => format!("Waiting for {plume} to explain"),
-            None => "Waiting for a plume to explain".to_owned(),
-        }
+    pub fn awaited_context(&self) -> String {
+        format!(
+            "{}: waiting for more context on its question, nothing for you to do yet",
+            self.title.as_str()
+        )
     }
 }
 
@@ -96,11 +96,9 @@ mod tests {
         assert_eq!(view.unclear, std::slice::from_ref(&third));
         assert_eq!(view.settled, [first, fourth]);
 
-        assert_eq!(third.awaited_plume(), "Waiting for a plume to explain");
-        let at_work = AskedQuestion {
-            explainer: Some(PlumeName::parse("tawny").unwrap()),
-            ..third
-        };
-        assert_eq!(at_work.awaited_plume(), "Waiting for tawny to explain");
+        assert_eq!(
+            third.awaited_context(),
+            "Greet: waiting for more context on its question, nothing for you to do yet"
+        );
     }
 }

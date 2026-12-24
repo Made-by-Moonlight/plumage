@@ -42,12 +42,13 @@ Future<void> _openFocus(
 CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
     CardDto(
       name: name,
+      title: subtitle,
       subtitle: subtitle,
       kind: CardKind.work,
       level: CardLevel.standard,
       priority: false,
       status: CardStatus.waiting,
-      when: 'tawny asked 3 min ago',
+      when: 'waits for your answer, asked 3 min ago',
       tags: tags,
       withdrawn: false,
       linkLines: [],

@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Tag, Title,
+    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Stage, Tag, Title,
     UnixMillis, Verdict, Withdrawal,
 };
 
@@ -91,12 +91,8 @@ impl Card {
         match &self.state {
             CardState::Open => "unclaimed".to_owned(),
             CardState::Waiting(_) => "waiting".to_owned(),
-            CardState::Claimed { plume, craft, .. } | CardState::Done { plume, craft, .. } => {
-                match craft {
-                    Some(craft) => format!("{plume} using {craft}"),
-                    None => plume.to_string(),
-                }
-            }
+            CardState::Claimed { craft, .. } => with_craft("in progress", craft.as_ref()),
+            CardState::Done { craft, .. } => with_craft("done", craft.as_ref()),
         }
     }
 
@@ -160,8 +156,12 @@ impl Card {
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Waiting(question) => format!(
-                "{} asked {} ago",
-                question.asked_by(),
+                "{}, asked {} ago",
+                match question.stage() {
+                    Stage::AwaitsPerson => "waits for your answer",
+                    Stage::AwaitsPlume { .. } | Stage::Settled(_) =>
+                        "waits for more context on its question",
+                },
                 age_label(now, question.opening.at)
             ),
             CardState::Claimed {
@@ -332,6 +332,13 @@ fn done_at(card: &Card) -> UnixMillis {
     }
 }
 
+fn with_craft(state: &str, craft: Option<&Craft>) -> String {
+    match craft {
+        Some(craft) => format!("{state} with {craft}"),
+        None => state.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use plumage_kernel::{
@@ -390,10 +397,10 @@ mod tests {
         let craft = Craft::parse("claude", Some("opus"), Some("high")).unwrap();
         assert_eq!(
             held(Some(craft.clone())).hands(),
-            "tawny using claude opus (high)"
+            "in progress with claude opus (high)"
         );
         assert_eq!(held(Some(craft.clone())).craft(), Some(&craft));
-        assert_eq!(held(None).hands(), "tawny");
+        assert_eq!(held(None).hands(), "in progress");
         assert_eq!(held(None).craft(), None);
         let finished = card(
             "b",
@@ -405,7 +412,7 @@ mod tests {
                 craft: Some(craft),
             },
         );
-        assert_eq!(finished.hands(), "snowy using claude opus (high)");
+        assert_eq!(finished.hands(), "done with claude opus (high)");
     }
 
     #[test]
@@ -568,7 +575,7 @@ mod tests {
         assert_eq!(view.card_count(), 2);
         assert_eq!(waiting[0].name.as_str(), "b");
         assert_eq!(waiting[0].subtitle(), "Paused on: Hello or hi?");
-        assert_eq!(waiting[0].when(now), "tawny asked 2 h ago");
+        assert_eq!(waiting[0].when(now), "waits for your answer, asked 2 h ago");
         assert_eq!(waiting[0].holder(), None);
         assert_eq!(waiting[0].hands(), "waiting");
     }

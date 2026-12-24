@@ -4,7 +4,8 @@ use plumage_client_domain::age_label;
 use plumage_kernel::{ItemCost, PlumeName, PlumePresence, UnixMillis};
 
 use crate::{
-    BoardActions, BoardApi, Doing, ListPlumesError, PlumeStatus, RoostControl, RoostStatus,
+    BoardActions, BoardApi, BoardView, Doing, ListPlumesError, PlumeStatus, RoostControl,
+    RoostStatus,
 };
 
 /// How a plume's status dot is coloured in the Plumes screen.
@@ -23,6 +24,8 @@ pub struct PlumeRow {
     pub activity: PlumeActivity,
     pub doing: String,
     pub running_on: Option<String>,
+    /// Whether the plume is waiting for work, not stopped, paused or busy.
+    pub awaiting_work: bool,
     /// What this plume spent since local midnight, or `None` when costs could not be loaded.
     pub today: Option<ItemCost>,
 }
@@ -62,6 +65,7 @@ impl PlumesView {
                     activity: PlumeActivity::Idle,
                     doing: "not running".to_owned(),
                     running_on: None,
+                    awaiting_work: false,
                     today: Some(*cost),
                 });
             }
@@ -70,6 +74,37 @@ impl PlumesView {
             paused_since: roost.and_then(|status| status.paused),
             plumes: rows.into_values().collect(),
             now,
+        }
+    }
+}
+
+impl PlumesView {
+    /// When every plume on this machine is idle and features wait for a person's answer, says so
+    /// on each idle plume, naming those features.
+    pub fn say_what_idle_plumes_wait_for(&mut self, board: &BoardView) {
+        let local: Vec<&mut PlumeRow> = self
+            .plumes
+            .iter_mut()
+            .filter(|row| row.running_on.is_some())
+            .collect();
+        if local.is_empty() || local.iter().any(|row| !row.awaiting_work) {
+            return;
+        }
+        let titles: Vec<&str> = board
+            .waiting
+            .cards
+            .iter()
+            .map(|card| card.title.as_str())
+            .collect();
+        if titles.is_empty() {
+            return;
+        }
+        let words = format!(
+            "idle until you answer the questions on: {}",
+            titles.join(", ")
+        );
+        for row in local {
+            row.doing.clone_from(&words);
         }
     }
 }
@@ -96,12 +131,11 @@ impl<A: BoardApi, R: RoostControl> PlumesActions<'_, A, R> {
         let actions = BoardActions { api: self.board };
         let presence = actions.plumes().await?;
         let costs = actions.plume_costs(since).await?;
-        Ok(PlumesView::build(
-            roost.as_ref(),
-            &presence,
-            Some(&costs),
-            now,
-        ))
+        let mut view = PlumesView::build(roost.as_ref(), &presence, Some(&costs), now);
+        if let Ok(board) = actions.load().await {
+            view.say_what_idle_plumes_wait_for(&board);
+        }
+        Ok(view)
     }
 }
 
@@ -115,6 +149,7 @@ fn from_roost(
         activity: activity_of(&status.doing),
         doing: status.doing.short_words(now),
         running_on: Some(status.harness.clone()),
+        awaiting_work: matches!(status.doing, Doing::Idle),
         today: costs.map(|by_plume| by_plume.get(&status.plume).copied().unwrap_or_default()),
     }
 }
@@ -133,6 +168,7 @@ fn from_presence(
             age_label(now, seen.asked_at)
         ),
         running_on: None,
+        awaiting_work: false,
         today: costs.map(|by_plume| by_plume.get(&seen.plume).copied().unwrap_or_default()),
     }
 }

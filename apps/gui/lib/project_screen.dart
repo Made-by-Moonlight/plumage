@@ -922,7 +922,7 @@ class _AskLineState extends State<AskLine> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${waiting.by} asks · ${work.label}',
+            '${work.label} · waits for your answer',
             style: TextStyle(
               color: colors.textMuted,
               fontSize: 12,

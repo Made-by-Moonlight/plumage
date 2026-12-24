@@ -4,7 +4,7 @@ expression: questions_text(&view)
 ---
 1 question waits for an answer. Use `plumage answer <id> <answer>`, or `plumage more-context <id>` if it does not say enough.
 
-token-rotation-q2  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-rotation-q2, waits for your answer, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -14,9 +14,9 @@ token-rotation-q2  ethan-tawny asked 1 min ago
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
 
-Waiting for snowy to explain
+Rotate plume tokens daily: waiting for more context on its question, nothing for you to do yet
 
-token-size-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-size-q1, waits for more context, nothing for you to do yet, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -25,12 +25,12 @@ token-size-q1  ethan-tawny asked 1 min ago
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn wanted more context 50 s ago
+  more context was wanted 50 s ago
   missing        Who is signed in at midnight?
 
 Settled last
 
-token-rotation-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: token-rotation-q1, settled, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -39,19 +39,19 @@ token-rotation-q1  ethan-tawny asked 1 min ago
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn wanted more context 50 s ago
+  more context was wanted 50 s ago
   missing        Who is signed in at midnight?
-  snowy explained 40 s ago
+  explained again 40 s ago
   question       When should tokens rotate?
   matters        It decides when people are signed out.
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn answered 30 s ago
+  answered 30 s ago
   answer         At midnight.
                  In UTC.
 
-sign-in-q1  ethan-tawny asked 1 min ago
+Rotate plume tokens daily: sign-in-q1, settled, asked 1 min ago
   title          Rotate plume tokens daily
   outcome        No token lives longer than a day.
   question       Should tokens rotate at midnight,
@@ -60,7 +60,7 @@ sign-in-q1  ethan-tawny asked 1 min ago
   facts          src/token.rs keeps no time zone.
   choices        At midnight, which leads to: everyone is signed out at once
                  A day later, which leads to: each person is signed out alone
-  barn wanted more context 50 s ago
+  more context was wanted 50 s ago
   missing        Who is signed in at midnight?
-  snowy withdrew it 25 s ago
+  withdrawn 25 s ago
   why            docs/tokens.md says midnight.
