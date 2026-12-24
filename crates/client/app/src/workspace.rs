@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, PlumeName, RepoName,
+    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName,
 };
 
 use crate::GitIdentity;
@@ -334,6 +334,8 @@ pub struct Changes {
     pub files: Vec<PathBuf>,
     /// The text of `tools/rules.toml` at that commit. `None` for a repo without one.
     pub rules: Option<String>,
+    /// The first line of each commit it adds, newest first, without merge commits.
+    pub subjects: Vec<String>,
 }
 
 /// Whether a commit merges, or what it changes, could not be found out.
@@ -565,10 +567,12 @@ pub trait Workspaces: Send + Sync {
 
     /// Captures the work in the workspace as a commit to submit and leaves the workspace as it is.
     /// Uncommitted files are committed as submitted work and kept for the item's result rather
-    /// than on a `plumage-saved` branch. Works without the remote.
+    /// than on a `plumage-saved` branch, under `subject` if the plume gave one. Works without the
+    /// remote.
     fn save_submitted(
         &self,
         place: &Place,
+        subject: Option<&Line>,
     ) -> impl Future<Output = Result<Submitted, SaveError>> + Send;
 
     /// Reads which files the plume's work changes, as [`save`](Self::save) would take it but

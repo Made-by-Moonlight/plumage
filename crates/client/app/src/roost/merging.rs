@@ -46,11 +46,11 @@ impl<P: RoostPorts> Keeper<P> {
         }
         let source = self.source(&repo)?;
         let branch = BranchName::for_item(&work);
-        let title = built.card.title.as_str();
+        let title = self.pull_title(&source, &built, &commit).await?;
         let pull = match self
             .ports
             .forge()
-            .find_or_open(&source, &branch, title)
+            .find_or_open(&source, &branch, &title)
             .await
         {
             Ok(pull) => pull,

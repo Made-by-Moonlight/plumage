@@ -282,7 +282,7 @@ mod agent_session {
             Err(SaveHandoffError::SessionOver)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::SessionOver)
         ));
         assert!(matches!(
@@ -311,6 +311,7 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
@@ -547,7 +548,7 @@ mod agent_session {
             Err(SaveHandoffError::NoItemYet)
         ));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::NoItemYet)
         ));
         assert!(matches!(
@@ -559,6 +560,7 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -578,6 +580,7 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("Tokens rotate."),
                 verdict: None,
+                commit: None,
             },
         );
 
@@ -704,7 +707,7 @@ mod agent_session {
             block_on(session.save_handoff(handoff("Halfway."))),
             Ok(FilesKept::ThrownAway)
         ));
-        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass))).unwrap();
+        block_on(session.submit(prose("Seen it."), Some(Verdict::Pass), None)).unwrap();
         let result = world.item("verify-a").result.unwrap();
         assert_eq!(result.final_commit, Some(reviewed));
         assert_eq!(world.count("save"), 0);
@@ -735,6 +738,7 @@ mod agent_session {
         AgentCall::Submit {
             summary: prose(summary),
             verdict,
+            commit: None,
         }
     }
 
@@ -748,7 +752,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("PASS"), None)),
+            block_on(session.submit(prose("PASS"), None, None)),
             Err(SubmitWorkError::VerdictMissing)
         ));
         assert!(world.is_held("verify-a", "tawny"));
@@ -770,7 +774,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Fail))),
+            block_on(session.submit(prose("x"), Some(Verdict::Fail), None)),
             Err(SubmitWorkError::VerdictNotYours)
         ));
         assert_eq!(world.board.submissions(), 0);
@@ -782,7 +786,7 @@ mod agent_session {
         let (world, mut session) = verifying();
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::NotJudged(
                 JudgeItemError::ServerUnreachable(_)
             ))
@@ -796,7 +800,7 @@ mod agent_session {
         ));
         world.board.fail_next(BoardApiError::OtherCommit);
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::VerdictRefused(JudgeItemError::OtherCommit))
         ));
         world.board.fail_next(BoardApiError::OtherCommit);
@@ -804,7 +808,7 @@ mod agent_session {
         assert!(answer.text.contains("Call `release`"), "{}", answer.text);
         world.board.fail_next(BoardApiError::ItemDone);
         assert!(matches!(
-            block_on(session.submit(prose("x"), Some(Verdict::Pass))),
+            block_on(session.submit(prose("x"), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::ClaimLost)
         ));
         assert_over(&mut session);
@@ -835,7 +839,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::MainMoved { files, default })
                 if files == ["readme"] && default == tip
         ));
@@ -846,7 +850,7 @@ mod agent_session {
             .files
             .merge_default(session.folder(), &world.repo)
             .unwrap();
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         assert_eq!(world.board.submissions(), 1);
     }
 
@@ -862,14 +866,14 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::NothingChanged)
         ));
         assert_eq!(world.board.submissions(), 0);
         assert!(matches!(session.standing(), Standing::Working { .. }));
 
         world.files.write(session.folder(), "feature", "done");
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         assert_eq!(world.board.submissions(), 1);
     }
 
@@ -880,7 +884,7 @@ mod agent_session {
         world.files.write(session.folder(), "feature", "done");
         world.land("elsewhere", "x");
 
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -896,7 +900,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.files.fail_next_reach(error);
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None)),
+                block_on(session.submit(prose("Done."), None, None)),
                 Err(SubmitWorkError::NotReached(_))
             ));
             world.files.fail_next_reach(ReachError::Busy);
@@ -908,7 +912,7 @@ mod agent_session {
                 answer.text
             );
             assert!(matches!(
-                block_on(session.submit(prose("Done."), None)),
+                block_on(session.submit(prose("Done."), None, None)),
                 Ok(())
             ));
         }
@@ -993,7 +997,7 @@ mod agent_session {
             answer.text
         );
         assert!(matches!(
-            block_on(session.submit(prose("Done."), None)),
+            block_on(session.submit(prose("Done."), None, None)),
             Err(SubmitWorkError::MergeOpen)
         ));
         assert_eq!(world.board.submissions(), 0);
@@ -1001,7 +1005,7 @@ mod agent_session {
 
         world.files.write(session.folder(), "readme", "both");
         world.files.commit(session.folder()).unwrap();
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -1009,7 +1013,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut first = world.working("barn");
         world.files.write(first.folder(), "feature", "half right");
-        block_on(first.submit(prose("Done."), None)).unwrap();
+        block_on(first.submit(prose("Done."), None, None)).unwrap();
         world.board.finish(&name("a"));
         let failed = world.item("a").result.unwrap().final_commit.unwrap();
         world.land("news", "since then");
@@ -1048,7 +1052,7 @@ mod agent_session {
         world.add(raw, None, Links::default());
         let mut session = world.working(who);
         world.files.write(session.folder(), file, text);
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
         world.board.finish(&name(raw));
         world.item(raw).result.unwrap().final_commit.unwrap()
     }
@@ -1105,7 +1109,7 @@ mod agent_session {
             world.add_from(rework, links, Some(failed.clone()));
             let mut session = world.working("snowy");
             world.files.write(session.folder(), "clock", text);
-            block_on(session.submit(prose("Put right."), None)).unwrap();
+            block_on(session.submit(prose("Put right."), None, None)).unwrap();
             world.board.finish(&name(rework));
         }
         world.add("token-rotation", None, needing(&["clock-port"]));
@@ -1401,6 +1405,7 @@ mod agent_session {
             AgentCall::Submit {
                 summary: prose("x"),
                 verdict: None,
+                commit: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -1432,6 +1437,7 @@ mod agent_session {
                 AgentCall::Submit {
                     summary: prose("x"),
                     verdict: None,
+                    commit: None,
                 }
             )
             .failed
@@ -1583,7 +1589,7 @@ mod agent_session {
             world.files.write(session.folder(), "feature", "done");
             world.board.fail_next(lost());
             assert!(matches!(
-                block_on(session.submit(prose("x"), None)),
+                block_on(session.submit(prose("x"), None, None)),
                 Err(SubmitWorkError::ClaimLost)
             ));
             assert!(matches!(session.standing(), Standing::ClaimLost { .. }));
@@ -1615,7 +1621,7 @@ mod agent_session {
         ));
         world.board.fail_next(unreachable());
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::NotRecorded(
                 SubmitItemError::ServerUnreachable(_)
             ))
@@ -1624,7 +1630,7 @@ mod agent_session {
             .files
             .fail_next_save_submitted(SaveError::InUse(vec![7]));
         assert!(matches!(
-            block_on(session.submit(prose("x"), None)),
+            block_on(session.submit(prose("x"), None, None)),
             Err(SubmitWorkError::FilesNotSaved(SaveError::InUse(_)))
         ));
         world.board.fail_next(BoardApiError::BoardUnavailable);
@@ -1644,7 +1650,7 @@ mod agent_session {
 
         assert!(matches!(session.standing(), Standing::Working { .. }));
         assert!(world.is_held("a", "tawny"));
-        block_on(session.submit(prose("Done."), None)).unwrap();
+        block_on(session.submit(prose("Done."), None, None)).unwrap();
     }
 
     #[test]
@@ -1679,7 +1685,7 @@ mod agent_session {
         let world = World::with_item("a");
         let mut old = world.working("tawny");
         world.files.write(old.folder(), "feature", "done");
-        block_on(old.submit(prose("Done."), None)).unwrap();
+        block_on(old.submit(prose("Done."), None, None)).unwrap();
         world.files.write(old.folder(), "late", "precious");
         world.board.finish(&name("a"));
         world.add("b", None, Links::default());
@@ -1933,6 +1939,7 @@ mod agent_session {
         let missed = AgentCall::Submit {
             summary: prose("Tokens never expire, which every source rules out."),
             verdict: Some(Verdict::Fail),
+            commit: None,
         };
         assert!(!say(&mut judging, missed).failed);
         assert!(matches!(
@@ -2208,6 +2215,7 @@ mod agent_session {
         let guess = AgentCall::Submit {
             summary: prose("Hello, I guess."),
             verdict: None,
+            commit: None,
         };
         let said = say(&mut session, guess);
         assert!(said.failed && said.text.contains("greeting-q1 is still open"));
@@ -2258,7 +2266,7 @@ mod agent_session {
             block_on(session.withdraw_question("x".parse().unwrap())),
             Err(WithdrawError::NothingToExplain)
         ));
-        block_on(session.submit(prose("It greets."), None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, None)).unwrap();
         assert_eq!(world.item("greeting").questions[0].later.len(), 2);
     }
 
@@ -2284,7 +2292,7 @@ mod agent_session {
         assert!(told.contains("You are snowy, a builder"), "{told}");
         assert!(told.contains("| barn answered, 0 s ago: Hello."), "{told}");
         assert_eq!(world.item("greeting").questions.len(), 1);
-        block_on(session.submit(prose("It greets."), None)).unwrap();
+        block_on(session.submit(prose("It greets."), None, None)).unwrap();
     }
 
     #[test]
@@ -2297,7 +2305,7 @@ mod agent_session {
         world.want_more("verify-work-q1", None);
         let mut verifier = world.working("snowy");
         assert!(matches!(
-            block_on(verifier.submit(prose("Fine."), Some(Verdict::Pass))),
+            block_on(verifier.submit(prose("Fine."), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::QuestionOpen { question }) if question.as_str() == "verify-work-q1"
         ));
         assert!(!say(&mut verifier, explanation()).failed);
@@ -2504,6 +2512,7 @@ mod agent_session {
         let pass = AgentCall::Submit {
             summary: prose("Fine."),
             verdict: Some(Verdict::Pass),
+            commit: None,
         };
         assert!(!say(&mut session, pass).failed);
     }
@@ -2551,12 +2560,13 @@ mod agent_session {
             assert!(text.contains(part), "{part:?} is not in {text}");
         }
         assert!(matches!(
-            block_on(session.submit(prose("Looks right."), Some(Verdict::Pass))),
+            block_on(session.submit(prose("Looks right."), Some(Verdict::Pass), None)),
             Err(SubmitWorkError::Unchecked)
         ));
         let pass = AgentCall::Submit {
             summary: prose("Looks right."),
             verdict: Some(Verdict::Pass),
+            commit: None,
         };
         let refused = say(&mut session, pass);
         assert!(
@@ -2568,6 +2578,7 @@ mod agent_session {
         let fail = AgentCall::Submit {
             summary: prose("Its checks never ran."),
             verdict: Some(Verdict::Fail),
+            commit: None,
         };
         assert!(!say(&mut session, fail).failed);
     }

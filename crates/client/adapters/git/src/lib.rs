@@ -27,7 +27,7 @@ use plumage_client_app::{
     ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
     WorkOrder, Workspaces,
 };
-use plumage_kernel::{BranchName, CommitId, Craft, ItemName, PlumeName, RepoName};
+use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
 use checkout::{Checkout, Purpose};
 use command::Git;
@@ -533,7 +533,11 @@ impl GitWorkspaces {
         })
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, Trouble> {
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, Trouble> {
         let desk = self.desk(&place.plume, &place.repo).await?;
         let mut record = Record::load(&desk.record)?.unwrap_or_default();
         let Some(held) = record.held.clone().filter(|_| !record.disposable) else {
@@ -560,7 +564,7 @@ impl GitWorkspaces {
             scratch: &desk.scratch,
             keep_in: &desk.kept,
         }
-        .submit()
+        .submit(subject)
         .await?;
         if let Some(commit) = &submitted.commit
             && let Some(held) = record.held.as_mut()
@@ -741,6 +745,7 @@ impl GitWorkspaces {
         Ok(Changes {
             files: mirror.changed_files(&tip, commit).await?,
             rules: mirror.text_at(commit, "tools/rules.toml").await?,
+            subjects: mirror.subjects(&tip, commit).await?,
         })
     }
 
@@ -1176,8 +1181,14 @@ impl Workspaces for GitWorkspaces {
         self.save(place).await.map_err(trouble::saving)
     }
 
-    async fn save_submitted(&self, place: &Place) -> Result<Submitted, SaveError> {
-        self.save_submitted(place).await.map_err(trouble::saving)
+    async fn save_submitted(
+        &self,
+        place: &Place,
+        subject: Option<&Line>,
+    ) -> Result<Submitted, SaveError> {
+        self.save_submitted(place, subject)
+            .await
+            .map_err(trouble::saving)
     }
 
     async fn reach(

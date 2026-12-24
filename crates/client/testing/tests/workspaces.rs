@@ -142,7 +142,7 @@ mod workspaces {
             SaveError::Busy => SaveError::Busy,
             SaveError::Unavailable(_) => SaveError::Unavailable(fault()),
         ]);
-        comes_back!(fake.fail_next_save_submitted, fake.save_submitted(&place()), [
+        comes_back!(fake.fail_next_save_submitted, fake.save_submitted(&place(), None), [
             SaveError::InUse(_) => SaveError::InUse(vec![7]),
             SaveError::Busy => SaveError::Busy,
             SaveError::Unavailable(_) => SaveError::Unavailable(fault()),

@@ -109,6 +109,7 @@ struct StatusArguments {
 struct SubmitArguments {
     summary: String,
     verdict: Option<VerdictArgument>,
+    commit: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -490,13 +491,21 @@ pub(crate) fn parse(tool: &str, arguments: Map<String, Value>) -> Result<AgentCa
         }
         STATUS => Ok(AgentCall::Status(reported(read(arguments)?)?)),
         SUBMIT => {
-            let SubmitArguments { summary, verdict } = read(arguments)?;
+            let SubmitArguments {
+                summary,
+                verdict,
+                commit,
+            } = read(arguments)?;
             Ok(AgentCall::Submit {
                 summary: prose("summary", &summary)?,
                 verdict: verdict.map(|verdict| match verdict {
                     VerdictArgument::Pass => Verdict::Pass,
                     VerdictArgument::Fail => Verdict::Fail,
                 }),
+                commit: commit
+                    .filter(|commit| !commit.trim().is_empty())
+                    .map(|commit| text("commit", Line::parse(&commit)))
+                    .transpose()?,
             })
         }
         ASK => {
@@ -660,6 +669,30 @@ fn status_tool() -> Tool {
     )
 }
 
+fn submit_tool() -> Tool {
+    tool(
+        SUBMIT,
+        "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
+             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
+        &[(
+            "summary",
+            "Builder: what is now true, and how you know. Verifier: the reason for each point.",
+        )],
+        &[
+            (
+                VERDICT,
+                "Verifier only, and then it must be given: whether the outcome is true. A \
+                     builder leaves it out.",
+            ),
+            (
+                "commit",
+                "Builder only, for files you could not commit yourself: the subject line of \
+                     the commit Plumage makes of them, worded as this repo words its commits.",
+            ),
+        ],
+    )
+}
+
 pub(crate) fn definitions() -> Vec<Tool> {
     vec![
         tool(
@@ -683,20 +716,7 @@ pub(crate) fn definitions() -> Vec<Tool> {
             ],
         ),
         status_tool(),
-        tool(
-            SUBMIT,
-            "Hand in the item when its outcome is true, or your verdict when you are the verifier. \
-             If the answer does not say otherwise, this ends your work: end your turn afterwards.",
-            &[(
-                "summary",
-                "Builder: what is now true, and how you know. Verifier: the reason for each point.",
-            )],
-            &[(
-                VERDICT,
-                "Verifier only, and then it must be given: whether the outcome is true. A builder \
-                 leaves it out.",
-            )],
-        ),
+        submit_tool(),
         tool(
             ASK,
             "Put one question to a person when you cannot go on without a decision: the answer \

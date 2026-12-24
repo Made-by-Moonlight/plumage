@@ -216,6 +216,44 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn find_or_open_makes_a_plain_title_semantic_and_leaves_a_semantic_one() {
+        let titled = |title: &str| {
+            let pull = pr_json(17, "open", None, &sha("a"));
+            format!(
+                "[{}]",
+                pull.replacen('{', &format!(r#"{{"title":"{title}","#), 1)
+            )
+        };
+        let plain = FakeGh::replaying(&[
+            RecordedReply::ok(&titled("Token rotation")),
+            RecordedReply::ok("{}"),
+        ]);
+        let found = plain
+            .forge
+            .find_or_open(&repo(), &branch(), "feat: Token rotation")
+            .await
+            .unwrap();
+        assert_eq!(found.number, 17);
+        let calls = plain.calls();
+        assert_eq!(calls.len(), 2);
+        assert!(calls[1].contains(&"PATCH".to_owned()));
+        assert!(calls[1].contains(&"repos/plumage-dev/plumage/pulls/17".to_owned()));
+        assert!(calls[1].contains(&"title=feat: Token rotation".to_owned()));
+
+        for (is, wanted) in [
+            ("fix: Tokens", "feat: Tokens"),
+            ("Tokens", "Token rotation"),
+        ] {
+            let left = FakeGh::replaying(&[RecordedReply::ok(&titled(is))]);
+            left.forge
+                .find_or_open(&repo(), &branch(), wanted)
+                .await
+                .unwrap();
+            assert_eq!(left.calls().len(), 1);
+        }
+    }
+
+    #[tokio::test]
     async fn find_or_open_returns_existing_merged_pull_request() {
         let list = format!(
             "[{},{}]",

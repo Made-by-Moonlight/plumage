@@ -94,7 +94,8 @@ pub enum MergeError {
 /// asks the forge what is true now, so a roost that restarts mid-way can go on.
 pub trait Forge: Send + Sync {
     /// The pull request for a pushed branch, which is opened if there is none. Calling it again
-    /// returns the same pull request.
+    /// returns the same pull request. An open one gets this title if the title is a semantic commit
+    /// subject and its own is not.
     fn find_or_open(
         &self,
         repo: &RepoSource,

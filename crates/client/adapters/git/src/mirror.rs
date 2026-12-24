@@ -289,6 +289,28 @@ impl<'a> Mirror<'a> {
         Ok(listed.text().lines().map(PathBuf::from).collect())
     }
 
+    pub async fn subjects(
+        &self,
+        tip: &CommitId,
+        commit: &CommitId,
+    ) -> Result<Vec<String>, Trouble> {
+        let range = format!("{tip}..{commit}");
+        let listed = self
+            .git
+            .ask(self.call(&[
+                "log",
+                "--no-merges",
+                "--format=%s",
+                "--end-of-options",
+                &range,
+            ]))
+            .await?;
+        if !listed.success {
+            return Err(listed.failure());
+        }
+        Ok(listed.text().lines().map(str::to_owned).collect())
+    }
+
     pub async fn text_at(&self, commit: &CommitId, path: &str) -> Result<Option<String>, Trouble> {
         let object = format!("{commit}:{path}");
         let shown = self

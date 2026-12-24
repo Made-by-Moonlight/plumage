@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use plumage_client_app::{Mergeability, MergeabilityError, PublishError, Workspaces};
 use plumage_client_testing::workspace_contract::Hands;
-use plumage_kernel::{BranchName, CommitId};
+use plumage_kernel::{BranchName, CommitId, Line};
 
 use super::bench::{Bench, git, item};
 
@@ -143,6 +143,28 @@ async fn a_commit_names_the_files_it_changes_and_the_rules_it_carries() {
         changes.rules.as_deref(),
         Some("[guarded]\npaths = [\"tools/\"]")
     );
+}
+
+#[tokio::test]
+async fn files_committed_for_a_plume_carry_the_subject_it_gave() {
+    let bench = Bench::new();
+    let path = bench.prepare("first").await.path;
+    bench.write(&path, "feature", "x");
+    let subject = Line::parse("feat: list projects").unwrap();
+    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place(), Some(&subject))
+        .await
+        .unwrap()
+        .commit
+        .unwrap();
+    Workspaces::publish_work(&bench.workspaces, &bench.repo(), &item("first"), &commit)
+        .await
+        .unwrap();
+
+    let changes = Workspaces::changes(&bench.workspaces, &bench.repo(), &commit)
+        .await
+        .unwrap();
+
+    assert_eq!(changes.subjects, ["feat: list projects"]);
 }
 
 #[tokio::test]

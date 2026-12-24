@@ -31,10 +31,15 @@ impl<P: RoostPorts> Keeper<P> {
     ) -> Result<Ready, Trouble> {
         let repo = self.source(&self.repo_of(item).await?)?;
         let name = &item.card.name;
-        let title = item.card.title.as_str();
         let pull = if item.brief.verify.after_merge() {
             let branch = BranchName::for_item(name);
-            match self.ports.forge().find_or_open(&repo, &branch, title).await {
+            let title = self.pull_title(&repo, item, commit).await?;
+            match self
+                .ports
+                .forge()
+                .find_or_open(&repo, &branch, &title)
+                .await
+            {
                 Ok(pull)
                     if pull.merged && (pull.head == *commit || self.brought_up_to_date(commit)) =>
                 {
@@ -56,9 +61,10 @@ impl<P: RoostPorts> Keeper<P> {
                         .publish_work(&repo, name, commit)
                         .await
                         .map_err(published)?;
+                    let title = self.pull_title(&repo, item, commit).await?;
                     self.ports
                         .forge()
-                        .find_or_open(&repo, &published.branch, title)
+                        .find_or_open(&repo, &published.branch, &title)
                         .await
                         .map_err(opened)?
                 }
@@ -71,9 +77,10 @@ impl<P: RoostPorts> Keeper<P> {
                 .publish_work(&repo, name, commit)
                 .await
                 .map_err(published)?;
+            let title = self.pull_title(&repo, item, commit).await?;
             self.ports
                 .forge()
-                .find_or_open(&repo, &published.branch, title)
+                .find_or_open(&repo, &published.branch, &title)
                 .await
                 .map_err(opened)?
         };
@@ -116,6 +123,30 @@ impl<P: RoostPorts> Keeper<P> {
                 pull.number
             )])),
         }
+    }
+
+    /// The item's title, led by the kind of its strongest semantic commit where it has one. A
+    /// commit this machine does not hold yet leaves the title as it is.
+    pub(super) async fn pull_title(
+        &mut self,
+        repo: &RepoSource,
+        item: &ItemDetail,
+        commit: &CommitId,
+    ) -> Result<String, Trouble> {
+        if let Some((of, title)) = &self.titled
+            && of == commit
+        {
+            return Ok(title.clone());
+        }
+        let plain = item.card.title.as_str();
+        let changes = match self.ports.workspaces().changes(repo, commit).await {
+            Ok(changes) => changes,
+            Err(MergeabilityError::UnknownCommit(_)) => return Ok(plain.to_owned()),
+            Err(error) => return Err(merging(error)),
+        };
+        let title = plumage_client_domain::pull_title(plain, &changes.subjects);
+        self.titled = Some((commit.clone(), title.clone()));
+        Ok(title)
     }
 
     /// What the forge's checks say. A commit that none covers passes once they had time to appear.
