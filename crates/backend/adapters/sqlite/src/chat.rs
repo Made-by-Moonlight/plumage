@@ -1,10 +1,11 @@
-use plumage_backend_app::{ChatStore, ChatWriteError, ItemStoreError};
+use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
     Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold, Title,
-    UnixMillis, Work, WorkId, WorkState,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::SqliteConnection;
 
+use crate::ideas;
 use crate::row::{CorruptRow, bad_name, bad_text};
 use crate::{SqliteItemStore, corrupt, fault, unreadable};
 
@@ -130,7 +131,7 @@ async fn has_project(
     Ok(found.is_some())
 }
 
-async fn has_work(
+pub(crate) async fn has_work(
     connection: &mut SqliteConnection,
     project: &ProjectId,
     work: &WorkId,
@@ -222,7 +223,7 @@ fn held(work: &Work) -> Option<&ReplyHold> {
     work.awaited.as_ref()?.hold.as_ref()
 }
 
-fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
+pub(crate) fn unwritable_chat(error: sqlx::Error) -> ChatWriteError {
     ChatWriteError::Unavailable(fault(error))
 }
 
@@ -273,6 +274,20 @@ impl ChatStore for SqliteItemStore {
             .map(MessageRow::into_message)
             .collect::<Result<_, _>>()
             .map_err(corrupt)
+    }
+
+    async fn work_ideas(&self, project: &ProjectId) -> Result<Vec<WorkIdeas>, ItemStoreError> {
+        ideas::read(self, project).await
+    }
+
+    async fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        ideas::write(self, project, work, write, items).await
     }
 
     async fn add_project(&self, project: &Project) -> Result<(), ChatWriteError> {
@@ -456,6 +471,7 @@ impl ChatStore for SqliteItemStore {
         if !has_work(&mut transaction, project, work).await? {
             return Err(ChatWriteError::UnknownWork);
         }
+        ideas::remove(&mut transaction, project, Some(work)).await?;
         sqlx::query("DELETE FROM chat_messages WHERE project = ?1 AND work = ?2")
             .bind(project.as_str())
             .bind(work.as_str())
@@ -480,6 +496,7 @@ impl ChatStore for SqliteItemStore {
         if !has_project(&mut transaction, project).await? {
             return Err(ChatWriteError::UnknownProject);
         }
+        ideas::remove(&mut transaction, project, None).await?;
         sqlx::query("DELETE FROM chat_messages WHERE project = ?1")
             .bind(project.as_str())
             .execute(&mut *transaction)

@@ -95,7 +95,7 @@ pub struct WordingRow {
     considered: String,
 }
 
-#[derive(Debug, sqlx::FromRow)]
+#[derive(Debug, Clone, sqlx::FromRow)]
 pub struct DraftRow {
     name: String,
     title: String,
@@ -385,7 +385,10 @@ fn decisions(id: &ThreadId, rows: Vec<WordingRow>) -> Result<Vec<Decision>, Corr
 }
 
 impl DraftRow {
-    fn into_draft(self, id: &ThreadId) -> Result<(DraftItem, Option<SentItem>), CorruptRow> {
+    pub(crate) fn into_draft(
+        self,
+        id: &ThreadId,
+    ) -> Result<(DraftItem, Option<SentItem>), CorruptRow> {
         let row = id.as_str();
         let draft = DraftItem {
             name: ItemName::parse(&self.name).map_err(bad_name(row, "name"))?,

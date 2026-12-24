@@ -1,4 +1,9 @@
 use plumage_backend_app::{
+    AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
+    KeepChatReplyError, ListProjectsError, ReadProjectError, ReadWorkBriefError,
+    RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
+};
+use plumage_backend_app::{
     AcceptProposalError, BrainStoreError, BriefBrainError, CloseThreadError, DecideQuestionError,
     DesignerBrainError, DiscardDraftError, DiscardProposalError, DraftWorkError, EditDecisionError,
     FileThreadError, KeepReplyError, ListThreadsError, OpenBigPictureError, RecordDecisionError,
@@ -13,11 +18,7 @@ use plumage_backend_app::{
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
     SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
-use plumage_backend_app::{
-    AnswerInChatError, ArchiveWorkError, KeepChatReplyError, ListProjectsError, ReadProjectError,
-    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError,
-    TakeWorkError,
-};
+use plumage_backend_domain::ProposeError;
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -803,8 +804,56 @@ pub fn answer_chat_reply(error: &AnswerInChatError) -> Status {
         }]),
         AnswerInChatError::NotAwaited | AnswerInChatError::NotHeld => not_awaited(None, message),
         AnswerInChatError::HeldByOther { by } => not_awaited(Some(by), message),
+        AnswerInChatError::BadProposal(refused) => match refused {
+            ProposeError::NameTaken(item) => name_taken(item, message),
+            ProposeError::DraftedTwice(item) => naming(
+                Code::InvalidArgument,
+                ErrorReason::DraftedTwice,
+                "name",
+                item.to_string(),
+                message,
+            ),
+            ProposeError::NoRepo(item) => no_repo(item, message),
+            ProposeError::UnknownDecision(decision) => naming(
+                Code::FailedPrecondition,
+                ErrorReason::DecisionNotFound,
+                "decision",
+                decision.to_string(),
+                message,
+            ),
+            ProposeError::UnknownNeed(item) => unknown_need(item, message),
+        },
         AnswerInChatError::Contended => contended(message),
         AnswerInChatError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn accept_chat_proposal(error: &AcceptChatProposalError) -> Status {
+    let message = error.to_string();
+    match error {
+        AcceptChatProposalError::UnknownProject => no_project(message),
+        AcceptChatProposalError::UnknownWork => no_work(message),
+        AcceptChatProposalError::NotFound => no_proposal(message),
+        AcceptChatProposalError::AlreadyHandled { by, accepted } => handled(by, *accepted, message),
+        AcceptChatProposalError::NameTaken(item) => name_taken(item, message),
+        AcceptChatProposalError::UnknownNeed(item) => unknown_need(item, message),
+        AcceptChatProposalError::NoRepo(item) => no_repo(item, message),
+        AcceptChatProposalError::Contended => contended(message),
+        AcceptChatProposalError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn discard_chat_proposal(error: &DiscardChatProposalError) -> Status {
+    let message = error.to_string();
+    match error {
+        DiscardChatProposalError::UnknownProject => no_project(message),
+        DiscardChatProposalError::UnknownWork => no_work(message),
+        DiscardChatProposalError::NotFound => no_proposal(message),
+        DiscardChatProposalError::AlreadyHandled { by, accepted } => {
+            handled(by, *accepted, message)
+        }
+        DiscardChatProposalError::Contended => contended(message),
+        DiscardChatProposalError::Unavailable(fault) => unavailable(fault),
     }
 }
 
