@@ -3,7 +3,7 @@ mod project_api {
     use std::time::Duration;
 
     use futures_executor::block_on;
-    use plumage_client_app::{ProjectApi, ProjectApiError, Proposing};
+    use plumage_client_app::{Assignee, ProjectApi, ProjectApiError, Proposing};
     use plumage_client_testing::{FakeClock, FakeProjectApi};
     use std::collections::BTreeSet;
 
@@ -24,6 +24,15 @@ mod project_api {
 
     fn plume(raw: &str) -> PlumeName {
         PlumeName::parse(raw).unwrap()
+    }
+
+    fn designer(raw: &str) -> Assignee {
+        Assignee {
+            plume: plume(raw),
+            repos: Vec::new(),
+            tags: Vec::new(),
+            craft: None,
+        }
     }
 
     fn prose(raw: &str) -> Prose {
@@ -59,7 +68,7 @@ mod project_api {
     fn nothing_is_taken_while_nobody_waits() {
         let (_, api) = served();
         assert!(
-            block_on(api.take_chat_reply(&plume("designer")))
+            block_on(api.take_chat_reply(&designer("designer")))
                 .unwrap()
                 .is_none()
         );
@@ -83,7 +92,7 @@ mod project_api {
             &prose("second"),
         ))
         .unwrap();
-        let brief = block_on(api.take_chat_reply(&plume("designer")))
+        let brief = block_on(api.take_chat_reply(&designer("designer")))
             .unwrap()
             .unwrap();
         assert_eq!(brief.work.id, work("beta"));
@@ -102,16 +111,16 @@ mod project_api {
             &prose("hi"),
         ))
         .unwrap();
-        block_on(api.take_chat_reply(&plume("one")))
+        block_on(api.take_chat_reply(&designer("one")))
             .unwrap()
             .unwrap();
         assert!(
-            block_on(api.take_chat_reply(&plume("two")))
+            block_on(api.take_chat_reply(&designer("two")))
                 .unwrap()
                 .is_none()
         );
         clock.set(UnixMillis::new(1_000).plus(LEASE));
-        let taken = block_on(api.take_chat_reply(&plume("two")))
+        let taken = block_on(api.take_chat_reply(&designer("two")))
             .unwrap()
             .unwrap();
         assert_eq!(taken.work.id, work("alpha"));
@@ -127,7 +136,7 @@ mod project_api {
             &prose("hi"),
         ))
         .unwrap();
-        block_on(api.take_chat_reply(&plume("one")))
+        block_on(api.take_chat_reply(&designer("one")))
             .unwrap()
             .unwrap();
         clock.set(UnixMillis::new(1_000).plus(LEASE / 2));
@@ -142,7 +151,7 @@ mod project_api {
             Some(UnixMillis::new(1_000).plus(LEASE / 2).plus(LEASE))
         );
         block_on(api.keep_chat_reply(&project(), &work("alpha"), &plume("one"), true)).unwrap();
-        let taken = block_on(api.take_chat_reply(&plume("two")))
+        let taken = block_on(api.take_chat_reply(&designer("two")))
             .unwrap()
             .unwrap();
         assert_eq!(taken.work.id, work("alpha"));
@@ -158,7 +167,7 @@ mod project_api {
             &prose("hi"),
         ))
         .unwrap();
-        block_on(api.take_chat_reply(&plume("one")))
+        block_on(api.take_chat_reply(&designer("one")))
             .unwrap()
             .unwrap();
         clock.set(UnixMillis::new(3_000));
@@ -174,7 +183,7 @@ mod project_api {
         assert_eq!(message.by, plume("one"));
         assert_eq!(api.work(&project(), &work("alpha")).unwrap().awaited, None);
         assert!(
-            block_on(api.take_chat_reply(&plume("one")))
+            block_on(api.take_chat_reply(&designer("one")))
                 .unwrap()
                 .is_none()
         );
@@ -194,7 +203,7 @@ mod project_api {
         .unwrap();
         let kept = block_on(api.keep_chat_reply(&project(), &work("alpha"), &plume("one"), false));
         assert!(matches!(kept, Err(ProjectApiError::NotHeld { by: None })));
-        block_on(api.take_chat_reply(&plume("one")))
+        block_on(api.take_chat_reply(&designer("one")))
             .unwrap()
             .unwrap();
         let answered = block_on(api.answer_chat_reply(
@@ -224,7 +233,7 @@ mod project_api {
         let brief = block_on(api.read_work_brief(&project(), &work("alpha"))).unwrap();
         assert_eq!(brief.work.id, work("alpha"));
         assert!(
-            block_on(api.take_chat_reply(&plume("one")))
+            block_on(api.take_chat_reply(&designer("one")))
                 .unwrap()
                 .is_some()
         );
@@ -275,7 +284,7 @@ mod project_api {
             &prose("hi"),
         ))
         .unwrap();
-        block_on(api.take_chat_reply(&plume("one")))
+        block_on(api.take_chat_reply(&designer("one")))
             .unwrap()
             .unwrap();
         block_on(api.answer_chat_reply(

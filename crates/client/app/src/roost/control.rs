@@ -1,8 +1,6 @@
 use std::future::Future;
 
-use plumage_kernel::{
-    CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis, WorkId,
-};
+use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
 use crate::{
     ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
@@ -22,10 +20,6 @@ pub enum Doing {
     },
     Working {
         item: ItemName,
-    },
-    /// A designer plume writes its reply in a design thread.
-    Replying {
-        thread: ThreadId,
     },
     /// A designer plume answers in the chat of one piece of work.
     Answering {
@@ -79,7 +73,6 @@ impl Doing {
             Self::Idle => "idle, nothing on the board is for it".to_owned(),
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
-            Self::Replying { thread } => format!("replying in design thread {thread}"),
             Self::Answering { work } => format!("answering in the chat of {work}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
             Self::Checking {
@@ -130,7 +123,6 @@ impl Doing {
             | Self::LookingForWork
             | Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::WaitingForUpdate
@@ -144,7 +136,6 @@ impl Doing {
         match self {
             Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. } => true,
@@ -169,7 +160,6 @@ impl Doing {
             | Self::Idle
             | Self::Starting { .. }
             | Self::Working { .. }
-            | Self::Replying { .. }
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
@@ -324,7 +314,7 @@ pub trait RoostControl: Send + Sync {
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// Ends every build, check and verification on this machine at once, and starts none until
-    /// [`resume`](Self::resume). Designers go on answering in design threads. Workspaces stay as
+    /// [`resume`](Self::resume). Designers go on answering in projects' chat. Workspaces stay as
     /// they are, and so do claims, up to the server's limit. Returns once none of them is running.
     /// It is fine if the roost was paused already.
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> + Send;

@@ -5,7 +5,7 @@ use std::time::Duration;
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
     CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason, RepoName,
-    ThreadId, UnixMillis, WorkId,
+    UnixMillis, WorkId,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -86,8 +86,6 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) may_hold: bool,
     /// When the server will let go of the paused claim, by its own clock.
     pub(super) pause_ends: Option<UnixMillis>,
-    /// The thread whose reply a designer's running session writes.
-    pub(super) replying: Option<ThreadId>,
     /// The work whose chat a designer's running session answers in.
     pub(super) chatting: Option<(ProjectId, WorkId)>,
     /// An item was held since the build output was last removed. A roost that was killed cannot
@@ -138,7 +136,6 @@ impl<P: RoostPorts> Keeper<P> {
             unreported: Vec::new(),
             may_hold,
             pause_ends: None,
-            replying: None,
             chatting: None,
             unswept: true,
             awaiting: None,
@@ -1005,8 +1002,8 @@ impl<P: RoostPorts> Keeper<P> {
         self.unreported.push((Spent::OnItem(item.clone()), run));
     }
 
-    pub(super) fn note_design_run(&mut self, thread: &ThreadId, run: RunReport) {
-        self.unreported.push((Spent::InThread(thread.clone()), run));
+    pub(super) fn note_design_run(&mut self, work: &WorkId, run: RunReport) {
+        self.unreported.push((Spent::OnWork(work.clone()), run));
     }
 
     /// Tells the board what runs spent, oldest first, until one cannot be told. A board that
@@ -1016,9 +1013,9 @@ impl<P: RoostPorts> Keeper<P> {
         while let Some((spent, run)) = self.unreported.first() {
             let told = match spent {
                 Spent::OnItem(item) => self.ports.board().report_usage(item, &plume, run).await,
-                Spent::InThread(thread) => {
+                Spent::OnWork(work) => {
                     let board = self.ports.board();
-                    board.report_design_usage(thread, &plume, run).await
+                    board.report_design_usage(work, &plume, run).await
                 }
             };
             match told {
@@ -1137,10 +1134,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::No)
             }
             Standing::NoWork | Standing::ClaimLost { .. } => self.lost(limits.unfinished),
-            Standing::Designing { .. }
-            | Standing::Chatting { .. }
-            | Standing::Answered { .. }
-            | Standing::Replied { .. } => Ok(Rest::No),
+            Standing::Chatting { .. } | Standing::Answered { .. } => Ok(Rest::No),
             Standing::RemoteUnreachable { why, .. } => Err(Trouble::Remote(why)),
             Standing::Unanswered { why } => Err(Trouble::Server(why)),
             Standing::WorkspaceFailed { problem, .. } => self.workspace_failed(&problem, &limits),
@@ -1363,7 +1357,7 @@ fn opening_prompt(carried_on: bool, news: Option<&String>) -> &str {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Spent {
     OnItem(ItemName),
-    InThread(ThreadId),
+    OnWork(WorkId),
 }
 
 pub(super) fn run_report<S: HarnessSession>(
@@ -1390,10 +1384,8 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         }),
         Standing::NothingAsked
         | Standing::Working { .. }
-        | Standing::Designing { .. }
         | Standing::Chatting { .. }
         | Standing::Answered { .. }
-        | Standing::Replied { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }
         | Standing::Asked { .. }

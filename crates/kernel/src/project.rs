@@ -1,6 +1,6 @@
 use crate::{
     Awaited, Decision, DecisionId, DraftItem, Handled, PlumeName, ProjectId, ProposalId, Prose,
-    QuestionId, Ruling, SentItem, ThreadId, Title, UnixMillis, WorkId,
+    QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
 };
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
@@ -124,13 +124,13 @@ impl WorkIdeas {
     /// The id the next proposal gets.
     pub fn next_proposal(&self) -> ProposalId {
         let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
-        ProposalId::of(&ThreadId::from_work(&self.work), count.saturating_add(1))
+        ProposalId::of(&self.work, count.saturating_add(1))
     }
 
     /// The id the next decision gets.
     pub fn next_decision(&self) -> DecisionId {
         let count = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
-        DecisionId::of(&ThreadId::from_work(&self.work), count.saturating_add(1))
+        DecisionId::of(&self.work, count.saturating_add(1))
     }
 }
 

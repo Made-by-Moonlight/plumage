@@ -1,6 +1,6 @@
 use plumage_backend_app::UsageStore;
 use plumage_backend_domain::{DesignUsage, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, ThreadId, TokenUsage, UnixMillis};
+use plumage_kernel::{ItemName, Micros, PlumeName, TokenUsage, UnixMillis, WorkId};
 
 pub use crate::item_store_contract::Breach;
 use crate::item_store_contract::{ensure, must};
@@ -72,13 +72,13 @@ async fn knows_no_runs_of_an_item_nobody_reported<S: UsageStore>(store: &S) -> R
 }
 
 fn design_report(
-    thread: &str,
+    work: &str,
     session: &str,
     started: i64,
     usage: Option<TokenUsage>,
 ) -> Result<DesignUsage, Breach> {
     Ok(DesignUsage {
-        thread: valid(ThreadId::parse(thread))?,
+        work: valid(WorkId::parse(work))?,
         plume: valid(PlumeName::parse("finch"))?,
         session: session.to_owned(),
         started_at: UnixMillis::new(started),
@@ -95,14 +95,14 @@ async fn keeps_the_last_design_report_of_each_run<S: UsageStore>(store: &S) -> R
         design_report("frame-it", "d1", 10, Some(tokens(1)))?,
         design_report("frame-it", "d2", 20, Some(tokens(7)))?,
         design_report("frame-it", "d1", 30, None)?,
-        design_report("other-thread", "d1", 10, Some(tokens(9)))?,
+        design_report("other-work", "d1", 10, Some(tokens(9)))?,
     ];
     for report in &reports {
         must(store.record_design_usage(report).await, check)?;
     }
     let found = must(
         store
-            .design_usages(&valid(ThreadId::parse("frame-it"))?)
+            .design_usages(&valid(WorkId::parse("frame-it"))?)
             .await,
         check,
     )?;
@@ -117,12 +117,12 @@ async fn keeps_the_last_design_report_of_each_run<S: UsageStore>(store: &S) -> R
 async fn lists_only_the_runs_that_started_since_a_time<S: UsageStore>(
     store: &S,
 ) -> Result<(), Breach> {
-    let check = "lists only the runs, of items and threads, that started since a time";
+    let check = "lists only the runs, of items and work, that started since a time";
     let before = report("since-item", "s1", 1_000_000, Some("m"), Some(tokens(1)))?;
     let at = report("since-item", "s2", 2_000_000, Some("m"), Some(tokens(2)))?;
     let after = report("since-item", "s3", 3_000_000, None, None)?;
-    let design_before = design_report("since-thread", "d1", 1_999_999, Some(tokens(3)))?;
-    let design_at = design_report("since-thread", "d2", 2_000_000, None)?;
+    let design_before = design_report("since-work", "d1", 1_999_999, Some(tokens(3)))?;
+    let design_at = design_report("since-work", "d2", 2_000_000, None)?;
     for run in [&after, &before, &at] {
         must(store.record_usage(run).await, check)?;
     }

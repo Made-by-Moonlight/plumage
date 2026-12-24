@@ -165,34 +165,24 @@ class _ChipRowState extends State<ChipRow> {
 class LabelsView extends StatelessWidget {
   const LabelsView({
     super.key,
-    required this.foundBy,
     required this.labels,
     required this.onChanged,
-    this.from,
     this.repoFixed,
     this.onlyRepo = false,
   });
 
-  final String? foundBy;
   final Labels labels;
   final ValueChanged<Labels>? onChanged;
-  final String? from;
   final String? repoFixed;
   final bool onlyRepo;
 
   @override
   Widget build(BuildContext context) {
-    final colors = PlumageTheme.of(context);
     final change = onChanged;
     final changeRest = onlyRepo ? null : change;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (foundBy != null && from != null)
-          Text(
-            'found in $from',
-            style: TextStyle(color: colors.textMuted, fontSize: 11),
-          ),
         ChipRow(
           label: 'changes',
           single: true,

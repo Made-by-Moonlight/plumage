@@ -174,7 +174,7 @@ Finder get designPage => find.byKey(const Key('new-project'));
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
-  DesignDto? design,
+  QuestionsDto? questions,
   BoardFailure? designFailure,
   ClustersDto? clusters,
   BoardFailure? atlasFailure,
@@ -198,7 +198,7 @@ PlumageApp app({
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
-    design: design,
+    questions: questions,
     designFailure: designFailure,
     clusters: clusters,
     atlasFailure: atlasFailure,
@@ -467,121 +467,8 @@ class FakeProjectDesk implements ProjectDesk {
       did('remove project $project');
 }
 
-const ruled = WordingDto(
-  by: 'ana',
-  age: '2 min ago',
-  decided: 'Rotate plume tokens daily',
-  why: 'it limits a leaked token to a day.',
-  considered: ['Hourly rotation', 'Lifetime tokens'],
-);
-
-const decision = DecisionDto(
-  id: 'plume-identity-d1',
-  firstBy: 'ana',
-  firstAge: '5 min ago',
-  now: ruled,
-  earlier: [
-    WordingDto(
-      by: 'ana',
-      age: '5 min ago',
-      decided: 'Rotate plume tokens weekly',
-      why: 'it is simple.',
-      considered: [],
-    ),
-  ],
-);
-
-const tokenDraft = DraftDto(
-  name: 'token-rotation',
-  title: 'Rotate plume tokens daily',
-  decision: 'plume-identity-d1',
-  outcome: 'No token lives longer than a day.',
-  tags: ['auth'],
-  checks: [],
-  paths: [],
-  outOfScope: [],
-  needs: [],
-  reads: [],
-);
-
-ThreadDto thread({
-  String id = 'plume-identity',
-  String title = 'Plume identity at scale',
-  List<DraftDto> drafts = const [tokenDraft],
-  List<QuestionDto> asked = const [],
-  String? closedBy,
-  DesigningKind designing = DesigningKind.off,
-  List<ProposalDto> proposed = const [],
-  bool untitled = false,
-  bool bigPicture = false,
-}) => ThreadDto(
-  id: id,
-  title: title,
-  untitled: untitled,
-  bigPicture: bigPicture,
-  follows: const [],
-  tags: const ['auth', 'sessions'],
-  repo: 'plumage',
-  reads: const [],
-  startedBy: 'ana',
-  active: '2 min ago',
-  closedBy: closedBy,
-  summary: '1 decision',
-  entries: [
-    const EntryDto(
-      kind: EntryKind.message,
-      message: MessageDto(
-        by: 'ana',
-        age: '6 min ago',
-        text: 'Plumes keep one token for their whole life. Is that a risk?',
-        designer: false,
-      ),
-    ),
-    const EntryDto(kind: EntryKind.decision, decision: decision),
-    for (final question in asked)
-      EntryDto(kind: EntryKind.question, question: question),
-    for (final proposal in proposed)
-      EntryDto(kind: EntryKind.proposal, proposal: proposal),
-  ],
-  decisions: const [decision],
-  openQuestions: [
-    for (final question in asked)
-      if (question.stage == QuestionStage.awaitsPerson) question,
-  ],
-  drafts: drafts,
-  sent: const [],
-  designAgent: designing != DesigningKind.off,
-  designing: designing,
-  openProposals: [
-    for (final proposal in proposed)
-      if (proposal.handledBy == null) proposal,
-  ],
-);
-
-const proposal = ProposalDto(
-  id: 'plume-identity-p1',
-  by: 'owl',
-  age: '1 min ago',
-  decided: 'Rotate tokens every hour',
-  why: 'A leaked token is useless within the hour.',
-  considered: ['Daily rotation'],
-  drafts: [tokenDraft],
-  threads: [],
-  repos: [],
-  accepted: false,
-);
-
-DesignDto designWith(List<ThreadDto> threads, {String? longestWaiting}) =>
-    DesignDto(
-      threads: threads,
-      waitingQuestions: threads.fold(
-        0,
-        (sum, one) => sum + one.openQuestions.length,
-      ),
-      longestWaiting:
-          longestWaiting ??
-          threads.where((one) => one.openQuestions.isNotEmpty).firstOrNull?.id,
-    );
+QuestionsDto waitingOn(List<QuestionDto> asked) =>
+    QuestionsDto(open: asked, unclear: const [], settled: const []);
 
 const sampleItem = ItemDto(
   name: 'verify-token-rotation',
@@ -607,8 +494,6 @@ const sampleItem = ItemDto(
   repo: 'plumage',
   reads: ['design'],
   tags: ['auth'],
-  foundBy: 'heron',
-  proposal: 'plume-identity-p1',
   sections: [
     SectionDto(
       heading: 'Goal',
@@ -667,8 +552,6 @@ class FakeBoardDesk implements BoardDesk {
         repo: item.repo,
         reads: item.reads,
         tags: item.tags,
-        foundBy: item.foundBy,
-        proposal: item.proposal,
       );
     }
     return refused;
@@ -693,8 +576,6 @@ class FakeBoardDesk implements BoardDesk {
         repo: item.repo,
         reads: item.reads,
         tags: item.tags,
-        foundBy: item.foundBy,
-        proposal: item.proposal,
       );
     }
     return did('edit $name');
@@ -820,7 +701,7 @@ const sampleLineage = LineageDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [
@@ -847,55 +728,27 @@ const sampleLineage = LineageDto(
   reworks: [],
 );
 
-const brainsDecision = DecisionDto(
-  id: 'brains-d1',
-  firstBy: 'bob',
-  firstAge: '1 min ago',
-  now: WordingDto(
-    by: 'bob',
-    age: '1 min ago',
-    decided: 'Store brains in SQLite locally',
-    why: 'Local storage keeps every plume fast offline.',
-    considered: ['Remote object store'],
-  ),
-  earlier: [],
-);
-
-ThreadDto brainsThread() => const ThreadDto(
-  id: 'brains',
-  title: 'Where brains live',
-  untitled: false,
-  bigPicture: false,
-  follows: [],
-  tags: ['brains'],
-  repo: 'plumage',
-  reads: [],
-  startedBy: 'bob',
-  active: '1 min ago',
-  summary: '1 decision',
-  entries: [EntryDto(kind: EntryKind.decision, decision: brainsDecision)],
-  decisions: [brainsDecision],
-  openQuestions: [],
-  drafts: [],
-  sent: [],
-  designAgent: false,
-  designing: DesigningKind.off,
-  openProposals: [],
-);
-
 const reworkLineage = LineageDto(
   decisions: [
     LineageDecisionDto(
       id: 'plume-identity-d1',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation', 'token-rotation-rework-1'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'it limits a leaked token to a day.',
+        considered: ['Hourly rotation', 'Lifetime tokens'],
+        author: 'Worded by ana, 2 min ago (first by ana, 5 min ago)',
+      ),
     ),
     LineageDecisionDto(
       id: 'brains-d1',
       decided: 'Store brains in SQLite locally',
       work: ['brain-export'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'Local storage keeps every plume fast offline.',
+        considered: ['Remote object store'],
+        author: 'Decided by bob, 1 min ago',
+      ),
     ),
   ],
   work: [
@@ -1559,37 +1412,41 @@ final showcaseLineage = LineageDto(
       id: 'rotate-plume-tokens-daily',
       decided: 'Rotate plume tokens daily',
       work: ['token-rotation', 'token-renewal-frame'],
-      follows: [],
+      ruling: LineageRulingDto(
+        why: 'Plume tokens expire after 24 hours and are renewed over the live connection, so a leaked token is useful for a day at most.',
+        considered: ['Rotate weekly'],
+        author: 'Decided by Ethan, with the design agent, today at 15:12',
+      ),
     ),
     LineageDecisionDto(
       id: 'claims-expire-quickly',
       decided: 'Claims expire quickly',
       work: ['claim-sweeper', 'atomic-claims', 'rejoin-replay'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'invitations-are-scoped',
       decided: 'Invitations are scoped',
       work: ['scoped-invitations', 'sso-invitations'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'plume-identity-is-token',
       decided: 'A plume is its token',
       work: ['audit-log-auth'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'token-revocation-on-rejoin',
       decided: 'A rejoining plume keeps or loses a rotated token',
       work: [],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'brains-local-or-db',
       decided: 'Brains live in a local database',
       work: ['brain-export-import'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [
@@ -1793,42 +1650,6 @@ final showcaseBoard = BoardDto(
     ),
   ],
   decisions: const [],
-);
-
-const rotateDecision = DecisionDto(
-  id: 'rotate-plume-tokens-daily',
-  firstBy: 'Ethan',
-  firstAge: 'today at 15:12',
-  now: WordingDto(
-    by: 'Ethan, with the design agent',
-    age: 'today at 15:12',
-    decided: 'Rotate plume tokens daily',
-    why: 'Plume tokens expire after 24 hours and are renewed over the live connection, so a leaked token is useful for a day at most.',
-    considered: ['Rotate weekly'],
-  ),
-  earlier: [],
-);
-
-ThreadDto rotateThread() => const ThreadDto(
-  id: 'rotate-plume-tokens',
-  title: 'Rotating plume tokens',
-  untitled: false,
-  bigPicture: false,
-  follows: [],
-  tags: ['auth'],
-  repo: 'plumage',
-  reads: [],
-  startedBy: 'Ethan',
-  active: 'today',
-  summary: '1 decision',
-  entries: [EntryDto(kind: EntryKind.decision, decision: rotateDecision)],
-  decisions: [rotateDecision],
-  openQuestions: [],
-  drafts: [],
-  sent: [],
-  designAgent: false,
-  designing: DesigningKind.off,
-  openProposals: [],
 );
 
 class FakeUpdatesDesk implements UpdatesDesk {

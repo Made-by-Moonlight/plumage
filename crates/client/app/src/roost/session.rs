@@ -24,8 +24,8 @@ pub const ASK: &str = "You ended your turn, but your item is still open. Do one 
      `submit`, with your verdict if you are the verifier. If somebody has to carry on, call \
      `save_handoff`. If only a person can decide how to go on, call `ask`. If you cannot do it, \
      call `release` and say why. Then end your turn.";
-/// For a designer's agent that ended its turn without replying.
-pub const ASK_REPLY: &str = "You ended your turn, but you have not replied in the thread. Call `reply` now with your \
+/// For a designer's agent that ended its turn without answering.
+pub const ASK_REPLY: &str = "You ended your turn, but you have not answered in the chat. Call `reply` now with your \
      answer, then end your turn.";
 pub const PROMPT: &str = "You are a plume. Call `whoami` and follow what it returns.";
 const LONGEST_LAST_WORDS: usize = 300;
@@ -244,10 +244,8 @@ fn is_over(standing: &Standing) -> bool {
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
-        | Standing::Designing { .. }
         | Standing::Chatting { .. } => false,
-        Standing::Replied { .. }
-        | Standing::Answered { .. }
+        Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
         | Standing::Judged { .. }
@@ -275,11 +273,10 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
             handed_off: false,
             ..
         } => Some(ASK),
-        Standing::Designing { unheard: None, .. } | Standing::Chatting { .. } => Some(ASK_REPLY),
+        Standing::Chatting { .. } => Some(ASK_REPLY),
         Standing::NothingAsked
         | Standing::Unanswered { .. }
         | Standing::Working { .. }
-        | Standing::Designing { .. }
         | Standing::Answered { .. }
         | Standing::NoWork
         | Standing::Submitted { .. }
@@ -289,8 +286,7 @@ fn reminder(standing: &Standing) -> Option<&'static str> {
         | Standing::Split { .. }
         | Standing::WorkspaceFailed { .. }
         | Standing::RemoteUnreachable { .. }
-        | Standing::ClaimLost { .. }
-        | Standing::Replied { .. } => None,
+        | Standing::ClaimLost { .. } => None,
     }
 }
 
@@ -395,13 +391,8 @@ impl<P: RoostPorts> Keeper<P> {
         }
     }
 
-    /// Renews the hold on the thread or work a designer's session answers in. False once lost.
+    /// Renews the hold on the work a designer's session answers in. False once lost.
     async fn keep_designer_holds(&self) -> bool {
-        if let Some(thread) = &self.replying
-            && !self.keep_reply(thread).await
-        {
-            return false;
-        }
         if let Some((project, work)) = &self.chatting {
             return self.keep_chat(project, work).await;
         }

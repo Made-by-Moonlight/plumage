@@ -1,6 +1,6 @@
 use plumage_backend_app::{ItemStoreError, UsageStore};
 use plumage_backend_domain::{DesignUsage, ModelPrice, SessionUsage};
-use plumage_kernel::{ItemName, Micros, PlumeName, ThreadId, TokenUsage, UnixMillis};
+use plumage_kernel::{ItemName, Micros, PlumeName, TokenUsage, UnixMillis, WorkId};
 
 use crate::row::{CorruptRow, bad_name};
 use crate::{PgItemStore, corrupt, unreadable};
@@ -21,7 +21,7 @@ struct UsageRow {
 
 #[derive(Debug, sqlx::FromRow)]
 struct DesignRow {
-    thread: String,
+    work: String,
     plume: String,
     session: String,
     started_at: i64,
@@ -98,7 +98,7 @@ impl UsageRow {
 
 impl DesignRow {
     fn into_usage(self) -> Result<DesignUsage, CorruptRow> {
-        let row = format!("{}/{}", self.thread, self.session);
+        let row = format!("{}/{}", self.work, self.session);
         let usage = tokens_of(
             &row,
             [
@@ -109,7 +109,7 @@ impl DesignRow {
             ],
         )?;
         Ok(DesignUsage {
-            thread: ThreadId::parse(&self.thread).map_err(bad_name(&row, "thread"))?,
+            work: WorkId::parse(&self.work).map_err(bad_name(&row, "work"))?,
             plume: PlumeName::parse(&self.plume).map_err(bad_name(&row, "plume"))?,
             session: self.session,
             started_at: UnixMillis::new(self.started_at),
@@ -187,16 +187,16 @@ impl UsageStore for PgItemStore {
     async fn record_design_usage(&self, usage: &DesignUsage) -> Result<(), ItemStoreError> {
         let tokens = usage.usage;
         sqlx::query(
-            "INSERT INTO design_usage (thread, plume, session, started_at, harness, model, \
+            "INSERT INTO design_usage (work, plume, session, started_at, harness, model, \
              input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-             ON CONFLICT (thread, plume, session, started_at) DO UPDATE SET \
+             ON CONFLICT (work, plume, session, started_at) DO UPDATE SET \
              harness = excluded.harness, model = excluded.model, \
              input_tokens = excluded.input_tokens, output_tokens = excluded.output_tokens, \
              cache_read_tokens = excluded.cache_read_tokens, \
              cache_write_tokens = excluded.cache_write_tokens",
         )
-        .bind(usage.thread.as_str())
+        .bind(usage.work.as_str())
         .bind(usage.plume.as_str())
         .bind(&usage.session)
         .bind(usage.started_at.get())
@@ -212,13 +212,13 @@ impl UsageStore for PgItemStore {
         .map_err(unreadable)
     }
 
-    async fn design_usages(&self, thread: &ThreadId) -> Result<Vec<DesignUsage>, ItemStoreError> {
+    async fn design_usages(&self, work: &WorkId) -> Result<Vec<DesignUsage>, ItemStoreError> {
         let rows: Vec<DesignRow> = sqlx::query_as(
-            "SELECT thread, plume, session, started_at, harness, model, input_tokens, \
+            "SELECT work, plume, session, started_at, harness, model, input_tokens, \
              output_tokens, cache_read_tokens, cache_write_tokens FROM design_usage \
-             WHERE thread = $1 ORDER BY started_at, plume, session",
+             WHERE work = $1 ORDER BY started_at, plume, session",
         )
-        .bind(thread.as_str())
+        .bind(work.as_str())
         .fetch_all(&self.pool)
         .await
         .map_err(unreadable)?;
@@ -249,7 +249,7 @@ impl UsageStore for PgItemStore {
         since: UnixMillis,
     ) -> Result<Vec<DesignUsage>, ItemStoreError> {
         let rows: Vec<DesignRow> = sqlx::query_as(
-            "SELECT thread, plume, session, started_at, harness, model, input_tokens, \
+            "SELECT work, plume, session, started_at, harness, model, input_tokens, \
              output_tokens, cache_read_tokens, cache_write_tokens FROM design_usage \
              WHERE started_at >= $1 ORDER BY started_at, plume, session",
         )

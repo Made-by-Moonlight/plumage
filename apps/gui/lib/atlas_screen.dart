@@ -85,7 +85,6 @@ class AtlasScreen extends StatefulWidget {
     required this.onDiscuss,
     required this.onShowItems,
     required this.desk,
-    this.design,
     this.onOpenDesign,
     this.onOpenQuestion,
   });
@@ -101,7 +100,6 @@ class AtlasScreen extends StatefulWidget {
   final ValueChanged<String> onDiscuss;
   final VoidCallback onShowItems;
   final AtlasDesk desk;
-  final DesignDto? design;
   final ValueChanged<String>? onOpenDesign;
   final ValueChanged<String>? onOpenQuestion;
 
@@ -521,7 +519,6 @@ class _AtlasScreenState extends State<AtlasScreen> {
         }
         return LineageInspectorPanel(
           lineage: lineage,
-          design: widget.design,
           selection: normalizeLineageSelection(lineage, _lineageSelection),
           onSelect: (chosen) => setState(() => _lineageSelection = chosen),
           onOpenDesign: widget.onOpenDesign,

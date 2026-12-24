@@ -7,7 +7,7 @@ use crate::{Craft, PlumeName, RepoName, Tag, UnixMillis};
 pub enum PlumeRole {
     /// It works on items of the board.
     Builder,
-    /// It writes replies in design threads.
+    /// It answers in the chat of a piece of work.
     Designer,
 }
 

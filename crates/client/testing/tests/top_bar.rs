@@ -269,8 +269,8 @@ mod top_bar {
         let faulty = Doing::Faulty {
             why: "its agent never called `whoami`".to_owned(),
         };
-        let thread = Doing::Replying {
-            thread: "the-tray-menu".parse().unwrap(),
+        let answering = Doing::Answering {
+            work: "the-tray-menu".parse().unwrap(),
         };
         let starting = Doing::Starting { item: item() };
         let awaiting = Doing::AwaitingCheck { item: item() };
@@ -285,7 +285,7 @@ mod top_bar {
             ),
             (starting, "token-rotation: being built", Look::Fine),
             (
-                thread,
+                answering,
                 "A reply in the design chat is being written",
                 Look::Fine,
             ),

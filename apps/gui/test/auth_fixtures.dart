@@ -65,22 +65,22 @@ const authLineage = LineageDto(
     LineageDecisionDto(
       id: 'rotate-plume-tokens-daily',
       work: ['token-rotation', 'token-renewal-frame'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'plume-identity-is-token',
       work: ['audit-log-auth'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'invitations-are-scoped',
       work: ['scoped-invitations', 'sso-invitations'],
-      follows: [],
+      ruling: null,
     ),
     LineageDecisionDto(
       id: 'token-revocation-on-rejoin',
       work: ['rejoin-replay'],
-      follows: [],
+      ruling: null,
     ),
   ],
   work: [
