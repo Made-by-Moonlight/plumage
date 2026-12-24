@@ -654,6 +654,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: true,
+            picked_up_at: None,
             given_up: vec![GaveUp {
                 plume: "wren".parse().unwrap(),
                 until: UnixMillis::new(60_000),

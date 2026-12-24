@@ -126,6 +126,8 @@ pub struct Item {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub claimed_before: bool,
+    pub first_claimed_at: Option<UnixMillis>,
+    pub worked: Duration,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -191,6 +193,8 @@ impl Item {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            first_claimed_at: None,
+            worked: Duration::ZERO,
         })
     }
 
@@ -252,6 +256,7 @@ impl Item {
             | ItemState::Claimed(_)
             | ItemState::Done(_) => 0,
         };
+        let continues = matches!(&self.state, ItemState::Claimed(claim) if &claim.plume == plume && claim.is_live(now));
         let claimed_at = match self.state_at(now) {
             ItemState::Open if self.needs_person => return Err(ClaimError::NeedsPerson),
             ItemState::Open => now,
@@ -268,14 +273,17 @@ impl Item {
         };
         Ok(Item {
             claimed_before: true,
-            ..self.with_state(ItemState::Claimed(Claim {
-                plume: plume.clone(),
-                claimed_at,
-                renewed_at: now,
-                term: Term::leased(now, lease),
-                failed_tries,
-                craft: None,
-            }))
+            first_claimed_at: self.picked_up_at().or(Some(now)),
+            ..self
+                .settled(now, continues)
+                .with_state(ItemState::Claimed(Claim {
+                    plume: plume.clone(),
+                    claimed_at,
+                    renewed_at: now,
+                    term: Term::leased(now, lease),
+                    failed_tries,
+                    craft: None,
+                }))
         })
     }
 
@@ -331,7 +339,7 @@ impl Item {
         reason: ReleaseReason,
     ) -> Result<Item, HoldError> {
         self.held_by(plume, now)?;
-        let mut released = self.with_state(ItemState::Open);
+        let mut released = self.stopped(now).with_state(ItemState::Open);
         if reason.is_giving_up() {
             released.given_up_by.insert(plume.clone(), now);
             released.needs_person |= released.given_up_by.len() >= GIVE_UPS_THAT_NEED_A_PERSON;
@@ -398,6 +406,21 @@ impl Item {
             }
             ItemState::Claimed(claim) if !claim.is_live(now) => Err(HoldError::LeaseExpired),
             ItemState::Claimed(claim) => Ok(claim),
+        }
+    }
+
+    fn settled(&self, now: UnixMillis, continues: bool) -> Item {
+        if continues {
+            self.clone()
+        } else {
+            self.stopped(now)
+        }
+    }
+
+    pub(crate) fn stopped(&self, now: UnixMillis) -> Item {
+        Item {
+            worked: self.worked_until(now),
+            ..self.clone()
         }
     }
 
@@ -750,7 +773,7 @@ mod tests {
         };
         assert!(paused.log(&plume("tawny"), at(1_000), note).is_ok());
         let released = paused.release(&plume("tawny"), at(1_000), ReleaseReason::PausedTooLong);
-        assert_eq!(released, Ok(claimed_once()));
+        assert_eq!(released, Ok(claimed_once(990)));
     }
 
     #[test]
@@ -778,9 +801,11 @@ mod tests {
         );
     }
 
-    fn claimed_once() -> Item {
+    fn claimed_once(worked_secs: u64) -> Item {
         Item {
             claimed_before: true,
+            first_claimed_at: Some(at(10)),
+            worked: Duration::from_secs(worked_secs),
             ..work()
         }
     }
@@ -798,7 +823,7 @@ mod tests {
         ] {
             assert_eq!(
                 claimed.release(&plume("tawny"), at(20), reason),
-                Ok(claimed_once())
+                Ok(claimed_once(10))
             );
         }
     }

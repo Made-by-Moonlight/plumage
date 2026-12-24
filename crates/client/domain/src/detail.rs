@@ -8,7 +8,7 @@ use plumage_kernel::{
     TokenUsage, UnixMillis, VerifyWhen,
 };
 
-use crate::{Card, CardState, age_label};
+use crate::{Card, CardState, age_label, span_label};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Brief {
@@ -82,6 +82,31 @@ pub struct ItemDetail {
     pub sessions: Vec<RunCost>,
     pub cost: ItemCost,
     pub shared_design: Vec<SharedDesign>,
+    pub taking: Option<Taking>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Taking {
+    pub started_at: UnixMillis,
+    pub building: Duration,
+    pub checking: Duration,
+    pub waiting: Duration,
+}
+
+impl Taking {
+    pub fn total(&self) -> Duration {
+        self.building + self.checking + self.waiting
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{} in all: building {}, checking {}, waiting {}",
+            span_label(self.total()),
+            span_label(self.building),
+            span_label(self.checking),
+            span_label(self.waiting)
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +267,7 @@ mod tests {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             now: UnixMillis::new(60 * MINUTE),
             card: Card {
                 given_up: Vec::new(),
@@ -263,6 +289,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 priority: false,
             },
             brief: Brief::default(),

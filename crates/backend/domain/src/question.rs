@@ -105,6 +105,7 @@ impl Item {
             commit: asking.commit.clone(),
         };
         let (item, entry) = self.log(plume, now, note)?;
+        let item = item.stopped(now);
         Ok(Noted {
             item: Item {
                 state: ItemState::Waiting(Box::new(question.clone())),
@@ -131,7 +132,7 @@ impl Item {
         Ok(Noted {
             item: Item {
                 to_explain: Some(Box::new(question.clone())),
-                ..self.with_state(ItemState::Open)
+                ..self.stopped(now).with_state(ItemState::Open)
             },
             entry: entry(by, now, Prose::more_wanted(&question.id, missing)),
             question,

@@ -104,7 +104,7 @@ mod postgres {
         let cluster = Cluster::start();
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
-        assert_eq!(item_store_contract::run(&store).await, Ok(()));
+        assert_eq!(Box::pin(item_store_contract::run(&store)).await, Ok(()));
     }
 
     #[tokio::test]
@@ -164,7 +164,7 @@ mod postgres {
     async fn keeps_items_across_reconnecting() {
         let cluster = Cluster::start();
         let first = PgItemStore::open(&cluster.url()).await.unwrap();
-        item_store_contract::run(&first).await.unwrap();
+        Box::pin(item_store_contract::run(&first)).await.unwrap();
         drop(first);
 
         let reopened = PgItemStore::open(&cluster.url()).await.unwrap();
