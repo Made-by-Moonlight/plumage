@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    AcceptProposal, Accepting, Clock, CloseThread, DecideQuestion, DiscardDraft, DiscardProposal,
-    DraftWork, EditDecision, FileThread, ItemStore, KeepReply, ListThreads, NewThread,
-    OpenBigPicture, PresenceStore, RecordDecision, ReplyInThread, SayInThread, SendDrafts,
-    StartThread, SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
+    AcceptProposal, Accepting, ChatStore, Clock, CloseThread, DecideQuestion, DiscardDraft,
+    DiscardProposal, DraftWork, EditDecision, FileThread, ItemStore, KeepReply, ListThreads,
+    NewThread, OpenBigPicture, PresenceStore, RecordDecision, ReplyInThread, SayInThread,
+    SendDrafts, StartThread, SwitchDesignAgent, TakeReply, ThreadStore, ThreadView,
 };
 use plumage_backend_domain::{DefaultChecks, Lease, Proposed};
 use plumage_kernel::{
@@ -297,7 +297,7 @@ fn proposed_draft(
 #[tonic::async_trait]
 impl<S, C> DesignService for DesignHandler<S, C>
 where
-    S: ItemStore + ThreadStore + PresenceStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + PresenceStore + 'static,
     C: Clock + 'static,
 {
     async fn list_threads(

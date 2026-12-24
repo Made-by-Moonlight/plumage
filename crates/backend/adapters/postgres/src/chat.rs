@@ -22,6 +22,7 @@ struct WorkRow {
     label: String,
     done: bool,
     waiting: Option<String>,
+    archived: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
@@ -67,6 +68,7 @@ impl WorkRow {
                 .map(QuestionId::parse)
                 .transpose()
                 .map_err(bad_name(&row, "waiting"))?,
+            archived: self.archived,
         })
     }
 }
@@ -130,7 +132,7 @@ impl ChatStore for PgItemStore {
 
     async fn project_work(&self, project: &ProjectId) -> Result<Vec<Work>, ItemStoreError> {
         let rows: Vec<WorkRow> = sqlx::query_as(
-            "SELECT project, id, label, done, waiting FROM chat_work \
+            "SELECT project, id, label, done, waiting, archived FROM chat_work \
              WHERE project = $1 ORDER BY position",
         )
         .bind(project.as_str())
@@ -190,16 +192,17 @@ impl ChatStore for PgItemStore {
             return Err(ChatWriteError::AlreadyExists);
         }
         sqlx::query(
-            "INSERT INTO chat_work (project, id, position, label, done, waiting) \
+            "INSERT INTO chat_work (project, id, position, label, done, waiting, archived) \
              VALUES ($1, $2, \
                  (SELECT COALESCE(MAX(position), 0) + 1 FROM chat_work WHERE project = $1), \
-                 $3, $4, $5)",
+                 $3, $4, $5, $6)",
         )
         .bind(work.project.as_str())
         .bind(work.id.as_str())
         .bind(work.label.as_str())
         .bind(work.state == WorkState::Done)
         .bind(work.waiting.as_ref().map(QuestionId::as_str))
+        .bind(work.archived)
         .execute(&mut *transaction)
         .await
         .map_err(unwritable_chat)?;
@@ -250,6 +253,28 @@ impl ChatStore for PgItemStore {
         .execute(&mut *transaction)
         .await
         .map_err(unwritable_chat)?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
+    ) -> Result<(), ChatWriteError> {
+        let mut transaction = self.pool.begin().await.map_err(unwritable_chat)?;
+        for id in work {
+            if !has_work(&mut transaction, project, id).await? {
+                return Err(ChatWriteError::UnknownWork);
+            }
+            sqlx::query("UPDATE chat_work SET archived = $3 WHERE project = $1 AND id = $2")
+                .bind(project.as_str())
+                .bind(id.as_str())
+                .bind(archived)
+                .execute(&mut *transaction)
+                .await
+                .map_err(unwritable_chat)?;
+        }
         transaction.commit().await.map_err(unwritable_chat)
     }
 

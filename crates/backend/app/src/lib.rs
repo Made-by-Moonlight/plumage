@@ -4,6 +4,7 @@ mod act_on_claim;
 mod add_item;
 mod allow_item;
 mod answer_question;
+mod archive_work;
 mod ask_question;
 mod assign_item;
 mod brain_brief;
@@ -57,6 +58,7 @@ pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use allow_item::{AllowItem, AllowItemError};
 pub use answer_question::{AnswerQuestion, AnswerQuestionError};
+pub use archive_work::{ArchiveWork, ArchiveWorkError, Archived, RestoreWork, RestoreWorkError};
 pub use ask_question::{AskQuestion, AskQuestionError};
 pub use assign_item::{AssignItem, AssignItemError};
 pub use brain_brief::{

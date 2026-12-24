@@ -16,6 +16,12 @@ service ProjectService {
   rpc ReadProject(ReadProjectRequest) returns (ReadProjectResponse);
   // Says something in a project's chat, filed under one of its pieces of work.
   rpc SayInProject(SayInProjectRequest) returns (SayInProjectResponse);
+  // Puts pieces of work away, all or none, keeping their messages and decisions. Nothing is put
+  // away, and the pieces a plume waits on a person for are named, unless the caller says to archive
+  // anyway.
+  rpc ArchiveWork(ArchiveWorkRequest) returns (ArchiveWorkResponse);
+  // Brings archived work back, all or none, as it was.
+  rpc RestoreWork(RestoreWorkRequest) returns (RestoreWorkResponse);
   // Removes a piece of work with its messages, after a summary of it is written to the brain. The
   // server chooses where and as whom: the first repo on the board, the commit of its latest merged
   // work, and the person as author. If the brain refuses, nothing is removed.
@@ -45,6 +51,8 @@ message Work {
   WorkState state = 4;
   // The id of the question of a plume that waits for a person's answer. Empty if none does.
   string waiting = 5;
+  // Put away; left out unless a read asks for archived work.
+  bool archived = 6;
 }
 
 message ChatMessage {
@@ -64,6 +72,8 @@ message ReadProjectRequest {
   string project = 1;
   // Not set, the chat is whole. Work that is done can be filtered by too.
   optional string work = 2;
+  // Includes archived work and its messages.
+  bool archived = 3;
 }
 
 message ReadProjectResponse {
@@ -85,6 +95,25 @@ message SayInProjectRequest {
 message SayInProjectResponse {
   ChatMessage message = 1;
 }
+
+message ArchiveWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+  // Archives work even if a plume waits on a person for it.
+  bool anyway = 3;
+}
+
+message ArchiveWorkResponse {
+  // The work a plume waits on a person for, when anyway is not set; then none was archived.
+  repeated string waiting = 1;
+}
+
+message RestoreWorkRequest {
+  string project = 1;
+  repeated string work = 2;
+}
+
+message RestoreWorkResponse {}
 
 message RemoveWorkRequest {
   string project = 1;
@@ -109,7 +138,10 @@ message ProjectOpen {
   repeated OpenWork open = 2;
 }
 
-message ListProjectsRequest {}
+message ListProjectsRequest {
+  // Includes archived work.
+  bool archived = 1;
+}
 
 message ListProjectsResponse {
   int64 now_ms = 1;

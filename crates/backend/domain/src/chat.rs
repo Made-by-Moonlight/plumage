@@ -72,14 +72,20 @@ impl Chat {
     pub fn open_work(&self) -> Vec<&Work> {
         self.work
             .iter()
-            .filter(|work| work.state == WorkState::Open)
+            .filter(|work| work.state == WorkState::Open && !work.archived)
             .collect()
     }
 
     pub fn messages(&self, only: Option<&WorkId>) -> Vec<&ChatMessage> {
         self.messages
             .iter()
-            .filter(|message| only.is_none_or(|work| &message.work == work))
+            .filter(|message| match only {
+                Some(work) => &message.work == work,
+                None => self
+                    .work
+                    .iter()
+                    .all(|work| work.id != message.work || !work.archived),
+            })
             .collect()
     }
 
@@ -140,6 +146,7 @@ mod tests {
             label: Title::parse(raw).unwrap(),
             state: WorkState::Open,
             waiting: None,
+            archived: false,
         }
     }
 

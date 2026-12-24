@@ -9,9 +9,10 @@ use plumage_kernel::{
     ItemName, Prose, ThreadDecision, ThreadKind,
 };
 
+use crate::read_project::archived_threads;
 use crate::search_brain::similarities;
 use crate::{
-    Author, BrainStore, BrainStoreError, Clock, Edit, Embedder, Freshness, ItemStore,
+    Author, BrainStore, BrainStoreError, ChatStore, Clock, Edit, Embedder, Freshness, ItemStore,
     ItemStoreError, OpenBigPicture, Overlap, SayInThread, ThreadStore, VectorCache,
 };
 
@@ -110,7 +111,7 @@ pub enum DesignerBrainError {
     BoardUnavailable(#[source] Fault),
 }
 
-/// Gathers every decision and feature across threads together with the brain entries a designer
+/// Gathers every decision and feature across threads, leaving out archived work, together with the brain entries a designer
 /// needs so it keeps context across threads.
 pub struct DesignerBrain<'a, S, B, E, V> {
     pub store: &'a S,
@@ -119,7 +120,7 @@ pub struct DesignerBrain<'a, S, B, E, V> {
     pub vectors: &'a V,
 }
 
-impl<S: ItemStore + ThreadStore, B: BrainStore, E: Embedder, V: VectorCache>
+impl<S: ItemStore + ThreadStore + ChatStore, B: BrainStore, E: Embedder, V: VectorCache>
     DesignerBrain<'_, S, B, E, V>
 {
     pub async fn run(
@@ -133,7 +134,17 @@ impl<S: ItemStore + ThreadStore, B: BrainStore, E: Embedder, V: VectorCache>
                 DesignerBrainError::BrainUnavailable(fault)
             }
         })?;
-        let stored_threads = self.store.threads().await.map_err(board_unavailable)?;
+        let archived = archived_threads(self.store)
+            .await
+            .map_err(board_unavailable)?;
+        let stored_threads: Vec<_> = self
+            .store
+            .threads()
+            .await
+            .map_err(board_unavailable)?
+            .into_iter()
+            .filter(|stored| !archived.contains(&stored.thread.id))
+            .collect();
         let stored_items = self.store.list().await.map_err(board_unavailable)?;
         let (decisions, features) = gather_threads(stored_threads, &stored_items);
 

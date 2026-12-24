@@ -14,7 +14,8 @@ use plumage_backend_app::{
     SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_backend_app::{
-    ListProjectsError, ReadProjectError, RemoveProjectError, SayInProjectError, StartProjectError,
+    ArchiveWorkError, ListProjectsError, ReadProjectError, RemoveProjectError, RestoreWorkError,
+    SayInProjectError, StartProjectError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -766,8 +767,26 @@ pub fn say_in_project(error: &SayInProjectError) -> Status {
     let message = error.to_string();
     match error {
         SayInProjectError::UnknownProject => no_project(message),
-        SayInProjectError::UnknownWork => no_work(message),
+        SayInProjectError::UnknownWork | SayInProjectError::Archived => no_work(message),
         SayInProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn archive_work(error: &ArchiveWorkError) -> Status {
+    let message = error.to_string();
+    match error {
+        ArchiveWorkError::UnknownProject => no_project(message),
+        ArchiveWorkError::UnknownWork => no_work(message),
+        ArchiveWorkError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn restore_work(error: &RestoreWorkError) -> Status {
+    let message = error.to_string();
+    match error {
+        RestoreWorkError::UnknownProject => no_project(message),
+        RestoreWorkError::UnknownWork => no_work(message),
+        RestoreWorkError::Unavailable(fault) => unavailable(fault),
     }
 }
 

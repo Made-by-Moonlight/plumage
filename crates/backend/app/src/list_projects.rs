@@ -26,13 +26,14 @@ pub enum ListProjectsError {
 }
 
 /// Lists the projects with the open work of each and the questions waiting on a person for it.
+/// Archived work is left out unless it is asked for.
 pub struct ListProjects<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
 impl<S: ChatStore + ItemStore, C: Clock> ListProjects<'_, S, C> {
-    pub async fn run(&self) -> Result<ProjectList, ListProjectsError> {
+    pub async fn run(&self, archived: bool) -> Result<ProjectList, ListProjectsError> {
         let now = self.clock.now();
         let found = ChatStore::projects(self.store).await.map_err(unavailable)?;
         let mut projects = Vec::new();
@@ -42,7 +43,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ListProjects<'_, S, C> {
                 .project_work(&project.id)
                 .await
                 .map_err(unavailable)?;
-            let open = open_work(self.store, all_work, now)
+            let open = open_work(self.store, all_work, now, archived)
                 .await
                 .map_err(|error| match error {
                     ReadProjectError::Unavailable(fault) => ListProjectsError::Unavailable(fault),

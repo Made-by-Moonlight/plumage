@@ -17,9 +17,21 @@ typedef ProjectStarted = ({
   ProjectFailure? failure,
 });
 
+typedef ProjectArchived = ({List<String> waiting, ProjectFailure? failure});
+
 abstract interface class ProjectDesk {
-  Future<ProjectList> list();
-  Future<ProjectRead> read(String project, {String? only});
+  Future<ProjectList> list({bool archived = false});
+  Future<ProjectRead> read(
+    String project, {
+    String? only,
+    bool archived = false,
+  });
+  Future<ProjectArchived> archive(
+    String project,
+    List<String> work, {
+    bool anyway = false,
+  });
+  Future<ProjectFailure?> restore(String project, List<String> work);
   Future<ProjectStarted> start(String title);
   Future<ProjectFailure?> say(String project, String work, String text);
   Future<ProjectFailure?> removeWork(String project, String work);
@@ -69,6 +81,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
   ProjectDto? chat;
   String? projectId;
   String? only;
+  bool showArchived = false;
+  bool isPicking = false;
+  Set<String> picked = {};
+  List<String> asking = const [];
   bool isStarting = false;
   bool isBusy = false;
   ProjectFailure? refused;
@@ -103,7 +119,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   }
 
   Future<void> refresh() async {
-    final listed = await widget.desk.list();
+    final listed = await widget.desk.list(archived: showArchived);
     final all = listed.projects;
     if (!mounted) {
       return;
@@ -121,7 +137,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
       setState(() => chat = null);
       return;
     }
-    final read = await widget.desk.read(current.id, only: only);
+    final read = await widget.desk.read(
+      current.id,
+      only: only,
+      archived: showArchived,
+    );
     if (mounted && current.id == shown?.id) {
       setState(() {
         chat = read.project;
@@ -137,9 +157,36 @@ class _ProjectScreenState extends State<ProjectScreen> {
       isStarting = false;
       chat = null;
       refused = null;
+      asking = const [];
+      picked = {};
+      isPicking = false;
     });
     await refresh();
   }
+
+  Future<void> toggleArchived() async {
+    setState(() {
+      showArchived = !showArchived;
+      only = null;
+      asking = const [];
+      picked = {};
+      isPicking = false;
+    });
+    await refresh();
+  }
+
+  void togglePicking() => setState(() {
+    isPicking = !isPicking;
+    picked = {};
+    asking = const [];
+  });
+
+  void pick(String work) => setState(() {
+    picked = picked.contains(work)
+        ? ({...picked}..remove(work))
+        : {...picked, work};
+    asking = const [];
+  });
 
   void beginNew() => setState(() {
     isStarting = true;
@@ -147,6 +194,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
     only = null;
     chat = null;
     refused = null;
+    asking = const [];
+    picked = {};
+    isPicking = false;
   });
 
   Future<void> run(Future<ProjectFailure?> Function() call) async {
@@ -170,15 +220,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
   String? targetWork(ProjectDto current) {
     final filtered = only;
     if (filtered != null) {
-      return filtered;
+      final work = current.open.where((work) => work.id == filtered);
+      return work.any((work) => work.archived) ? null : filtered;
     }
     for (final message in current.messages.reversed) {
-      if (current.open.any((work) => work.id == message.work)) {
+      if (writable(current).any((work) => work.id == message.work)) {
         return message.work;
       }
     }
-    return current.open.firstOrNull?.id;
+    return writable(current).firstOrNull?.id;
   }
+
+  Iterable<WorkDto> writable(ProjectDto current) =>
+      current.open.where((work) => !work.archived);
 
   Future<void> send() async {
     final text = typed.text.trim();
@@ -221,6 +275,60 @@ class _ProjectScreenState extends State<ProjectScreen> {
       () => only = null,
     );
     if (failure == null && mounted) {
+      await refresh();
+    }
+  }
+
+  Future<void> archive(
+    ProjectDto current,
+    List<String> work, {
+    bool anyway = false,
+  }) async {
+    setState(() {
+      isBusy = true;
+      refused = null;
+    });
+    final archived = await widget.desk.archive(
+      current.id,
+      work,
+      anyway: anyway,
+    );
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      isBusy = false;
+      refused = archived.failure;
+      asking = archived.waiting;
+      if (archived.failure == null && archived.waiting.isEmpty) {
+        only = null;
+        isPicking = false;
+        picked = {};
+      }
+    });
+    if (archived.failure == null && archived.waiting.isEmpty) {
+      await refresh();
+    }
+  }
+
+  Future<void> restore(ProjectDto current, List<String> work) async {
+    setState(() {
+      isBusy = true;
+      refused = null;
+    });
+    final failure = await widget.desk.restore(current.id, work);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      isBusy = false;
+      refused = failure;
+      if (failure == null) {
+        isPicking = false;
+        picked = {};
+      }
+    });
+    if (failure == null) {
       await refresh();
     }
   }
@@ -272,8 +380,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
           selected: isStarting ? null : shown?.id,
           only: only,
           isStarting: isStarting,
+          isPicking: isPicking,
+          picked: picked,
           onNew: beginNew,
           onChoose: choose,
+          onPick: pick,
         ),
         VerticalDivider(width: 1, color: colors.line),
         Expanded(
@@ -288,6 +399,17 @@ class _ProjectScreenState extends State<ProjectScreen> {
             target: chat == null ? null : targetWork(chat!),
             onWholeChat: () => unawaited(choose(chat!.id)),
             onWork: (work) => unawaited(choose(chat!.id, work: work)),
+            showArchived: showArchived,
+            isPicking: isPicking,
+            picked: picked,
+            asking: asking,
+            onToggleArchived: () => unawaited(toggleArchived()),
+            onTogglePicking: togglePicking,
+            onArchive: (work) => unawaited(archive(chat!, work)),
+            onArchiveAnyway: (work) =>
+                unawaited(archive(chat!, work, anyway: true)),
+            onKeep: () => setState(() => asking = const []),
+            onRestore: (work) => unawaited(restore(chat!, work)),
             onRemoveWork: (work) => unawaited(removeWork(chat!, work)),
             onRemoveProject: () => unawaited(removeProject(chat!)),
             onSend: () => unawaited(send()),
@@ -305,16 +427,22 @@ class ProjectsList extends StatelessWidget {
     required this.selected,
     required this.only,
     required this.isStarting,
+    required this.isPicking,
+    required this.picked,
     required this.onNew,
     required this.onChoose,
+    required this.onPick,
   });
 
   final List<ProjectSummaryDto> projects;
   final String? selected;
   final String? only;
   final bool isStarting;
+  final bool isPicking;
+  final Set<String> picked;
   final VoidCallback onNew;
   final void Function(String project, {String? work}) onChoose;
+  final void Function(String work) onPick;
 
   @override
   Widget build(BuildContext context) {
@@ -372,7 +500,9 @@ class ProjectsList extends StatelessWidget {
               InkWell(
                 key: Key('work-${work.id}'),
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => onChoose(project.id, work: work.id),
+                onTap: () => isPicking && project.id == selected
+                    ? onPick(work.id)
+                    : onChoose(project.id, work: work.id),
                 child: Container(
                   padding: const EdgeInsets.fromLTRB(20, 6, 8, 6),
                   decoration: BoxDecoration(
@@ -383,11 +513,30 @@ class ProjectsList extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
+                      if (isPicking && project.id == selected)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: Icon(
+                            picked.contains(work.id)
+                                ? Icons.check_box
+                                : Icons.check_box_outline_blank,
+                            key: Key('pick-${work.id}'),
+                            size: 16,
+                            color: colors.text2,
+                          ),
+                        ),
                       Expanded(
                         child: Text(
-                          work.label,
+                          work.archived
+                              ? '${work.label} (archived)'
+                              : work.label,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: colors.text2, fontSize: 13),
+                          style: TextStyle(
+                            color: work.archived
+                                ? colors.textMuted
+                                : colors.text2,
+                            fontSize: 13,
+                          ),
                         ),
                       ),
                       if (work.waiting != null)
@@ -425,6 +574,16 @@ class ChatPane extends StatelessWidget {
     required this.isBusy,
     required this.typed,
     required this.target,
+    required this.showArchived,
+    required this.isPicking,
+    required this.picked,
+    required this.asking,
+    required this.onToggleArchived,
+    required this.onTogglePicking,
+    required this.onArchive,
+    required this.onArchiveAnyway,
+    required this.onKeep,
+    required this.onRestore,
     required this.onWholeChat,
     required this.onWork,
     required this.onRemoveWork,
@@ -440,6 +599,16 @@ class ChatPane extends StatelessWidget {
   final bool isBusy;
   final TextEditingController typed;
   final String? target;
+  final bool showArchived;
+  final bool isPicking;
+  final Set<String> picked;
+  final List<String> asking;
+  final VoidCallback onToggleArchived;
+  final VoidCallback onTogglePicking;
+  final void Function(List<String> work) onArchive;
+  final void Function(List<String> work) onArchiveAnyway;
+  final VoidCallback onKeep;
+  final void Function(List<String> work) onRestore;
   final VoidCallback onWholeChat;
   final void Function(String work) onWork;
   final void Function(String work) onRemoveWork;
@@ -453,6 +622,70 @@ class ChatPane extends StatelessWidget {
       }
     }
     return null;
+  }
+
+  bool isArchived(ProjectDto current, String work) =>
+      current.open.any((open) => open.id == work && open.archived);
+
+  List<Widget> headerActions(ProjectDto current) {
+    if (isPicking) {
+      final chosen = picked.toList();
+      final back =
+          chosen.isNotEmpty &&
+          chosen.every((work) => isArchived(current, work));
+      return [
+        Text('${chosen.length} selected', style: const TextStyle(fontSize: 13)),
+        TextButton(
+          key: const Key('archive-picked'),
+          onPressed: chosen.isEmpty
+              ? null
+              : () => back ? onRestore(chosen) : onArchive(chosen),
+          child: Text(back ? 'Bring back' : 'Archive'),
+        ),
+        TextButton(
+          key: const Key('stop-picking'),
+          onPressed: onTogglePicking,
+          child: const Text('Cancel'),
+        ),
+      ];
+    }
+    if (only case final work?) {
+      return [
+        if (isArchived(current, work))
+          TextButton(
+            key: const Key('restore-work'),
+            onPressed: () => onRestore([work]),
+            child: const Text('Bring back'),
+          )
+        else
+          TextButton(
+            key: const Key('archive-work'),
+            onPressed: () => onArchive([work]),
+            child: const Text('Archive'),
+          ),
+        TextButton(
+          onPressed: () => onRemoveWork(work),
+          child: const Text('Remove'),
+        ),
+        TextButton(onPressed: onWholeChat, child: const Text('Whole chat ×')),
+      ];
+    }
+    return [
+      TextButton(
+        key: const Key('toggle-archived'),
+        onPressed: onToggleArchived,
+        child: Text(showArchived ? 'Hide archived' : 'Show archived'),
+      ),
+      TextButton(
+        key: const Key('pick-work'),
+        onPressed: current.open.isEmpty ? null : onTogglePicking,
+        child: const Text('Select work'),
+      ),
+      TextButton(
+        onPressed: onRemoveProject,
+        child: const Text('Remove project'),
+      ),
+    ];
   }
 
   @override
@@ -469,30 +702,20 @@ class ChatPane extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: colors.line)),
             ),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: Text(
-                    only == null
-                        ? current.title
-                        : 'Showing ${labelOf(current, only!) ?? only} only',
-                    style: TextStyle(color: colors.text, fontSize: 14),
-                  ),
+                Text(
+                  only == null
+                      ? current.title
+                      : 'Showing ${labelOf(current, only!) ?? only} only',
+                  style: TextStyle(color: colors.text, fontSize: 14),
                 ),
-                if (only case final work?) ...[
-                  TextButton(
-                    onPressed: () => onRemoveWork(work),
-                    child: const Text('Remove'),
-                  ),
-                  TextButton(
-                    onPressed: onWholeChat,
-                    child: const Text('Whole chat ×'),
-                  ),
-                ] else
-                  TextButton(
-                    onPressed: onRemoveProject,
-                    child: const Text('Remove project'),
-                  ),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: headerActions(current),
+                ),
               ],
             ),
           ),
@@ -518,9 +741,40 @@ class ChatPane extends StatelessWidget {
               ? const SizedBox.shrink()
               : Messages(chat: current, onWork: onWork),
         ),
+        if (current != null && asking.isNotEmpty)
+          Container(
+            key: const Key('archive-warning'),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Text(
+                  'A plume waits on you for '
+                  '${asking.map((work) => labelOf(current, work) ?? work).join(', ')}. '
+                  'Archive it anyway?',
+                  style: TextStyle(color: colors.attention, fontSize: 13),
+                ),
+                TextButton(
+                  key: const Key('archive-anyway'),
+                  onPressed: () => onArchiveAnyway(
+                    isPicking ? picked.toList() : [only ?? asking.first],
+                  ),
+                  child: const Text('Archive anyway'),
+                ),
+                TextButton(
+                  key: const Key('keep-work'),
+                  onPressed: onKeep,
+                  child: const Text('Keep it'),
+                ),
+              ],
+            ),
+          ),
         if (current != null)
           for (final work in current.open)
-            if (work.waiting != null && (only == null || only == work.id))
+            if (work.waiting != null &&
+                !work.archived &&
+                (only == null || only == work.id))
               AskLine(work: work),
         if (refused case final problem?)
           Padding(
@@ -537,7 +791,9 @@ class ChatPane extends StatelessWidget {
           hint: isStarting
               ? 'Say what the work is'
               : target == null
-              ? 'No open work to write in'
+              ? current != null && only != null
+                    ? 'Archived work: bring it back to write in it'
+                    : 'No open work to write in'
               : 'Message, filed under ${labelOf(current!, target!) ?? target}',
           onSend: onSend,
         ),

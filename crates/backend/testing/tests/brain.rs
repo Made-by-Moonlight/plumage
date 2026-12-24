@@ -5,9 +5,10 @@ mod brain {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        Author, Brain, BrainStore, BrainStoreError, BriefBrain, BriefBrainError, DesignerBrain,
-        DesignerBrainError, DraftWork, Edit, Freshness, NewThread, OpenBigPicture, RecordDecision,
-        SendDrafts, StartThread, ThreadStore, WriteBrain, WriteBrainError, Written,
+        ArchiveWork, Author, Brain, BrainStore, BrainStoreError, BriefBrain, BriefBrainError,
+        ChatStore, DesignerBrain, DesignerBrainError, DraftWork, Edit, Freshness, NewThread,
+        OpenBigPicture, RecordDecision, RestoreWork, SendDrafts, StartThread, ThreadStore,
+        WriteBrain, WriteBrainError, Written,
     };
     use plumage_backend_domain::{
         BriefQuery, DefaultChecks, Entry, EntryDraft, EntryKind, Merge, PageError,
@@ -19,7 +20,8 @@ mod brain {
     };
     use plumage_kernel::{
         CommitId, DecisionId, DraftItem, EntryName, Fault, FeatureItemState, ItemName, Line,
-        Outcome, PlumeName, Prose, RepoName, Ruling, Tag, ThreadKind, Title, UnixMillis,
+        Outcome, PlumeName, Project, ProjectId, Prose, RepoName, Ruling, Tag, ThreadKind, Title,
+        UnixMillis, Work, WorkId, WorkState,
     };
 
     fn store() -> InMemoryBrainStore<FixedClock> {
@@ -295,6 +297,64 @@ mod brain {
             kinds,
             [EntryKind::Decision, EntryKind::Feature, EntryKind::Repo]
         );
+    }
+
+    #[test]
+    fn designer_brain_leaves_out_archived_work_and_has_it_back_when_restored() {
+        let brain = store();
+        let items = InMemoryItemStore::new();
+        let clock = FixedClock::at(UnixMillis::new(10_000));
+        seed_threads(&items, &clock);
+        let embedder = ConceptEmbedder::new(&[]);
+        let vectors = InMemoryVectorCache::default();
+        let query = BriefQuery {
+            repos: Vec::new(),
+            paths: Vec::new(),
+            tags: Vec::new(),
+            text: String::new(),
+        };
+        let designer = || {
+            block_on(
+                DesignerBrain {
+                    store: &items,
+                    brain: &brain,
+                    embedder: &embedder,
+                    vectors: &vectors,
+                }
+                .run(&query, 10),
+            )
+            .unwrap()
+        };
+        let before = designer();
+        let thread = before.features[0].thread.clone();
+        let project = ProjectId::parse("plumage").unwrap();
+        let work = WorkId::parse(thread.as_str()).unwrap();
+        block_on(items.add_project(&Project {
+            id: project.clone(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: UnixMillis::new(1),
+        }))
+        .unwrap();
+        block_on(items.add_work(&Work {
+            id: work.clone(),
+            project: project.clone(),
+            label: Title::parse("Token rotation").unwrap(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+        }))
+        .unwrap();
+
+        block_on(ArchiveWork { store: &items }.run(&project, std::slice::from_ref(&work), false))
+            .unwrap();
+        let away = designer();
+
+        assert_eq!(away.features.len(), 0);
+        assert!(away.decisions.iter().all(|found| found.thread != thread));
+        assert_eq!(away.decisions.len(), before.decisions.len() - 1);
+
+        block_on(RestoreWork { store: &items }.run(&project, &[work])).unwrap();
+        assert_eq!(designer(), before);
     }
 
     #[test]
