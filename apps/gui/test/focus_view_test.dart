@@ -224,28 +224,14 @@ void main() {
       expect(desk.calls, ['focus auth', 'lineage', 'focus sessions']);
     });
 
-    testWidgets('Discuss in design opens the area\'s thread', (tester) async {
+    testWidgets('Discuss in design opens the design page', (tester) async {
       await _openFocus(tester, design: designWith([thread()]));
 
       await tester.tap(find.byKey(const Key('focus-discuss')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Plume identity at scale'), findsWidgets);
-      expect(find.text('Start the thread'), findsNothing);
+      expect(designPage, findsOneWidget);
     });
-
-    testWidgets(
-      'Discuss in design starts a thread tagged with the area when none exists',
-      (tester) async {
-        await _openFocus(tester, design: designWith([]));
-
-        await tester.tap(find.byKey(const Key('focus-discuss')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('Start the thread'), findsOneWidget);
-        expect(find.widgetWithText(TextField, 'About auth: '), findsOneWidget);
-      },
-    );
   });
 
   group('focus graph', () {

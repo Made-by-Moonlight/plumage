@@ -1,11 +1,13 @@
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:plumage_gui/app_shell.dart';
 import 'package:plumage_gui/atlas_screen.dart';
 import 'package:plumage_gui/brain_desk.dart';
-import 'package:plumage_gui/design_screen.dart';
+import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
@@ -164,6 +166,8 @@ final answered = question(
   stage: QuestionStage.settled,
 );
 
+Finder get designPage => find.byKey(const Key('new-project'));
+
 PlumageApp app({
   BoardDto? board,
   BoardFailure? boardFailure,
@@ -173,7 +177,7 @@ PlumageApp app({
   BoardFailure? atlasFailure,
   PlumesDto? plumes,
   BoardFailure? plumesFailure,
-  DesignDesk? desk,
+  ProjectDesk? projectDesk,
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
@@ -196,7 +200,7 @@ PlumageApp app({
     atlasFailure: atlasFailure,
     plumes: plumes,
     plumesFailure: plumesFailure,
-    desk: desk ?? FakeDesk(),
+    projectDesk: projectDesk ?? FakeProjectDesk(),
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
@@ -217,116 +221,146 @@ final longQuestion = question(
   choices: choices,
 );
 
-class FakeDesk implements DesignDesk {
-  FakeDesk({this.failure});
+const workSample = WorkDto(
+  id: 'plume-status',
+  label: 'plume status',
+  waiting: WaitingDto(
+    questionId: 'plume-status-q1',
+    by: 'wren',
+    statement: StatementDto(
+      question: 'Should a plume with no status yet show a blank line?',
+      whyItMatters: 'Every plume row shows it.',
+      facts: 'Both ways are used today.',
+      choices: [ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.')],
+    ),
+  ),
+);
 
-  DesignFailure? failure;
+const quietWork = WorkDto(id: 'tray-on-mac', label: 'tray on Mac');
+
+const summarySample = ProjectSummaryDto(
+  id: 'plumage',
+  title: 'Plumage',
+  open: [workSample, quietWork],
+);
+
+const chatSample = ProjectDto(
+  id: 'plumage',
+  title: 'Plumage',
+  open: [workSample, quietWork],
+  messages: [
+    ChatMessageDto(
+      work: 'tray-on-mac',
+      by: 'ana',
+      isMe: true,
+      ago: '2 h ago',
+      text: 'The tray needs to work on a Mac.',
+    ),
+    ChatMessageDto(
+      work: 'plume-status',
+      by: 'heron',
+      isMe: false,
+      ago: '1 h ago',
+      text: 'Decided: keep two status lines per item.',
+    ),
+  ],
+);
+
+class FakeProjectDesk implements ProjectDesk {
+  FakeProjectDesk({
+    List<ProjectSummaryDto>? projects,
+    this.chat = chatSample,
+    this.failure,
+  }) : projects = projects ?? [summarySample];
+
+  List<ProjectSummaryDto> projects;
+  ProjectDto chat;
+  ProjectFailure? failure;
   final List<String> calls = [];
-  final List<RulingInput> rulings = [];
-  final List<DraftInput> drafts = [];
 
-  Future<DesignFailure?> did(String call) async {
+  Future<ProjectFailure?> did(String call) async {
     calls.add(call);
     return failure;
   }
 
   @override
-  Future<Started> startThread(
-    String first,
-    String tags, {
-    List<String> follows = const [],
-  }) async {
-    final following = follows.isEmpty ? '' : ' following ${follows.join(' ')}';
-    final refused = await did('start $first|$tags$following');
-    return (thread: refused == null ? 'new-thread' : null, failure: refused);
-  }
+  Future<ProjectList> list() async => (projects: projects, failure: null);
 
   @override
-  Future<Started> openBigPicture() async {
-    final refused = await did('open the big picture');
-    return (thread: refused == null ? 'big-picture' : null, failure: refused);
-  }
-
-  @override
-  Future<DesignFailure?> rename(String thread, String title) =>
-      did('rename $thread $title');
-
-  @override
-  Future<DesignFailure?> switchAgent(String thread, {required bool on}) =>
-      did('agent $thread ${on ? 'on' : 'off'}');
-
-  final List<List<LabelsInput>> labelled = [];
-  DesignFailure? firstAccept;
-
-  @override
-  Future<DesignFailure?> accept(
-    String proposal,
-    RulingInput? edited, {
-    bool replace = false,
-    List<LabelsInput> labels = const [],
-  }) async {
-    if (edited != null) {
-      rulings.add(edited);
+  Future<ProjectRead> read(String project, {String? only}) async {
+    calls.add('read $project ${only ?? 'all'}');
+    if (only != null && !chat.open.any((work) => work.id == only)) {
+      return (
+        project: null,
+        failure: const ProjectFailure(problem: ProjectProblem.unknownWork),
+      );
     }
-    labelled.add(labels);
-    final replacing = replace ? ' replacing' : '';
-    final refused = firstAccept;
-    if (refused != null) {
-      firstAccept = null;
-      calls.add('accept $proposal refused');
-      return refused;
-    }
-    return did(
-      'accept $proposal ${edited?.decided ?? 'as proposed'}$replacing',
+    final kept = only == null
+        ? chat.messages
+        : [
+            for (final message in chat.messages)
+              if (message.work == only) message,
+          ];
+    return (
+      project: ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: chat.open,
+        messages: kept,
+      ),
+      failure: null,
     );
   }
 
   @override
-  Future<DesignFailure?> putAside(String proposal) =>
-      did('put aside $proposal');
-
-  @override
-  Future<DesignFailure?> say(String thread, String text) =>
-      did('say $thread $text');
-
-  @override
-  Future<DesignFailure?> close(String thread, {required bool reopen}) =>
-      did(reopen ? 'reopen $thread' : 'close $thread');
-
-  @override
-  Future<DesignFailure?> decide(String thread, RulingInput ruling) {
-    rulings.add(ruling);
-    return did('decide $thread ${ruling.decided}');
-  }
-
-  @override
-  Future<DesignFailure?> edit(String decision, RulingInput ruling) {
-    rulings.add(ruling);
-    return did('edit $decision ${ruling.decided}');
-  }
-
-  @override
-  Future<DesignFailure?> draft(String thread, DraftInput draft) {
-    drafts.add(draft);
-    return did('draft $thread ${draft.name}');
-  }
-
-  @override
-  Future<DesignFailure?> discard(String thread, String name) =>
-      did('discard $thread $name');
-
-  @override
-  Future<SentItems> send(String thread) async {
-    final refused = await did('send $thread');
+  Future<ProjectStarted> start(String title) async {
+    final refused = await did('start $title');
     return (
-      items: refused == null ? ['token-rotation'] : <String>[],
+      project: refused == null
+          ? ProjectSummaryDto(id: 'bill-splitter', title: title, open: const [])
+          : null,
       failure: refused,
     );
   }
 
   @override
-  Future<DesignFailure?> moreContext(String question) =>
-      did('more context $question');
+  Future<ProjectFailure?> say(String project, String work, String text) =>
+      did('say $project $work $text');
+
+  @override
+  Future<ProjectFailure?> removeWork(String project, String work) async {
+    final refused = await did('remove work $project $work');
+    if (refused == null) {
+      projects = [
+        for (final listed in projects)
+          ProjectSummaryDto(
+            id: listed.id,
+            title: listed.title,
+            open: [
+              for (final open in listed.open)
+                if (open.id != work) open,
+            ],
+          ),
+      ];
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: [
+          for (final open in chat.open)
+            if (open.id != work) open,
+        ],
+        messages: [
+          for (final message in chat.messages)
+            if (message.work != work) message,
+        ],
+      );
+    }
+    return refused;
+  }
+
+  @override
+  Future<ProjectFailure?> removeProject(String project) =>
+      did('remove project $project');
 }
 
 const ruled = WordingDto(
