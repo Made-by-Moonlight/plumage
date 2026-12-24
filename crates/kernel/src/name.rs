@@ -14,9 +14,9 @@ pub enum NameError {
     MustStartWithLetter,
     #[error("a name can only hold lowercase letters, digits and `-`, not {0:?}")]
     InvalidChar(char),
-    #[error("a decision is named after its thread and number, such as `tokens-d1`")]
+    #[error("a decision is named after its work and number, such as `tokens-d1`")]
     NotADecision,
-    #[error("a proposal is named after its thread and number, such as `tokens-p1`")]
+    #[error("a proposal is named after its work and number, such as `tokens-p1`")]
     NotAProposal,
 }
 
@@ -89,10 +89,6 @@ name_type!(
     EntryName
 );
 name_type!(
-    /// The name of a design thread, made from its title, such as `plume-identity-at-scale`.
-    ThreadId
-);
-name_type!(
     /// The name of a project, made by its person, such as `plumage`.
     ProjectId
 );
@@ -106,11 +102,6 @@ const LONGEST_SLUG: usize = MAX_NAME_LEN - 11;
 const UNFILED: &str = "unfiled-";
 
 impl WorkId {
-    /// The work named as this decision or proposal names it.
-    pub fn from_thread(thread: &ThreadId) -> Self {
-        Self(thread.0.clone())
-    }
-
     /// The work that keeps a message a person wrote without naming work, written at `at`, until
     /// the designer files it under the work it is about.
     pub fn unfiled(at: UnixMillis) -> Self {
@@ -122,10 +113,11 @@ impl WorkId {
         self.0.starts_with(UNFILED)
     }
 
-    /// The name of new work with this title, as a thread's is made, so that its thread shares it.
-    /// A name taken by unfiled work is never given.
+    /// The name of new work with this title: its words in lowercase joined by `-`, then `-2`, `-3`
+    /// and so on when `number` is more than 1. `work` stands in for a title without words. A name
+    /// taken by unfiled work is never given.
     pub fn from_title(title: &str, number: u32) -> Self {
-        let name = ThreadId::from_title(title, number).0;
+        let name = slug(title, number, "work");
         if name.starts_with(UNFILED) {
             Self(
                 format!("work-{name}")
@@ -141,34 +133,32 @@ impl WorkId {
     }
 }
 
-impl ThreadId {
-    /// A work id and a thread id share the same rules, so the decisions and proposals of a piece
-    /// of work are named from its id as a thread's are.
-    pub fn from_work(work: &WorkId) -> Self {
-        Self(work.0.clone())
+fn slug(title: &str, number: u32, wordless: &str) -> String {
+    let mut slug = String::new();
+    for c in title.to_lowercase().chars() {
+        match c {
+            'a'..='z' | '0'..='9' if slug.is_empty() && !c.is_ascii_lowercase() => {}
+            'a'..='z' | '0'..='9' => slug.push(c),
+            _ if slug.ends_with('-') || slug.is_empty() => {}
+            _ => slug.push('-'),
+        }
     }
+    let slug: String = slug.chars().take(LONGEST_SLUG).collect();
+    let slug = match slug.trim_end_matches('-') {
+        "" => wordless,
+        words => words,
+    };
+    match number {
+        0 | 1 => slug.to_owned(),
+        more => format!("{slug}-{more}"),
+    }
+}
 
-    /// The name for a thread with this title: its words in lowercase joined by `-`, then `-2`,
-    /// `-3` and so on when `number` is more than 1. `thread` stands in for a title without words.
+impl ProjectId {
+    /// The name of a project with this title, made as a piece of work's is. `project` stands in
+    /// for a title without words.
     pub fn from_title(title: &str, number: u32) -> Self {
-        let mut slug = String::new();
-        for c in title.to_lowercase().chars() {
-            match c {
-                'a'..='z' | '0'..='9' if slug.is_empty() && !c.is_ascii_lowercase() => {}
-                'a'..='z' | '0'..='9' => slug.push(c),
-                _ if slug.ends_with('-') || slug.is_empty() => {}
-                _ => slug.push('-'),
-            }
-        }
-        let slug: String = slug.chars().take(LONGEST_SLUG).collect();
-        let slug = match slug.trim_end_matches('-') {
-            "" => "thread",
-            words => words,
-        };
-        match number {
-            0 | 1 => Self(slug.to_owned()),
-            more => Self(format!("{slug}-{more}")),
-        }
+        Self(slug(title, number, "project"))
     }
 }
 
@@ -183,12 +173,6 @@ impl EntryName {
 }
 
 impl ItemName {
-    /// A thread id and an item name share the same rules, so a thread can be named as an author's
-    /// item when a designer writes to the brain.
-    pub fn from_thread(thread: &ThreadId) -> Self {
-        Self(thread.0.clone())
-    }
-
     /// A work id and an item name share the same rules, so a piece of work can be named as an
     /// author's item when a designer writes to the brain.
     pub fn from_work(work: &WorkId) -> Self {
@@ -256,35 +240,35 @@ impl fmt::Display for QuestionId {
 
 const DECIDED: &str = "-d";
 
-/// Names one decision of a design thread, such as `plume-identity-at-scale-d2`.
+/// Names one decision of a piece of work, such as `plume-identity-at-scale-d2`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DecisionId {
-    thread: ThreadId,
+    work: WorkId,
     number: u32,
 }
 
 impl DecisionId {
-    /// The thread's decision with this number, counted from 1.
-    pub fn of(thread: &ThreadId, number: u32) -> Self {
+    /// The work's decision with this number, counted from 1.
+    pub fn of(work: &WorkId, number: u32) -> Self {
         Self {
-            thread: thread.clone(),
+            work: work.clone(),
             number,
         }
     }
 
     pub fn parse(raw: &str) -> Result<Self, NameError> {
         validate(raw, MAX_QUESTION_ID_LEN)?;
-        let (thread, number) = raw.rsplit_once(DECIDED).ok_or(NameError::NotADecision)?;
+        let (work, number) = raw.rsplit_once(DECIDED).ok_or(NameError::NotADecision)?;
         let number = number.parse().map_err(|_nan| NameError::NotADecision)?;
         Ok(Self {
-            thread: ThreadId::parse(thread)?,
+            work: WorkId::parse(work)?,
             number,
         })
     }
 
-    /// The thread it was recorded in.
-    pub fn thread(&self) -> &ThreadId {
-        &self.thread
+    /// The work it was recorded in.
+    pub fn work(&self) -> &WorkId {
+        &self.work
     }
 
     pub fn number(&self) -> u32 {
@@ -302,41 +286,41 @@ impl FromStr for DecisionId {
 
 impl fmt::Display for DecisionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{DECIDED}{}", self.thread, self.number)
+        write!(f, "{}{DECIDED}{}", self.work, self.number)
     }
 }
 
 const PROPOSED: &str = "-p";
 
-/// Names one proposal that a design agent made in a thread, such as `plume-identity-p2`.
+/// Names one proposal that a designer made in a piece of work, such as `plume-identity-p2`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProposalId {
-    thread: ThreadId,
+    work: WorkId,
     number: u32,
 }
 
 impl ProposalId {
-    /// The thread's proposal with this number, counted from 1.
-    pub fn of(thread: &ThreadId, number: u32) -> Self {
+    /// The work's proposal with this number, counted from 1.
+    pub fn of(work: &WorkId, number: u32) -> Self {
         Self {
-            thread: thread.clone(),
+            work: work.clone(),
             number,
         }
     }
 
     pub fn parse(raw: &str) -> Result<Self, NameError> {
         validate(raw, MAX_QUESTION_ID_LEN)?;
-        let (thread, number) = raw.rsplit_once(PROPOSED).ok_or(NameError::NotAProposal)?;
+        let (work, number) = raw.rsplit_once(PROPOSED).ok_or(NameError::NotAProposal)?;
         let number = number.parse().map_err(|_nan| NameError::NotAProposal)?;
         Ok(Self {
-            thread: ThreadId::parse(thread)?,
+            work: WorkId::parse(work)?,
             number,
         })
     }
 
-    /// The thread it was made in.
-    pub fn thread(&self) -> &ThreadId {
-        &self.thread
+    /// The work it was made in.
+    pub fn work(&self) -> &WorkId {
+        &self.work
     }
 
     pub fn number(&self) -> u32 {
@@ -354,7 +338,7 @@ impl FromStr for ProposalId {
 
 impl fmt::Display for ProposalId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}{PROPOSED}{}", self.thread, self.number)
+        write!(f, "{}{PROPOSED}{}", self.work, self.number)
     }
 }
 
@@ -380,7 +364,7 @@ impl PlumeName {
 mod tests {
     use super::{
         DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId,
-        Tag, ThreadId, WorkId,
+        Tag, WorkId,
     };
     use crate::UnixMillis;
 
@@ -401,34 +385,36 @@ mod tests {
     #[test]
     fn a_project_and_its_work_are_named_like_items() {
         assert_eq!(ProjectId::parse("plumage").unwrap().as_str(), "plumage");
+        assert_eq!(ProjectId::from_title("Plumage!", 2).as_str(), "plumage-2");
+        assert_eq!(ProjectId::from_title("梟", 1).as_str(), "project");
         assert_eq!(WorkId::parse("Chat"), Err(NameError::MustStartWithLetter));
     }
 
     #[test]
-    fn a_thread_is_named_after_its_title() {
+    fn work_is_named_after_its_title() {
         for (title, number, id) in [
             ("Plume identity at scale", 1, "plume-identity-at-scale"),
             ("  Where brains live?!", 2, "where-brains-live-2"),
             ("42 ways: to rotate", 1, "ways-to-rotate"),
-            ("梟", 3, "thread-3"),
+            ("梟", 3, "work-3"),
         ] {
-            assert_eq!(ThreadId::from_title(title, number).as_str(), id);
+            assert_eq!(WorkId::from_title(title, number).as_str(), id);
         }
-        let long = ThreadId::from_title(&"word ".repeat(40), u32::MAX);
-        assert_eq!(ThreadId::parse(long.as_str()), Ok(long));
+        let long = WorkId::from_title(&"word ".repeat(40), u32::MAX);
+        assert_eq!(WorkId::parse(long.as_str()), Ok(long));
     }
 
     #[test]
-    fn a_decision_id_names_its_thread_and_number() {
-        let thread = ThreadId::parse("build-d3").unwrap();
-        let id = DecisionId::of(&thread, 12);
+    fn a_decision_id_names_its_work_and_number() {
+        let work = WorkId::parse("build-d3").unwrap();
+        let id = DecisionId::of(&work, 12);
         assert_eq!(id.to_string(), "build-d3-d12");
         let read = DecisionId::parse("build-d3-d12").unwrap();
-        assert_eq!((read.thread(), read.number()), (&thread, 12));
+        assert_eq!((read.work(), read.number()), (&work, 12));
         assert_eq!(DecisionId::parse("build"), Err(NameError::NotADecision));
         assert_eq!(DecisionId::parse("build-dx"), Err(NameError::NotADecision));
         assert_eq!(DecisionId::parse(""), Err(NameError::Empty));
-        let proposal = ProposalId::of(&thread, 4);
+        let proposal = ProposalId::of(&work, 4);
         assert_eq!(proposal.to_string(), "build-d3-p4");
         assert_eq!(ProposalId::parse("build-d3-p4"), Ok(proposal));
         assert_eq!(ProposalId::parse("build-d3"), Err(NameError::NotAProposal));

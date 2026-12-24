@@ -7,16 +7,17 @@ mod project_chat {
 
     use plumage_backend_app::{
         AddItem, ArchiveWork, ArchiveWorkError, Archived, BrainStore, ChatStore, ClaimItem,
-        ListProjects, ListProjectsError, NewItem, NewThread, ReadProject, ReadProjectError,
-        RecordDecision, RemoveProject, RemoveProjectError, RemoveWork, ReportChecks, RestoreWork,
-        RestoreWorkError, SayInProject, SayInProjectError, StartProject, StartProjectError,
-        StartThread, Submission, SubmitItem, WriteBrainError,
+        IdeasWrite, ListProjects, ListProjectsError, NewItem, ReadProject, ReadProjectError,
+        RemoveProject, RemoveProjectError, RemoveWork, ReportChecks, RestoreWork, RestoreWorkError,
+        SayInProject, SayInProjectError, StartProject, StartProjectError, Submission, SubmitItem,
+        WriteBrainError,
     };
     use plumage_backend_domain::{Brief, CheckRuns, DefaultChecks, EntryKind, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryBrainStore, InMemoryItemStore};
     use plumage_kernel::{
-        ChatMessage, CommitId, EntryName, ItemLevel, ItemName, Line, Outcome, PlumeName, Project,
-        ProjectId, Prose, QuestionId, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
+        ChatMessage, ChatProposal, CommitId, Decision, DecisionId, EntryName, Handled, ItemLevel,
+        ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId,
+        Recorded, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn clock() -> FixedClock {
@@ -246,7 +247,6 @@ mod project_chat {
         let remove = RemoveWork {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         block_on(remove.run(&id, &work_id("store"))).unwrap();
@@ -387,35 +387,54 @@ mod project_chat {
     }
 
     fn decide(store: &InMemoryItemStore, work: &str, why: &str) {
-        let clock = clock();
-        let thread = block_on(
-            StartThread {
-                store,
-                clock: &clock,
-            }
-            .run(NewThread {
-                title: Some(Title::parse(work).unwrap()),
-                tags: BTreeSet::new(),
-                repo: None,
-                reads: BTreeSet::new(),
-                by: plume(),
-                first: None,
-                follows: BTreeSet::new(),
-            }),
-        )
-        .unwrap();
+        let work = work_id(work);
         let ruling = Ruling {
             decided: Line::parse("Chat by project").unwrap(),
             why: prose(why),
             considered: Vec::new(),
         };
-        block_on(
-            RecordDecision {
-                store,
-                clock: &clock,
-            }
-            .run(&thread.id, &plume(), &ruling),
-        )
+        let proposal = ProposalId::of(&work, 1);
+        let at = UnixMillis::new(10);
+        block_on(store.write_ideas(
+            &project("plumage"),
+            &work,
+            &IdeasWrite::Propose(ChatProposal {
+                id: proposal.clone(),
+                by: plume(),
+                at,
+                ruling: Some(ruling.clone()),
+                drafts: Vec::new(),
+                handled: None,
+            }),
+            &[],
+        ))
+        .unwrap();
+        let handled = Handled {
+            by: plume(),
+            at,
+            accepted: true,
+        };
+        let decision = Decision {
+            id: DecisionId::of(&work, 1),
+            answers: None,
+            first: Recorded {
+                by: plume(),
+                at,
+                ruling,
+            },
+            edits: Vec::new(),
+        };
+        block_on(store.write_ideas(
+            &project("plumage"),
+            &work,
+            &IdeasWrite::Accept {
+                proposal,
+                decision: Some(decision),
+                sent: Vec::new(),
+                handled,
+            },
+            &[],
+        ))
         .unwrap();
     }
 
@@ -431,7 +450,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&id),
         )
@@ -460,7 +478,6 @@ mod project_chat {
             RemoveWork {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&id, &work_id("store")),
         )
@@ -481,7 +498,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&project("plumage")),
         )
@@ -498,7 +514,6 @@ mod project_chat {
         let remove = RemoveProject {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         assert!(matches!(
@@ -518,7 +533,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&project(&long))
             ),
@@ -532,7 +546,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&project("plumage"))
             ),
@@ -547,7 +560,6 @@ mod project_chat {
         let remove = RemoveProject {
             store: &store,
             brain: &brain,
-            clock: &clock(),
         };
 
         assert!(matches!(
@@ -578,7 +590,6 @@ mod project_chat {
             RemoveProject {
                 store: &store,
                 brain: &brain,
-                clock: &clock(),
             }
             .run(&project("plumage")),
         )
@@ -610,7 +621,6 @@ mod project_chat {
                 RemoveProject {
                     store: &store,
                     brain: &brain,
-                    clock: &clock(),
                 }
                 .run(&id)
             ),

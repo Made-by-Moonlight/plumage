@@ -7,14 +7,13 @@ mod board {
     use plumage_backend_app::{
         ActOnClaim, ActOnClaimError, AddItem, AddItemError, AllowItem, AllowItemError,
         AnswerQuestion, AnswerQuestionError, AskQuestion, AskQuestionError, AssignItem,
-        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditDecision,
-        EditItem, GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard,
-        ListBoardError, ListQuestions, ListQuestionsError, NewItem, NewThread, OfferAgain,
-        OfferAgainError, OpenRework, OpenReworkError, RecordDecision, RepoWanted, ReportChecks,
-        ReportChecksError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
-        Revision, SaveProgress, SaveProgressError, StartThread, Submission, SubmitItem,
-        SubmitItemError, TakeError, UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion,
-        WithdrawQuestionError,
+        AssignItemError, Change, CheckReport, ClaimAction, ClaimItem, ClaimItemError, EditItem,
+        GetItem, GetItemError, InsertError, ItemStore, ItemStoreError, ListBoard, ListBoardError,
+        ListQuestions, ListQuestionsError, NewItem, OfferAgain, OfferAgainError, OpenRework,
+        OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportStatus,
+        ReportStatusError, RequestContext, RequestContextError, Revision, SaveProgress,
+        SaveProgressError, Submission, SubmitItem, SubmitItemError, TakeError, UpdateError,
+        VerifyAgain, VerifyAgainError, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -22,9 +21,9 @@ mod board {
     };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore, item_store_contract};
     use plumage_kernel::{
-        CheckCommand, Choices, CommitId, ItemName, Line, Outcome, Phase, PlumeName, Prose,
-        QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, Ruling, StatusSource,
-        Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen,
+        CheckCommand, Choices, CommitId, DecisionId, ItemName, Line, Outcome, Phase, PlumeName,
+        Prose, QuestionId, QuestionText, ReleaseReason, RepoName, ReworkReason, StatusSource,
+        Title, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, WorkId,
     };
 
     const LEASE: Lease = Lease {
@@ -1578,36 +1577,9 @@ mod board {
     }
 
     #[test]
-    fn editing_a_waiting_rework_or_its_decision_offers_it_again() {
+    fn editing_a_waiting_rework_offers_it_again() {
         let world = World::new();
-        let ruling = |decided: &str| Ruling {
-            decided: Line::parse(decided).unwrap(),
-            why: Prose::parse("A leaked token works for a day at most.").unwrap(),
-            considered: Vec::new(),
-        };
-        let thread = block_on(
-            StartThread {
-                store: &world.store,
-                clock: &world.clock,
-            }
-            .run(NewThread {
-                title: Some(Title::parse("Tokens").unwrap()),
-                tags: BTreeSet::new(),
-                repo: Some(RepoName::parse("plumage").unwrap()),
-                reads: BTreeSet::new(),
-                by: plume("ethan"),
-                first: None,
-                follows: BTreeSet::new(),
-            }),
-        )
-        .unwrap();
-        let record = RecordDecision {
-            store: &world.store,
-            clock: &world.clock,
-        };
-        let decision = block_on(record.run(&thread.id, &plume("ethan"), &ruling("Daily")))
-            .unwrap()
-            .id;
+        let decision = DecisionId::of(&WorkId::parse("tokens").unwrap(), 1);
         let decided = |raw: &str| NewItem {
             brief: Brief {
                 repo: Some(RepoName::parse("plumage").unwrap()),
@@ -1638,15 +1610,6 @@ mod board {
         assert_eq!(edited.item.state, ItemState::Open);
         assert!(edited.questions[0].settled_at().is_some());
         assert!(world.get(y.as_str()).unwrap().is_waiting_for_news());
-
-        let rewording = EditDecision {
-            store: &world.store,
-            clock: &world.clock,
-        };
-        block_on(rewording.run(&decision, &plume("ethan"), &ruling("Hourly"))).unwrap();
-        let reworded = world.get(y.as_str()).unwrap();
-        assert!(reworded.is_allowed());
-        assert_eq!(reworded.state, ItemState::Open);
     }
 
     #[test]

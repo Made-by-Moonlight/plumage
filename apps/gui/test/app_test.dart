@@ -280,9 +280,8 @@ void main() {
       expect(find.text('Changed.'), findsOneWidget);
     });
 
-    testWidgets('shows who found it and edits its chips', (tester) async {
+    testWidgets('edits its chips', (tester) async {
       final desk = await openItem(tester);
-      expect(find.text('found in plume-identity-p1'), findsOneWidget);
       expect(find.widgetWithText(InputChip, 'plumage'), findsOneWidget);
       expect(find.byTooltip('Remove plumage'), findsNothing);
       expect(find.byTooltip('Replace plumage'), findsOneWidget);
@@ -760,20 +759,14 @@ void main() {
     expect(start, findsNothing);
   });
 
-  testWidgets('a waiting item leads to its question in its thread', (
+  testWidgets('a waiting item leads to its question in the design chat', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1440, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
-      app(
-        board: boardWith([waitingCard]),
-        design: designWith([
-          thread(id: 'other', title: 'Something else'),
-          thread(asked: [first]),
-        ]),
-      ),
+      app(board: boardWith([waitingCard]), questions: waitingOn([first])),
     );
     expect(find.text('Waiting on a design decision'), findsOneWidget);
     expect(mark, findsOneWidget);
@@ -1276,10 +1269,7 @@ void main() {
         await tester.pumpWidget(
           app(
             clusters: sampleClusters,
-            design: designWith([
-              thread(asked: [first]),
-              brainsThread(),
-            ]),
+            questions: waitingOn([first]),
             atlasDesk: desk,
           ),
         );
@@ -1407,7 +1397,7 @@ void main() {
     );
 
     testWidgets(
-      'lineage raised question opens in its thread and zoom controls work',
+      'lineage raised question opens the design chat and zoom controls work',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 800);
         tester.view.devicePixelRatio = 1;
@@ -1420,10 +1410,7 @@ void main() {
         await tester.pumpWidget(
           app(
             clusters: sampleClusters,
-            design: designWith([
-              thread(asked: [first]),
-              brainsThread(),
-            ]),
+            questions: waitingOn([first]),
             atlasDesk: desk,
           ),
         );
@@ -1461,11 +1448,7 @@ void main() {
             lineageData: reworkLineage,
           );
           await tester.pumpWidget(
-            app(
-              clusters: sampleClusters,
-              design: designWith([thread(), brainsThread()]),
-              atlasDesk: desk,
-            ),
+            app(clusters: sampleClusters, atlasDesk: desk),
           );
           await openAtlas(tester);
           await tester.tap(
@@ -1532,8 +1515,8 @@ void main() {
             LineageDecisionDto(
               id: 'auth-d2',
               decided: 'Revoke on rejoin',
+              ruling: null,
               work: [],
-              follows: [],
             ),
           ],
           work: [
@@ -1600,8 +1583,8 @@ void main() {
           ),
           hasLength(1),
         );
-        expect(threadIdOfDecision('auth-d2', null), 'auth');
-        expect(threadIdOfDecision('not-a-decision', null), isNull);
+        expect(workOfDecision('auth-d2'), 'auth');
+        expect(workOfDecision('not-a-decision'), isNull);
       },
     );
   });
@@ -1626,7 +1609,7 @@ void main() {
         PlumeRowDto(
           plume: 'heron',
           activity: PlumeActivityDto.replying,
-          doing: 'replying in design thread big-picture',
+          doing: 'replying in the Plumage chat',
           runningOn: 'claude',
           today: '2 not reported',
         ),

@@ -584,8 +584,8 @@ mod tests {
         assert_eq!(Prose::parse(why.as_str()), Ok(why));
         let edited = Remark::edited_instead();
         assert_eq!(Remark::parse(edited.as_str()), Ok(edited));
-        let thread = crate::ThreadId::parse(&"t".repeat(64)).unwrap();
-        let reworded = Remark::decision_reworded(&DecisionId::of(&thread, u32::MAX));
+        let work = crate::WorkId::parse(&"t".repeat(64)).unwrap();
+        let reworded = Remark::decision_reworded(&DecisionId::of(&work, u32::MAX));
         assert_eq!(Remark::parse(reworded.as_str()), Ok(reworded));
         for asked in [
             QuestionText::failed_again(),

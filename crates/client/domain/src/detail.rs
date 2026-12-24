@@ -4,8 +4,8 @@ use std::time::Duration;
 use plumage_kernel::ItemCost;
 use plumage_kernel::{
     BranchName, CheckCommand, CheckOutput, CommitId, Decision, DecisionId, IssueRef, ItemEdit,
-    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, ThreadId,
-    TokenUsage, UnixMillis, VerifyWhen,
+    ItemName, Line, Outcome, Phase, PlumeName, Prose, Question, RepoName, SessionCost, TokenUsage,
+    UnixMillis, VerifyWhen, WorkId,
 };
 
 use crate::{Card, CardState, age_label};
@@ -115,7 +115,7 @@ impl ShownStatus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunCost {
     pub item: Option<ItemName>,
-    pub thread: Option<ThreadId>,
+    pub work: Option<WorkId>,
     pub plume: PlumeName,
     pub harness: String,
     pub model: Option<String>,
@@ -126,7 +126,7 @@ pub struct RunCost {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedDesign {
-    pub thread: ThreadId,
+    pub work: WorkId,
     pub items: u32,
     pub cost: ItemCost,
 }

@@ -39,8 +39,7 @@ pub struct Edit {
 }
 
 /// What a write left in the store. When someone else changed the entry since the writer read it,
-/// this is the two edits brought together, and `overlap` names what they disagreed on, which the
-/// roost raises in the Big picture thread.
+/// this is the two edits brought together, and `overlap` names what they disagreed on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
     pub entry: Entry,

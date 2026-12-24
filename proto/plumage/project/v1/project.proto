@@ -250,11 +250,11 @@ message OtherWork {
 message WorkBrief {
   Project project = 1;
   Work work = 2;
-  // Those of the thread that shares the work's id, in the order they were recorded.
+  // Those taken on the work, in the order they were recorded.
   repeated plumage.board.v1.Decision decisions = 3;
   // Oldest first.
   repeated ChatMessage messages = 4;
-  // The board items sent from that thread, with where each stands.
+  // The board items sent from the work, with where each stands.
   repeated plumage.brain.v1.FeatureItem items = 5;
   // The questions about those items that are not settled, and the one the work waits on.
   repeated plumage.board.v1.Question questions = 6;
@@ -264,6 +264,12 @@ message WorkBrief {
 
 message TakeChatReplyRequest {
   string plume = 1;
+  // Every repo the plume's roost has, noted with the ask so people can see it. May be left out.
+  repeated string repos = 2;
+  // What the plume is good at, noted with the ask. May be left out.
+  repeated string tags = 3;
+  // What the plume works with, shown beside it. Not set by older roosts.
+  plumage.board.v1.Craft craft = 4;
 }
 
 message TakeChatReplyResponse {

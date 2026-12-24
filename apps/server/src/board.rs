@@ -7,7 +7,7 @@ use plumage_backend_app::{
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
     PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage,
     RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem,
-    ThreadStore, Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
+    Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -371,7 +371,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C, T> BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -403,7 +403,7 @@ where
 #[tonic::async_trait]
 impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {

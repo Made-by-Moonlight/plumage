@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 
-use plumage_backend_domain::{Item, Lease, take_work};
+use plumage_backend_domain::{Assignee, Item, Lease, take_work};
 use plumage_kernel::{
-    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumeName, Project, ProjectId, Question,
-    Stage, Title, Work, WorkId, WorkState,
+    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumePresence, PlumeRole, Project,
+    ProjectId, Question, Stage, Title, Work, WorkId, WorkState,
 };
 
 use crate::brain_brief::item_state;
 use crate::{
-    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, work_ideas,
+    ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, MAX_ATTEMPTS, PresenceStore,
+    work_ideas,
 };
 
 /// One line about a piece of work the designer is not answering in.
@@ -46,16 +47,27 @@ pub enum TakeWorkError {
 
 /// Gives a designer plume the one piece of work it answers in now, held for it on a lease: the
 /// one it holds, or else the one that waited longest, in any project. Archived and finished work
-/// is never taken.
+/// is never taken. Asking is also how people see that a designer is around, so it is noted every
+/// time, with the repos, tags and craft it asked with.
 pub struct TakeWork<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
     pub lease: &'a Lease,
 }
 
-impl<S: ChatStore + ItemStore, C: Clock> TakeWork<'_, S, C> {
-    pub async fn run(&self, plume: &PlumeName) -> Result<Option<WorkBrief>, TakeWorkError> {
+impl<S: ChatStore + ItemStore + PresenceStore, C: Clock> TakeWork<'_, S, C> {
+    pub async fn run(&self, designer: &Assignee) -> Result<Option<WorkBrief>, TakeWorkError> {
         let now = self.clock.now();
+        let plume = &designer.plume;
+        let presence = PlumePresence {
+            craft: designer.craft.clone(),
+            plume: plume.clone(),
+            role: PlumeRole::Designer,
+            repos: designer.repos.clone(),
+            tags: designer.tags.clone(),
+            asked_at: now,
+        };
+        self.store.note_plume(&presence).await.map_err(unreadable)?;
         for _ in 0..MAX_ATTEMPTS {
             let projects = ChatStore::projects(self.store).await.map_err(unreadable)?;
             let mut stored = Vec::new();

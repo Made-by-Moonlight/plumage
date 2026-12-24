@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Accepted, Archival, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectOpen, ProjectView, Proposing, WorkBrief,
+    Accepted, Archival, Assignee, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError,
+    ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
     Awaited, ChatFiling, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled, PlumeName,
@@ -101,7 +101,7 @@ impl State {
         project: &ProjectId,
         id: &ProposalId,
     ) -> Result<(WorkId, WorkIdeas, ChatProposal), ProjectApiError> {
-        let work = WorkId::from_thread(id.thread());
+        let work = id.work().clone();
         self.project(project)?;
         let known = self
             .work
@@ -706,9 +706,9 @@ impl ProjectApi for FakeProjectApi {
 
     fn take_chat_reply(
         &self,
-        plume: &PlumeName,
+        designer: &Assignee,
     ) -> impl Future<Output = Result<Option<WorkBrief>, ProjectApiError>> + Send {
-        std::future::ready(self.take_chat_reply_now(plume))
+        std::future::ready(self.take_chat_reply_now(&designer.plume))
     }
 
     fn keep_chat_reply(
