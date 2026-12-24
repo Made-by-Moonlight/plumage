@@ -245,8 +245,6 @@ mod relay {
                 "split",
                 "suggest",
                 "read_repo",
-                "file_thread",
-                "answer_question",
                 "reply",
                 "recall",
                 "learn",

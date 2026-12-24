@@ -32,7 +32,7 @@ class _HomePageState extends State<HomePage> {
   BoardClient? client;
   BoardDto? board;
   BoardFailure? boardFailure;
-  DesignDto? design;
+  QuestionsDto? questions;
   BoardFailure? designFailure;
   ClustersDto? clusters;
   BoardFailure? atlasFailure;
@@ -92,7 +92,7 @@ class _HomePageState extends State<HomePage> {
         isStale = false;
         await Future.wait([
           loadBoard(current),
-          loadDesign(current),
+          loadQuestions(current),
           loadAtlas(current),
           loadPlumes(current),
         ]);
@@ -151,12 +151,12 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> loadDesign(BoardClient current) async {
+  Future<void> loadQuestions(BoardClient current) async {
     try {
-      final loaded = await current.design();
+      final loaded = await current.questions();
       if (mounted) {
         setState(() {
-          design = loaded;
+          questions = loaded;
           designFailure = null;
         });
       }
@@ -205,7 +205,7 @@ class _HomePageState extends State<HomePage> {
       server: widget.server,
       board: board,
       boardFailure: boardFailure,
-      design: design,
+      questions: questions,
       designFailure: designFailure,
       clusters: clusters,
       atlasFailure: atlasFailure,

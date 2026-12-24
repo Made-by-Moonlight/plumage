@@ -7,7 +7,7 @@ mod designer_keep {
         ChatStore, KeepChatReply, KeepChatReplyError, ReadWorkBrief, ReadWorkBriefError,
         SayInProject, TakeWork, WorkBrief,
     };
-    use plumage_backend_domain::Lease;
+    use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
         Awaited, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
@@ -17,6 +17,15 @@ mod designer_keep {
         ttl: Duration::from_millis(100),
     };
 
+    fn designer(plume: PlumeName) -> Assignee {
+        Assignee {
+            plume,
+            repos: std::collections::BTreeSet::new(),
+            tags: std::collections::BTreeSet::new(),
+            explains_questions: false,
+            craft: None,
+        }
+    }
     fn project() -> ProjectId {
         ProjectId::parse("plumage").unwrap()
     }
@@ -75,7 +84,7 @@ mod designer_keep {
                 clock: &FixedClock::at(UnixMillis::new(at)),
                 lease: &LEASE,
             }
-            .run(&plume(by)),
+            .run(&designer(plume(by))),
         )
         .unwrap()
     }

@@ -10,12 +10,6 @@ pub mod board {
     }
 }
 
-pub mod design {
-    pub mod v1 {
-        tonic::include_proto!("plumage.design.v1");
-    }
-}
-
 pub mod brain {
     pub mod v1 {
         tonic::include_proto!("plumage.brain.v1");

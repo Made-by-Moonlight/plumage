@@ -7,7 +7,7 @@ ListPlumesError::Unavailable           Unavailable          ERROR_REASON_BOARD_U
 ListPlumeCostsError::Unavailable       Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
 ReportUsageError::NotFound             NotFound             ERROR_REASON_ITEM_NOT_FOUND            []
 ReportUsageError::Unavailable          Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
-ReportDesignUsageError::NotFound       NotFound             ERROR_REASON_THREAD_NOT_FOUND          []
+ReportDesignUsageError::NotFound       NotFound             ERROR_REASON_WORK_NOT_FOUND            []
 ReportDesignUsageError::Unavailable    Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []
 OfferAgainError::Contended             Aborted              ERROR_REASON_CONTENDED                 []
 OfferAgainError::Unavailable           Unavailable          ERROR_REASON_BOARD_UNAVAILABLE         []

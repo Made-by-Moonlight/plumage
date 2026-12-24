@@ -415,7 +415,7 @@ impl<P: RoostPorts> Roost<P> {
 
     /// Writes down that the roost is paused before anything is stopped, so that a roost killed
     /// meanwhile comes back paused. The keepers of builders then end their sessions side by side.
-    /// Designers go on answering in design threads.
+    /// Designers go on answering in projects' chat.
     pub async fn pause(&self) -> Result<(), RoostControlError> {
         let ledgers: Vec<(PlumeName, Arc<Ledger<P>>)> = {
             let mut known = self.known();
@@ -575,7 +575,6 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Idle
                     | Doing::Starting { .. }
                     | Doing::Working { .. }
-                    | Doing::Replying { .. }
                     | Doing::Answering { .. }
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }

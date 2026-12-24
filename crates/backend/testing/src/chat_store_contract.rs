@@ -481,7 +481,7 @@ fn proposal_of(ideas: &WorkIdeas, ruled: bool, names: &[&str]) -> Result<ChatPro
             Some(Ruling {
                 decided: valid(Line::parse("Keep them in the work"))?,
                 why: valid(Prose::parse("The chat is where they are agreed."))?,
-                considered: vec![valid(Line::parse("Design threads"))?],
+                considered: vec![valid(Line::parse("Separate pages"))?],
             })
         } else {
             None
@@ -640,19 +640,6 @@ async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatS
     let left = must(store.work_ideas(&plumage).await, check)?;
     ensure(left.is_empty(), check, &left)?;
     must(store.remove_project(&plumage).await, check)
-}
-
-pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
-    let check = "takes no design thread for a project";
-    let projects = must(store.projects().await, check)?;
-    ensure(projects.is_empty(), check, &projects)?;
-    let work = must(store.project_work(&project_id("old-open")?).await, check)?;
-    ensure(work.is_empty(), check, &work)?;
-    let messages = must(
-        store.chat_messages(&project_id("old-open")?, None).await,
-        check,
-    )?;
-    ensure(messages.is_empty(), check, &messages)
 }
 
 pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {

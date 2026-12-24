@@ -1,15 +1,8 @@
-use plumage_backend_domain::{
-    Asking, HoldError, Item, Question, Settled, Stage, TooLong, question_fits, thread,
-};
-use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId, UnixMillis};
+use plumage_backend_domain::{Asking, HoldError, Question, Settled, Stage, TooLong, question_fits};
+use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 
 use crate::ports::Recorded;
-use crate::question_threads::open_thread_for;
-use crate::rewrite::thread_of;
-use crate::{
-    Change, Clock, Detail, ItemStore, ItemStoreError, MAX_ATTEMPTS, ThreadChange, ThreadStore,
-    UpdateError,
-};
+use crate::{Clock, Detail, ItemStore, ItemStoreError, MAX_ATTEMPTS, UpdateError};
 
 /// A question was not put to a person.
 #[derive(Debug, thiserror::Error)]
@@ -55,16 +48,12 @@ pub enum AskQuestionError {
 ///
 /// A person reads the question and why it matters first, so together they are short, unless the
 /// plume explains the question to a person who wanted more context.
-///
-/// Every question is answered in a design thread: the one its item came from, which opens again if
-/// it was closed, or else one opened for the item and named after it, in the same write. A
-/// designer that is on in the thread looks at the question.
 pub struct AskQuestion<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ThreadStore, C: Clock> AskQuestion<'_, S, C> {
+impl<S: ItemStore, C: Clock> AskQuestion<'_, S, C> {
     pub async fn run(
         &self,
         name: &ItemName,
@@ -107,7 +96,7 @@ impl<S: ItemStore + ThreadStore, C: Clock> AskQuestion<'_, S, C> {
                 }
             };
             let change = noted.change(stored.revision);
-            match self.in_thread(&stored.item, plume, now, change).await? {
+            match self.store.apply(&[change]).await {
                 Ok(()) => return Ok(noted.question),
                 Err(UpdateError::Stale) => {}
                 Err(UpdateError::Unavailable(fault)) => {
@@ -116,30 +105,6 @@ impl<S: ItemStore + ThreadStore, C: Clock> AskQuestion<'_, S, C> {
             }
         }
         Err(AskQuestionError::Contended)
-    }
-}
-
-impl<S: ItemStore + ThreadStore, C: Clock> AskQuestion<'_, S, C> {
-    async fn in_thread(
-        &self,
-        item: &Item,
-        plume: &PlumeName,
-        now: UnixMillis,
-        change: Change,
-    ) -> Result<Result<(), UpdateError>, AskQuestionError> {
-        let found = thread_of(self.store, item).await.map_err(unavailable)?;
-        let Some(id) = found else {
-            let opened = open_thread_for(self.store, item, plume, now, &[change]).await;
-            return Ok(opened.map_err(unavailable)?.map(|_id| ()));
-        };
-        let Some(current) = self.store.thread(&id).await.map_err(unavailable)? else {
-            return Ok(self.store.apply(&[change]).await);
-        };
-        let asked = ThreadChange {
-            thread: thread::asked_in(&current.thread, now),
-            expected: Some(current.revision),
-        };
-        Ok(self.store.write_thread(&asked, &[change]).await)
     }
 }
 

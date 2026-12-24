@@ -1,7 +1,7 @@
 use plumage_client_domain::{AreaGraph, Focus, ItemDetail, LineageGraph, PLUME_PRESENT};
-use plumage_kernel::{Decision, Fault, Tag, Thread};
+use plumage_kernel::{Fault, Tag};
 
-use crate::{BoardApi, BoardApiError, DesignApi, DesignApiError};
+use crate::{BoardApi, BoardApiError};
 
 /// Every area on the board and how they connect.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,38 +103,6 @@ fn board_trouble(error: BoardApiError) -> Trouble {
     }
 }
 
-fn design_trouble(error: DesignApiError) -> Trouble {
-    match error {
-        DesignApiError::Unreachable(fault) => Trouble::Unreachable(fault),
-        DesignApiError::BoardUnavailable => Trouble::Unavailable,
-        DesignApiError::BadResponse(fault) => Trouble::Misbehaved(Some(fault)),
-        DesignApiError::ThreadNotFound
-        | DesignApiError::ThreadClosed { .. }
-        | DesignApiError::DecisionNotFound
-        | DesignApiError::UnknownDecision(_)
-        | DesignApiError::DraftNotFound(_)
-        | DesignApiError::DraftSent(_)
-        | DesignApiError::NothingToSend
-        | DesignApiError::NotFromAThread
-        | DesignApiError::NameTaken(_)
-        | DesignApiError::UnknownNeed(_)
-        | DesignApiError::QuestionNotFound
-        | DesignApiError::AlreadyAnswered { .. }
-        | DesignApiError::QuestionWithdrawn { .. }
-        | DesignApiError::Contended
-        | DesignApiError::ProposalNotFound
-        | DesignApiError::OnlyProposes { .. }
-        | DesignApiError::ProposalHandled { .. }
-        | DesignApiError::ReplyNotAwaited { .. }
-        | DesignApiError::DraftedTwice(_)
-        | DesignApiError::NoRepo(_)
-        | DesignApiError::BigPicture
-        | DesignApiError::ReplacesOtherDecision(_)
-        | DesignApiError::TooLong { .. }
-        | DesignApiError::InvalidFields(_) => Trouble::Misbehaved(None),
-    }
-}
-
 fn clusters_failed(trouble: Trouble) -> LoadClustersError {
     match trouble {
         Trouble::Unreachable(fault) => LoadClustersError::ServerUnreachable(fault),
@@ -159,14 +127,13 @@ fn lineage_failed(trouble: Trouble) -> LoadLineageError {
     }
 }
 
-/// The Atlas: the board seen as areas and as lineage, built from the board, the design threads
-/// and the plumes that asked for work.
-pub struct AtlasActions<'a, B, D> {
+/// The Atlas: the board seen as areas and as lineage, built from the board, the decisions its
+/// items carry out and the plumes that asked for work.
+pub struct AtlasActions<'a, B> {
     pub board: &'a B,
-    pub design: &'a D,
 }
 
-impl<B: BoardApi, D: DesignApi> AtlasActions<'_, B, D> {
+impl<B: BoardApi> AtlasActions<'_, B> {
     async fn areas(&self) -> Result<(AreaGraph, bool), Trouble> {
         let snapshot = self.board.snapshot().await.map_err(board_trouble)?;
         let (seen, plumes_known) = match self.board.plumes().await {
@@ -202,12 +169,6 @@ impl<B: BoardApi, D: DesignApi> AtlasActions<'_, B, D> {
 
     async fn lineage_graph(&self) -> Result<LineageGraph, Trouble> {
         let snapshot = self.board.snapshot().await.map_err(board_trouble)?;
-        let threads = self.design.threads().await.map_err(design_trouble)?;
-        let decisions: Vec<Decision> = threads
-            .threads
-            .iter()
-            .flat_map(|view| view.thread.decisions.iter().cloned())
-            .collect();
         let mut details: Vec<ItemDetail> = Vec::new();
         for card in &snapshot.cards {
             match self.board.detail(&card.name).await {
@@ -216,11 +177,6 @@ impl<B: BoardApi, D: DesignApi> AtlasActions<'_, B, D> {
                 Err(error) => return Err(board_trouble(error)),
             }
         }
-        let made_in: Vec<Thread> = threads
-            .threads
-            .into_iter()
-            .map(|view| view.thread)
-            .collect();
-        Ok(LineageGraph::of(&snapshot.cards, &details, &decisions).following(&made_in))
+        Ok(LineageGraph::of(&snapshot.cards, &details, &[]))
     }
 }

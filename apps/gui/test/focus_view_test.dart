@@ -15,7 +15,6 @@ Finder _rail(Section section) =>
 
 Future<void> _openFocus(
   WidgetTester tester, {
-  DesignDto? design,
   BoardDto? board,
   FakeAtlasDesk? desk,
   Size size = const Size(1280, 800),
@@ -26,7 +25,6 @@ Future<void> _openFocus(
   await tester.pumpWidget(
     app(
       clusters: richClusters,
-      design: design,
       board: board,
       atlasDesk:
           desk ??
@@ -146,7 +144,6 @@ void main() {
           _waitingCard('rejoin', 'Paused on: keep its token?', ['auth']),
           _waitingCard('lag', 'Paused on: which lag?', ['presence']),
         ]),
-        design: designWith([thread()]),
       );
 
       expect(find.textContaining('Paused on: keep its token?'), findsOneWidget);
@@ -226,7 +223,7 @@ void main() {
     });
 
     testWidgets('Discuss in design opens the design page', (tester) async {
-      await _openFocus(tester, design: designWith([thread()]));
+      await _openFocus(tester);
 
       await tester.tap(find.byKey(const Key('focus-discuss')));
       await tester.pumpAndSettle();

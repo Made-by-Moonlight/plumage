@@ -7,8 +7,8 @@ mod designer_chat {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, BoardApi, ProjectApi, ProjectApiError, Proposing,
-        RemoteAddress, Reply, RepoSource, Seat, Standing,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BoardApi, ProjectApi, ProjectApiError,
+        Proposing, RemoteAddress, Reply, RepoSource, Seat, Standing,
     };
     use plumage_client_testing::FakeWorkspaces;
     use plumage_kernel::{
@@ -27,6 +27,15 @@ mod designer_chat {
 
     fn plume(raw: &str) -> PlumeName {
         PlumeName::parse(raw).unwrap()
+    }
+
+    fn designer(raw: &str) -> Assignee {
+        Assignee {
+            plume: plume(raw),
+            repos: Vec::new(),
+            tags: Vec::new(),
+            craft: None,
+        }
     }
 
     fn prose(raw: &str) -> Prose {
@@ -82,7 +91,7 @@ mod designer_chat {
     #[tokio::test]
     async fn a_designer_takes_keeps_and_answers_a_chat_reply_over_the_wire() {
         let api = served().await;
-        assert_eq!(api.take_chat_reply(&plume("kite")).await.unwrap(), None);
+        assert_eq!(api.take_chat_reply(&designer("kite")).await.unwrap(), None);
         api.say_in_project(
             &project(),
             Some(&work("store")),
@@ -93,7 +102,7 @@ mod designer_chat {
         .unwrap();
 
         let brief = api
-            .take_chat_reply(&plume("kite"))
+            .take_chat_reply(&designer("kite"))
             .await
             .unwrap()
             .expect("the work waits");
@@ -135,7 +144,7 @@ mod designer_chat {
             .await,
             Err(ProjectApiError::NotHeld { by: None })
         ));
-        assert_eq!(api.take_chat_reply(&plume("kite")).await.unwrap(), None);
+        assert_eq!(api.take_chat_reply(&designer("kite")).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -149,11 +158,18 @@ mod designer_chat {
         )
         .await
         .unwrap();
-        api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        api.take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
         api.keep_chat_reply(&project(), &work("tui"), &plume("kite"), true)
             .await
             .unwrap();
-        let taken = api.take_chat_reply(&plume("wren")).await.unwrap().unwrap();
+        let taken = api
+            .take_chat_reply(&designer("wren"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(taken.work.id, work("tui"));
     }
 
@@ -174,7 +190,12 @@ mod designer_chat {
             .unwrap();
         assert_eq!(brief.project.id, project());
         assert_eq!(brief.messages.len(), 1);
-        assert!(api.take_chat_reply(&plume("kite")).await.unwrap().is_some());
+        assert!(
+            api.take_chat_reply(&designer("kite"))
+                .await
+                .unwrap()
+                .is_some()
+        );
         assert!(matches!(
             api.read_work_brief(&ProjectId::parse("other").unwrap(), &work("store"))
                 .await,
@@ -215,7 +236,11 @@ mod designer_chat {
         let kept = api.read_project(&started.id, None, false).await.unwrap();
         assert_eq!(kept.messages, vec![said.clone()]);
 
-        let brief = api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        let brief = api
+            .take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(brief.work.id, said.work);
         assert!(brief.work.id.is_unfiled() && brief.others.is_empty());
         let mut session = AgentSession::chatting(
@@ -235,8 +260,6 @@ mod designer_chat {
                 text: prose("Yes, in May."),
                 ruling: None,
                 drafts: Vec::new(),
-                threads: Vec::new(),
-                repos: Vec::new(),
                 filing: Some(ChatFiling::New(Title::parse("Tomatoes").unwrap())),
             }))
             .await
@@ -284,7 +307,7 @@ mod designer_chat {
                 ("tomatoes", "Yes, in May.")
             ]
         );
-        assert_eq!(api.take_chat_reply(&plume("kite")).await.unwrap(), None);
+        assert_eq!(api.take_chat_reply(&designer("kite")).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -294,7 +317,11 @@ mod designer_chat {
             .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"))
             .await
             .unwrap();
-        let brief = api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        let brief = api
+            .take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(brief.work.id, said.work);
         assert!(matches!(
             api.answer_chat_reply(
@@ -372,7 +399,11 @@ mod designer_chat {
         api.say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
             .await
             .unwrap();
-        let brief = api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        let brief = api
+            .take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
         let mut session = AgentSession::chatting(
             api.clone(),
             FakeWorkspaces::new(),
@@ -390,8 +421,6 @@ mod designer_chat {
                 text: prose("Yes, in May."),
                 ruling: proposing.ruling.clone(),
                 drafts: proposing.drafts.clone(),
-                threads: Vec::new(),
-                repos: Vec::new(),
                 filing: Some(ChatFiling::New(Title::parse("Tomatoes").unwrap())),
             }))
             .await
@@ -431,8 +460,7 @@ mod designer_chat {
     }
 
     #[tokio::test]
-    async fn a_chat_started_project_with_no_thread_gets_an_accepted_item_naming_the_works_decision()
-    {
+    async fn a_chat_started_project_gets_an_accepted_item_naming_the_works_decision() {
         let api = serve(InMemoryItemStore::new());
         let (project, id) = proposed_in_new_chat(&api, &proposing(Some("garden"))).await;
 
@@ -507,7 +535,10 @@ mod designer_chat {
             .say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
             .await
             .unwrap();
-        api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        api.take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
         let refused = api
             .answer_chat_reply(
                 &started.id,

@@ -1,7 +1,7 @@
 use plumage_backend_domain::{ChatProposalError, DefaultChecks, accept_ideas, discard_ideas};
 use plumage_kernel::{Decision, Fault, ItemName, PlumeName, ProjectId, ProposalId, WorkId};
 
-use crate::draft_work::on_board;
+use crate::chat_ideas::on_board;
 use crate::{
     Change, ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
     work_ideas,
@@ -55,7 +55,7 @@ impl<S: ChatStore + ItemStore, C: Clock> AcceptChatProposal<'_, S, C> {
         id: &ProposalId,
         by: &PlumeName,
     ) -> Result<AcceptedChatProposal, AcceptChatProposalError> {
-        let work = WorkId::from_thread(id.thread());
+        let work = id.work().clone();
         for _ in 0..MAX_ATTEMPTS {
             check_work(self.store, project, &work).await?;
             let ideas = work_ideas(self.store, project, &work)
@@ -190,7 +190,7 @@ impl<S: ChatStore, C: Clock> DiscardChatProposal<'_, S, C> {
         id: &ProposalId,
         by: &PlumeName,
     ) -> Result<(), DiscardChatProposalError> {
-        let work = WorkId::from_thread(id.thread());
+        let work = id.work().clone();
         for _ in 0..MAX_ATTEMPTS {
             let projects = self.store.projects().await.map_err(unreadable)?;
             if projects.iter().all(|known| &known.id != project) {

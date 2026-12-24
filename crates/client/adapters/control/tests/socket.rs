@@ -48,8 +48,8 @@ mod socket {
             Doing::Idle,
             Doing::Starting { item: item() },
             Doing::Working { item: item() },
-            Doing::Replying {
-                thread: "tokens".parse().unwrap(),
+            Doing::Answering {
+                work: "tokens".parse().unwrap(),
             },
             Doing::AwaitingCheck { item: item() },
             Doing::Checking {

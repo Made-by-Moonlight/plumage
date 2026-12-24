@@ -2,8 +2,8 @@ use std::future::Future;
 
 use plumage_client_domain::{BrainView, Found, How, Match};
 use plumage_kernel::{
-    BrainEntry, BrainFreshness, BrainOverlap, CommitId, EntryDraft, EntryName, Fault,
-    FeatureSummary, ItemName, Line, PlumeName, RepoName, Tag, ThreadDecision,
+    BrainEntry, BrainFreshness, BrainOverlap, CommitId, EntryDraft, EntryName, Fault, ItemName,
+    Line, PlumeName, RepoName, Tag,
 };
 
 /// Who a brain write is on behalf of, kept in git commit messages when the brain is a git repo.
@@ -64,32 +64,11 @@ pub struct BrainSearch {
     pub by_meaning: bool,
 }
 
-/// Everything a designer gets from the brain and across design threads.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesignerBrain {
-    pub decisions: Vec<ThreadDecision>,
-    pub features: Vec<FeatureSummary>,
-    pub entries: Vec<BrainEntry>,
-    pub freshness: BrainFreshness,
-}
-
-impl Default for DesignerBrain {
-    fn default() -> Self {
-        Self {
-            decisions: Vec::new(),
-            features: Vec::new(),
-            entries: Vec::new(),
-            freshness: BrainFreshness::Local,
-        }
-    }
-}
-
 /// What adding, updating, confirming or retiring a brain entry left in the store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrainWriteOutcome {
     pub entry: BrainEntry,
     pub overlap: Option<BrainOverlap>,
-    pub conflict_noted: bool,
 }
 
 /// Every answer the brain part of the server can give, named by its `ErrorReason`.
@@ -135,11 +114,6 @@ pub trait BrainApi: Send + Sync {
         &self,
         query: &BrainBriefQuery,
     ) -> impl Future<Output = Result<BriefBrain, BrainApiError>> + Send;
-
-    fn designer_brain(
-        &self,
-        query: &BrainBriefQuery,
-    ) -> impl Future<Output = Result<DesignerBrain, BrainApiError>> + Send;
 
     fn write_entry(
         &self,

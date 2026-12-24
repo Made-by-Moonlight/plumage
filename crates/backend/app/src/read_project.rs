@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use plumage_backend_domain::Item;
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, Project, ProjectId, ThreadId, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkState,
+    ChatMessage, Fault, ItemName, Project, ProjectId, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 
 use crate::list_questions::asked_about;
@@ -142,22 +142,4 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
         open.push(OpenWork { work, asked });
     }
     Ok(open)
-}
-
-/// The threads whose work is archived, which designers and counts leave out. Work and its thread
-/// share an id.
-pub(crate) async fn archived_threads<S: ChatStore>(
-    store: &S,
-) -> Result<BTreeSet<ThreadId>, ItemStoreError> {
-    let mut archived = BTreeSet::new();
-    for project in ChatStore::projects(store).await? {
-        for work in store.project_work(&project.id).await? {
-            if work.archived
-                && let Ok(id) = ThreadId::parse(work.id.as_str())
-            {
-                archived.insert(id);
-            }
-        }
-    }
-    Ok(archived)
 }

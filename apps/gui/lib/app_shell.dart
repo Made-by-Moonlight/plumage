@@ -23,7 +23,7 @@ class AppShell extends StatefulWidget {
     required this.server,
     required this.board,
     required this.boardFailure,
-    required this.design,
+    required this.questions,
     required this.designFailure,
     required this.clusters,
     required this.atlasFailure,
@@ -45,7 +45,7 @@ class AppShell extends StatefulWidget {
   final String server;
   final BoardDto? board;
   final BoardFailure? boardFailure;
-  final DesignDto? design;
+  final QuestionsDto? questions;
   final BoardFailure? designFailure;
   final ClustersDto? clusters;
   final BoardFailure? atlasFailure;
@@ -118,12 +118,12 @@ class _AppShellState extends State<AppShell> {
   }
 
   void noticeArrivals() {
-    final design = widget.design;
-    if (design == null) {
+    final questions = widget.questions;
+    if (questions == null) {
       return;
     }
-    final fresh = newlyArrived(seenQuestions, design);
-    final waiting = waitingQuestionIds(design);
+    final fresh = newlyArrived(seenQuestions, questions);
+    final waiting = waitingQuestionIds(questions);
     seenQuestions = waiting;
     final kept = {
       for (final question in arrived)
@@ -162,7 +162,10 @@ class _AppShellState extends State<AppShell> {
         children: [
           Rail(
             selected: section,
-            designQuestions: widget.design?.waitingQuestions ?? 0,
+            designQuestions: switch (widget.questions) {
+              final questions? => waitingQuestionIds(questions).length,
+              null => 0,
+            },
             onSelect: (chosen) => setState(() {
               section = chosen;
               showsPlumes = false;
@@ -212,7 +215,6 @@ class _AppShellState extends State<AppShell> {
                       onShowItems: () =>
                           setState(() => section = Section.board),
                       desk: widget.atlasDesk,
-                      design: widget.design,
                       onOpenDesign: openDesign,
                       onOpenQuestion: openQuestion,
                     ),

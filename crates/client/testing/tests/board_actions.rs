@@ -9,7 +9,7 @@ mod board_actions {
         Asking, AssignItemError, Assignee, BoardActions, BoardApiError, ClaimAction,
         ClaimItemError, DeleteItemsError, Draft, EditItemError, ItemChanges, JudgeItemError,
         Judgement, ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError,
-        OfferAgainError, PriceChange, PriceTextError, ProgressNote, Replies, ReportChecksError,
+        OfferAgainError, PriceChange, PriceTextError, ProgressNote, ReportChecksError,
         ReportStatusError, RequestContextError, SaveProgressError, SetPriceError, ShowItemError,
         SplitItemError, Splitting, StatusSaid, Submission, SubmitItemError, WithdrawItemError,
         WithdrawQuestionError,
@@ -1456,13 +1456,14 @@ mod board_actions {
 
         clock.set(UnixMillis::new(2000));
         let codex = plumage_kernel::Craft::parse("codex", None, None).unwrap();
-        block_on(api.take_reply(&Assignee {
+        api.note_plume(PlumePresence {
             craft: Some(codex.clone()),
             plume: PlumeName::parse("kite").unwrap(),
-            repos: vec![repo.clone()],
-            tags: Vec::new(),
-        }))
-        .unwrap();
+            role: PlumeRole::Designer,
+            repos: BTreeSet::from([repo.clone()]),
+            tags: BTreeSet::new(),
+            asked_at: UnixMillis::new(2000),
+        });
 
         assert_eq!(
             block_on(actions.plumes()).unwrap(),
