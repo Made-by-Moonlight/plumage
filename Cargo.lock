@@ -2886,6 +2886,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "plumage-client-seatbelt"
+version = "0.7.16"
+dependencies = [
+ "plumage-client-app",
+ "tempfile",
+]
+
+[[package]]
 name = "plumage-client-systemd"
 version = "0.7.16"
 dependencies = [
