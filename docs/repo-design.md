@@ -74,7 +74,7 @@ depend on ports, never the reverse.
 ```
    driving adapters                               driven adapters
    apps/{tui,tray,roost} ──┐                ┌── client/adapters/api (gRPC → server)
-   client/bridge ← apps/gui┤                ├── client/adapters/{records,control,systemd}
+   client/bridge ← apps/gui┤                ├── client/adapters/{records,control,systemd,homebrew}
                            ▼                ├── client/adapters/acp (agent harnesses)
                            │                ├── client/adapters/git (plumes' workspaces)
                            │                ├── client/adapters/mcp (the agents' tools)
@@ -870,3 +870,22 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
   records (`DecisionNode.follows`), so the Atlas inspector says what a decision follows. The graph
   draws no edge for it yet.
 - Migration 0014 adds `threads.kind`, `threads.follows` and `proposed_threads`.
+
+### Built in the self-updating slice
+
+- The icon keeps Plumage up to date, because it already stops and starts Plumage's services and
+  can tell the person. It does so only if it was installed by Homebrew and knows the services.
+  `Updater` in `client/app` holds every step behind ports: `Packages`, `BoardBackup`,
+  `UpdateNotes` and `ServiceManager`. `client/adapters/homebrew` implements the first two.
+- Two minutes after it starts and then every hour it runs `brew update` and `brew outdated` for
+  Plumage's packages. A release waits until no plume works, replies, clears up or checks.
+- It stops the roost and the server, copies the board's folder beside it as
+  `plumage-server.backup`, and runs `brew upgrade` with cleanup off, so the old versions stay.
+  Each new program must say its version, and the server and roost must answer within 90 seconds.
+- Otherwise it stops them again, gives each package back its old version folder (`brew unlink`,
+  the new folder removed, `brew link`), puts the board back from the copy, keeping the failed one
+  as `plumage-server.failed`, and starts the old version. That release is not tried again.
+- A notification says what happened, and `updates.settings` in the roost's folder keeps it with
+  whether updates are on. On success the icon has systemd restart itself into its new version.
+- The app is never closed: it reads the same file and offers to restart into a version installed
+  since it started, through the `opt` path, with its own arguments. Settings has a switch.

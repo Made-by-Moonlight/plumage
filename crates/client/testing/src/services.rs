@@ -11,6 +11,7 @@ struct State {
     states: Vec<(Program, ServiceState)>,
     refusals: VecDeque<ServiceError>,
     orders: Vec<(&'static str, Program)>,
+    broken: Vec<Program>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,6 +29,7 @@ impl FakeServices {
                 states: all.map(|program| (program, ServiceState::Running)).into(),
                 refusals: VecDeque::new(),
                 orders: Vec::new(),
+                broken: Vec::new(),
             })),
             roost: roost.clone(),
             board: board.clone(),
@@ -46,6 +48,14 @@ impl FakeServices {
 
     pub fn refuse_next(&self, error: ServiceError) {
         self.lock().refusals.push_back(error);
+    }
+
+    pub fn break_down(&self, program: Program, broken: bool) {
+        let mut state = self.lock();
+        state.broken.retain(|known| *known != program);
+        if broken {
+            state.broken.push(program);
+        }
     }
 
     pub fn orders(&self) -> Vec<(&'static str, Program)> {
@@ -68,11 +78,20 @@ impl FakeServices {
     fn start_now(&self, program: Program) -> Result<(), ServiceError> {
         self.order("start", program)?;
         self.set(program, ServiceState::Running);
+        if self.lock().broken.contains(&program) {
+            return Ok(());
+        }
         match program {
             Program::Server => self.board.go_offline(false),
             Program::Roost => self.roost.come_back(),
             Program::Icon => {}
         }
+        Ok(())
+    }
+
+    fn restart_now(&self, program: Program) -> Result<(), ServiceError> {
+        self.order("restart", program)?;
+        self.set(program, ServiceState::Running);
         Ok(())
     }
 
@@ -99,5 +118,9 @@ impl ServiceManager for FakeServices {
 
     fn stop(&self, program: Program) -> impl Future<Output = Result<(), ServiceError>> {
         ready(self.stop_now(program))
+    }
+
+    fn restart(&self, program: Program) -> impl Future<Output = Result<(), ServiceError>> {
+        ready(self.restart_now(program))
     }
 }

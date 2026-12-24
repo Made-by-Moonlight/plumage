@@ -6,6 +6,7 @@
 import 'api.dart';
 import 'api/brain.dart';
 import 'api/project.dart';
+import 'api/updates.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -71,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -29347207;
+  int get rustContentHash => -1590974794;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -327,6 +328,12 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiInitApp();
 
   Future<void> crateApiOpenLink({required String url});
+
+  Future<void> crateApiUpdatesRestartApp();
+
+  Future<void> crateApiUpdatesSetUpdates({required bool isOn});
+
+  Future<UpdatesDto> crateApiUpdatesUpdates();
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_BoardClient;
@@ -2267,6 +2274,88 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiOpenLinkConstMeta =>
       const TaskConstMeta(debugName: "open_link", argNames: ["url"]);
 
+  @override
+  Future<void> crateApiUpdatesRestartApp() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 52,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_updates_failure,
+        ),
+        constMeta: kCrateApiUpdatesRestartAppConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUpdatesRestartAppConstMeta =>
+      const TaskConstMeta(debugName: "restart_app", argNames: []);
+
+  @override
+  Future<void> crateApiUpdatesSetUpdates({required bool isOn}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_bool(isOn, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 53,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_updates_failure,
+        ),
+        constMeta: kCrateApiUpdatesSetUpdatesConstMeta,
+        argValues: [isOn],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUpdatesSetUpdatesConstMeta =>
+      const TaskConstMeta(debugName: "set_updates", argNames: ["isOn"]);
+
+  @override
+  Future<UpdatesDto> crateApiUpdatesUpdates() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 54,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_updates_dto,
+          decodeErrorData: sse_decode_updates_failure,
+        ),
+        constMeta: kCrateApiUpdatesUpdatesConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiUpdatesUpdatesConstMeta =>
+      const TaskConstMeta(debugName: "updates", argNames: []);
+
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_BoardClient => wire
       .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient;
@@ -3871,6 +3960,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void dco_decode_unit(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return;
+  }
+
+  @protected
+  UpdatesDto dco_decode_updates_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return UpdatesDto(
+      isOn: dco_decode_bool(arr[0]),
+      last: dco_decode_opt_String(arr[1]),
+      restart: dco_decode_opt_String(arr[2]),
+    );
+  }
+
+  @protected
+  UpdatesFailure dco_decode_updates_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return UpdatesFailure(reason: dco_decode_String(arr[0]));
   }
 
   @protected
@@ -5997,6 +6108,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  UpdatesDto sse_decode_updates_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_isOn = sse_decode_bool(deserializer);
+    var var_last = sse_decode_opt_String(deserializer);
+    var var_restart = sse_decode_opt_String(deserializer);
+    return UpdatesDto(isOn: var_isOn, last: var_last, restart: var_restart);
+  }
+
+  @protected
+  UpdatesFailure sse_decode_updates_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return UpdatesFailure(reason: var_reason);
+  }
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
@@ -7764,6 +7891,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   @protected
   void sse_encode_unit(void self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
+  }
+
+  @protected
+  void sse_encode_updates_dto(UpdatesDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.isOn, serializer);
+    sse_encode_opt_String(self.last, serializer);
+    sse_encode_opt_String(self.restart, serializer);
+  }
+
+  @protected
+  void sse_encode_updates_failure(
+    UpdatesFailure self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
   }
 
   @protected

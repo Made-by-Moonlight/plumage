@@ -408,3 +408,48 @@ mod files {
         assert!(matches!(unsaved, SaveRecordError::Unavailable(_)));
     }
 }
+
+#[cfg(test)]
+mod update_file {
+    use futures_executor::block_on;
+    use plumage_client_app::{UpdateNotes, UpdateNotesError, UpdateOutcome};
+    use plumage_client_records::{UPDATES, UpdateFile};
+    use plumage_kernel::UnixMillis;
+
+    #[test]
+    fn keeps_whether_updates_are_on_and_what_came_of_the_last() {
+        let home = tempfile::tempdir().unwrap();
+        let file = UpdateFile::in_home(home.path());
+        assert!(block_on(file.is_on()).unwrap());
+        assert_eq!(block_on(file.last()).unwrap(), None);
+        let rolled_back = UpdateOutcome::RolledBack {
+            version: "0.9.0".to_owned(),
+            kept: "0.8.2".to_owned(),
+            why: "the board server did not answer within 90 seconds".to_owned(),
+            at: UnixMillis::new(7),
+        };
+        block_on(file.write(&rolled_back)).unwrap();
+        block_on(file.turn(false)).unwrap();
+        let again = UpdateFile::in_home(home.path());
+        assert!(!block_on(again.is_on()).unwrap());
+        assert_eq!(block_on(again.last()).unwrap(), Some(rolled_back));
+        let installed = UpdateOutcome::Installed {
+            version: "0.9.1".to_owned(),
+            at: UnixMillis::new(8),
+        };
+        block_on(again.write(&installed)).unwrap();
+        assert_eq!(block_on(file.last()).unwrap(), Some(installed));
+
+        std::fs::write(home.path().join(UPDATES), "{").unwrap();
+        let damaged = block_on(file.is_on()).unwrap_err();
+        assert!(matches!(damaged, UpdateNotesError::Unreadable(_)));
+        block_on(file.turn(true)).unwrap();
+        assert!(block_on(file.is_on()).unwrap());
+
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("file"), "").unwrap();
+        let nowhere = UpdateFile::in_home(&blocked.path().join("file"));
+        let refused = block_on(nowhere.turn(false)).unwrap_err();
+        assert!(matches!(refused, UpdateNotesError::NotWritten(_)));
+    }
+}
