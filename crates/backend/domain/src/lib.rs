@@ -17,6 +17,7 @@ mod ideas;
 mod item;
 mod links;
 mod question;
+mod taking;
 
 pub use backlog::{
     Assignee, Backlog, GIVING_UP_LASTS, MOST_VERIFICATIONS, Offer, REWORKS_WITHOUT_NEWS, Rank,
@@ -59,3 +60,4 @@ pub use links::{
 };
 pub use plumage_kernel::{Opening, Question, Settled, Stage, Statement, Step, Turn};
 pub use question::{Asking, Noted, WantMoreError, WithdrawError};
+pub use taking::{Split, Taking, taking};

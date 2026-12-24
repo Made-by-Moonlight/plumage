@@ -17,7 +17,7 @@ use plumage_client_app::{
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
     LocalServices, Machine, ModelPrice, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
     PriceChange, QuestionsView, RequestContextError, ServiceState, age_label, date_label,
-    full_reason, price_dollars, total_text,
+    full_reason, price_dollars, span_label, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1103,6 +1103,29 @@ fn field_label(field: ItemField) -> &'static str {
     }
 }
 
+fn taking_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let taking = detail.taking?;
+    section(
+        "Time",
+        vec![
+            Some(row(
+                "First picked up",
+                format!("{} ago", age_label(detail.now, taking.started_at)),
+            )),
+            Some(row("Total", span_label(taking.total))),
+            taking
+                .split
+                .map(|split| row("Building", span_label(split.building))),
+            taking
+                .split
+                .map(|split| row("Checking", span_label(split.checking))),
+            taking
+                .split
+                .map(|split| row("Waiting", span_label(split.waiting))),
+        ],
+    )
+}
+
 fn cost_section(detail: &ItemDetail) -> Option<SectionDto> {
     if !detail.has_cost() {
         return None;
@@ -1174,6 +1197,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         questions_section(detail),
         progress_section(detail),
         result_section(detail),
+        taking_section(detail),
         cost_section(detail),
         edits_section(detail),
     ];
@@ -1650,6 +1674,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 given_up: Vec::new(),
                 after_merge: None,
                 level: plumage_kernel::ItemLevel::Standard,
@@ -1666,6 +1691,7 @@ mod tests {
             sessions: Vec::new(),
             cost: ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             reported: None,
             observed: None,
         }

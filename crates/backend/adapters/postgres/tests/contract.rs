@@ -96,7 +96,7 @@ mod postgres {
         let cluster = Cluster::start();
         let store = PgItemStore::open(&cluster.url()).await.unwrap();
 
-        assert_eq!(item_store_contract::run(&store).await, Ok(()));
+        assert_eq!(Box::pin(item_store_contract::run(&store)).await, Ok(()));
     }
 
     #[tokio::test]
@@ -145,10 +145,31 @@ mod postgres {
     }
 
     #[tokio::test]
+    async fn finished_work_from_before_time_was_kept_shows_no_made_up_split() {
+        let cluster = Cluster::start();
+        let url = cluster.url();
+        let pool = PgPool::connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(31, &pool)
+            .await
+            .unwrap();
+        for statement in item_store_contract::BEFORE_TIME_WAS_KEPT {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        pool.close().await;
+
+        let store = PgItemStore::open(&url).await.unwrap();
+        assert_eq!(
+            item_store_contract::reads_finished_work_from_before_time_was_kept(&store).await,
+            Ok(())
+        );
+    }
+
+    #[tokio::test]
     async fn keeps_items_across_reconnecting() {
         let cluster = Cluster::start();
         let first = PgItemStore::open(&cluster.url()).await.unwrap();
-        item_store_contract::run(&first).await.unwrap();
+        Box::pin(item_store_contract::run(&first)).await.unwrap();
         drop(first);
 
         let reopened = PgItemStore::open(&cluster.url()).await.unwrap();

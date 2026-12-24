@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use plumage_client_app::{
-    Card, CardState, CheckRun, ItemDetail, ProgressEntry, WorkResult, age_label, total_text,
+    Card, CardState, CheckRun, ItemDetail, ProgressEntry, Taking, WorkResult, age_label, total_text,
 };
 use plumage_kernel::{Decision, ItemEdit, UnixMillis};
 
@@ -128,6 +128,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         sessions: _,
         cost: _,
         shared_design: _,
+        taking,
     } = item;
     [
         format!(
@@ -182,6 +183,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         result
             .as_ref()
             .map_or_else(Default::default, |result| result_text(result, card, *now)),
+        taking_text(taking.as_ref(), *now),
         cost_text(item),
         section(
             "Edits",
@@ -210,6 +212,21 @@ fn links_text(item: &ItemDetail) -> String {
             row("decided in", links.decided_in.as_ref()),
             rows("issues", &links.issues.iter().collect::<Vec<_>>()),
         ],
+    )
+}
+
+fn taking_text(taking: Option<&Taking>, now: UnixMillis) -> String {
+    section(
+        "Time",
+        taking.into_iter().flat_map(|taking| {
+            [
+                Some(format!(
+                    "  first picked up {} ago\n",
+                    age_label(now, taking.started_at)
+                )),
+                Some(format!("  {}\n", taking.summary())),
+            ]
+        }),
     )
 }
 
@@ -339,6 +356,7 @@ mod tests {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             now: UnixMillis::new(120_000),
             card: Card {
                 given_up: Vec::new(),
@@ -360,6 +378,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 priority: false,
             },
             brief: Brief::default(),

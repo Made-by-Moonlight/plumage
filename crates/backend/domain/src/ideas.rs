@@ -224,6 +224,8 @@ fn item_from_draft(draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) 
         to_explain: None,
         withdrawn: None,
         claimed_before: false,
+        first_claimed_at: None,
+        worked: Some(std::time::Duration::ZERO),
     }
 }
 
