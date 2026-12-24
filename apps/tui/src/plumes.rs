@@ -533,6 +533,7 @@ mod tests {
             | Doing::Replying { .. }
             | Doing::Answering { .. }
             | Doing::Paused { .. }
+            | Doing::WaitingForUpdate
             | Doing::Stopped => Some("plumage".parse().unwrap()),
         }
     }

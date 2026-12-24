@@ -257,6 +257,59 @@ mod updates {
     }
 
     #[test]
+    fn an_update_goes_in_once_what_runs_has_finished_and_plumes_take_nothing_meanwhile() {
+        let scene = scene(vec![
+            plume(Doing::Working {
+                item: "fix-login".parse().unwrap(),
+            }),
+            plume(Doing::Checking {
+                item: "add-search".parse().unwrap(),
+                check: "just test".parse().unwrap(),
+                number: 1,
+                of: 2,
+            }),
+        ]);
+        scene.roost.finish_after_looks(5);
+        let release = scene.look().unwrap().unwrap();
+        let updater = scene.updater();
+        let installed = scene.clock.run(updater.install_in_turn(&release)).unwrap();
+        installed.unwrap().unwrap();
+        assert!(!scene.roost.was_cut_off());
+        assert_eq!(scene.packages.version(), "0.9.0");
+        assert_eq!(scene.roost.orders(), ["close_intake", "open_intake"]);
+        assert!(!scene.roost.is_intake_closed());
+    }
+
+    #[test]
+    fn plumes_take_work_again_when_the_update_is_rolled_back_or_turned_off() {
+        let scene = scene(vec![plume(Doing::Idle)]);
+        scene.packages.breaking(Program::Server);
+        let release = scene.look().unwrap().unwrap();
+        let updater = scene.updater();
+        let tried = scene.clock.run(updater.install_in_turn(&release)).unwrap();
+        assert!(matches!(
+            tried,
+            Some(Err(InstallUpdateError::RolledBack { .. }))
+        ));
+        assert!(!scene.roost.is_intake_closed());
+
+        let off = self::scene(vec![plume(Doing::Idle)]);
+        off.clock.run(off.notes.turn(false)).unwrap().unwrap();
+        let release = Release {
+            version: "0.9.0".to_owned(),
+        };
+        let updater = off.updater();
+        assert!(
+            off.clock
+                .run(updater.install_in_turn(&release))
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(off.packages.version(), "0.8.2");
+        assert!(!off.roost.is_intake_closed());
+    }
+
+    #[test]
     fn looks_for_nothing_once_updates_are_turned_off() {
         let scene = scene(Vec::new());
         scene.clock.run(scene.notes.turn(false)).unwrap().unwrap();
