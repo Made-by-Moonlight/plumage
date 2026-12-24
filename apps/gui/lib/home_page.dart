@@ -319,7 +319,7 @@ class ClientProjectDesk implements ProjectDesk {
   }) async {
     final current = client();
     if (current == null) {
-      return (waiting: const [], failure: away);
+      return (waiting: const <String>[], failure: away);
     }
     try {
       final waiting = await current.archiveWork(
@@ -332,7 +332,7 @@ class ClientProjectDesk implements ProjectDesk {
       }
       return (waiting: waiting, failure: null);
     } on ProjectFailure catch (failure) {
-      return (waiting: const [], failure: failure);
+      return (waiting: const <String>[], failure: failure);
     }
   }
 

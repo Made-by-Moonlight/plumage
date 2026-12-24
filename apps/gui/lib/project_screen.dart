@@ -699,17 +699,20 @@ class ChatPane extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: colors.line)),
             ),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: Text(
-                    only == null
-                        ? current.title
-                        : 'Showing ${labelOf(current, only!) ?? only} only',
-                    style: TextStyle(color: colors.text, fontSize: 14),
-                  ),
+                Text(
+                  only == null
+                      ? current.title
+                      : 'Showing ${labelOf(current, only!) ?? only} only',
+                  style: TextStyle(color: colors.text, fontSize: 14),
                 ),
-                ...headerActions(current),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: headerActions(current),
+                ),
               ],
             ),
           ),
@@ -739,14 +742,15 @@ class ChatPane extends StatelessWidget {
           Container(
             key: const Key('archive-warning'),
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Row(
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Expanded(
-                  child: Text(
-                    'A plume waits on you for ${asking.map((work) => labelOf(current, work) ?? work).join(', ')}. '
-                    'Archive it anyway?',
-                    style: TextStyle(color: colors.attention, fontSize: 13),
-                  ),
+                Text(
+                  'A plume waits on you for '
+                  '${asking.map((work) => labelOf(current, work) ?? work).join(', ')}. '
+                  'Archive it anyway?',
+                  style: TextStyle(color: colors.attention, fontSize: 13),
                 ),
                 TextButton(
                   key: const Key('archive-anyway'),

@@ -373,7 +373,7 @@ class FakeProjectDesk implements ProjectDesk {
       'archive $project ${work.join(',')}${anyway ? ' anyway' : ''}',
     );
     if (refused != null) {
-      return (waiting: const [], failure: refused);
+      return (waiting: const <String>[], failure: refused);
     }
     final waiting = [
       for (final open in chat.open)
@@ -383,7 +383,7 @@ class FakeProjectDesk implements ProjectDesk {
       return (waiting: waiting, failure: null);
     }
     archivedWork.addAll(work);
-    return (waiting: const [], failure: null);
+    return (waiting: const <String>[], failure: null);
   }
 
   @override
