@@ -1,5 +1,6 @@
 mod brain_store;
 pub mod brain_store_contract;
+pub mod chat_store_contract;
 mod clock;
 mod item_store;
 pub mod item_store_contract;

@@ -1,4 +1,6 @@
-use plumage_client_app::{BoardApiError, BrainApiError, DesignApiError, ReplacedDraft};
+use plumage_client_app::{
+    BoardApiError, BrainApiError, DesignApiError, ProjectApiError, ReplacedDraft,
+};
 use plumage_kernel::Fault;
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -201,7 +203,9 @@ fn design_reason(reason: ErrorReason, info: &ErrorInfo, details: &ErrorDetails) 
         | ErrorReason::BrainEntryNotFound
         | ErrorReason::BrainEntryTooLong
         | ErrorReason::BrainNoRepo
-        | ErrorReason::BrainBrokenPage => design_bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::BrainBrokenPage
+        | ErrorReason::ProjectNotFound
+        | ErrorReason::WorkNotFound => design_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -326,7 +330,90 @@ fn board_reason(
         | ErrorReason::BrainEntryNotFound
         | ErrorReason::BrainEntryTooLong
         | ErrorReason::BrainNoRepo
-        | ErrorReason::BrainBrokenPage => bad(WireError::OtherReason(info.reason.clone())),
+        | ErrorReason::BrainBrokenPage
+        | ErrorReason::ProjectNotFound
+        | ErrorReason::WorkNotFound => bad(WireError::OtherReason(info.reason.clone())),
+    }
+}
+
+fn project_bad(error: WireError) -> ProjectApiError {
+    ProjectApiError::BadResponse(Fault::new(error))
+}
+
+pub fn into_project_error(status: Status) -> ProjectApiError {
+    if status.code() == Code::Unimplemented {
+        return ProjectApiError::Unimplemented;
+    }
+    let details = status.get_error_details();
+    let Some(info) = details.error_info() else {
+        return match transport(status) {
+            Answer::Unreachable(status) => ProjectApiError::Unreachable(Fault::new(status)),
+            Answer::Bad(error) => project_bad(error),
+        };
+    };
+    let Some(reason) = ErrorReason::from_str_name(&info.reason) else {
+        return project_bad(WireError::UnknownReason(info.reason.clone()));
+    };
+    match reason {
+        ErrorReason::Unspecified => project_bad(WireError::NoReason),
+        ErrorReason::InvalidField => ProjectApiError::InvalidFields(violated_fields(&details)),
+        ErrorReason::ProjectNotFound => ProjectApiError::UnknownProject,
+        ErrorReason::WorkNotFound => ProjectApiError::UnknownWork,
+        ErrorReason::BoardUnavailable => ProjectApiError::BoardUnavailable,
+        ErrorReason::BrainUnavailable
+        | ErrorReason::BrainUnreachable
+        | ErrorReason::BrainEntryNotFound
+        | ErrorReason::BrainEntryTooLong
+        | ErrorReason::BrainNoRepo
+        | ErrorReason::BrainBrokenPage => ProjectApiError::BrainRefused,
+        ErrorReason::ItemNotFound
+        | ErrorReason::ItemAlreadyExists
+        | ErrorReason::UnknownVerifiedItem
+        | ErrorReason::VerifiesAVerification
+        | ErrorReason::MissingOutcome
+        | ErrorReason::UnknownLinkedItem
+        | ErrorReason::ClaimedByOther
+        | ErrorReason::ItemDone
+        | ErrorReason::NeedsPerson
+        | ErrorReason::QuestionNotFound
+        | ErrorReason::AlreadyAnswered
+        | ErrorReason::QuestionWithdrawn
+        | ErrorReason::ContextAlreadyWanted
+        | ErrorReason::QuestionOpen
+        | ErrorReason::MissingVerdict
+        | ErrorReason::VerdictOnWork
+        | ErrorReason::MissingCommit
+        | ErrorReason::WorkNotBuilt
+        | ErrorReason::OtherCommit
+        | ErrorReason::ChecksOnVerification
+        | ErrorReason::NotSubmitted
+        | ErrorReason::ChecksDiffer
+        | ErrorReason::NotClaimed
+        | ErrorReason::LeaseExpired
+        | ErrorReason::Contended
+        | ErrorReason::ItemWithdrawn
+        | ErrorReason::NeedsItself
+        | ErrorReason::OutcomeOnVerification
+        | ErrorReason::ItemHasHistory
+        | ErrorReason::ItemNeeded
+        | ErrorReason::TooLong
+        | ErrorReason::ThreadNotFound
+        | ErrorReason::ThreadClosed
+        | ErrorReason::DecisionNotFound
+        | ErrorReason::DraftNotFound
+        | ErrorReason::DraftSent
+        | ErrorReason::NothingToSend
+        | ErrorReason::NotFromAThread
+        | ErrorReason::ProposalNotFound
+        | ErrorReason::ProposalHandled
+        | ErrorReason::OnlyProposes
+        | ErrorReason::ReplyNotAwaited
+        | ErrorReason::DraftedTwice
+        | ErrorReason::NoRepo
+        | ErrorReason::BigPicture
+        | ErrorReason::NotVerified
+        | ErrorReason::ReplacesOtherDecision
+        | ErrorReason::SplitRefused => project_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
 
@@ -417,6 +504,8 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
         | ErrorReason::BigPicture
         | ErrorReason::NotVerified
         | ErrorReason::ReplacesOtherDecision
+        | ErrorReason::ProjectNotFound
+        | ErrorReason::WorkNotFound
         | ErrorReason::SplitRefused => brain_bad(WireError::OtherReason(info.reason.clone())),
     }
 }
@@ -425,12 +514,14 @@ pub fn into_brain_error(status: Status) -> BrainApiError {
 mod tests {
     use std::collections::HashMap;
 
-    use plumage_client_app::{BoardApiError, BrainApiError, DesignApiError, ReplacedDraft};
+    use plumage_client_app::{
+        BoardApiError, BrainApiError, DesignApiError, ProjectApiError, ReplacedDraft,
+    };
     use plumage_protocol::errors::v1::ErrorReason;
     use tonic::{Code, Status};
     use tonic_types::{ErrorDetails, StatusExt};
 
-    use super::{into_api_error, into_brain_error, into_design_error};
+    use super::{into_api_error, into_brain_error, into_design_error, into_project_error};
 
     fn with_reason(reason: &str, metadata: &[(&str, &str)]) -> Status {
         let metadata: HashMap<String, String> = metadata
@@ -442,6 +533,43 @@ mod tests {
             "x",
             ErrorDetails::with_error_info(reason, "plumage", metadata),
         )
+    }
+
+    #[test]
+    fn project_reasons_map_to_project_errors() {
+        let read = |reason: ErrorReason| into_project_error(with_reason(reason.as_str_name(), &[]));
+        assert!(matches!(
+            read(ErrorReason::ProjectNotFound),
+            ProjectApiError::UnknownProject
+        ));
+        assert!(matches!(
+            read(ErrorReason::WorkNotFound),
+            ProjectApiError::UnknownWork
+        ));
+        assert!(matches!(
+            read(ErrorReason::BoardUnavailable),
+            ProjectApiError::BoardUnavailable
+        ));
+        assert!(matches!(
+            read(ErrorReason::BrainUnavailable),
+            ProjectApiError::BrainRefused
+        ));
+        assert!(matches!(
+            read(ErrorReason::InvalidField),
+            ProjectApiError::InvalidFields(_)
+        ));
+        assert!(matches!(
+            into_project_error(Status::unimplemented("no such method")),
+            ProjectApiError::Unimplemented
+        ));
+        assert!(matches!(
+            into_project_error(Status::unavailable("connection refused")),
+            ProjectApiError::Unreachable(_)
+        ));
+        assert!(matches!(
+            into_project_error(Status::internal("panic")),
+            ProjectApiError::BadResponse(_)
+        ));
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod harness;
 mod machine;
 mod plumes;
 mod port;
+mod project;
 mod reason;
 mod roost;
 mod sandbox;
@@ -82,6 +83,7 @@ pub use port::{
     Questions, ReplacedDraft, Replies, Reply, RunReport, SentDrafts, Snapshot, SplitMade,
     Splitting, StatusSaid, Submission, Threads, replaced_words,
 };
+pub use project::{Keeping, OpenWork, ProjectApi, ProjectApiError, ProjectView};
 pub use reason::full_reason;
 pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,

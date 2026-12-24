@@ -131,4 +131,8 @@ enum ErrorReason {
   // A brain entry's page on disk is broken and cannot be updated automatically.
   // ErrorInfo.metadata["entry"] names it.
   ERROR_REASON_BRAIN_BROKEN_PAGE = 58;
+  // No project has this id.
+  ERROR_REASON_PROJECT_NOT_FOUND = 59;
+  // The project has no work with this id.
+  ERROR_REASON_WORK_NOT_FOUND = 60;
 }
