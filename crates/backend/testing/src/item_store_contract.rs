@@ -697,8 +697,8 @@ pub async fn reads_claims_from_before_pauses<S: ItemStore>(store: &S) -> Result<
 pub const BEFORE_TIME_WAS_KEPT: [&str; 2] = [
     "INSERT INTO items (name, title, tags, outcome, added_at, state, plume, done_at, claimed_before, \
      revision) VALUES ('old-timed', 'Rotate tokens', '', 'They rotate.', 5, 'done', 'tawny', 90000, \
-     1, 3), ('old-untimed', 'Cache reads', '', 'Reads hit.', 6, 'done', 'tawny', 80000, 1, 3), \
-     ('old-fresh', 'Warm cache', '', 'It starts warm.', 7, 'open', NULL, NULL, 0, 1)",
+     TRUE, 3), ('old-untimed', 'Cache reads', '', 'Reads hit.', 6, 'done', 'tawny', 80000, TRUE, 3), \
+     ('old-fresh', 'Warm cache', '', 'It starts warm.', 7, 'open', NULL, NULL, FALSE, 1)",
     "INSERT INTO item_usage (item, plume, session, started_at, harness) \
      VALUES ('old-timed', 'tawny', 's1', 70000, 'claude'), ('old-timed', 'tawny', 's2', 75000, 'claude')",
 ];
