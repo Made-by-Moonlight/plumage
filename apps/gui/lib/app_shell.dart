@@ -144,7 +144,7 @@ class _AppShellState extends State<AppShell> {
                 HeaderBar(
                   project: 'Plumage',
                   title: switch (section) {
-                    Section.theme => showsPlumes ? 'Plumes' : 'Settings',
+                    Section.settings => showsPlumes ? 'Plumes' : 'Settings',
                     Section.atlas ||
                     Section.design ||
                     Section.board ||
@@ -185,7 +185,7 @@ class _AppShellState extends State<AppShell> {
                       revision: widget.revision,
                       failure: widget.designFailure,
                     ),
-                    Section.theme =>
+                    Section.settings =>
                       showsPlumes
                           ? PlumesScreen(
                               plumes: widget.plumes,

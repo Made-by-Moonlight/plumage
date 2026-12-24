@@ -4,6 +4,9 @@ import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'theme_card.dart';
+import 'theme_choice.dart';
+
 typedef PriceTable = ({List<PriceDto>? prices, PriceFailure? failure});
 typedef PriceSet = ({PriceDto? price, PriceFailure? failure});
 
@@ -44,7 +47,10 @@ class SettingsScreen extends StatefulWidget {
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+enum SettingsPart { theme, prices }
+
 class _SettingsScreenState extends State<SettingsScreen> {
+  SettingsPart part = SettingsPart.theme;
   List<PriceDto>? prices;
   PriceFailure? failure;
 
@@ -78,6 +84,62 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          width: 250,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 28),
+          decoration: BoxDecoration(
+            border: Border(right: BorderSide(color: colors.line)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    'Settings',
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+              _PartLink(
+                label: 'Theme',
+                isSelected: part == SettingsPart.theme,
+                onTap: () => setState(() => part = SettingsPart.theme),
+              ),
+              _PartLink(
+                label: 'Plumes on this computer',
+                isSelected: false,
+                onTap: widget.onOpenPlumes,
+              ),
+              _PartLink(
+                label: 'Prices',
+                isSelected: part == SettingsPart.prices,
+                onTap: () => setState(() => part = SettingsPart.prices),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (part) {
+            SettingsPart.theme => const _ThemePart(),
+            SettingsPart.prices => _pricesPart(context),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _pricesPart(BuildContext context) {
+    final colors = PlumageTheme.of(context);
     final shown = prices;
     final updated = shown == null ? null : tableDate(shown);
     return SingleChildScrollView(
@@ -96,14 +158,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: widget.onOpenPlumes,
-                    child: const Text('Plumes on this computer'),
-                  ),
-                ),
-                const SizedBox(height: 12),
                 Semantics(
                   header: true,
                   child: Text(
@@ -198,6 +252,200 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _PartLink extends StatelessWidget {
+  const _PartLink({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      excludeSemantics: true,
+      label: label,
+      onTap: onTap,
+      child: Material(
+        color: isSelected ? colors.raised : Colors.transparent,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: isSelected ? colors.text : colors.text2,
+                fontSize: 14,
+                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ThemePart extends StatelessWidget {
+  const _ThemePart();
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final choice = ThemeChoice.maybeOf(context);
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(40, 28, 40, 48),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Theme',
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 26,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: Text(
+                  'Pick a theme. Every colour in Plumage comes from the '
+                  'tokens below.',
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 28),
+              LayoutBuilder(
+                builder: (context, box) {
+                  final columns = (box.maxWidth / 276).floor().clamp(1, 5);
+                  final width = (box.maxWidth - (columns - 1) * 16) / columns;
+                  return Wrap(
+                    spacing: 16,
+                    runSpacing: 16,
+                    children: [
+                      for (final palette in PlumagePalette.values)
+                        SizedBox(
+                          width: width,
+                          child: KeyedSubtree(
+                            key: Key('theme-${palette.name}'),
+                            child: ThemeCard(
+                              palette: palette,
+                              isInUse: palette == choice?.palette,
+                              onSelect: choice == null
+                                  ? null
+                                  : () => choice.onSelect(palette),
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 28),
+              Text(
+                'Tokens',
+                style: TextStyle(
+                  color: colors.text,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final token in _tokens(colors))
+                    _TokenSwatch(name: token.$1, color: token.$2),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<(String, Color)> _tokens(PlumageColors colors) => [
+    ('bg', colors.bg),
+    ('panel', colors.panel),
+    ('raised', colors.raised),
+    ('canvas', colors.canvas),
+    ('line', colors.line),
+    ('edge', colors.edge),
+    ('text', colors.text),
+    ('text-2', colors.text2),
+    ('text-muted', colors.textMuted),
+    ('accent', colors.accent),
+    ('on-accent', colors.onAccent),
+    ('work', colors.work),
+    ('verification', colors.verification),
+    ('attention', colors.attention),
+    ('decision', colors.decision),
+    ('working', colors.working),
+    ('idle', colors.idle),
+    ('lost', colors.lost),
+    ('done', colors.done),
+    ('waiting', colors.waiting),
+  ];
+}
+
+class _TokenSwatch extends StatelessWidget {
+  const _TokenSwatch({required this.name, required this.color});
+
+  final String name;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return SizedBox(
+      width: 120,
+      child: Row(
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: colors.line),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              name,
+              style: TextStyle(color: colors.text2, fontSize: 12),
+            ),
+          ),
+        ],
       ),
     );
   }

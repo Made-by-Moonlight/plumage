@@ -1497,7 +1497,7 @@ void main() {
         addTearDown(tester.view.reset);
 
         await tester.pumpWidget(app(plumes: samplePlumes));
-        await tester.tap(rail(Section.theme));
+        await tester.tap(rail(Section.settings));
         await tester.pump();
         await tester.tap(find.text('Plumes on this computer'));
         await tester.pump();
@@ -1527,7 +1527,7 @@ void main() {
           plumesFailure: BoardFailure.serverUnreachable,
         ),
       );
-      await tester.tap(rail(Section.theme));
+      await tester.tap(rail(Section.settings));
       await tester.pump();
       await tester.tap(find.text('Plumes on this computer'));
       await tester.pump();

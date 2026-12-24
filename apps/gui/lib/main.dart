@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'home_page.dart';
 import 'markdown_text.dart';
+import 'theme_choice.dart';
 
 const defaultServer = String.fromEnvironment(
   'PLUMAGE_SERVER',
@@ -42,7 +43,7 @@ Future<void> main(List<String> arguments) async {
   );
 }
 
-class PlumageApp extends StatelessWidget {
+class PlumageApp extends StatefulWidget {
   const PlumageApp({
     super.key,
     required this.home,
@@ -55,23 +56,38 @@ class PlumageApp extends StatelessWidget {
   final OpenLink linkOpener;
 
   @override
+  State<PlumageApp> createState() => _PlumageAppState();
+}
+
+class _PlumageAppState extends State<PlumageApp> {
+  late PlumageColors colors = widget.colors;
+
+  @override
   Widget build(BuildContext context) {
+    final palette = PlumagePalette.values.firstWhere(
+      (one) => one.colors == colors,
+      orElse: () => PlumagePalette.night,
+    );
     return PlumageTheme(
       colors: colors,
-      child: LinkOpener(
-        open: linkOpener,
-        child: MaterialApp(
-          title: 'Plumage',
-          debugShowCheckedModeBanner: false,
-          theme: ThemeData(
-            brightness: colors.brightness,
-            scaffoldBackgroundColor: colors.bg,
-            colorScheme: ColorScheme.fromSeed(
-              seedColor: colors.accent,
+      child: ThemeChoice(
+        palette: palette,
+        onSelect: (chosen) => setState(() => colors = chosen.colors),
+        child: LinkOpener(
+          open: widget.linkOpener,
+          child: MaterialApp(
+            title: 'Plumage',
+            debugShowCheckedModeBanner: false,
+            theme: ThemeData(
               brightness: colors.brightness,
+              scaffoldBackgroundColor: colors.bg,
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: colors.accent,
+                brightness: colors.brightness,
+              ),
             ),
+            home: widget.home,
           ),
-          home: home,
         ),
       ),
     );
