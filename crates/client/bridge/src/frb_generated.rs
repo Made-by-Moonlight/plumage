@@ -3492,7 +3492,7 @@ impl SseDecode for crate::api::ItemDto {
         let mut var_withdrawn = <Option<crate::api::WithdrawnDto>>::sse_decode(deserializer);
         let mut var_canChange = <bool>::sse_decode(deserializer);
         let mut var_canDelete = <bool>::sse_decode(deserializer);
-        let mut var_heldBy = <Option<String>>::sse_decode(deserializer);
+        let mut var_isHeld = <bool>::sse_decode(deserializer);
         let mut var_current = <crate::api::EditInput>::sse_decode(deserializer);
         let mut var_sections = <Vec<crate::api::SectionDto>>::sse_decode(deserializer);
         let mut var_repo = <Option<String>>::sse_decode(deserializer);
@@ -3509,7 +3509,7 @@ impl SseDecode for crate::api::ItemDto {
             withdrawn: var_withdrawn,
             can_change: var_canChange,
             can_delete: var_canDelete,
-            held_by: var_heldBy,
+            is_held: var_isHeld,
             current: var_current,
             sections: var_sections,
             repo: var_repo,
@@ -4538,10 +4538,9 @@ impl SseDecode for crate::api::QuestionDto {
         let mut var_item = <String>::sse_decode(deserializer);
         let mut var_itemTitle = <String>::sse_decode(deserializer);
         let mut var_outcome = <Option<String>>::sse_decode(deserializer);
-        let mut var_plume = <String>::sse_decode(deserializer);
         let mut var_age = <String>::sse_decode(deserializer);
         let mut var_stage = <crate::api::QuestionStage>::sse_decode(deserializer);
-        let mut var_awaitedPlume = <Option<String>>::sse_decode(deserializer);
+        let mut var_awaitedContext = <Option<String>>::sse_decode(deserializer);
         let mut var_statement = <crate::api::StatementDto>::sse_decode(deserializer);
         let mut var_turns = <Vec<crate::api::TurnDto>>::sse_decode(deserializer);
         return crate::api::QuestionDto {
@@ -4549,10 +4548,9 @@ impl SseDecode for crate::api::QuestionDto {
             item: var_item,
             item_title: var_itemTitle,
             outcome: var_outcome,
-            plume: var_plume,
             age: var_age,
             stage: var_stage,
-            awaited_plume: var_awaitedPlume,
+            awaited_context: var_awaitedContext,
             statement: var_statement,
             turns: var_turns,
         };
@@ -4824,11 +4822,9 @@ impl SseDecode for crate::api::project::WaitingDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_questionId = <String>::sse_decode(deserializer);
-        let mut var_by = <String>::sse_decode(deserializer);
         let mut var_statement = <crate::api::StatementDto>::sse_decode(deserializer);
         return crate::api::project::WaitingDto {
             question_id: var_questionId,
-            by: var_by,
             statement: var_statement,
         };
     }
@@ -6012,7 +6008,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ItemDto {
             self.withdrawn.into_into_dart().into_dart(),
             self.can_change.into_into_dart().into_dart(),
             self.can_delete.into_into_dart().into_dart(),
-            self.held_by.into_into_dart().into_dart(),
+            self.is_held.into_into_dart().into_dart(),
             self.current.into_into_dart().into_dart(),
             self.sections.into_into_dart().into_dart(),
             self.repo.into_into_dart().into_dart(),
@@ -6465,10 +6461,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::QuestionDto {
             self.item.into_into_dart().into_dart(),
             self.item_title.into_into_dart().into_dart(),
             self.outcome.into_into_dart().into_dart(),
-            self.plume.into_into_dart().into_dart(),
             self.age.into_into_dart().into_dart(),
             self.stage.into_into_dart().into_dart(),
-            self.awaited_plume.into_into_dart().into_dart(),
+            self.awaited_context.into_into_dart().into_dart(),
             self.statement.into_into_dart().into_dart(),
             self.turns.into_into_dart().into_dart(),
         ]
@@ -6754,7 +6749,6 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WaitingDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
             self.question_id.into_into_dart().into_dart(),
-            self.by.into_into_dart().into_dart(),
             self.statement.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -7573,7 +7567,7 @@ impl SseEncode for crate::api::ItemDto {
         <Option<crate::api::WithdrawnDto>>::sse_encode(self.withdrawn, serializer);
         <bool>::sse_encode(self.can_change, serializer);
         <bool>::sse_encode(self.can_delete, serializer);
-        <Option<String>>::sse_encode(self.held_by, serializer);
+        <bool>::sse_encode(self.is_held, serializer);
         <crate::api::EditInput>::sse_encode(self.current, serializer);
         <Vec<crate::api::SectionDto>>::sse_encode(self.sections, serializer);
         <Option<String>>::sse_encode(self.repo, serializer);
@@ -8391,10 +8385,9 @@ impl SseEncode for crate::api::QuestionDto {
         <String>::sse_encode(self.item, serializer);
         <String>::sse_encode(self.item_title, serializer);
         <Option<String>>::sse_encode(self.outcome, serializer);
-        <String>::sse_encode(self.plume, serializer);
         <String>::sse_encode(self.age, serializer);
         <crate::api::QuestionStage>::sse_encode(self.stage, serializer);
-        <Option<String>>::sse_encode(self.awaited_plume, serializer);
+        <Option<String>>::sse_encode(self.awaited_context, serializer);
         <crate::api::StatementDto>::sse_encode(self.statement, serializer);
         <Vec<crate::api::TurnDto>>::sse_encode(self.turns, serializer);
     }
@@ -8616,7 +8609,6 @@ impl SseEncode for crate::api::project::WaitingDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.question_id, serializer);
-        <String>::sse_encode(self.by, serializer);
         <crate::api::StatementDto>::sse_encode(self.statement, serializer);
     }
 }

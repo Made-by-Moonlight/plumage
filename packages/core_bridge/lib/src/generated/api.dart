@@ -880,7 +880,7 @@ class ItemDto {
   final WithdrawnDto? withdrawn;
   final bool canChange;
   final bool canDelete;
-  final String? heldBy;
+  final bool isHeld;
   final EditInput current;
   final List<SectionDto> sections;
   final String? repo;
@@ -898,7 +898,7 @@ class ItemDto {
     this.withdrawn,
     required this.canChange,
     required this.canDelete,
-    this.heldBy,
+    required this.isHeld,
     required this.current,
     required this.sections,
     this.repo,
@@ -918,7 +918,7 @@ class ItemDto {
       withdrawn.hashCode ^
       canChange.hashCode ^
       canDelete.hashCode ^
-      heldBy.hashCode ^
+      isHeld.hashCode ^
       current.hashCode ^
       sections.hashCode ^
       repo.hashCode ^
@@ -940,7 +940,7 @@ class ItemDto {
           withdrawn == other.withdrawn &&
           canChange == other.canChange &&
           canDelete == other.canDelete &&
-          heldBy == other.heldBy &&
+          isHeld == other.isHeld &&
           current == other.current &&
           sections == other.sections &&
           repo == other.repo &&
@@ -1459,10 +1459,9 @@ class QuestionDto {
   final String item;
   final String itemTitle;
   final String? outcome;
-  final String plume;
   final String age;
   final QuestionStage stage;
-  final String? awaitedPlume;
+  final String? awaitedContext;
   final StatementDto statement;
   final List<TurnDto> turns;
 
@@ -1471,10 +1470,9 @@ class QuestionDto {
     required this.item,
     required this.itemTitle,
     this.outcome,
-    required this.plume,
     required this.age,
     required this.stage,
-    this.awaitedPlume,
+    this.awaitedContext,
     required this.statement,
     required this.turns,
   });
@@ -1485,10 +1483,9 @@ class QuestionDto {
       item.hashCode ^
       itemTitle.hashCode ^
       outcome.hashCode ^
-      plume.hashCode ^
       age.hashCode ^
       stage.hashCode ^
-      awaitedPlume.hashCode ^
+      awaitedContext.hashCode ^
       statement.hashCode ^
       turns.hashCode;
 
@@ -1501,10 +1498,9 @@ class QuestionDto {
           item == other.item &&
           itemTitle == other.itemTitle &&
           outcome == other.outcome &&
-          plume == other.plume &&
           age == other.age &&
           stage == other.stage &&
-          awaitedPlume == other.awaitedPlume &&
+          awaitedContext == other.awaitedContext &&
           statement == other.statement &&
           turns == other.turns;
 }

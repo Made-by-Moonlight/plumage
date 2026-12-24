@@ -20,7 +20,7 @@ const waitingCard = CardDto(
   level: CardLevel.standard,
   priority: false,
   status: CardStatus.waiting,
-  when: 'tawny asked 3 min ago',
+  when: 'waits for your answer, asked 3 min ago',
   tags: [],
   questionId: 'greeting-q1',
   withdrawn: false,
@@ -112,7 +112,7 @@ QuestionDto question(
   List<ChoiceDto> choices = const [],
   List<TurnDto> later = const [],
   QuestionStage stage = QuestionStage.awaitsPerson,
-  String? awaitedPlume,
+  String? awaitedContext,
 }) {
   final asked = statement(text, choices: choices);
   final turns = [turn(TurnKind.asked, 'tawny', statement: asked), ...later];
@@ -122,10 +122,9 @@ QuestionDto question(
     item: 'greeting',
     itemTitle: 'Greet the reader',
     outcome: 'The page greets whoever opens it.',
-    plume: 'tawny',
     age: '3 min ago',
     stage: stage,
-    awaitedPlume: awaitedPlume,
+    awaitedContext: awaitedContext,
     statement: latest.statement!,
     turns: turns,
   );
@@ -144,7 +143,7 @@ final unclear = question(
   choices: choices,
   later: [wanted],
   stage: QuestionStage.awaitsPlume,
-  awaitedPlume: 'Waiting for tawny to explain',
+  awaitedContext: 'Rotate tokens: waiting for more context on its question, nothing for you to do yet',
 );
 final explained = question(
   'greeting-q1',
@@ -226,7 +225,6 @@ const workSample = WorkDto(
   label: 'plume status',
   waiting: WaitingDto(
     questionId: 'plume-status-q1',
-    by: 'wren',
     statement: StatementDto(
       question: 'Should a plume with no status yet show a blank line?',
       whyItMatters: 'Every plume row shows it.',
@@ -487,7 +485,7 @@ const sampleItem = ItemDto(
   state: 'unclaimed, added 2 min ago',
   canChange: true,
   canDelete: true,
-  heldBy: null,
+  isHeld: false,
   current: EditInput(
     outcome: 'No token lives longer than a day.',
     checks: 'just test',
@@ -582,7 +580,7 @@ class FakeBoardDesk implements BoardDesk {
         withdrawn: item.withdrawn,
         canChange: item.canChange,
         canDelete: item.canDelete,
-        heldBy: item.heldBy,
+        isHeld: item.isHeld,
         current: item.current,
         sections: item.sections,
         repo: item.repo,

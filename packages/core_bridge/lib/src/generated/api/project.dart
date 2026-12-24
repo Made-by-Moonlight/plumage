@@ -126,17 +126,12 @@ class ProjectSummaryDto {
 
 class WaitingDto {
   final String questionId;
-  final String by;
   final StatementDto statement;
 
-  const WaitingDto({
-    required this.questionId,
-    required this.by,
-    required this.statement,
-  });
+  const WaitingDto({required this.questionId, required this.statement});
 
   @override
-  int get hashCode => questionId.hashCode ^ by.hashCode ^ statement.hashCode;
+  int get hashCode => questionId.hashCode ^ statement.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -144,7 +139,6 @@ class WaitingDto {
       other is WaitingDto &&
           runtimeType == other.runtimeType &&
           questionId == other.questionId &&
-          by == other.by &&
           statement == other.statement;
 }
 

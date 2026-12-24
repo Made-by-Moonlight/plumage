@@ -166,10 +166,9 @@ pub struct QuestionDto {
     pub item: String,
     pub item_title: String,
     pub outcome: Option<String>,
-    pub plume: String,
     pub age: String,
     pub stage: QuestionStage,
-    pub awaited_plume: Option<String>,
+    pub awaited_context: Option<String>,
     pub statement: StatementDto,
     pub turns: Vec<TurnDto>,
 }
@@ -488,9 +487,9 @@ fn turn_dto(turn: &Turn, is_first: bool, now: UnixMillis) -> TurnDto {
 
 fn question_dto(asked: &AskedQuestion, now: UnixMillis) -> QuestionDto {
     let question = &asked.question;
-    let (stage, awaited_plume) = match question.stage() {
+    let (stage, awaited_context) = match question.stage() {
         Stage::AwaitsPerson => (QuestionStage::AwaitsPerson, None),
-        Stage::AwaitsPlume { .. } => (QuestionStage::AwaitsPlume, Some(asked.awaited_plume())),
+        Stage::AwaitsPlume { .. } => (QuestionStage::AwaitsPlume, Some(asked.awaited_context())),
         Stage::Settled(_) => (QuestionStage::Settled, None),
     };
     let turns = question.turns().enumerate();
@@ -499,10 +498,9 @@ fn question_dto(asked: &AskedQuestion, now: UnixMillis) -> QuestionDto {
         item: question.item.to_string(),
         item_title: asked.title.as_str().to_owned(),
         outcome: asked.outcome.as_ref().map(ToString::to_string),
-        plume: question.asked_by().to_string(),
         age: format!("{} ago", age_label(now, question.opening.at)),
         stage,
-        awaited_plume,
+        awaited_context,
         statement: statement_dto(question.statement()),
         turns: turns
             .map(|(number, turn)| turn_dto(&turn, number == 0, now))
@@ -1622,7 +1620,7 @@ pub struct ItemDto {
     pub withdrawn: Option<WithdrawnDto>,
     pub can_change: bool,
     pub can_delete: bool,
-    pub held_by: Option<String>,
+    pub is_held: bool,
     pub current: EditInput,
     pub sections: Vec<SectionDto>,
     pub repo: Option<String>,
@@ -1969,9 +1967,8 @@ fn claim_section(detail: &ItemDetail) -> Option<SectionDto> {
         | CardState::Claimed { .. }
         | CardState::Done { .. } => None,
     };
-    let holder = detail.card.holder().map(|plume| row("held by", plume));
     let craft = detail.card.craft().map(|craft| row("worked with", craft));
-    section("Claim", vec![holder, craft, failed])
+    section("Claim", vec![craft, failed])
 }
 
 fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
@@ -1991,9 +1988,8 @@ fn questions_section(detail: &ItemDetail) -> Option<SectionDto> {
         let asked = row(
             question.id.as_str(),
             format!(
-                "{}, asked by {} {}",
+                "{}, asked {}",
                 question.statement().question,
-                question.asked_by(),
                 ago(detail.now, question.opening.at)
             ),
         );
@@ -2165,16 +2161,10 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         }),
         can_change: card.can_change(),
         can_delete: card.can_delete(),
-        held_by: match (&card.state, &card.withdrawn) {
-            (CardState::Claimed { plume, .. }, None) => Some(plume.to_string()),
-            (
-                CardState::Claimed { .. }
-                | CardState::Open
-                | CardState::Waiting(_)
-                | CardState::Done { .. },
-                _,
-            ) => None,
-        },
+        is_held: matches!(
+            (&card.state, &card.withdrawn),
+            (CardState::Claimed { .. }, None)
+        ),
         current: EditInput {
             outcome: detail.brief.outcome.as_ref().map(ToString::to_string),
             checks: Some(joined_lines(&detail.brief.checks)),

@@ -28,7 +28,7 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis, more: bool) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    format!("      waits on a person, asked {ago} ago: {line}\n")
+    format!("      waits for your answer, asked {ago} ago: {line}\n")
 }
 
 fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
@@ -217,7 +217,7 @@ mod tests {
         assert!(text.contains("heron on Token rotation, "));
         assert!(text.contains("heron on Side rail"));
         assert!(text.contains(
-            "waits on a person, asked 1 min ago: Should tokens rotate at midnight, or a day after they were made?\n"
+            "waits for your answer, asked 1 min ago: Should tokens rotate at midnight, or a day after they were made?\n"
         ));
         assert!(!text.contains("choices"));
     }

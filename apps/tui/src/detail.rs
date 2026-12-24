@@ -170,9 +170,8 @@ pub fn item_text(item: &ItemDetail) -> String {
             "Questions",
             questions.iter().flat_map(|question| {
                 let asked = format!(
-                    "  {}, {} asked {} ago\n",
+                    "  {}, asked {} ago\n",
                     question.id,
-                    question.asked_by(),
                     age_label(*now, question.opening.at)
                 );
                 std::iter::once(Some(asked)).chain(question_rows(question, *now))

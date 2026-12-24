@@ -52,7 +52,7 @@ void main() {
     expect(find.text('Done in the last day'), findsOneWidget);
     expect(find.text('Waiting on a design decision'), findsNothing);
     expect(find.text('token-rotation'), findsOneWidget);
-    expect(find.text('ethan-tawny'), findsOneWidget);
+    expect(find.text('in progress with claude opus (high)'), findsOneWidget);
     expect(find.text('Checks token-rotation'), findsOneWidget);
     expect(find.text('unclaimed'), findsOneWidget);
     expect(mark, findsNothing);
@@ -136,7 +136,7 @@ void main() {
       ),
     );
 
-    expect(find.text('ethan-tawny using claude opus (high)'), findsOneWidget);
+    expect(find.text('in progress with claude opus (high)'), findsOneWidget);
   });
 
   group('an item on the board', () {
@@ -328,10 +328,10 @@ void main() {
           title: 'Rotate plume tokens daily',
           kind: CardKind.work,
           level: CardLevel.standard,
-          state: 'tawny, claimed 2 min ago',
+          state: 'in progress, renewed 2 min ago',
           canChange: false,
           canDelete: false,
-          heldBy: 'tawny',
+          isHeld: true,
           current: EditInput(repo: 'plumage', giveBack: false),
           repo: 'plumage',
           reads: ['design'],
@@ -344,7 +344,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Remove design'), findsNothing);
       await moveTo(tester, 'ninox');
-      expect(find.textContaining('tawny is working on it'), findsOneWidget);
+      expect(find.textContaining('Work on it is under way'), findsOneWidget);
       await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
       await tester.pumpAndSettle();
       expect(desk.edits, isEmpty);
@@ -379,10 +379,10 @@ void main() {
           title: 'Rotate plume tokens daily',
           kind: CardKind.work,
           level: CardLevel.standard,
-          state: 'tawny, claimed 2 min ago',
+          state: 'in progress, renewed 2 min ago',
           canChange: false,
           canDelete: false,
-          heldBy: 'tawny',
+          isHeld: true,
           current: EditInput(repo: 'plumage', giveBack: false),
           repo: 'plumage',
           reads: ['design'],
