@@ -56,7 +56,7 @@ mod brain {
                 vec![Tag::parse(tag).unwrap()]
             },
             links: Vec::new(),
-            confirmed_by: commit("a"),
+            confirmed_by: Some(commit("a")),
         }
     }
 
@@ -424,7 +424,7 @@ mod brain {
         }));
 
         let confirmed = block_on(writer.confirm(&page, commit("b"), author())).unwrap();
-        assert!(!confirmed.entry.stale && confirmed.entry.confirmed_by == commit("b"));
+        assert!(!confirmed.entry.stale && confirmed.entry.confirmed_by == Some(commit("b")));
 
         let retired = block_on(writer.retire(&page, commit("c"), author())).unwrap();
         assert!(retired.entry.retired && !retired.entry.stale);

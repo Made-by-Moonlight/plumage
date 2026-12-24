@@ -168,7 +168,11 @@ fn brain_entry(entry: &BrainEntry) -> pb::BrainEntry {
         paths: texts(&entry.paths),
         tags: texts(&entry.tags),
         links: texts(&entry.links),
-        confirmed_by: entry.confirmed_by.to_string(),
+        confirmed_by: entry
+            .confirmed_by
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
         stale: entry.stale,
         over_limit: entry.over_limit,
         retired: entry.retired,
@@ -286,7 +290,7 @@ fn parse_draft(draft: Option<&pb::EntryDraft>, reader: &mut Reader) -> Option<En
     let paths = reader.many("draft.paths", &raw.paths, Line::parse);
     let tags = reader.many("draft.tags", &raw.tags, Tag::parse);
     let links = reader.many("draft.links", &raw.links, Line::parse);
-    let confirmed_by = reader.one("draft.confirmed_by", CommitId::parse(&raw.confirmed_by));
+    let confirmed_by = reader.optional("draft.confirmed_by", &raw.confirmed_by, CommitId::parse);
     Some(EntryDraft {
         kind: kind?,
         text: text?,
@@ -294,7 +298,7 @@ fn parse_draft(draft: Option<&pb::EntryDraft>, reader: &mut Reader) -> Option<En
         paths,
         tags,
         links,
-        confirmed_by: confirmed_by?,
+        confirmed_by,
     })
 }
 
@@ -306,7 +310,7 @@ fn parse_base(base: Option<&pb::BrainEntry>, reader: &mut Reader) -> Option<Entr
     let paths = reader.many("base.paths", &raw.paths, Line::parse);
     let tags = reader.many("base.tags", &raw.tags, Tag::parse);
     let links = reader.many("base.links", &raw.links, Line::parse);
-    let confirmed_by = reader.one("base.confirmed_by", CommitId::parse(&raw.confirmed_by));
+    let confirmed_by = reader.optional("base.confirmed_by", &raw.confirmed_by, CommitId::parse);
     Some(Entry {
         kind: kind?,
         text: text?,
@@ -314,7 +318,7 @@ fn parse_base(base: Option<&pb::BrainEntry>, reader: &mut Reader) -> Option<Entr
         paths,
         tags,
         links,
-        confirmed_by: confirmed_by?,
+        confirmed_by,
         stale: raw.stale,
         over_limit: raw.over_limit,
         retired: raw.retired,

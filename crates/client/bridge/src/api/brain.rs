@@ -244,7 +244,11 @@ fn entry_dto(view: &BrainView, entry: &BrainEntry) -> BrainEntryDto {
                 held: view.entry(link).is_some(),
             })
             .collect(),
-        confirmed_at: entry.confirmed_at.to_string().chars().take(7).collect(),
+        confirmed_at: entry
+            .confirmed_at
+            .as_ref()
+            .map(|commit| commit.to_string().chars().take(7).collect())
+            .unwrap_or_default(),
         stale: entry.stale,
         flag: entry
             .over_limit

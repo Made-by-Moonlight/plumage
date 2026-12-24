@@ -23,7 +23,7 @@ pub struct Entry {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
     pub stale: bool,
     pub over_limit: bool,
     pub retired: bool,
@@ -80,7 +80,7 @@ impl Entry {
 
     #[must_use]
     pub fn confirm(mut self, commit: CommitId) -> Self {
-        self.confirmed_by = commit;
+        self.confirmed_by = Some(commit);
         self.stale = false;
         self.retired = false;
         self
@@ -88,7 +88,7 @@ impl Entry {
 
     #[must_use]
     pub fn retire(mut self, commit: CommitId) -> Self {
-        self.confirmed_by = commit;
+        self.confirmed_by = Some(commit);
         self.stale = false;
         self.retired = true;
         self
@@ -193,7 +193,7 @@ mod tests {
             paths: vec![Line::parse("crates/backend").unwrap()],
             tags: vec![Tag::parse("auth").unwrap()],
             links: vec![Line::parse("decision-1").unwrap()],
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
         }
     }
 
@@ -300,11 +300,11 @@ mod tests {
 
         let confirmed = stale.clone().confirm(new_commit.clone());
         assert!(!confirmed.stale && !confirmed.retired);
-        assert_eq!(confirmed.confirmed_by, new_commit);
+        assert_eq!(confirmed.confirmed_by, Some(new_commit.clone()));
 
         let retired = stale.retire(new_commit.clone());
         assert!(!retired.stale && retired.retired);
-        assert_eq!(retired.confirmed_by, new_commit);
+        assert_eq!(retired.confirmed_by, Some(new_commit));
         assert!(!retired.after_merge(&merged).stale);
     }
 

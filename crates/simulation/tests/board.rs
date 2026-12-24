@@ -1645,7 +1645,7 @@ mod board {
             paths: Vec::new(),
             tags: Vec::new(),
             links: Vec::new(),
-            confirmed_by: commit("aa"),
+            confirmed_by: Some(commit("aa")),
         };
         match reason {
             InBrain::Unavailable => {

@@ -2100,7 +2100,7 @@ impl BrainApi for FakeBoardApi {
         let Some(existing) = state.brain.get_mut(name) else {
             return Err(BrainApiError::NotFound(name.clone()));
         };
-        existing.confirmed_by = commit.clone();
+        existing.confirmed_by = Some(commit.clone());
         existing.stale = false;
         existing.retired = false;
         Ok(BrainWriteOutcome {
@@ -2123,7 +2123,7 @@ impl BrainApi for FakeBoardApi {
         let Some(existing) = state.brain.get_mut(name) else {
             return Err(BrainApiError::NotFound(name.clone()));
         };
-        existing.confirmed_by = commit.clone();
+        existing.confirmed_by = Some(commit.clone());
         existing.stale = false;
         existing.retired = true;
         Ok(BrainWriteOutcome {

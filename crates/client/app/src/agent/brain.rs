@@ -103,7 +103,7 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
             paths: learn.paths,
             tags: learn.tags,
             links: learn.links,
-            confirmed_by: commit,
+            confirmed_by: Some(commit),
         };
         let base = self.seen_entries.get(&learn.name).cloned();
         let author = self.brain_author(item);
