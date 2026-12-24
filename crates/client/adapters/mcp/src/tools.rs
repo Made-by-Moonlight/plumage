@@ -798,7 +798,7 @@ fn split_tool() -> Tool {
                 PARTS,
                 "The work items to split into, in the order to do them. Each has a `name`, a \
                  `title`, an `outcome`, and may have `why`, `checks`, `paths`, `out_of_scope`, \
-                 `needs`, `repo`, `reads` and `tags`.",
+                 `needs`, `repo`, `reads` and `tags`. Without a `repo` it is about yours.",
             ),
             ("done", "What is finished so far."),
         ],

@@ -5,8 +5,8 @@ mod split {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AddItem, AddItemError, ClaimItem, GetItem, NewItem, ReportChecks, Split, SplitItem,
-        SplitItemError, Submission, SubmitItem, SuggestItem,
+        AddItem, AddItemError, Change, ClaimItem, GetItem, ItemStore, NewItem, ReportChecks, Split,
+        SplitItem, SplitItemError, Submission, SubmitItem, SuggestItem,
     };
     use plumage_backend_domain::{
         Brief, CheckRuns, DefaultChecks, Item, ItemState, Lease, Links, ProgressNote, Task,
@@ -214,6 +214,34 @@ mod split {
             Err(SplitItemError::MissingChecks(missing)) if missing == name("two")
         ));
         world.nothing_changed("big", &["one", "two"]);
+    }
+
+    #[test]
+    fn a_part_is_about_the_repo_of_its_item_and_as_urgent() {
+        let world = World::holding("big");
+        let own = RepoName::parse("plumage").unwrap();
+        let other = RepoName::parse("plumage-design").unwrap();
+        let stored = block_on(world.store.list()).unwrap().remove(0);
+        let mut big = stored.item.clone();
+        big.priority = true;
+        big.brief.repo = Some(own.clone());
+        block_on(world.store.apply(&[Change::to(big, Some(stored.revision))])).unwrap();
+        let elsewhere = NewItem {
+            brief: Brief {
+                repo: Some(other.clone()),
+                ..brief(true)
+            },
+            ..part("two")
+        };
+
+        world
+            .split("big", "tawny", vec![part("one"), elsewhere])
+            .unwrap();
+
+        let one = world.item("one").unwrap();
+        assert_eq!(one.brief.repo, Some(own));
+        assert!(one.priority);
+        assert_eq!(world.item("two").unwrap().brief.repo, Some(other));
     }
 
     #[test]
