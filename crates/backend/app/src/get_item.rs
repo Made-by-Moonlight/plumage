@@ -94,7 +94,7 @@ impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, 
             .map_err(unavailable)?
             .ok_or(GetItemError::NotFound)?;
         let decision = match &detail.item.links.decided_in {
-            Some(id) => self.decision(id).await?,
+            Some(id) => self.decision(id, name).await?,
             None => None,
         };
         let mut waits_on_withdrawn = Vec::new();
@@ -157,7 +157,11 @@ impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, 
 
 impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
     /// The decision as it is worded now, in the design thread or the piece of work that recorded it.
-    async fn decision(&self, id: &DecisionId) -> Result<Option<Decision>, GetItemError> {
+    async fn decision(
+        &self,
+        id: &DecisionId,
+        name: &ItemName,
+    ) -> Result<Option<Decision>, GetItemError> {
         let in_thread = self
             .store
             .thread(id.thread())
@@ -168,15 +172,20 @@ impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, 
             return Ok(in_thread);
         }
         let work = WorkId::from_thread(id.thread());
+        let mut first = None;
         for project in ChatStore::projects(self.store).await.map_err(unavailable)? {
             let ideas = work_ideas(self.store, &project.id, &work)
                 .await
                 .map_err(unavailable)?;
-            if let Some(found) = ideas.decision(id) {
+            let Some(found) = ideas.decision(id) else {
+                continue;
+            };
+            if ideas.sent.iter().any(|sent| &sent.draft.name == name) {
                 return Ok(Some(found.clone()));
             }
+            first.get_or_insert_with(|| found.clone());
         }
-        Ok(None)
+        Ok(first)
     }
 }
 

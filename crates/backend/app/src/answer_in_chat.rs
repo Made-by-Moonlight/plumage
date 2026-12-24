@@ -2,7 +2,9 @@ use plumage_backend_domain::{
     AnswerError, ChatProposed, FilingError, ProposeError, answered_wait, filed_under, own_hold,
     propose,
 };
-use plumage_kernel::{ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId};
+use plumage_kernel::{
+    ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId, WorkIdeas,
+};
 
 use crate::draft_work::on_board;
 use crate::{
@@ -56,6 +58,10 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
     ) -> Result<ChatMessage, AnswerInChatError> {
         let stored = self.find(project, work).await?;
         own_hold(&stored, plume).map_err(answer_refused)?;
+        if let (Some(filing), Some(proposed)) = (filing, proposed) {
+            self.check_proposal(plume, project, work, filing, proposed)
+                .await?;
+        }
         let work = &match filing {
             Some(filing) => self.file(plume, project, work, filing).await?,
             None => work.clone(),
@@ -91,6 +97,26 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             }
         }
         Err(AnswerInChatError::Contended)
+    }
+
+    async fn check_proposal(
+        &self,
+        plume: &PlumeName,
+        project: &ProjectId,
+        unfiled: &WorkId,
+        filing: &ChatFiling,
+        proposed: &ChatProposed,
+    ) -> Result<(), AnswerInChatError> {
+        let ideas = match filing {
+            ChatFiling::Into(target) => work_ideas(self.store, project, target)
+                .await
+                .map_err(unreadable)?,
+            ChatFiling::New(_) => WorkIdeas::none(unfiled),
+        };
+        let board = on_board(self.store).await.map_err(unreadable)?;
+        propose(&ideas, plume, self.clock.now(), proposed, &board)
+            .map_err(AnswerInChatError::BadProposal)?;
+        Ok(())
     }
 
     async fn keep_proposal(
