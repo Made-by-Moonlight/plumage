@@ -13,7 +13,9 @@ use plumage_backend_app::{
     ReportStatusError, ReportUsageError, RequestContextError, SaveProgressError, SetPriceError,
     SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
-use plumage_backend_app::{ReadProjectError, RemoveProjectError, SayInProjectError};
+use plumage_backend_app::{
+    ListProjectsError, ReadProjectError, RemoveProjectError, SayInProjectError, StartProjectError,
+};
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
 use tonic::{Code, Status};
@@ -748,6 +750,18 @@ pub fn read_project(error: &ReadProjectError) -> Status {
     }
 }
 
+pub fn list_projects(error: &ListProjectsError) -> Status {
+    match error {
+        ListProjectsError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn start_project(error: &StartProjectError) -> Status {
+    match error {
+        StartProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
 pub fn say_in_project(error: &SayInProjectError) -> Status {
     let message = error.to_string();
     match error {
@@ -764,6 +778,9 @@ pub fn remove_project(error: &RemoveProjectError) -> Status {
         RemoveProjectError::UnknownWork => no_work(message),
         RemoveProjectError::Unnameable(_) | RemoveProjectError::Unwordable(_) => {
             status(Code::FailedPrecondition, ErrorReason::InvalidField, message)
+        }
+        RemoveProjectError::NothingMerged => {
+            status(Code::FailedPrecondition, ErrorReason::BrainNoRepo, message)
         }
         RemoveProjectError::Brain(error) => write_brain(error),
         RemoveProjectError::Unavailable(fault) => unavailable(fault),

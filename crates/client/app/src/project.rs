@@ -2,11 +2,8 @@ use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    ChatMessage, CommitId, Fault, PlumeName, Project, ProjectId, Prose, RepoName, UnixMillis, Work,
-    WorkId,
+    ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
 };
-
-use crate::BrainAuthor;
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,12 +23,20 @@ pub struct ProjectView {
     pub messages: Vec<ChatMessage>,
 }
 
-/// Where and as whom what a removal keeps is written to the brain.
+/// A project with the work of it that is not done.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keeping {
-    pub repo: RepoName,
-    pub commit: CommitId,
-    pub author: BrainAuthor,
+pub struct ProjectOpen {
+    pub project: Project,
+    /// In the order the work was added.
+    pub open: Vec<OpenWork>,
+}
+
+/// Every project with its open work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectList {
+    pub now: UnixMillis,
+    /// Ordered by id.
+    pub projects: Vec<ProjectOpen>,
 }
 
 /// Every answer the project part of the server can give, named by its `ErrorReason`.
@@ -43,7 +48,9 @@ pub enum ProjectApiError {
     UnknownWork,
     #[error("the server rejected {}", .0.join(", "))]
     InvalidFields(Vec<String>),
-    #[error("the brain refused what the removal keeps; nothing was removed")]
+    #[error(
+        "the brain refused what the removal keeps, or has no repo with merged work to keep it under; nothing was removed"
+    )]
     BrainRefused,
     #[error("the server cannot reach its board")]
     BoardUnavailable,
@@ -74,18 +81,26 @@ pub trait ProjectApi: Send + Sync {
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
-    /// Removes the work with its messages once a summary of it is in the brain.
+    /// Every project with its open work and the questions waiting on a person for it.
+    fn list_projects(&self) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send;
+
+    /// Starts a project; its id is made from the title.
+    fn start_project(
+        &self,
+        title: &Title,
+    ) -> impl Future<Output = Result<Project, ProjectApiError>> + Send;
+
+    /// Removes the work with its messages once a summary of it is in the brain. The server chooses
+    /// where and as whom that is written.
     fn remove_work(
         &self,
         project: &ProjectId,
         work: &WorkId,
-        keeping: &Keeping,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// Removes the project once its decisions and a summary of it are in the brain.
     fn remove_project(
         &self,
         project: &ProjectId,
-        keeping: &Keeping,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 }

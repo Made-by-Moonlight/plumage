@@ -1,23 +1,11 @@
 use std::process::ExitCode;
 
-use plumage_client_app::{BrainAuthor, Keeping, OpenWork, ProjectApi, ProjectView, age_label};
-use plumage_kernel::{ChatMessage, UnixMillis, WorkState};
+use plumage_client_app::{OpenWork, ProjectApi, ProjectList, ProjectView, age_label};
+use plumage_kernel::{ChatMessage, Title, UnixMillis, WorkState};
 
+use crate::ProjectCommand;
 use crate::commands::{named, print, say};
 use crate::markdown::plain;
-use crate::{KeepingArgs, ProjectCommand};
-
-fn keeping(args: KeepingArgs) -> Keeping {
-    Keeping {
-        repo: args.repo,
-        commit: args.commit,
-        author: BrainAuthor {
-            plume: named(args.person),
-            item: args.item,
-            model: args.model,
-        },
-    }
-}
 
 fn open_text(open: &OpenWork, now: UnixMillis) -> String {
     let state = match open.work.state {
@@ -77,8 +65,39 @@ fn view_text(view: &ProjectView) -> String {
     text
 }
 
+fn list_text(list: &ProjectList) -> String {
+    let mut text = String::new();
+    for listed in &list.projects {
+        text.push_str(listed.project.title.as_str());
+        text.push_str(" (");
+        text.push_str(listed.project.id.as_str());
+        text.push_str(")\n");
+        if listed.open.is_empty() {
+            text.push_str("  no open work\n");
+        }
+        for open in &listed.open {
+            text.push_str(&open_text(open, list.now));
+        }
+    }
+    if text.is_empty() {
+        text.push_str("no projects\n");
+    }
+    text
+}
+
 pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
     match command {
+        ProjectCommand::Projects => print(api.list_projects().await.map(|list| list_text(&list))),
+        ProjectCommand::StartProject { title } => match Title::parse(&title) {
+            Ok(title) => say(api
+                .start_project(&title)
+                .await
+                .map(|started| format!("started {}", started.id))),
+            Err(error) => {
+                eprintln!("plumage: title: {error}");
+                ExitCode::FAILURE
+            }
+        },
         ProjectCommand::Project { project, work } => print(
             api.read_project(&project, work.as_ref())
                 .await
@@ -95,19 +114,12 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
         }
-        ProjectCommand::RemoveWork {
-            project,
-            work,
-            keeping: args,
-        } => {
-            let removed = api.remove_work(&project, &work, &keeping(args)).await;
+        ProjectCommand::RemoveWork { project, work } => {
+            let removed = api.remove_work(&project, &work).await;
             say(removed.map(|()| format!("removed {work} from {project}")))
         }
-        ProjectCommand::RemoveProject {
-            project,
-            keeping: args,
-        } => {
-            let removed = api.remove_project(&project, &keeping(args)).await;
+        ProjectCommand::RemoveProject { project } => {
+            let removed = api.remove_project(&project).await;
             say(removed.map(|()| format!("removed {project}")))
         }
     }

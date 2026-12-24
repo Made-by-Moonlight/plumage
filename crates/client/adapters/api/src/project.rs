@@ -1,4 +1,6 @@
-use plumage_client_app::{Keeping, OpenWork, ProjectApi, ProjectApiError, ProjectView};
+use plumage_client_app::{
+    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+};
 use plumage_kernel::{
     ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
     WorkState,
@@ -73,14 +75,22 @@ fn view(sent: &pb::ReadProjectResponse) -> Result<ProjectView, WireError> {
     })
 }
 
-fn keeping(keeping: &Keeping) -> pb::Keeping {
-    pb::Keeping {
-        repo: keeping.repo.to_string(),
-        commit: keeping.commit.to_string(),
-        plume: keeping.author.plume.to_string(),
-        item: keeping.author.item.to_string(),
-        model: keeping.author.model.to_string(),
-    }
+fn project_open(sent: &pb::ProjectOpen) -> Result<ProjectOpen, WireError> {
+    Ok(ProjectOpen {
+        project: project(sent.project.as_ref().ok_or(WireError::MissingProject)?)?,
+        open: sent.open.iter().map(open_work).collect::<Result<_, _>>()?,
+    })
+}
+
+fn list(sent: &pb::ListProjectsResponse) -> Result<ProjectList, WireError> {
+    Ok(ProjectList {
+        now: UnixMillis::new(sent.now_ms),
+        projects: sent
+            .projects
+            .iter()
+            .map(project_open)
+            .collect::<Result<_, _>>()?,
+    })
 }
 
 impl ProjectApi for GrpcBoardApi {
@@ -129,34 +139,52 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(unreadable)
     }
 
-    async fn remove_work(
-        &self,
-        project: &ProjectId,
-        work: &WorkId,
-        kept: &Keeping,
-    ) -> Result<(), ProjectApiError> {
+    async fn list_projects(&self) -> Result<ProjectList, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .list_projects(pb::ListProjectsRequest {})
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        list(&response).map_err(unreadable)
+    }
+
+    async fn start_project(&self, title: &Title) -> Result<Project, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .start_project(pb::StartProjectRequest {
+                title: title.as_str().to_owned(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .project
+            .as_ref()
+            .ok_or(WireError::MissingProject)
+            .and_then(project)
+            .map_err(unreadable)
+    }
+
+    async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ProjectApiError> {
         self.project
             .clone()
             .remove_work(pb::RemoveWorkRequest {
                 project: project.to_string(),
                 work: work.to_string(),
-                keeping: Some(keeping(kept)),
             })
             .await
             .map_err(into_project_error)?;
         Ok(())
     }
 
-    async fn remove_project(
-        &self,
-        project: &ProjectId,
-        kept: &Keeping,
-    ) -> Result<(), ProjectApiError> {
+    async fn remove_project(&self, project: &ProjectId) -> Result<(), ProjectApiError> {
         self.project
             .clone()
             .remove_project(pb::RemoveProjectRequest {
                 project: project.to_string(),
-                keeping: Some(keeping(kept)),
             })
             .await
             .map_err(into_project_error)?;

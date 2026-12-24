@@ -94,6 +94,8 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ItemDto> item({required String name});
 
+  Future<List<ProjectSummaryDto>> listProjects();
+
   Future<BoardDto> load();
 
   Future<String> openBigPicture();
@@ -111,16 +113,9 @@ abstract class BoardClient implements RustOpaqueInterface {
     required RulingInput ruling,
   });
 
-  Future<void> removeProject({
-    required String project,
-    required KeepingDto keeping,
-  });
+  Future<void> removeProject({required String project});
 
-  Future<void> removeWork({
-    required String project,
-    required String work,
-    required KeepingDto keeping,
-  });
+  Future<void> removeWork({required String project, required String work});
 
   Future<void> renameThread({required String thread, required String title});
 
@@ -145,6 +140,8 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<PriceDto> setPrice({required PriceInput input});
 
   Future<void> startPlumage();
+
+  Future<ProjectSummaryDto> startProject({required String title});
 
   Future<String> startThread({
     required String first,
