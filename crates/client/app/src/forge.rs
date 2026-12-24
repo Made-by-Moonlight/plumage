@@ -30,6 +30,16 @@ pub enum CiState {
     Failed,
 }
 
+/// One failed check of a commit, as the forge reported it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedCheck {
+    pub job: String,
+    /// The step that failed, where the forge says which.
+    pub step: Option<String>,
+    /// The last lines of the log, as the forge printed them. Empty where it keeps no log.
+    pub log_tail: Vec<String>,
+}
+
 /// A pull request could not be found or opened.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenPullRequestError {
@@ -109,6 +119,14 @@ pub trait Forge: Send + Sync {
         repo: &RepoSource,
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send;
+
+    /// The failed checks of exactly this commit, each with its failed step and the end of its log.
+    /// The log is whatever the forge printed, with the secrets it masked still masked.
+    fn failures_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send;
 
     /// Runs the failed checks of exactly this commit again, for a failure that may be a flake.
     fn rerun_failed(
