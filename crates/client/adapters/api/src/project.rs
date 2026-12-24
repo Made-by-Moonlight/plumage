@@ -44,6 +44,7 @@ fn work(sent: &pb::Work) -> Result<Work, WireError> {
         state,
         waiting: given(&sent.waiting, |raw| question_id("work.waiting", raw))?,
         archived: sent.archived,
+        awaited: None,
     })
 }
 

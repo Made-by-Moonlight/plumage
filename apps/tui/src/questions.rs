@@ -1,5 +1,5 @@
 use plumage_client_app::{AskedQuestion, QuestionsView, age_label};
-use plumage_kernel::{Question, Statement, Step, UnixMillis};
+use plumage_kernel::{Question, Stage, Statement, Step, UnixMillis};
 
 use crate::detail::{row, rows};
 use crate::markdown::plain;
@@ -20,15 +20,15 @@ fn statement_rows(statement: &Statement) -> [Option<String>; 4] {
 pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>> {
     let mut all = Vec::from(statement_rows(&question.opening.statement));
     for turn in &question.later {
-        let (by, ago) = (&turn.by, age_label(now, turn.at));
-        let said = |did: &str| Some(format!("  {by} {did} {ago} ago\n"));
+        let ago = age_label(now, turn.at);
+        let said = |did: &str| Some(format!("  {did} {ago} ago\n"));
         match &turn.step {
             Step::Stated(statement) => {
-                all.push(said("explained"));
+                all.push(said("explained again"));
                 all.extend(statement_rows(statement));
             }
             Step::MoreWanted(missing) => {
-                all.push(said("wanted more context"));
+                all.push(said("more context was wanted"));
                 let missing = missing.as_ref().map(|missing| plain(missing.as_str()));
                 all.push(row("missing", missing.as_ref()));
             }
@@ -37,12 +37,20 @@ pub fn question_rows(question: &Question, now: UnixMillis) -> Vec<Option<String>
                 all.push(row("answer", Some(&plain(answer.as_str()))));
             }
             Step::Withdrawn(reason) => {
-                all.push(said("withdrew it"));
+                all.push(said("withdrawn"));
                 all.push(row("why", Some(&plain(reason.as_str()))));
             }
         }
     }
     all
+}
+
+pub fn needs(question: &Question) -> &'static str {
+    match question.stage() {
+        Stage::AwaitsPerson => "waits for your answer",
+        Stage::AwaitsPlume { .. } => "waits for more context, nothing for you to do yet",
+        Stage::Settled(_) => "settled",
+    }
 }
 
 fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
@@ -55,9 +63,10 @@ fn asked_text(asked: &AskedQuestion, now: UnixMillis) -> String {
     .chain(question_rows(question, now));
     let rows: String = rows.flatten().collect();
     format!(
-        "\n{}  {} asked {} ago\n{rows}",
+        "\n{}: {}, {}, asked {} ago\n{rows}",
+        asked.title.as_str(),
         question.id,
-        question.asked_by(),
+        needs(question),
         age_label(now, question.opening.at),
     )
 }
@@ -72,7 +81,7 @@ pub fn questions_text(view: &QuestionsView) -> String {
         text.push_str(&asked_text(asked, view.now));
     }
     for asked in &view.unclear {
-        text.extend(["\n", &asked.awaited_plume(), "\n"]);
+        text.extend(["\n", &asked.awaited_context(), "\n"]);
         text.push_str(&asked_text(asked, view.now));
     }
     if !view.settled.is_empty() {

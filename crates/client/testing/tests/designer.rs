@@ -734,7 +734,7 @@ mod designer {
         let AgentAnswer { text, failed } = block_on(session.answer(AgentCall::Whoami));
         assert!(!failed);
         for said in [
-            "Open question work-q1, asked by finch about work \"Fix the login\"",
+            "Open question work-q1 about the feature \"Fix the login\"",
             "Keep the old login page?",
             "src/login.rs serves both pages.",
             "Choice: Drop it",
@@ -784,7 +784,7 @@ mod designer {
             answer: answer.clone(),
         }));
         assert!(!failed, "{text}");
-        assert!(text.contains("Recorded as the answer to work-q1, finch's question about work"));
+        assert!(text.contains("Recorded as the answer to the question about \"Fix the login\""));
         let work = block_on(board.detail(&ItemName::parse("work").unwrap())).unwrap();
         assert_eq!(work.card.state, CardState::Open);
         let answered = work.questions.last().unwrap();

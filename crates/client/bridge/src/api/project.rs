@@ -47,7 +47,6 @@ pub struct WorkDto {
 
 pub struct WaitingDto {
     pub question_id: String,
-    pub by: String,
     pub statement: StatementDto,
 }
 
@@ -79,7 +78,6 @@ fn work_dto(open: &OpenWork) -> WorkDto {
         archived: open.work.archived,
         waiting: open.asked.as_ref().map(|asked| WaitingDto {
             question_id: asked.question.id.to_string(),
-            by: asked.question.asked_by().to_string(),
             statement: statement_dto(asked.question.statement()),
         }),
     }

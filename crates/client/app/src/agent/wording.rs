@@ -2,7 +2,9 @@ use std::error::Error;
 use std::fmt;
 use std::path::PathBuf;
 
-use plumage_client_domain::{Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label};
+use plumage_client_domain::{
+    AskedQuestion, Brief, CheckRun, Checked, ItemDetail, ProgressEntry, age_label,
+};
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, CheckCommand, CommitId, Decision,
     EntryKind, EntryName, FeatureItemState, FeatureSummary, ItemName, Line, PlumeName, Proposal,
@@ -699,16 +701,13 @@ fn filing_refused(error: &WriteReplyError) -> String {
     }
 }
 
-fn answer_recorded(question: &Question) -> String {
+fn answer_recorded(recorded: &AskedQuestion) -> String {
     format!(
-        "Recorded as the answer to {}, {}'s question about {}. The plume carries on with it. Say \
-         so in your reply, in words like \"Recorded as the answer to {}'s question about …\", and \
-         if you answered it yourself, say what settles it and where that is written, so the \
+        "Recorded as the answer to the question about \"{0}\". Its work carries on. Say so in \
+         your reply, in words like \"Recorded as the answer to the question about \"{0}\"\", \
+         and if you answered it yourself, say what settles it and where that is written, so the \
          person can correct it. Then call `reply`.",
-        question.id,
-        question.asked_by(),
-        question.item,
-        question.asked_by(),
+        recorded.title.as_str(),
     )
 }
 
@@ -795,7 +794,7 @@ const QUESTIONS: &str = "Plumes asked the open questions below about this thread
      each waits for an answer here. The person answers in the thread in their own words, without \
      saying which question they mean. Work out whether what they wrote answers one of them. Once an \
      answer is settled, call `answer_question` with the question's id and the answer, then say in \
-     your reply \"Recorded as the answer to <plume>'s question about …\". While the person is \
+     your reply \"Recorded as the answer to the question about <feature title>\". While the person is \
      still talking a question over, record nothing. If you cannot tell which question they \
      answered, or whether they settled it, ask them in your reply instead of guessing. You may \
      answer a question yourself when this thread's decisions, the design documents or the repo \
@@ -815,10 +814,8 @@ fn open_questions(content: &mut Content, job: &DesignJob) {
             Stage::Settled(_) => "is settled".to_owned(),
         };
         content.line(format_args!(
-            "Open question {}, asked by {} about {} \"{}\"; it {waits}:",
+            "Open question {} about the feature \"{}\"; it {waits}:",
             question.id,
-            question.asked_by(),
-            question.item,
             asked.title.as_str(),
         ));
         content.field("Item's outcome", asked.outcome.as_ref());

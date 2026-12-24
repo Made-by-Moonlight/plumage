@@ -7,6 +7,7 @@ CardDto _card(
   List<String> tags = const ['auth'],
 }) => CardDto(
   name: name,
+  title: name,
   subtitle: name,
   kind: CardKind.work,
   level: CardLevel.standard,

@@ -13,7 +13,7 @@ use plumage_kernel::{
 use crate::commands::{named, print, say};
 use crate::detail::{row, rows};
 use crate::markdown::plain;
-use crate::questions::question_rows;
+use crate::questions::{needs, question_rows};
 use crate::{DesignCommand, DraftArgs, RulingArgs};
 
 const HOW: &str = "Print one with `plumage thread ID`.";
@@ -158,7 +158,9 @@ fn designing_text(designing: &Designing) -> Option<String> {
     match designing {
         Designing::Off => None,
         Designing::Ready => Some("design agent: on\n".to_owned()),
-        Designing::Writing { by } => Some(format!("design agent: {by} is writing a reply\n")),
+        Designing::Writing { .. } => {
+            Some("design agent: a designer is writing a reply\n".to_owned())
+        }
         Designing::Waiting => Some("design agent: a designer will reply soon\n".to_owned()),
         Designing::NobodyAround => Some(
             "design agent: on, but no designer plume is running, so nobody will \
@@ -175,9 +177,8 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
         Some(handled) => format!("put aside by {}", handled.by),
     };
     let mut text = format!(
-        "  {} proposed by {} {} ago, {fate}\n",
+        "  {} proposed {} ago, {fate}\n",
         proposal.id,
-        proposal.by,
         age_label(now, proposal.at)
     );
     let ruling = proposal.ruling.iter();
@@ -231,8 +232,12 @@ fn proposal_text(proposal: &Proposal, now: UnixMillis) -> String {
 
 fn message_text(message: &Message, now: UnixMillis) -> String {
     let ago = age_label(now, message.at);
-    let role = if message.designer { ", designer" } else { "" };
-    let mut text = format!("  {}{role} {ago} ago\n", message.by);
+    let speaker = if message.designer {
+        "designer"
+    } else {
+        message.by.as_str()
+    };
+    let mut text = format!("  {speaker} {ago} ago\n");
     for line in plain(message.text.as_str()).lines() {
         if !line.is_empty() {
             text.push_str("    ");
@@ -303,10 +308,9 @@ pub fn thread_text(view: &ThreadView, design: &DesignView) -> String {
     let asked = view.questions.iter().map(|asked| {
         let question = &asked.question;
         let first = format!(
-            "  {} about {}, {} asked {} ago\n",
-            question.id,
-            question.item,
-            question.asked_by(),
+            "  {}: {}, asked {} ago\n",
+            asked.title.as_str(),
+            needs(question),
             age_label(now, question.opening.at)
         );
         std::iter::once(Some(first))

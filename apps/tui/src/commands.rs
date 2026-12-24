@@ -123,12 +123,17 @@ pub fn board_text(view: &BoardView) -> String {
                     .flatten()
                     .map(|link| ["      ", link.as_str(), "\n"].concat())
                     .collect();
+                let subtitle = card.subtitle();
+                let status = if subtitle == card.title.as_str() {
+                    String::new()
+                } else {
+                    format!("      {subtitle}\n")
+                };
                 format!(
-                    "  {:<28} {:<14} {}\n      {}\n{links}",
-                    card.name.as_str(),
+                    "  {}\n      {} {}\n{status}{links}",
+                    card.title.as_str(),
                     card.hands(),
                     card.when(view.now),
-                    card.subtitle()
                 )
             });
             std::iter::once(heading).chain(cards)

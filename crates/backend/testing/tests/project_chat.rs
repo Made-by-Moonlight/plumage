@@ -117,6 +117,7 @@ mod project_chat {
             state,
             waiting: None,
             archived: false,
+            awaited: None,
         }
     }
 

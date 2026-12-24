@@ -124,6 +124,7 @@ mod project {
                     state,
                     waiting: None,
                     archived: false,
+                    awaited: None,
                 })
                 .await
                 .unwrap();

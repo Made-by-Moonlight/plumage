@@ -342,6 +342,7 @@ mod brain {
             state: WorkState::Open,
             waiting: None,
             archived: false,
+            awaited: None,
         }))
         .unwrap();
 

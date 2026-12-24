@@ -236,8 +236,8 @@ fn write_fault(error: ChatWriteError) -> RemoveProjectError {
         ChatWriteError::UnknownProject => RemoveProjectError::UnknownProject,
         ChatWriteError::UnknownWork => RemoveProjectError::UnknownWork,
         ChatWriteError::Unavailable(fault) => RemoveProjectError::Unavailable(fault),
-        ChatWriteError::AlreadyExists => {
-            RemoveProjectError::Unavailable(Fault::new(ChatWriteError::AlreadyExists))
+        error @ (ChatWriteError::AlreadyExists | ChatWriteError::Changed) => {
+            RemoveProjectError::Unavailable(Fault::new(error))
         }
     }
 }
