@@ -796,7 +796,7 @@ fn reply_refused(error: &WriteReplyError) -> String {
         WriteReplyError::Placeholder => "Your reply was not written: it says nothing. Answer the \
              person in a few plain sentences, answer first, then call `reply` again."
             .to_owned(),
-        WriteReplyError::NoSplitInChat => "In this chat you propose a `ruling` and `drafts`, and \
+        WriteReplyError::NoSplitInChat => "In this chat you propose a `decision` and `drafts`, and \
              `threads` and `repos` have no place here. Call `reply` again without them."
             .to_owned(),
         WriteReplyError::Unfiled => "Your answer was not written: the person wrote this without \
@@ -994,8 +994,9 @@ const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redun
 
 const CHAT_PROPOSE: &str = "When the person and you have agreed on something, or they ask for a \
      small, clear change, do not wait for a design thread: in the same answer put the decision in \
-     `ruling` and the work items that carry it out in `drafts`, each with an outcome that can be \
-     checked and the one `repo` it changes. Draft a small clear request at once, without asking \
+     `decision` and the work items that carry it out in `drafts`, each with an outcome that can be \
+     checked and the one `repo` it changes. A draft with no new `decision` names the one it \
+     `carries_out`. Draft a small clear request at once, without asking \
      first. A person accepts or discards what you propose: you cannot record a decision or put \
      anything on the board. Propose nothing while the matter is still open.";
 
@@ -1011,7 +1012,7 @@ fn chat_brief(job: &ChatJob) -> String {
              change there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
              in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
-             what you propose in `ruling` and `drafts` if anything. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
+             what you propose in `decision` and `drafts` if anything. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
             job.plume,
             brief.work.label.as_str(),
             brief.work.id,
@@ -1063,6 +1064,12 @@ fn chat_brief(job: &ChatJob) -> String {
         .map(|other| format!("{}: {}", other.id, other.label.as_str()))
         .collect();
     content.list("Other open work", &others);
+    let held: Vec<String> = job
+        .repos
+        .iter()
+        .map(|repo| format!("{} ({})", repo.name, repo.remote.shown()))
+        .collect();
+    content.list("Repos this roost holds", &held);
     text.push_str(&content.0);
     text
 }
@@ -1078,7 +1085,7 @@ fn unfiled_brief(job: &ChatJob) -> String {
          new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
          person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text`: \
          {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with \
-         your answer in `text`, where it goes in `file_under`, and what you propose in `ruling` and \
+         your answer in `text`, where it goes in `file_under`, and what you propose in `decision` and \
          `drafts` if anything. Then end your turn.\n\n{THREAD_CONTENT}\n\n",
         job.plume,
         job.brief.project.title.as_str(),

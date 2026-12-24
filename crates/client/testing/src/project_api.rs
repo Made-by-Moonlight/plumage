@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -102,6 +103,13 @@ impl State {
     ) -> Result<(WorkId, WorkIdeas, ChatProposal), ProjectApiError> {
         let work = WorkId::from_thread(id.thread());
         self.project(project)?;
+        let known = self
+            .work
+            .iter()
+            .any(|held| &held.project == project && held.id == work);
+        if !known {
+            return Err(ProjectApiError::UnknownWork);
+        }
         let ideas = self.ideas_of(project, &work);
         let proposal = ideas
             .proposal(id)
@@ -457,12 +465,50 @@ impl FakeProjectApi {
         if proposing.ruling.is_some() || !proposing.drafts.is_empty() {
             let mut ideas = state.ideas_of(project, work);
             let id = ideas.next_proposal();
+            let bound = ideas.next_decision();
+            let mut names = BTreeSet::new();
+            for draft in &proposing.drafts {
+                if draft.repo.is_none() {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} names no repo",
+                        draft.name
+                    )));
+                }
+                if !names.insert(draft.name.clone()) {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} appears twice",
+                        draft.name
+                    )));
+                }
+                let known = ideas
+                    .decisions
+                    .iter()
+                    .any(|decision| decision.id == draft.decision);
+                if proposing.ruling.is_none() && !known {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} carries out an unknown decision",
+                        draft.name
+                    )));
+                }
+            }
+            let drafts = proposing
+                .drafts
+                .iter()
+                .map(|draft| DraftItem {
+                    decision: if proposing.ruling.is_some() {
+                        bound.clone()
+                    } else {
+                        draft.decision.clone()
+                    },
+                    ..draft.clone()
+                })
+                .collect();
             ideas.proposals.push(ChatProposal {
                 id,
                 by: plume.clone(),
                 at,
                 ruling: proposing.ruling.clone(),
-                drafts: proposing.drafts.clone(),
+                drafts,
                 handled: None,
             });
             state.keep_ideas(project, ideas);

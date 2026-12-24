@@ -382,7 +382,7 @@ mod designer_chat {
         );
         let AgentAnswer { text, .. } = session.answer(AgentCall::Whoami).await;
         assert!(
-            text.contains("`ruling`") && text.contains("`drafts`"),
+            text.contains("`decision`") && text.contains("`drafts`"),
             "{text}"
         );
         let AgentAnswer { failed: false, .. } = session
