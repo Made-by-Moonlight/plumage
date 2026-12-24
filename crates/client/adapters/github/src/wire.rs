@@ -118,6 +118,8 @@ pub struct CheckRun {
     #[serde(default)]
     pub id: Option<u64>,
     #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
     pub details_url: Option<String>,
     pub status: String,
     #[serde(default)]
@@ -129,6 +131,33 @@ pub struct CheckRun {
 #[derive(Debug, Deserialize)]
 pub struct CheckSuite {
     pub id: u64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobDetail {
+    #[serde(default)]
+    pub steps: Vec<JobStep>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct JobStep {
+    pub name: String,
+    #[serde(default)]
+    pub conclusion: Option<String>,
+}
+
+impl JobDetail {
+    pub fn failed_step(self) -> Option<String> {
+        self.steps
+            .into_iter()
+            .find(|step| {
+                step.conclusion.as_deref().is_some_and(|conclusion| {
+                    conclusion.eq_ignore_ascii_case("failure")
+                        || conclusion.eq_ignore_ascii_case("timed_out")
+                })
+            })
+            .map(|step| step.name)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,6 +179,7 @@ impl CheckRun {
     pub fn queued() -> Self {
         Self {
             id: None,
+            name: None,
             details_url: None,
             status: "queued".to_owned(),
             conclusion: None,
@@ -169,6 +199,17 @@ impl CheckRun {
         let url = self.details_url.as_deref()?;
         let (_, after) = url.split_once("/actions/runs/")?;
         after.split('/').next()?.parse::<u64>().into_iter().next()
+    }
+
+    pub fn job(&self) -> Option<u64> {
+        let url = self.details_url.as_deref()?;
+        let (_, after) = url.split_once("/actions/runs/")?;
+        let (_, job) = after.split_once("/job/")?;
+        job.split(['/', '?'])
+            .next()?
+            .parse::<u64>()
+            .into_iter()
+            .next()
     }
 
     pub fn rerun_path(&self) -> Option<String> {

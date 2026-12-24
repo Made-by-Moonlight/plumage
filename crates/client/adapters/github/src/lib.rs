@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+    ReadCiError, RepoSource,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -17,9 +17,11 @@ use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::remote::Repository;
 use crate::wire::{
-    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, MergeResponse,
+    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
+
+const LOG_LINES: usize = 60;
 
 #[derive(Debug, Clone)]
 pub struct GithubForge {
@@ -95,6 +97,59 @@ impl GithubForge {
             }
         }
         Ok(false)
+    }
+
+    async fn failed_check(
+        &self,
+        parsed: &Repository,
+        run: &CheckRun,
+        commit: &CommitId,
+    ) -> Result<FailedCheck, ReadCiError> {
+        let job = run
+            .name
+            .clone()
+            .unwrap_or_else(|| "unnamed check".to_owned());
+        let Some(id) = run.job() else {
+            return Ok(FailedCheck {
+                job,
+                step: None,
+                log_tail: Vec::new(),
+            });
+        };
+        let detail_endpoint = format!("{}/actions/jobs/{id}", parsed.api_prefix());
+        let detail_stdout = self
+            .gh
+            .api(
+                &parsed.host,
+                &detail_endpoint,
+                ["-X", "GET", detail_endpoint.as_str()],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let detail: JobDetail =
+            decode_json(&detail_endpoint, &detail_stdout).map_err(ci_unavailable)?;
+        let log_endpoint = format!("{detail_endpoint}/logs");
+        let log = self
+            .gh
+            .api(
+                &parsed.host,
+                &log_endpoint,
+                ["-X", "GET", log_endpoint.as_str()],
+            )
+            .await
+            .map_err(|failure| map_ci_failure(failure, commit))?;
+        let text = String::from_utf8_lossy(&log);
+        let total = text.lines().count();
+        let log_tail = text
+            .lines()
+            .skip(total.saturating_sub(LOG_LINES))
+            .map(str::to_owned)
+            .collect();
+        Ok(FailedCheck {
+            job,
+            step: detail.failed_step(),
+            log_tail,
+        })
     }
 
     async fn is_stranded(
@@ -470,6 +525,20 @@ impl Forge for GithubForge {
             | CiState::Passed
             | CiState::Failed) => Ok(state),
         }
+    }
+
+    async fn failures_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Vec<FailedCheck>, ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let mut failures = Vec::new();
+        for run in runs.iter().filter(|run| run.failed()) {
+            failures.push(self.failed_check(&parsed, run, commit).await?);
+        }
+        Ok(failures)
     }
 
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {

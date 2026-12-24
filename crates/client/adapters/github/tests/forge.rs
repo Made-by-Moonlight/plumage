@@ -688,6 +688,50 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn failures_at_names_each_failed_job_and_step_with_the_end_of_its_log() {
+        let runs = r#"[{"total_count":2,"check_runs":[{"name":"build","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"},{"name":"lint","status":"completed","conclusion":"success","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/56"}]}]"#;
+        let job = r#"{"steps":[{"name":"checkout","conclusion":"success"},{"name":"cargo test","conclusion":"failure"}]}"#;
+        let log = (0..100)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::ok(&log),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].job, "build");
+        assert_eq!(failures[0].step.as_deref(), Some("cargo test"));
+        assert_eq!(
+            failures[0].log_tail.last().map(String::as_str),
+            Some("line 99")
+        );
+        assert!(failures[0].log_tail.len() < 100);
+        let calls = gh.calls();
+        assert_eq!(
+            calls[2].last().map(String::as_str),
+            Some("repos/plumage-dev/plumage/actions/jobs/55/logs")
+        );
+    }
+
+    #[tokio::test]
+    async fn failures_at_names_a_failed_check_that_keeps_no_log() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"external","status":"completed","conclusion":"failure"}]}]"#;
+        let gh = FakeGh::replaying(&[RecordedReply::ok(runs)]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].job, "external");
+        assert_eq!(failures[0].step, None);
+        assert_eq!(failures[0].log_tail, Vec::<String>::new());
+    }
+
+    #[tokio::test]
     async fn rerun_failed_requests_each_failed_check_suite_once() {
         let runs = r#"[{"total_count":3,"check_runs":[{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"failure","check_suite":{"id":77}},{"status":"completed","conclusion":"success","check_suite":{"id":78}},{"status":"completed","conclusion":"timed_out","check_suite":{"id":79}}]}]"#;
         let gh = FakeGh::replaying(&[
