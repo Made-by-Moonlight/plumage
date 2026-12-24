@@ -353,6 +353,14 @@ impl Prose {
 }
 
 impl Prose {
+    /// For work handed in with no change of its own, because the default branch already makes its
+    /// outcome true: what is true, and the evidence for it.
+    pub fn delivered_by_main(summary: &Prose, evidence: &Prose) -> Self {
+        Self(format!(
+            "{summary}\n\nThe default branch already makes this true; no change was made. Evidence: {evidence}"
+        ))
+    }
+
     /// Whether this says nothing, as the one word "placeholder" or a bare "todo" does, however it
     /// is cased or punctuated.
     pub fn is_placeholder(&self) -> bool {

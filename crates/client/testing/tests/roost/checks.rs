@@ -711,6 +711,7 @@ fn a_verifier_without_a_verdict_is_asked_and_then_bounded() {
         summary: prose("Seen it."),
         verdict: Some(Verdict::Pass),
         commit: None,
+        evidence: None,
     });
     for answer in [Some(judge), None] {
         let world = World::with_item("a");

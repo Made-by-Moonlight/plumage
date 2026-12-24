@@ -312,6 +312,7 @@ mod agent_session {
                 summary: prose("x"),
                 verdict: None,
                 commit: None,
+                evidence: None,
             },
             AgentCall::Ask(inquiry()),
             withdrawal(),
@@ -561,6 +562,7 @@ mod agent_session {
                 summary: prose("x"),
                 verdict: None,
                 commit: None,
+                evidence: None,
             },
         );
         assert!(answer.failed && answer.text.contains("`whoami`"));
@@ -581,6 +583,7 @@ mod agent_session {
                 summary: prose("Tokens rotate."),
                 verdict: None,
                 commit: None,
+                evidence: None,
             },
         );
 
@@ -739,6 +742,7 @@ mod agent_session {
             summary: prose(summary),
             verdict,
             commit: None,
+            evidence: None,
         }
     }
 
@@ -875,6 +879,43 @@ mod agent_session {
         world.files.write(session.folder(), "feature", "done");
         block_on(session.submit(prose("Done."), None, None)).unwrap();
         assert_eq!(world.board.submissions(), 1);
+    }
+
+    #[test]
+    fn work_that_changes_nothing_is_submitted_with_evidence_at_the_default_branch() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+
+        block_on(session.submit_or_deliver(
+            prose("The parts did it."),
+            None,
+            None,
+            Some(prose("Both parts are merged and their tests pass.")),
+        ))
+        .unwrap();
+        assert_eq!(world.board.submissions(), 1);
+        assert!(matches!(session.standing(), Standing::Submitted { .. }));
+    }
+
+    #[test]
+    fn evidence_without_a_builder_job_or_with_a_verdict_is_refused() {
+        let world = World::with_item("a");
+        let mut session = world.working("tawny");
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("x"),
+                Some(Verdict::Pass),
+                None,
+                Some(prose("y")),
+            )),
+            Err(SubmitWorkError::VerdictNotYours)
+        ));
+        assert!(matches!(
+            block_on(session.submit_or_deliver(prose("x"), None, None, None)),
+            Err(SubmitWorkError::NothingChanged)
+        ));
+        assert_eq!(world.board.submissions(), 0);
     }
 
     #[test]
@@ -1406,6 +1447,7 @@ mod agent_session {
                 summary: prose("x"),
                 verdict: None,
                 commit: None,
+                evidence: None,
             },
             AgentCall::Release { why: prose("x") },
         ] {
@@ -1438,6 +1480,7 @@ mod agent_session {
                     summary: prose("x"),
                     verdict: None,
                     commit: None,
+                    evidence: None,
                 }
             )
             .failed
@@ -1940,6 +1983,7 @@ mod agent_session {
             summary: prose("Tokens never expire, which every source rules out."),
             verdict: Some(Verdict::Fail),
             commit: None,
+            evidence: None,
         };
         assert!(!say(&mut judging, missed).failed);
         assert!(matches!(
@@ -2216,6 +2260,7 @@ mod agent_session {
             summary: prose("Hello, I guess."),
             verdict: None,
             commit: None,
+            evidence: None,
         };
         let said = say(&mut session, guess);
         assert!(said.failed && said.text.contains("greeting-q1 is still open"));
@@ -2513,6 +2558,7 @@ mod agent_session {
             summary: prose("Fine."),
             verdict: Some(Verdict::Pass),
             commit: None,
+            evidence: None,
         };
         assert!(!say(&mut session, pass).failed);
     }
@@ -2567,6 +2613,7 @@ mod agent_session {
             summary: prose("Looks right."),
             verdict: Some(Verdict::Pass),
             commit: None,
+            evidence: None,
         };
         let refused = say(&mut session, pass);
         assert!(
@@ -2579,6 +2626,7 @@ mod agent_session {
             summary: prose("Its checks never ran."),
             verdict: Some(Verdict::Fail),
             commit: None,
+            evidence: None,
         };
         assert!(!say(&mut session, fail).failed);
     }

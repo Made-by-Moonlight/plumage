@@ -45,6 +45,10 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         }
         let source = self.source(&repo)?;
+        if self.is_on_default(&source, &commit).await? {
+            self.finished()?;
+            return Ok(Rest::No);
+        }
         let branch = BranchName::for_item(&work);
         let title = self.pull_title(&source, &built, &commit).await?;
         let pull = match self
