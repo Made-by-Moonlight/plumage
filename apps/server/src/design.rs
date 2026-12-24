@@ -107,9 +107,9 @@ pub fn thread(thread: &Thread) -> pb::Thread {
             let hold = awaited.hold.as_ref();
             pb::Awaited {
                 asked_at_ms: awaited.asked_at.get(),
-                held_by: hold.map(|hold| hold.by.to_string()).unwrap_or_default(),
-                held_since_ms: hold.map(|hold| hold.since.get()).unwrap_or_default(),
-                held_until_ms: hold.map(|hold| hold.until.get()).unwrap_or_default(),
+                held_by: hold.map_or_else(String::new, |hold| hold.by.to_string()),
+                held_since_ms: hold.map_or_else(Default::default, |hold| hold.since.get()),
+                held_until_ms: hold.map_or_else(Default::default, |hold| hold.until.get()),
             }
         }),
         proposals: thread.proposals.iter().map(proposal).collect(),
@@ -123,8 +123,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         opened_for: thread
             .opened_for
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(String::new, ToString::to_string),
     }
 }
 
@@ -154,12 +153,12 @@ fn proposal(proposal: &Proposal) -> pb::Proposal {
                 remote: repo.remote.as_str().to_owned(),
             })
             .collect(),
-        handled_by: handled.map(|it| it.by.to_string()).unwrap_or_default(),
-        handled_at_ms: handled.map(|it| it.at.get()).unwrap_or_default(),
+        handled_by: handled.map_or_else(String::new, |it| it.by.to_string()),
+        handled_at_ms: handled.map_or_else(Default::default, |it| it.at.get()),
         accepted: handled.is_some_and(|it| it.accepted),
-        refused_by: refused.map(|it| it.by.to_string()).unwrap_or_default(),
-        refused_at_ms: refused.map(|it| it.at.get()).unwrap_or_default(),
-        refusal: refused.map(|it| it.reason.to_string()).unwrap_or_default(),
+        refused_by: refused.map_or_else(String::new, |it| it.by.to_string()),
+        refused_at_ms: refused.map_or_else(Default::default, |it| it.at.get()),
+        refusal: refused.map_or_else(String::new, |it| it.reason.to_string()),
     }
 }
 

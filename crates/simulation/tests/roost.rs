@@ -56,8 +56,10 @@ mod roost {
 
     fn helper() -> PathBuf {
         let test = std::env::current_exe().unwrap();
-        let built = test.parent().unwrap().parent().unwrap();
-        built.join("examples/roost_helper")
+        test.ancestors()
+            .map(|built| built.join("examples/roost_helper"))
+            .find(|helper| helper.exists())
+            .unwrap()
     }
 
     fn is_running(pid: &str) -> bool {

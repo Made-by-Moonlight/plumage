@@ -47,16 +47,13 @@ fn transport(status: Status) -> Answer {
 }
 
 fn violated_fields(details: &ErrorDetails) -> Vec<String> {
-    details
-        .bad_request()
-        .map(|request| {
-            request
-                .field_violations
-                .iter()
-                .map(|violation| violation.field.clone())
-                .collect()
-        })
-        .unwrap_or_default()
+    details.bad_request().map_or_default(|request| {
+        request
+            .field_violations
+            .iter()
+            .map(|violation| violation.field.clone())
+            .collect()
+    })
 }
 
 fn design_bad(error: WireError) -> DesignApiError {

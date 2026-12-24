@@ -1141,9 +1141,7 @@ impl Workspaces for GitWorkspaces {
 
     async fn machine_identity(&self) -> Option<GitIdentity> {
         let found = self.git.machine_identity().await?;
-        GitIdentity::parse(&found.name, &found.email)
-            .map(Some)
-            .unwrap_or_default()
+        GitIdentity::parse(&found.name, &found.email).map_or_default(Some)
     }
 
     fn use_craft(&self, plume: &PlumeName, craft: &Craft) {

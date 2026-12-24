@@ -389,9 +389,8 @@ fn freshness_note(freshness: BrainFreshness) -> Option<String> {
 }
 
 fn recall_answer(found: &BrainSearch) -> String {
-    let freshness = freshness_note(found.freshness)
-        .map(|note| format!(" ({note})"))
-        .unwrap_or_default();
+    let freshness =
+        freshness_note(found.freshness).map_or_else(String::new, |note| format!(" ({note})"));
     if found.hits.is_empty() {
         return format!("No brain entries matched your query{freshness}.");
     }

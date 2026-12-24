@@ -216,7 +216,7 @@ pub fn questions(questions: &Questions) -> pb::ListQuestionsResponse {
 }
 
 pub fn text<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(String::new, ToString::to_string)
 }
 
 pub fn texts<'a, T: Display + 'a>(values: impl IntoIterator<Item = &'a T>) -> Vec<String> {
