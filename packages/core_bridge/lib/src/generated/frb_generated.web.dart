@@ -102,9 +102,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FilingInput dco_decode_box_autoadd_filing_input(dynamic raw);
 
   @protected
-  KeepingDto dco_decode_box_autoadd_keeping_dto(dynamic raw);
-
-  @protected
   MessageDto dco_decode_box_autoadd_message_dto(dynamic raw);
 
   @protected
@@ -261,9 +258,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto dco_decode_item_dto(dynamic raw);
 
   @protected
-  KeepingDto dco_decode_keeping_dto(dynamic raw);
-
-  @protected
   LabelsInput dco_decode_labels_input(dynamic raw);
 
   @protected
@@ -364,6 +358,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
+
+  @protected
+  List<ProjectSummaryDto> dco_decode_list_project_summary_dto(dynamic raw);
 
   @protected
   List<ProposalDto> dco_decode_list_proposal_dto(dynamic raw);
@@ -478,6 +475,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectProblem dco_decode_project_problem(dynamic raw);
+
+  @protected
+  ProjectSummaryDto dco_decode_project_summary_dto(dynamic raw);
 
   @protected
   ProposalDto dco_decode_proposal_dto(dynamic raw);
@@ -630,9 +630,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FilingInput sse_decode_box_autoadd_filing_input(SseDeserializer deserializer);
-
-  @protected
-  KeepingDto sse_decode_box_autoadd_keeping_dto(SseDeserializer deserializer);
 
   @protected
   MessageDto sse_decode_box_autoadd_message_dto(SseDeserializer deserializer);
@@ -797,9 +794,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
 
   @protected
-  KeepingDto sse_decode_keeping_dto(SseDeserializer deserializer);
-
-  @protected
   LabelsInput sse_decode_labels_input(SseDeserializer deserializer);
 
   @protected
@@ -930,6 +924,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
+
+  @protected
+  List<ProjectSummaryDto> sse_decode_list_project_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<ProposalDto> sse_decode_list_proposal_dto(SseDeserializer deserializer);
@@ -1066,6 +1065,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProjectProblem sse_decode_project_problem(SseDeserializer deserializer);
+
+  @protected
+  ProjectSummaryDto sse_decode_project_summary_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   ProposalDto sse_decode_proposal_dto(SseDeserializer deserializer);
@@ -1240,12 +1244,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_filing_input(
     FilingInput self,
-    SseSerializer serializer,
-  );
-
-  @protected
-  void sse_encode_box_autoadd_keeping_dto(
-    KeepingDto self,
     SseSerializer serializer,
   );
 
@@ -1439,9 +1437,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
 
   @protected
-  void sse_encode_keeping_dto(KeepingDto self, SseSerializer serializer);
-
-  @protected
   void sse_encode_labels_input(LabelsInput self, SseSerializer serializer);
 
   @protected
@@ -1615,6 +1610,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_prim_u_8_strict(
     Uint8List self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_project_summary_dto(
+    List<ProjectSummaryDto> self,
     SseSerializer serializer,
   );
 
@@ -1795,6 +1796,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_project_problem(
     ProjectProblem self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_project_summary_dto(
+    ProjectSummaryDto self,
     SseSerializer serializer,
   );
 

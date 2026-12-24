@@ -3,16 +3,19 @@ mod project_chat {
     use std::collections::BTreeSet;
 
     use futures_executor::block_on;
+    use std::time::Duration;
+
     use plumage_backend_app::{
-        BrainStore, ChatStore, Keeping, NewThread, ReadProject, ReadProjectError, RecordDecision,
-        RemoveProject, RemoveProjectError, RemoveWork, SayInProject, SayInProjectError,
-        StartThread, WriteBrainError,
+        AddItem, BrainStore, ChatStore, ClaimItem, ListProjects, ListProjectsError, NewItem,
+        NewThread, ReadProject, ReadProjectError, RecordDecision, RemoveProject,
+        RemoveProjectError, RemoveWork, ReportChecks, SayInProject, SayInProjectError,
+        StartProject, StartProjectError, StartThread, Submission, SubmitItem, WriteBrainError,
     };
-    use plumage_backend_domain::EntryKind;
+    use plumage_backend_domain::{Brief, CheckRuns, DefaultChecks, EntryKind, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryBrainStore, InMemoryItemStore};
     use plumage_kernel::{
-        ChatMessage, CommitId, EntryName, ItemName, Line, PlumeName, Project, ProjectId, Prose,
-        RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
+        ChatMessage, CommitId, EntryName, ItemLevel, ItemName, Line, Outcome, PlumeName, Project,
+        ProjectId, Prose, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn clock() -> FixedClock {
@@ -35,16 +38,74 @@ mod project_chat {
         Prose::parse(raw).unwrap()
     }
 
-    fn keeping() -> Keeping {
-        Keeping {
-            repo: RepoName::parse("made-by-moonlight/plumage").unwrap(),
-            commit: CommitId::parse(&"a".repeat(40)).unwrap(),
-            author: plumage_backend_app::Author {
-                plume: plume(),
-                item: ItemName::parse("project-chat-use-cases").unwrap(),
-                model: Line::parse("claude").unwrap(),
-            },
-        }
+    const LEASE: Lease = Lease {
+        ttl: Duration::from_secs(60),
+    };
+
+    fn commit(digit: &str) -> CommitId {
+        CommitId::parse(&digit.repeat(40)).unwrap()
+    }
+
+    fn merge(store: &InMemoryItemStore, raw: &str, repo: &str, digit: &str, at: i64) {
+        let clock = FixedClock::at(UnixMillis::new(at));
+        let item = ItemName::parse(raw).unwrap();
+        block_on(
+            AddItem {
+                store,
+                clock: &clock,
+                default_checks: &DefaultChecks::default(),
+            }
+            .run(NewItem {
+                name: item.clone(),
+                title: Title::parse("A piece of work").unwrap(),
+                task: Task::Work,
+                level: ItemLevel::Standard,
+                tags: BTreeSet::new(),
+                brief: Brief {
+                    outcome: Some(Outcome::parse("It works.").unwrap()),
+                    repo: Some(RepoName::parse(repo).unwrap()),
+                    ..Brief::default()
+                },
+                links: Links::default(),
+            }),
+        )
+        .unwrap();
+        block_on(
+            ClaimItem {
+                store,
+                clock: &clock,
+                lease: LEASE,
+            }
+            .run(&item, &plume()),
+        )
+        .unwrap();
+        let submission = Submission {
+            summary: prose("Done."),
+            final_commit: Some(commit(digit)),
+            verdict: None,
+        };
+        block_on(
+            SubmitItem {
+                store,
+                clock: &clock,
+            }
+            .run(&item, &plume(), &submission),
+        )
+        .unwrap();
+        block_on(
+            ReportChecks {
+                store,
+                clock: &clock,
+            }
+            .run(
+                &item,
+                &plume(),
+                Some(&commit(digit)),
+                &CheckRuns::default(),
+                None,
+            ),
+        )
+        .unwrap();
     }
 
     fn work(project: &ProjectId, raw: &str, state: WorkState) -> Work {
@@ -68,6 +129,9 @@ mod project_chat {
         .unwrap();
         block_on(store.add_work(&work(&id, "store", WorkState::Open))).unwrap();
         block_on(store.add_work(&work(&id, "tui", WorkState::Done))).unwrap();
+        merge(&store, "first-piece", "made-by-moonlight/plumage", "a", 5);
+        merge(&store, "second-piece", "made-by-moonlight/plumage", "b", 7);
+        merge(&store, "other-piece", "made-by-moonlight/wiki", "c", 9);
         store
     }
 
@@ -176,17 +240,17 @@ mod project_chat {
             clock: &clock(),
         };
 
-        block_on(remove.run(&id, &work_id("store"), &keeping())).unwrap();
+        block_on(remove.run(&id, &work_id("store"))).unwrap();
 
         assert_eq!(kept_names(&brain), vec!["plumage-store-summary"]);
         let left: Vec<ChatMessage> = block_on(store.chat_messages(&id, None)).unwrap();
         assert_eq!(left.len(), 1);
         assert!(matches!(
-            block_on(remove.run(&id, &work_id("store"), &keeping())),
+            block_on(remove.run(&id, &work_id("store"))),
             Err(RemoveProjectError::UnknownWork)
         ));
         assert!(matches!(
-            block_on(remove.run(&project("other"), &work_id("store"), &keeping())),
+            block_on(remove.run(&project("other"), &work_id("store"))),
             Err(RemoveProjectError::UnknownProject)
         ));
     }
@@ -238,7 +302,7 @@ mod project_chat {
                 brain: &brain,
                 clock: &clock(),
             }
-            .run(&id, &keeping()),
+            .run(&id),
         )
         .unwrap();
 
@@ -267,7 +331,7 @@ mod project_chat {
                 brain: &brain,
                 clock: &clock(),
             }
-            .run(&id, &work_id("store"), &keeping()),
+            .run(&id, &work_id("store")),
         )
         .unwrap();
 
@@ -288,7 +352,7 @@ mod project_chat {
                 brain: &brain,
                 clock: &clock(),
             }
-            .run(&project("plumage"), &keeping()),
+            .run(&project("plumage")),
         )
         .unwrap();
 
@@ -307,7 +371,7 @@ mod project_chat {
         };
 
         assert!(matches!(
-            block_on(remove.run(&project("plumage"), &keeping())),
+            block_on(remove.run(&project("plumage"))),
             Err(RemoveProjectError::Brain(WriteBrainError::TooLong { .. }))
         ));
         assert_eq!(block_on(store.projects()).unwrap().len(), 1);
@@ -325,7 +389,7 @@ mod project_chat {
                     brain: &brain,
                     clock: &clock(),
                 }
-                .run(&project(&long), &keeping())
+                .run(&project(&long))
             ),
             Err(RemoveProjectError::Unnameable(_))
         ));
@@ -339,7 +403,7 @@ mod project_chat {
                     brain: &brain,
                     clock: &clock(),
                 }
-                .run(&project("plumage"), &keeping())
+                .run(&project("plumage"))
             ),
             Err(RemoveProjectError::Unwordable(_))
         ));
@@ -356,12 +420,12 @@ mod project_chat {
         };
 
         assert!(matches!(
-            block_on(remove.run(&project("other"), &keeping())),
+            block_on(remove.run(&project("other"))),
             Err(RemoveProjectError::UnknownProject)
         ));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(remove.run(&project("plumage"), &keeping())),
+            block_on(remove.run(&project("plumage"))),
             Err(RemoveProjectError::Unavailable(_))
         ));
     }
@@ -372,5 +436,99 @@ mod project_chat {
             EntryName::parse("plumage-summary").unwrap().as_str(),
             "plumage-summary"
         );
+    }
+
+    #[test]
+    fn what_a_removal_keeps_is_filed_under_the_first_repo_and_its_latest_merged_commit() {
+        let store = stocked("plumage");
+        let brain = brain();
+
+        block_on(
+            RemoveProject {
+                store: &store,
+                brain: &brain,
+                clock: &clock(),
+            }
+            .run(&project("plumage")),
+        )
+        .unwrap();
+
+        let kept = block_on(brain.brain()).unwrap();
+        let summary = kept.entries[0].entry.as_ref().unwrap();
+        assert_eq!(
+            summary.repos,
+            vec![RepoName::parse("made-by-moonlight/plumage").unwrap()]
+        );
+        assert_eq!(summary.confirmed_by, commit("b"));
+    }
+
+    #[test]
+    fn a_removal_needs_merged_work_to_file_what_it_keeps_under() {
+        let store = InMemoryItemStore::new();
+        let id = project("plumage");
+        block_on(store.add_project(&Project {
+            id: id.clone(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: UnixMillis::new(1),
+        }))
+        .unwrap();
+        let brain = brain();
+
+        assert!(matches!(
+            block_on(
+                RemoveProject {
+                    store: &store,
+                    brain: &brain,
+                    clock: &clock(),
+                }
+                .run(&id)
+            ),
+            Err(RemoveProjectError::NothingMerged)
+        ));
+        assert_eq!(block_on(store.projects()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn listing_shows_each_project_with_its_open_work() {
+        let store = stocked("plumage");
+        let list = ListProjects {
+            store: &store,
+            clock: &clock(),
+        };
+
+        let listed = block_on(list.run()).unwrap();
+
+        assert_eq!(listed.projects.len(), 1);
+        assert_eq!(listed.projects[0].project.id, project("plumage"));
+        assert_eq!(listed.projects[0].open.len(), 1);
+        assert_eq!(listed.projects[0].open[0].work.id, work_id("store"));
+        store.set_unavailable(true);
+        assert!(matches!(
+            block_on(list.run()),
+            Err(ListProjectsError::Unavailable(_))
+        ));
+    }
+
+    #[test]
+    fn starting_names_the_project_from_its_title_and_numbers_a_taken_name() {
+        let store = InMemoryItemStore::new();
+        let start = StartProject {
+            store: &store,
+            clock: &clock(),
+        };
+        let title = Title::parse("Chat by Project").unwrap();
+
+        let first = block_on(start.run(&title)).unwrap();
+        let second = block_on(start.run(&title)).unwrap();
+
+        assert_eq!(first.id, project("chat-by-project"));
+        assert_eq!(second.id, project("chat-by-project-2"));
+        assert_eq!(first.created_at, UnixMillis::new(10));
+        assert_eq!(block_on(store.projects()).unwrap().len(), 2);
+        store.set_unavailable(true);
+        assert!(matches!(
+            block_on(start.run(&title)),
+            Err(StartProjectError::Unavailable(_))
+        ));
     }
 }

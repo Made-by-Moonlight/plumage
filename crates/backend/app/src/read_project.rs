@@ -67,23 +67,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
             .chat_messages(project, only)
             .await
             .map_err(unavailable)?;
-        let listed = self.store.list().await.map_err(unavailable)?;
-        let items: BTreeMap<&ItemName, &Item> = listed
-            .iter()
-            .map(|stored| (&stored.item.name, &stored.item))
-            .collect();
-        let mut open = Vec::new();
-        for work in all_work
-            .into_iter()
-            .filter(|work| work.state == WorkState::Open)
-        {
-            let mut asked = None;
-            if let Some(id) = &work.waiting {
-                let question = self.store.question(id).await.map_err(unavailable)?;
-                asked = question.and_then(|question| asked_about(question, &items, now));
-            }
-            open.push(OpenWork { work, asked });
-        }
+        let open = open_work(self.store, all_work, now).await?;
         Ok(ProjectView {
             now,
             project: found,
@@ -97,4 +81,29 @@ fn unavailable(error: ItemStoreError) -> ReadProjectError {
     match error {
         ItemStoreError::Unavailable(fault) => ReadProjectError::Unavailable(fault),
     }
+}
+
+pub(crate) async fn open_work<S: ChatStore + ItemStore>(
+    store: &S,
+    all_work: Vec<Work>,
+    now: UnixMillis,
+) -> Result<Vec<OpenWork>, ReadProjectError> {
+    let listed = store.list().await.map_err(unavailable)?;
+    let items: BTreeMap<&ItemName, &Item> = listed
+        .iter()
+        .map(|stored| (&stored.item.name, &stored.item))
+        .collect();
+    let mut open = Vec::new();
+    for work in all_work
+        .into_iter()
+        .filter(|work| work.state == WorkState::Open)
+    {
+        let mut asked = None;
+        if let Some(id) = &work.waiting {
+            let question = store.question(id).await.map_err(unavailable)?;
+            asked = question.and_then(|question| asked_about(question, &items, now));
+        }
+        open.push(OpenWork { work, asked });
+    }
+    Ok(open)
 }

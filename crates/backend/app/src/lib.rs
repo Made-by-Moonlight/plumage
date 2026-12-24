@@ -20,6 +20,7 @@ mod get_item;
 mod linked_issues;
 mod list_board;
 mod list_plumes;
+mod list_projects;
 mod list_questions;
 mod list_threads;
 mod offer_again;
@@ -46,6 +47,7 @@ mod say_in_thread;
 mod search_brain;
 mod send_drafts;
 mod split_item;
+mod start_project;
 mod start_thread;
 mod submit_item;
 mod suggest_item;
@@ -80,6 +82,7 @@ pub use get_item::{
 pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
+pub use list_projects::{ListProjects, ListProjectsError, ProjectList, ProjectOpen};
 pub use list_questions::{AskedQuestion, ListQuestions, ListQuestionsError, Questions};
 pub use list_threads::{ListThreads, ListThreadsError, ThreadView, Threads};
 pub use offer_again::{OfferAgain, OfferAgainError};
@@ -99,7 +102,7 @@ pub use proposals::{
 pub use question_threads::{OpenQuestionThreads, OpenQuestionThreadsError};
 pub use read_project::{OpenWork, ProjectView, ReadProject, ReadProjectError};
 pub use record_decision::{RecordDecision, RecordDecisionError};
-pub use remove_project::{Keeping, RemoveProject, RemoveProjectError, RemoveWork};
+pub use remove_project::{RemoveProject, RemoveProjectError, RemoveWork};
 pub use replies::{
     KeepReply, KeepReplyError, ReplyInThread, ReplyInThreadError, SwitchDesignAgent,
     SwitchDesignAgentError, TakeReply, TakeReplyError,
@@ -117,6 +120,7 @@ pub use search_brain::{
 };
 pub use send_drafts::{SendDrafts, SendDraftsError, SentDrafts};
 pub use split_item::{Split, SplitItem, SplitItemError};
+pub use start_project::{StartProject, StartProjectError};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use suggest_item::SuggestItem;

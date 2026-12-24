@@ -2,14 +2,20 @@
 mod project {
     use std::time::Duration;
 
-    use plumage_backend_app::ChatStore;
-    use plumage_backend_domain::{ClaimLimits, DefaultChecks, Lease, PauseLimit};
+    use std::collections::BTreeSet;
+
+    use plumage_backend_app::{
+        AddItem, ChatStore, ClaimItem, NewItem, ReportChecks, Submission, SubmitItem,
+    };
+    use plumage_backend_domain::{
+        Brief, CheckRuns, ClaimLimits, DefaultChecks, Lease, Links, PauseLimit, Task,
+    };
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
-    use plumage_client_app::{BrainAuthor, Keeping, ProjectApi, ProjectApiError};
+    use plumage_client_app::{ProjectApi, ProjectApiError};
     use plumage_kernel::{
-        CommitId, ItemName, Line, PlumeName, Project, ProjectId, Prose, RepoName, Title,
-        UnixMillis, Work, WorkId, WorkState,
+        CommitId, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName,
+        Title, UnixMillis, Work, WorkId, WorkState,
     };
     use tonic::transport::server::TcpIncoming;
 
@@ -25,16 +31,78 @@ mod project {
         PlumeName::parse("wren").unwrap()
     }
 
-    fn keeping() -> Keeping {
-        Keeping {
-            repo: RepoName::parse("made-by-moonlight/plumage").unwrap(),
-            commit: CommitId::parse(&"a".repeat(40)).unwrap(),
-            author: BrainAuthor {
-                plume: wren(),
-                item: ItemName::parse("project-chat-protocol").unwrap(),
-                model: Line::parse("claude").unwrap(),
+    async fn merged(store: &InMemoryItemStore) {
+        let clock = FixedClock::at(UnixMillis::new(5));
+        let item = ItemName::parse("project-chat").unwrap();
+        let commit = CommitId::parse(&"a".repeat(40)).unwrap();
+        AddItem {
+            store,
+            clock: &clock,
+            default_checks: &DefaultChecks::default(),
+        }
+        .run(NewItem {
+            name: item.clone(),
+            title: Title::parse("Project chat").unwrap(),
+            task: Task::Work,
+            level: ItemLevel::Standard,
+            tags: BTreeSet::new(),
+            brief: Brief {
+                outcome: Some(Outcome::parse("It works.").unwrap()),
+                repo: Some(RepoName::parse("made-by-moonlight/plumage").unwrap()),
+                ..Brief::default()
+            },
+            links: Links::default(),
+        })
+        .await
+        .unwrap();
+        ClaimItem {
+            store,
+            clock: &clock,
+            lease: Lease {
+                ttl: Duration::from_secs(60),
             },
         }
+        .run(&item, &wren())
+        .await
+        .unwrap();
+        let submission = Submission {
+            summary: prose("Done."),
+            final_commit: Some(commit.clone()),
+            verdict: None,
+        };
+        SubmitItem {
+            store,
+            clock: &clock,
+        }
+        .run(&item, &wren(), &submission)
+        .await
+        .unwrap();
+        ReportChecks {
+            store,
+            clock: &clock,
+        }
+        .run(&item, &wren(), Some(&commit), &CheckRuns::default(), None)
+        .await
+        .unwrap();
+    }
+
+    fn serve(store: InMemoryItemStore) -> GrpcBoardApi {
+        let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
+        tokio::spawn(plumage_server::serve(
+            incoming,
+            store,
+            FixedClock::at(UnixMillis::new(1_000_000)),
+            plumage_server::UnconfiguredTracker,
+            ClaimLimits {
+                lease: Lease {
+                    ttl: Duration::from_secs(60),
+                },
+                pause: PauseLimit::default(),
+            },
+            DefaultChecks::default(),
+        ));
+        api
     }
 
     async fn served() -> GrpcBoardApi {
@@ -59,22 +127,8 @@ mod project {
                 .await
                 .unwrap();
         }
-        let incoming = TcpIncoming::bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let api = GrpcBoardApi::new(&format!("http://{}", incoming.local_addr().unwrap())).unwrap();
-        tokio::spawn(plumage_server::serve(
-            incoming,
-            store,
-            FixedClock::at(UnixMillis::new(1_000_000)),
-            plumage_server::UnconfiguredTracker,
-            ClaimLimits {
-                lease: Lease {
-                    ttl: Duration::from_secs(60),
-                },
-                pause: PauseLimit::default(),
-            },
-            DefaultChecks::default(),
-        ));
-        api
+        merged(&store).await;
+        serve(store)
     }
 
     fn prose(raw: &str) -> Prose {
@@ -132,17 +186,54 @@ mod project {
         api.say_in_project(&project(), &work("store"), &wren(), &prose("one"))
             .await
             .unwrap();
-        api.remove_work(&project(), &work("store"), &keeping())
-            .await
-            .unwrap();
+        api.remove_work(&project(), &work("store")).await.unwrap();
         let view = api.read_project(&project(), None).await.unwrap();
         assert_eq!(view.open.len(), 0);
         assert_eq!(view.messages.len(), 0);
 
-        api.remove_project(&project(), &keeping()).await.unwrap();
+        api.remove_project(&project()).await.unwrap();
         assert!(matches!(
             api.read_project(&project(), None).await,
             Err(ProjectApiError::UnknownProject)
         ));
+    }
+
+    #[tokio::test]
+    async fn starting_a_project_adds_it_to_the_list_with_its_open_work() {
+        let api = served().await;
+        let started = api
+            .start_project(&Title::parse("Second Project").unwrap())
+            .await
+            .unwrap();
+        assert_eq!(started.id, ProjectId::parse("second-project").unwrap());
+
+        let listed = api.list_projects().await.unwrap();
+        let ids: Vec<String> = listed
+            .projects
+            .iter()
+            .map(|listed| listed.project.id.to_string())
+            .collect();
+        assert_eq!(ids, ["plumage", "second-project"]);
+        assert_eq!(listed.projects[0].open.len(), 1);
+        assert_eq!(listed.projects[1].open.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn removing_without_merged_work_is_refused_and_removes_nothing() {
+        let store = InMemoryItemStore::new();
+        store
+            .add_project(&Project {
+                id: project(),
+                title: Title::parse("Plumage").unwrap(),
+                created_at: UnixMillis::new(1),
+            })
+            .await
+            .unwrap();
+        let api = serve(store);
+        assert!(matches!(
+            api.remove_project(&project()).await,
+            Err(ProjectApiError::BrainRefused)
+        ));
+        assert_eq!(api.list_projects().await.unwrap().projects.len(), 1);
     }
 }
