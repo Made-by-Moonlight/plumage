@@ -113,10 +113,9 @@ pub fn links_of(cards: &[Card]) -> BTreeMap<ItemName, CardLinks> {
                 },
             })
             .collect();
-        let mut holds_up: Vec<ItemName> = held
-            .get(&card.name)
-            .map(|holders| holders.iter().map(|holder| holder.name.clone()).collect())
-            .unwrap_or_default();
+        let mut holds_up: Vec<ItemName> = held.get(&card.name).map_or_else(Vec::new, |holders| {
+            holders.iter().map(|holder| holder.name.clone()).collect()
+        });
         holds_up.sort();
         links.insert(
             card.name.clone(),
