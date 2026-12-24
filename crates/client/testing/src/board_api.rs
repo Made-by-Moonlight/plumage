@@ -160,6 +160,7 @@ impl State {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            picked_up_at: None,
             given_up: Vec::new(),
             after_merge: draft
                 .brief
@@ -176,6 +177,7 @@ impl State {
             sessions: Vec::new(),
             cost: plumage_kernel::ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             now,
             card: card.clone(),
             brief: draft.brief.clone(),

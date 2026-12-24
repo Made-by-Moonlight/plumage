@@ -8,8 +8,8 @@ use plumage_kernel::{
 
 use std::collections::BTreeMap;
 
-use crate::age_label;
 use crate::board_links::{CardLinks, DecisionGroup, decision_groups, links_of};
+use crate::{age_label, span_label};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pausing {
@@ -68,6 +68,7 @@ pub struct Card {
     pub decided_in: Option<DecisionId>,
     pub decision: Option<Line>,
     pub claimed_before: bool,
+    pub picked_up_at: Option<UnixMillis>,
     pub given_up: Vec<GaveUp>,
     pub after_merge: Option<AfterMerge>,
 }
@@ -168,19 +169,21 @@ impl Card {
                 paused: Some(Pausing { since, .. }),
                 ..
             } => format!("paused {} ago", age_label(now, *since)),
-            CardState::Claimed { renewed_at, .. } => {
-                format!("renewed {} ago", age_label(now, *renewed_at))
-            }
-            CardState::Done { at, .. } if self.merged_and_verifying().is_some() => {
-                format!("merged {} ago", age_label(now, *at))
-            }
+            CardState::Claimed { renewed_at, .. } => match self.picked_up_at {
+                Some(started) => format!("started {} ago", age_label(now, started)),
+                None => format!("renewed {} ago", age_label(now, *renewed_at)),
+            },
             CardState::Done { at, verdict, .. } => {
                 let how = match verdict {
+                    _ if self.merged_and_verifying().is_some() => "merged",
                     None => "done",
                     Some(Verdict::Pass) => "passed",
                     Some(Verdict::Fail) => "failed",
                 };
-                format!("{how} {} ago", age_label(now, *at))
+                match self.picked_up_at {
+                    Some(started) => format!("{how}, took {}", span_label(at.since(started))),
+                    None => format!("{how}, time not known"),
+                }
             }
         }
     }
@@ -375,6 +378,7 @@ mod tests {
             decided_in: None,
             decision: None,
             claimed_before: false,
+            picked_up_at: None,
             priority: false,
         }
     }
@@ -632,7 +636,7 @@ mod tests {
                 }
             )
             .when(now),
-            "done 1 h ago"
+            "done, time not known"
         );
         assert_eq!(ColumnKind::InProgress.heading(), "In progress");
     }
@@ -641,8 +645,8 @@ mod tests {
     fn says_how_a_verification_went_and_what_waits_for_a_person() {
         let now = UnixMillis::new(HOUR);
         for (verdict, when) in [
-            (Verdict::Pass, "passed 1 h ago"),
-            (Verdict::Fail, "failed 1 h ago"),
+            (Verdict::Pass, "passed, time not known"),
+            (Verdict::Fail, "failed, time not known"),
         ] {
             let state = CardState::Done {
                 craft: None,
@@ -655,6 +659,37 @@ mod tests {
         let mut waiting = card("x-rework-4", 0, CardState::Open);
         waiting.needs_person = true;
         assert_eq!(waiting.when(now), "waits for a person to allow it");
+    }
+
+    #[test]
+    fn work_in_progress_says_when_it_was_first_picked_up_and_done_work_how_long_it_took() {
+        let now = UnixMillis::new(2 * HOUR);
+        let mut working = card(
+            "x",
+            0,
+            CardState::Claimed {
+                craft: None,
+                plume: tawny(),
+                renewed_at: UnixMillis::new(2 * HOUR - 1_000),
+                paused: None,
+                failed_tries: 0,
+            },
+        );
+        working.picked_up_at = Some(UnixMillis::new(2 * HOUR - 20 * 60_000));
+        assert_eq!(working.when(now), "started 20 min ago");
+
+        let mut finished = card(
+            "x",
+            0,
+            CardState::Done {
+                craft: None,
+                plume: tawny(),
+                at: UnixMillis::new(HOUR + 12 * 60_000),
+                verdict: Some(Verdict::Pass),
+            },
+        );
+        finished.picked_up_at = Some(UnixMillis::new(0));
+        assert_eq!(finished.when(now), "passed, took 1 h 12 min");
     }
 
     fn merged_work() -> Card {
@@ -680,7 +715,7 @@ mod tests {
             merged.subtitle(),
             "Merged, verifying: the install trial runs on main"
         );
-        assert_eq!(merged.when(UnixMillis::new(HOUR)), "merged 1 h ago");
+        assert_eq!(merged.when(UnixMillis::new(HOUR)), "merged, time not known");
     }
 
     #[test]

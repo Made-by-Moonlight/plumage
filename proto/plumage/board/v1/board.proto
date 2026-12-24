@@ -158,6 +158,9 @@ message Item {
   ItemLevel level = 21;
   // True when the item is taken before others, and its verification with it.
   bool priority = 22;
+  // When a plume first took the item, kept through giving it back and being taken over. Not set
+  // for work finished before the time was kept, unless a session of it was reported.
+  optional int64 picked_up_at_ms = 23;
 }
 
 enum ItemLevel {
@@ -414,6 +417,17 @@ message GetItemResponse {
   StatusReport status = 14;
   // What the roost running the plume sees it doing. Not set until a roost reports one.
   StatusReport observed = 15;
+  // How long the item took with its reworks and verifications. Not set until one was picked up
+  // with its time kept.
+  Taking taking = 16;
+}
+
+// Where the time of an item went, from the first pickup of it or what followed it.
+message Taking {
+  int64 started_at_ms = 1;
+  int64 building_ms = 2;
+  int64 checking_ms = 3;
+  int64 waiting_ms = 4;
 }
 
 // A design thread that sent several items, and what its designers cost altogether.
