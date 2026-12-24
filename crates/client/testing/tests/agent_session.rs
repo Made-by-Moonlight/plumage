@@ -894,7 +894,20 @@ mod agent_session {
         ))
         .unwrap();
         assert_eq!(world.board.submissions(), 1);
-        assert!(matches!(session.standing(), Standing::Submitted { .. }));
+        let default = world
+            .files
+            .default_tip(&world.repo)
+            .expect("the default branch has a tip");
+        assert_eq!(world.item("a").result.unwrap().final_commit, Some(default));
+        let Standing::Submitted { summary, .. } = session.standing() else {
+            panic!("{:?}", session.standing());
+        };
+        assert!(summary.as_str().contains("The parts did it."));
+        assert!(
+            summary
+                .as_str()
+                .contains("Both parts are merged and their tests pass.")
+        );
     }
 
     #[test]
@@ -916,6 +929,47 @@ mod agent_session {
             Err(SubmitWorkError::NothingChanged)
         ));
         assert_eq!(world.board.submissions(), 0);
+    }
+
+    #[test]
+    fn evidence_does_not_stop_a_verifier_from_giving_its_verdict() {
+        let (world, mut session) = verifying();
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("It does not."),
+                None,
+                None,
+                Some(prose("y"))
+            )),
+            Err(SubmitWorkError::VerdictMissing)
+        ));
+        block_on(session.submit_or_deliver(
+            prose("It does not."),
+            Some(Verdict::Fail),
+            None,
+            Some(prose("y")),
+        ))
+        .unwrap();
+
+        assert!(matches!(session.standing(), Standing::Judged { .. }));
+        assert!(!world.is_held("verify-a", "tawny"));
+    }
+
+    #[test]
+    fn evidence_before_whoami_or_after_the_session_is_refused_as_such() {
+        let world = World::with_item("a");
+        let mut session = world.open("tawny");
+
+        assert!(matches!(
+            block_on(session.submit_or_deliver(
+                prose("x"),
+                Some(Verdict::Pass),
+                None,
+                Some(prose("y")),
+            )),
+            Err(SubmitWorkError::NoItemYet)
+        ));
     }
 
     #[test]

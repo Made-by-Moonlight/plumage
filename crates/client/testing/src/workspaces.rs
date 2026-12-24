@@ -452,6 +452,14 @@ impl FakeWorkspaces {
         Some(id)
     }
 
+    pub fn default_tip(&self, repo: &RepoName) -> Option<CommitId> {
+        self.world()
+            .repos
+            .get(repo)
+            .and_then(|repo| repo.remote.get(DEFAULT_BRANCH))
+            .cloned()
+    }
+
     pub fn push_beside_default(
         &self,
         repo: &RepoName,

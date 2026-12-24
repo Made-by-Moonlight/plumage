@@ -1328,17 +1328,15 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         let Some(evidence) = evidence else {
             return self.submit(summary, verdict, subject).await;
         };
-        if verdict.is_some() {
-            return Err(SubmitWorkError::VerdictNotYours);
-        }
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
             NoItem::Anymore => SubmitWorkError::SessionOver,
         })?;
         let item = assignment.item.card.name.clone();
-        match &assignment.job {
-            Job::Verify { .. } => Err(SubmitWorkError::VerdictMissing),
-            Job::Build { .. } => self.hand_in(item, summary, subject, Some(evidence)).await,
+        match (&assignment.job, verdict) {
+            (Job::Verify { .. }, verdict) => self.submit(summary, verdict, subject).await,
+            (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject, Some(evidence)).await,
         }
     }
 

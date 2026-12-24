@@ -354,10 +354,12 @@ impl Prose {
 
 impl Prose {
     /// For work handed in with no change of its own, because the default branch already makes its
-    /// outcome true: what is true, and the evidence for it.
+    /// outcome true: what is true, and the evidence for it, each shortened to fit.
     pub fn delivered_by_main(summary: &Prose, evidence: &Prose) -> Self {
         Self(format!(
-            "{summary}\n\nThe default branch already makes this true; no change was made. Evidence: {evidence}"
+            "{}\n\nThe default branch already makes this true; no change was made. Evidence: {}",
+            shortened(summary.as_str(), MOST_OF_EACH_DELIVERY),
+            shortened(evidence.as_str(), MOST_OF_EACH_DELIVERY)
         ))
     }
 
@@ -391,6 +393,7 @@ impl Prose {
 }
 
 const MOST_OF_EACH_VERDICT: usize = 250;
+const MOST_OF_EACH_DELIVERY: usize = 4_800;
 
 fn shortened(text: &str, most: usize) -> String {
     if text.chars().count() <= most {
@@ -575,6 +578,9 @@ mod tests {
             Ok(side_by_side.clone())
         );
         assert!(side_by_side.as_str().contains('…'));
+        let delivered = Prose::delivered_by_main(&long, &long);
+        assert_eq!(Prose::parse(delivered.as_str()), Ok(delivered.clone()));
+        assert!(delivered.as_str().contains('…'));
         let short = Prose::parse("Fine.").unwrap();
         let both = Prose::side_by_side((&work, &short), (&work, &short));
         assert!(!both.as_str().contains('…'));

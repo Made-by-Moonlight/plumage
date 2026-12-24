@@ -42,6 +42,24 @@ impl World {
         commit
     }
 
+    fn delivered_by_default_branch(&self) -> CommitId {
+        let commit = self
+            .0
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "done")
+            .unwrap();
+        let barn = plume("barn");
+        let submission = Submission {
+            summary: prose("The parts did it."),
+            final_commit: Some(commit.clone()),
+        };
+        block_on(self.0.board.claim(&name("a"), &barn)).unwrap();
+        block_on(self.0.board.submit(&name("a"), &barn, &submission)).unwrap();
+        self.0.board.finish(&name("a"));
+        self.add_verification("verify-a", Some("a"));
+        commit
+    }
+
     fn verify_with(&self, verdict: Verdict) -> PlumeStatus {
         self.0.harnesses.every_agent(judges(verdict));
         self.doing_after(HOUR)
@@ -62,6 +80,30 @@ fn work_a_verifier_passed_is_merged_by_rebase_exactly_as_verified() {
     assert_eq!(merges[0].method, MergeMethod::Rebase);
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn work_the_default_branch_already_delivered_is_finished_when_verified_without_a_merge() {
+    let world = World::with_item("a");
+    world.delivered_by_default_branch();
+
+    let status = world.verify_with(Verdict::Pass);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.0.forge.pulls().len(), 0);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn work_the_default_branch_already_delivered_is_not_finished_when_it_fails_verification() {
+    let world = World::with_item("a");
+    world.delivered_by_default_branch();
+
+    world.verify_with(Verdict::Fail);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
 }
 
 #[test]
