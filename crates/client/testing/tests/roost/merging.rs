@@ -573,3 +573,74 @@ fn a_branch_that_keeps_changing_is_verified_again_only_so_often_and_then_left_fo
     assert_eq!(verifications_of_a(&world).len(), 3);
     assert_eq!(world.record().notices, notices);
 }
+
+#[test]
+fn a_branch_that_moved_while_it_was_being_merged_is_merged_at_its_new_head_without_a_person() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    let updated = world
+        .0
+        .workspaces
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "updated")
+        .unwrap();
+    world.0.forge.move_branch_before_next_merge(&updated);
+    world.0.forge.report_ci(&updated, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, updated);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_branch_that_moved_while_it_was_being_merged_with_a_changed_diff_is_verified_again() {
+    let world = World::with_item("a");
+    let verified = world.built_by_someone_else();
+    let sneaked = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.move_branch_before_next_merge(&sneaked);
+    world.0.forge.report_ci(&sneaked, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(
+        world.item("verify-a-2").brief.base_commit,
+        Some(sneaked.clone())
+    );
+}
+
+#[test]
+fn a_merge_the_forge_does_not_yet_allow_is_tried_again() {
+    let world = World::with_item("a");
+    let commit = world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+
+    world.verify_with(Verdict::Pass);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, commit);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_refusal_that_ended_another_way_does_not_shorten_the_wait_for_the_next_one() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::AlreadyMerged);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
