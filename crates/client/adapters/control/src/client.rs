@@ -152,6 +152,15 @@ impl RoostControl for RoostSocket {
         self.order(&Request::Resume).await
     }
 
+    async fn set_intake_closed(&self, closed: bool) -> Result<(), RoostControlError> {
+        let request = if closed {
+            Request::CloseIntake
+        } else {
+            Request::OpenIntake
+        };
+        self.order(&request).await
+    }
+
     async fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), RoostControlError> {
         let stored = wire::StoredToolchain::of(toolchain);
         self.order(&Request::Toolchain(stored)).await

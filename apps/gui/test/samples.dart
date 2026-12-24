@@ -264,6 +264,8 @@ const chatSample = ProjectDto(
       isMe: true,
       ago: '2 h ago',
       text: 'The tray needs to work on a Mac.',
+      proposals: [],
+      sent: [],
     ),
     ChatMessageDto(
       work: 'plume-status',
@@ -271,6 +273,28 @@ const chatSample = ProjectDto(
       isMe: false,
       ago: '1 h ago',
       text: 'Decided: keep two status lines per item.',
+      proposals: [
+        ChatProposalDto(
+          id: 'plume-status-p1',
+          decided: 'Keep two status lines per item',
+          why: 'One line hides what a plume is doing.',
+          considered: ['One line'],
+          drafts: [
+            ChatDraftDto(
+              name: 'two-status-lines',
+              title: 'Two status lines',
+              outcome: 'Items show two status lines.',
+            ),
+          ],
+        ),
+      ],
+      sent: [
+        ChatSentDto(
+          name: 'status-earlier',
+          title: 'Earlier status',
+          work: 'plume-status',
+        ),
+      ],
     ),
   ],
 );
@@ -398,6 +422,14 @@ class FakeProjectDesk implements ProjectDesk {
     }
     return refused;
   }
+
+  @override
+  Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
+      did('accept $project $proposal');
+
+  @override
+  Future<ProjectFailure?> discardProposal(String project, String proposal) =>
+      did('discard $project $proposal');
 
   @override
   Future<ProjectFailure?> removeWork(String project, String work) async {

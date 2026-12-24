@@ -1,7 +1,9 @@
 use plumage_client_app::{
     Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
 };
-use plumage_kernel::{ChatMessage, ProjectId, Prose, Title, WorkId};
+use plumage_kernel::{
+    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title, WorkId,
+};
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
 
@@ -14,6 +16,9 @@ pub enum ProjectProblem {
     ServerUnreachable,
     BoardUnavailable,
     ServerMisbehaved,
+    ProposalGone,
+    ProposalHandled,
+    ProposalRefused,
 }
 
 pub struct ProjectFailure {
@@ -31,6 +36,9 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::InvalidFields(_) => ProjectProblem::BadInput,
         ProjectApiError::BrainRefused => ProjectProblem::BrainRefused,
         ProjectApiError::BoardUnavailable => ProjectProblem::BoardUnavailable,
+        ProjectApiError::ProposalNotFound => ProjectProblem::ProposalGone,
+        ProjectApiError::ProposalHandled { .. } => ProjectProblem::ProposalHandled,
+        ProjectApiError::ProposalRefused(_) => ProjectProblem::ProposalRefused,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
@@ -57,6 +65,28 @@ pub struct ChatMessageDto {
     pub is_me: bool,
     pub ago: String,
     pub text: String,
+    pub proposals: Vec<ChatProposalDto>,
+    pub sent: Vec<ChatSentDto>,
+}
+
+pub struct ChatDraftDto {
+    pub name: String,
+    pub title: String,
+    pub outcome: String,
+}
+
+pub struct ChatProposalDto {
+    pub id: String,
+    pub decided: Option<String>,
+    pub why: Option<String>,
+    pub considered: Vec<String>,
+    pub drafts: Vec<ChatDraftDto>,
+}
+
+pub struct ChatSentDto {
+    pub name: String,
+    pub title: String,
+    pub work: String,
 }
 
 pub struct ProjectDto {
@@ -84,13 +114,74 @@ fn work_dto(open: &OpenWork) -> WorkDto {
     }
 }
 
-fn message_dto(message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
+fn draft_dto(draft: &DraftItem) -> ChatDraftDto {
+    ChatDraftDto {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        outcome: draft.outcome.to_string(),
+    }
+}
+
+fn proposal_dto(proposal: &ChatProposal) -> ChatProposalDto {
+    ChatProposalDto {
+        id: proposal.id.to_string(),
+        decided: proposal
+            .ruling
+            .as_ref()
+            .map(|ruling| ruling.decided.to_string()),
+        why: proposal
+            .ruling
+            .as_ref()
+            .map(|ruling| ruling.why.to_string()),
+        considered: proposal
+            .ruling
+            .iter()
+            .flat_map(|ruling| ruling.considered.iter().map(ToString::to_string))
+            .collect(),
+        drafts: proposal.drafts.iter().map(draft_dto).collect(),
+    }
+}
+
+fn sent_dto(sent: &SentItem, work: &WorkId) -> ChatSentDto {
+    ChatSentDto {
+        name: sent.draft.name.to_string(),
+        title: sent.draft.title.as_str().to_owned(),
+        work: work.to_string(),
+    }
+}
+
+fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
+    let proposals = view
+        .ideas
+        .iter()
+        .flat_map(|ideas| {
+            ideas
+                .proposals
+                .iter()
+                .filter(|proposal| proposal.handled.is_none())
+                .filter(move |proposal| ideas.answer_index(proposal, &view.messages) == Some(index))
+        })
+        .map(proposal_dto)
+        .collect();
+    let last_of_work = view
+        .messages
+        .iter()
+        .rposition(|other| other.work == message.work)
+        == Some(index);
+    let sent = view
+        .ideas
+        .iter()
+        .filter(|ideas| last_of_work && ideas.work == message.work)
+        .flat_map(|ideas| ideas.sent.iter().map(|sent| sent_dto(sent, &ideas.work)))
+        .collect();
     ChatMessageDto {
         work: message.work.to_string(),
         by: message.by.to_string(),
         is_me: message.by == person(),
         ago: ago(view.now, message.at),
         text: message.text.to_string(),
+        proposals,
+        sent,
     }
 }
 
@@ -102,13 +193,18 @@ fn project_dto(view: &ProjectView) -> ProjectDto {
         messages: view
             .messages
             .iter()
-            .map(|message| message_dto(message, view))
+            .enumerate()
+            .map(|(index, message)| message_dto(index, message, view))
             .collect(),
     }
 }
 
 fn project_id(raw: &str) -> Result<ProjectId, ProjectFailure> {
     ProjectId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
+}
+
+fn proposal_id(raw: &str) -> Result<ProposalId, ProjectFailure> {
+    ProposalId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
 fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
@@ -184,6 +280,41 @@ impl BoardClient {
                     .say_in_project(&project, work.as_ref(), &person(), &text),
             )
             .map(|_said| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn accept_chat_proposal(
+        &self,
+        project: &str,
+        proposal: &str,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let proposal = proposal_id(proposal)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .accept_chat_proposal(&project, &proposal, &person()),
+            )
+            .map(|_accepted| ())
+            .map_err(|error| api_failure(&error))
+    }
+
+    pub fn discard_chat_proposal(
+        &self,
+        project: &str,
+        proposal: &str,
+    ) -> Result<(), ProjectFailure> {
+        let project = project_id(project)?;
+        let proposal = proposal_id(proposal)?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        runtime
+            .block_on(
+                self.api
+                    .discard_chat_proposal(&project, &proposal, &person()),
+            )
             .map_err(|error| api_failure(&error))
     }
 

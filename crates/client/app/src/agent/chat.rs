@@ -4,7 +4,7 @@ use plumage_kernel::{PlumeName, Prose, WorkId};
 
 use super::reply::{WriteReplyError, reply_fits};
 use super::session::{AgentSession, Stage, Standing, Whoami};
-use crate::{BoardApi, Reply, RepoSource, WorkBrief, Workspaces};
+use crate::{BoardApi, Proposing, Reply, RepoSource, WorkBrief, Workspaces};
 
 /// Everything a designer's agent is told about the one piece of work it answers in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,12 +46,8 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Err(WriteReplyError::SessionOver);
         }
-        if reply.ruling.is_some()
-            || !reply.drafts.is_empty()
-            || !reply.threads.is_empty()
-            || !reply.repos.is_empty()
-        {
-            return Err(WriteReplyError::OnlyText);
+        if !reply.threads.is_empty() || !reply.repos.is_empty() {
+            return Err(WriteReplyError::NoSplitInChat);
         }
         reply_fits(&reply.text)?;
         let work: WorkId = brief.work.id.clone();
@@ -62,7 +58,16 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         }
         let text: Prose = reply.text.clone();
         let filing = reply.filing.clone();
-        self.stage = Stage::Over(Standing::Answered { work, text, filing });
+        let proposing = Box::new(Proposing {
+            ruling: reply.ruling.clone(),
+            drafts: reply.drafts.clone(),
+        });
+        self.stage = Stage::Over(Standing::Answered {
+            work,
+            text,
+            filing,
+            proposing,
+        });
         Ok(())
     }
 }

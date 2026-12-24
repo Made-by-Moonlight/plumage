@@ -47,9 +47,9 @@ pub enum WriteReplyError {
     /// A person reads it at a glance, so it has to be said shorter, with the detail offered.
     #[error("the reply is over {max} characters")]
     TooLong { max: usize },
-    /// In a work's chat the designer answers in words only.
-    #[error("a chat answer is text only: leave out the ruling, drafts, threads and repos")]
-    OnlyText,
+    /// In a work's chat the designer proposes a decision and drafts, and nothing else.
+    #[error("a chat answer proposes no threads and no repos")]
+    NoSplitInChat,
     /// A message written without naming work has to be filed under the work it is about.
     #[error("say which work the message goes under")]
     Unfiled,

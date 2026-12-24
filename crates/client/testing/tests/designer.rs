@@ -1076,8 +1076,7 @@ mod designer {
     }
 
     #[test]
-    fn a_chat_designer_is_briefed_on_one_work_and_a_line_for_each_other_and_answers_in_words_only()
-    {
+    fn a_chat_designer_is_briefed_on_one_work_and_a_line_for_each_other_and_proposes_no_threads() {
         let ports = chat_ports();
         said(&ports, "store");
         let brief = block_on(ports.projects.take_chat_reply(&owl()))
@@ -1108,13 +1107,21 @@ mod designer {
         assert!(text.contains("done, redundant or superseded"), "{text}");
         assert!(matches!(session.standing(), Standing::Chatting { .. }));
 
-        let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Reply(reply())))
+        let splitting = Reply {
+            repos: vec![ProposedRepo {
+                name: RepoName::parse("elsewhere").unwrap(),
+                remote: "git@example.com:elsewhere.git".parse().unwrap(),
+            }],
+            ..reply()
+        };
+        let AgentAnswer { failed: true, .. } =
+            block_on(session.answer(AgentCall::Reply(splitting.clone())))
         else {
-            panic!("a ruling has no place in the chat");
+            panic!("a repo has no place in the chat");
         };
         assert!(matches!(
-            session.answer_in_chat(&reply()),
-            Err(WriteReplyError::OnlyText)
+            session.answer_in_chat(&splitting),
+            Err(WriteReplyError::NoSplitInChat)
         ));
         let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Release {
             why: "tired".parse().unwrap(),
@@ -1132,8 +1139,12 @@ mod designer {
             Err(WriteReplyError::TooLong { max: 1_200 })
         ));
         assert!(matches!(session.standing(), Standing::Chatting { .. }));
-        session.answer_in_chat(&chat_reply("Hello.")).unwrap();
-        assert!(matches!(session.standing(), Standing::Answered { .. }));
+        session.answer_in_chat(&reply()).unwrap();
+        let Standing::Answered { proposing, .. } = session.standing() else {
+            panic!("the session answered");
+        };
+        assert_eq!(proposing.ruling, reply().ruling);
+        assert_eq!(proposing.drafts, reply().drafts);
         assert!(matches!(
             session.answer_in_chat(&chat_reply("Again.")),
             Err(WriteReplyError::SessionOver)

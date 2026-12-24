@@ -35,6 +35,8 @@ abstract interface class ProjectDesk {
   Future<ProjectStarted> start(String title);
   Future<ProjectFailure?> say(String project, String? work, String text);
   Future<ProjectFailure?> removeWork(String project, String work);
+  Future<ProjectFailure?> acceptProposal(String project, String proposal);
+  Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);
 }
 
@@ -55,6 +57,13 @@ String projectFailureMessage(ProjectFailure failure) =>
         'The server cannot be reached; try again once it can.',
       ProjectProblem.boardUnavailable =>
         'The server cannot reach its board database; try again later.',
+      ProjectProblem.proposalGone =>
+        'The designer no longer has this proposal; it may have been replaced.',
+      ProjectProblem.proposalHandled =>
+        'Someone already took this proposal or put it aside.',
+      ProjectProblem.proposalRefused =>
+        'The board refused the proposal: a name on it is taken or a repo is '
+            'missing. Ask the designer to propose again.',
       ProjectProblem.serverMisbehaved =>
         'The server answered in a way this app does not understand.',
     };
@@ -264,6 +273,12 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
   }
 
+  Future<void> acceptProposal(ProjectDto current, String proposal) =>
+      run(() => widget.desk.acceptProposal(current.id, proposal));
+
+  Future<void> discardProposal(ProjectDto current, String proposal) =>
+      run(() => widget.desk.discardProposal(current.id, proposal));
+
   Future<void> removeWork(ProjectDto current, String work) async {
     final failure = await removeThen(
       () => widget.desk.removeWork(current.id, work),
@@ -409,6 +424,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
             onRemoveWork: (work) => unawaited(removeWork(chat!, work)),
             onRemoveProject: () => unawaited(removeProject(chat!)),
             onSend: () => unawaited(send()),
+            onAcceptProposal: (proposal) =>
+                unawaited(acceptProposal(chat!, proposal)),
+            onDiscardProposal: (proposal) =>
+                unawaited(discardProposal(chat!, proposal)),
           ),
         ),
       ],
@@ -586,6 +605,8 @@ class ChatPane extends StatelessWidget {
     required this.onRemoveWork,
     required this.onRemoveProject,
     required this.onSend,
+    required this.onAcceptProposal,
+    required this.onDiscardProposal,
   });
 
   final ProjectDto? chat;
@@ -612,6 +633,8 @@ class ChatPane extends StatelessWidget {
   final void Function(String work) onRemoveWork;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
+  final void Function(String proposal) onAcceptProposal;
+  final void Function(String proposal) onDiscardProposal;
 
   String? labelOf(ProjectDto current, String work) {
     for (final open in current.open) {
@@ -737,7 +760,13 @@ class ChatPane extends StatelessWidget {
                 )
               : current == null
               ? const SizedBox.shrink()
-              : Messages(chat: current, onWork: onWork),
+              : Messages(
+                  chat: current,
+                  onWork: onWork,
+                  isBusy: isBusy,
+                  onAcceptProposal: onAcceptProposal,
+                  onDiscardProposal: onDiscardProposal,
+                ),
         ),
         if (current != null && asking.isNotEmpty)
           Container(
@@ -801,10 +830,20 @@ class ChatPane extends StatelessWidget {
 }
 
 class Messages extends StatelessWidget {
-  const Messages({super.key, required this.chat, required this.onWork});
+  const Messages({
+    super.key,
+    required this.chat,
+    required this.onWork,
+    required this.isBusy,
+    required this.onAcceptProposal,
+    required this.onDiscardProposal,
+  });
 
   final ProjectDto chat;
   final void Function(String work) onWork;
+  final bool isBusy;
+  final void Function(String proposal) onAcceptProposal;
+  final void Function(String proposal) onDiscardProposal;
 
   String labelOf(String work) {
     for (final open in chat.open) {
@@ -827,7 +866,7 @@ class Messages extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        for (final message in chat.messages)
+        for (final message in chat.messages) ...[
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
             child: Align(
@@ -883,7 +922,160 @@ class Messages extends StatelessWidget {
               ),
             ),
           ),
+          for (final proposal in message.proposals)
+            ProposalCard(
+              proposal: proposal,
+              isBusy: isBusy,
+              onAccept: () => onAcceptProposal(proposal.id),
+              onDiscard: () => onDiscardProposal(proposal.id),
+            ),
+          for (final sent in message.sent)
+            SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
+        ],
       ],
+    );
+  }
+}
+
+class ProposalCard extends StatelessWidget {
+  const ProposalCard({
+    super.key,
+    required this.proposal,
+    required this.isBusy,
+    required this.onAccept,
+    required this.onDiscard,
+  });
+
+  final ChatProposalDto proposal;
+  final bool isBusy;
+  final VoidCallback onAccept;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final decided = proposal.decided;
+    final why = proposal.why;
+    final count = proposal.drafts.length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Container(
+            key: Key('proposal-${proposal.id}'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.raised,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Proposed',
+                  style: TextStyle(
+                    color: colors.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (decided != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Decision: $decided',
+                    style: TextStyle(
+                      color: colors.text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (why != null)
+                    MarkdownText(
+                      why,
+                      style: TextStyle(
+                        color: colors.text2,
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
+                    ),
+                  for (final other in proposal.considered)
+                    Text(
+                      'Not taken: $other',
+                      style: TextStyle(color: colors.textMuted, fontSize: 13),
+                    ),
+                ],
+                for (final draft in proposal.drafts)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${draft.name} · ${draft.title}',
+                      key: Key('draft-${draft.name}'),
+                      style: TextStyle(color: colors.text2, fontSize: 14),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton(
+                      key: Key('accept-${proposal.id}'),
+                      onPressed: isBusy ? null : onAccept,
+                      child: Text(
+                        count == 0 ? 'Record decision' : 'Send to the board',
+                      ),
+                    ),
+                    TextButton(
+                      key: Key('discard-${proposal.id}'),
+                      onPressed: isBusy ? null : onDiscard,
+                      child: const Text('Put aside'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SentLine extends StatelessWidget {
+  const SentLine({
+    super.key,
+    required this.sent,
+    required this.label,
+    required this.onWork,
+  });
+
+  final ChatSentDto sent;
+  final String label;
+  final void Function(String work) onWork;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(
+        children: [
+          Text(
+            'On the board: ${sent.name} · ${sent.title} · from ',
+            style: TextStyle(color: colors.textMuted, fontSize: 13),
+          ),
+          InkWell(
+            key: Key('sent-work-${sent.name}'),
+            onTap: () => onWork(sent.work),
+            child: Text(
+              label,
+              style: TextStyle(color: colors.accent, fontSize: 13),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

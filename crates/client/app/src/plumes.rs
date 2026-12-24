@@ -187,6 +187,7 @@ fn activity_of(doing: &Doing) -> PlumeActivity {
         | Doing::Removing { waiting: Some(_) } => PlumeActivity::Attention,
         Doing::LookingForWork
         | Doing::Idle
+        | Doing::WaitingForUpdate
         | Doing::Removing { waiting: None }
         | Doing::Stopped => PlumeActivity::Idle,
     }

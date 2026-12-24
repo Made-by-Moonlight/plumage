@@ -18,6 +18,11 @@ Future<void> openLink({required String url}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>>
 abstract class BoardClient implements RustOpaqueInterface {
+  Future<void> acceptChatProposal({
+    required String project,
+    required String proposal,
+  });
+
   Future<List<String>> acceptProposal({
     required String proposal,
     RulingInput? edited,
@@ -79,6 +84,11 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<void> deleteItems({required List<String> names});
 
   Future<DesignDto> design();
+
+  Future<void> discardChatProposal({
+    required String project,
+    required String proposal,
+  });
 
   Future<void> discardDraft({required String thread, required String name});
 
