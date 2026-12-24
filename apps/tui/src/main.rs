@@ -580,6 +580,23 @@ enum ProjectCommand {
         person: Option<PlumeName>,
     },
     #[command(
+        about = "Send what the designer proposed in a project's chat to the board in one step: \
+                 its decision is recorded under your name and its drafts become items."
+    )]
+    AcceptProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(about = "Put aside what the designer proposed in a project's chat.")]
+    DiscardProposal {
+        project: ProjectId,
+        proposal: ProposalId,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
+    #[command(
         about = "Archive pieces of work: put them away, with their messages and decisions, out of \
                  the chat and the work list. Work a plume waits on you for is named and kept \
                  unless you pass --anyway."

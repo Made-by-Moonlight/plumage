@@ -176,7 +176,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus dco_decode_card_status(dynamic raw);
 
   @protected
+  ChatDraftDto dco_decode_chat_draft_dto(dynamic raw);
+
+  @protected
   ChatMessageDto dco_decode_chat_message_dto(dynamic raw);
+
+  @protected
+  ChatProposalDto dco_decode_chat_proposal_dto(dynamic raw);
+
+  @protected
+  ChatSentDto dco_decode_chat_sent_dto(dynamic raw);
 
   @protected
   ChoiceDto dco_decode_choice_dto(dynamic raw);
@@ -305,7 +314,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> dco_decode_list_card_dto(dynamic raw);
 
   @protected
+  List<ChatDraftDto> dco_decode_list_chat_draft_dto(dynamic raw);
+
+  @protected
   List<ChatMessageDto> dco_decode_list_chat_message_dto(dynamic raw);
+
+  @protected
+  List<ChatProposalDto> dco_decode_list_chat_proposal_dto(dynamic raw);
+
+  @protected
+  List<ChatSentDto> dco_decode_list_chat_sent_dto(dynamic raw);
 
   @protected
   List<ChoiceDto> dco_decode_list_choice_dto(dynamic raw);
@@ -727,7 +745,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   CardStatus sse_decode_card_status(SseDeserializer deserializer);
 
   @protected
+  ChatDraftDto sse_decode_chat_draft_dto(SseDeserializer deserializer);
+
+  @protected
   ChatMessageDto sse_decode_chat_message_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatProposalDto sse_decode_chat_proposal_dto(SseDeserializer deserializer);
+
+  @protected
+  ChatSentDto sse_decode_chat_sent_dto(SseDeserializer deserializer);
 
   @protected
   ChoiceDto sse_decode_choice_dto(SseDeserializer deserializer);
@@ -868,9 +895,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<CardDto> sse_decode_list_card_dto(SseDeserializer deserializer);
 
   @protected
+  List<ChatDraftDto> sse_decode_list_chat_draft_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<ChatMessageDto> sse_decode_list_chat_message_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<ChatProposalDto> sse_decode_list_chat_proposal_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<ChatSentDto> sse_decode_list_chat_sent_dto(SseDeserializer deserializer);
 
   @protected
   List<ChoiceDto> sse_decode_list_choice_dto(SseDeserializer deserializer);
@@ -1381,10 +1421,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_card_status(CardStatus self, SseSerializer serializer);
 
   @protected
+  void sse_encode_chat_draft_dto(ChatDraftDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_chat_message_dto(
     ChatMessageDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_chat_proposal_dto(
+    ChatProposalDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_chat_sent_dto(ChatSentDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_choice_dto(ChoiceDto self, SseSerializer serializer);
@@ -1546,8 +1598,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_card_dto(List<CardDto> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_chat_draft_dto(
+    List<ChatDraftDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_chat_message_dto(
     List<ChatMessageDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_proposal_dto(
+    List<ChatProposalDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_chat_sent_dto(
+    List<ChatSentDto> self,
     SseSerializer serializer,
   );
 

@@ -8,7 +8,31 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `failed`, `message_dto`, `project_dto`, `project_id`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `draft_dto`, `failed`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+
+class ChatDraftDto {
+  final String name;
+  final String title;
+  final String outcome;
+
+  const ChatDraftDto({
+    required this.name,
+    required this.title,
+    required this.outcome,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ title.hashCode ^ outcome.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatDraftDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          outcome == other.outcome;
+}
 
 class ChatMessageDto {
   final String work;
@@ -16,6 +40,8 @@ class ChatMessageDto {
   final bool isMe;
   final String ago;
   final String text;
+  final List<ChatProposalDto> proposals;
+  final List<ChatSentDto> sent;
 
   const ChatMessageDto({
     required this.work,
@@ -23,6 +49,8 @@ class ChatMessageDto {
     required this.isMe,
     required this.ago,
     required this.text,
+    required this.proposals,
+    required this.sent,
   });
 
   @override
@@ -31,7 +59,9 @@ class ChatMessageDto {
       by.hashCode ^
       isMe.hashCode ^
       ago.hashCode ^
-      text.hashCode;
+      text.hashCode ^
+      proposals.hashCode ^
+      sent.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -42,7 +72,68 @@ class ChatMessageDto {
           by == other.by &&
           isMe == other.isMe &&
           ago == other.ago &&
-          text == other.text;
+          text == other.text &&
+          proposals == other.proposals &&
+          sent == other.sent;
+}
+
+class ChatProposalDto {
+  final String id;
+  final String? decided;
+  final String? why;
+  final List<String> considered;
+  final List<ChatDraftDto> drafts;
+
+  const ChatProposalDto({
+    required this.id,
+    this.decided,
+    this.why,
+    required this.considered,
+    required this.drafts,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      decided.hashCode ^
+      why.hashCode ^
+      considered.hashCode ^
+      drafts.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatProposalDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          decided == other.decided &&
+          why == other.why &&
+          considered == other.considered &&
+          drafts == other.drafts;
+}
+
+class ChatSentDto {
+  final String name;
+  final String title;
+  final String work;
+
+  const ChatSentDto({
+    required this.name,
+    required this.title,
+    required this.work,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ title.hashCode ^ work.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ChatSentDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          title == other.title &&
+          work == other.work;
 }
 
 class ProjectDto {
@@ -98,6 +189,9 @@ enum ProjectProblem {
   serverUnreachable,
   boardUnavailable,
   serverMisbehaved,
+  proposalGone,
+  proposalHandled,
+  proposalRefused,
 }
 
 class ProjectSummaryDto {

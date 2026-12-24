@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1590974794;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 801690471;
 
 // Section: executor
 
@@ -48,6 +48,61 @@ flutter_rust_bridge::frb_generated_default_handler!();
 
 // Section: wire_funcs
 
+fn wire__crate__api__BoardClient_accept_chat_proposal_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_accept_chat_proposal",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            let api_proposal = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::project::ProjectFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::accept_chat_proposal(
+                        &*api_that_guard,
+                        &api_project,
+                        &api_proposal,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__BoardClient_accept_proposal_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -981,6 +1036,61 @@ fn wire__crate__api__BoardClient_design_impl(
                     }
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok = crate::api::BoardClient::design(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__BoardClient_discard_chat_proposal_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "BoardClient_discard_chat_proposal",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<BoardClient>,
+            >>::sse_decode(&mut deserializer);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            let api_proposal = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::project::ProjectFailure>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::BoardClient::discard_chat_proposal(
+                        &*api_that_guard,
+                        &api_project,
+                        &api_proposal,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -3243,6 +3353,20 @@ impl SseDecode for crate::api::CardStatus {
     }
 }
 
+impl SseDecode for crate::api::project::ChatDraftDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_outcome = <String>::sse_decode(deserializer);
+        return crate::api::project::ChatDraftDto {
+            name: var_name,
+            title: var_title,
+            outcome: var_outcome,
+        };
+    }
+}
+
 impl SseDecode for crate::api::project::ChatMessageDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3251,12 +3375,49 @@ impl SseDecode for crate::api::project::ChatMessageDto {
         let mut var_isMe = <bool>::sse_decode(deserializer);
         let mut var_ago = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
+        let mut var_proposals =
+            <Vec<crate::api::project::ChatProposalDto>>::sse_decode(deserializer);
+        let mut var_sent = <Vec<crate::api::project::ChatSentDto>>::sse_decode(deserializer);
         return crate::api::project::ChatMessageDto {
             work: var_work,
             by: var_by,
             is_me: var_isMe,
             ago: var_ago,
             text: var_text,
+            proposals: var_proposals,
+            sent: var_sent,
+        };
+    }
+}
+
+impl SseDecode for crate::api::project::ChatProposalDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_decided = <Option<String>>::sse_decode(deserializer);
+        let mut var_why = <Option<String>>::sse_decode(deserializer);
+        let mut var_considered = <Vec<String>>::sse_decode(deserializer);
+        let mut var_drafts = <Vec<crate::api::project::ChatDraftDto>>::sse_decode(deserializer);
+        return crate::api::project::ChatProposalDto {
+            id: var_id,
+            decided: var_decided,
+            why: var_why,
+            considered: var_considered,
+            drafts: var_drafts,
+        };
+    }
+}
+
+impl SseDecode for crate::api::project::ChatSentDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_title = <String>::sse_decode(deserializer);
+        let mut var_work = <String>::sse_decode(deserializer);
+        return crate::api::project::ChatSentDto {
+            name: var_name,
+            title: var_title,
+            work: var_work,
         };
     }
 }
@@ -3944,6 +4105,20 @@ impl SseDecode for Vec<crate::api::CardDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::project::ChatDraftDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::project::ChatDraftDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::project::ChatMessageDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3953,6 +4128,32 @@ impl SseDecode for Vec<crate::api::project::ChatMessageDto> {
             ans_.push(<crate::api::project::ChatMessageDto>::sse_decode(
                 deserializer,
             ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::project::ChatProposalDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::project::ChatProposalDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::project::ChatSentDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::project::ChatSentDto>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -4667,6 +4868,9 @@ impl SseDecode for crate::api::project::ProjectProblem {
             5 => crate::api::project::ProjectProblem::ServerUnreachable,
             6 => crate::api::project::ProjectProblem::BoardUnavailable,
             7 => crate::api::project::ProjectProblem::ServerMisbehaved,
+            8 => crate::api::project::ProjectProblem::ProposalGone,
+            9 => crate::api::project::ProjectProblem::ProposalHandled,
+            10 => crate::api::project::ProjectProblem::ProposalRefused,
             _ => unreachable!("Invalid variant for ProjectProblem: {}", inner),
         };
     }
@@ -5124,78 +5328,90 @@ fn pde_ffi_dispatcher_primary_impl(
 ) {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        1 => wire__crate__api__BoardClient_accept_proposal_impl(port, ptr, rust_vec_len, data_len),
-        2 => wire__crate__api__BoardClient_answer_impl(port, ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__BoardClient_archive_work_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__BoardClient_atlas_clusters_impl(port, ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__BoardClient_atlas_focus_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__BoardClient_atlas_lineage_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__BoardClient_brain_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__BoardClient_brain_graph_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__BoardClient_brain_graph_pin_impl(port, ptr, rust_vec_len, data_len),
-        10 => {
+        1 => wire__crate__api__BoardClient_accept_chat_proposal_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        2 => wire__crate__api__BoardClient_accept_proposal_impl(port, ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__BoardClient_answer_impl(port, ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__BoardClient_archive_work_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__BoardClient_atlas_clusters_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__BoardClient_atlas_focus_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__BoardClient_atlas_lineage_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__BoardClient_brain_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__BoardClient_brain_graph_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__BoardClient_brain_graph_pin_impl(port, ptr, rust_vec_len, data_len),
+        11 => {
             wire__crate__api__BoardClient_brain_graph_reheat_impl(port, ptr, rust_vec_len, data_len)
         }
-        11 => wire__crate__api__BoardClient_brain_graph_release_impl(
+        12 => wire__crate__api__BoardClient_brain_graph_release_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        12 => {
+        13 => {
             wire__crate__api__BoardClient_brain_graph_step_impl(port, ptr, rust_vec_len, data_len)
         }
-        13 => wire__crate__api__BoardClient_brain_list_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__BoardClient_close_thread_impl(port, ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__BoardClient_connect_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__BoardClient_decide_question_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__BoardClient_delete_items_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__BoardClient_design_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__BoardClient_discard_draft_impl(port, ptr, rust_vec_len, data_len),
-        20 => {
-            wire__crate__api__BoardClient_discard_proposal_impl(port, ptr, rust_vec_len, data_len)
-        }
-        21 => wire__crate__api__BoardClient_draft_work_impl(port, ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__BoardClient_edit_decision_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__BoardClient_file_thread_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__BoardClient_list_projects_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
-        28 => {
-            wire__crate__api__BoardClient_open_big_picture_impl(port, ptr, rust_vec_len, data_len)
-        }
-        29 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__BoardClient_read_project_impl(port, ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__BoardClient_remove_project_impl(port, ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__BoardClient_remove_work_impl(port, ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__BoardClient_restore_work_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__BoardClient_say_in_project_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__BoardClient_switch_design_agent_impl(
+        14 => wire__crate__api__BoardClient_brain_list_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__BoardClient_close_thread_impl(port, ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__BoardClient_connect_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__BoardClient_decide_question_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__BoardClient_delete_items_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__BoardClient_design_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__BoardClient_discard_chat_proposal_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        48 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__BoardClient_discard_draft_impl(port, ptr, rust_vec_len, data_len),
+        22 => {
+            wire__crate__api__BoardClient_discard_proposal_impl(port, ptr, rust_vec_len, data_len)
+        }
+        23 => wire__crate__api__BoardClient_draft_work_impl(port, ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__BoardClient_edit_decision_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__BoardClient_edit_item_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__BoardClient_file_thread_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__BoardClient_item_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__BoardClient_list_projects_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__BoardClient_load_impl(port, ptr, rust_vec_len, data_len),
+        30 => {
+            wire__crate__api__BoardClient_open_big_picture_impl(port, ptr, rust_vec_len, data_len)
+        }
+        31 => wire__crate__api__BoardClient_plumes_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__BoardClient_prices_impl(port, ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__BoardClient_questions_impl(port, ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__BoardClient_read_project_impl(port, ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__BoardClient_record_decision_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__BoardClient_remove_project_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__BoardClient_remove_work_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__BoardClient_rename_thread_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__BoardClient_request_context_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__BoardClient_restore_work_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__BoardClient_say_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__BoardClient_say_in_project_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__BoardClient_send_drafts_impl(port, ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__BoardClient_server_here_impl(port, ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__BoardClient_set_price_impl(port, ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__BoardClient_start_plumage_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__BoardClient_start_thread_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__BoardClient_switch_design_agent_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        50 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5724,6 +5940,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::CardStatus> for crate::api::C
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::ChatDraftDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.outcome.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::ChatDraftDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ChatDraftDto>
+    for crate::api::project::ChatDraftDto
+{
+    fn into_into_dart(self) -> crate::api::project::ChatDraftDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::project::ChatMessageDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5732,6 +5970,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ChatMessageDto {
             self.is_me.into_into_dart().into_dart(),
             self.ago.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
+            self.proposals.into_into_dart().into_dart(),
+            self.sent.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5744,6 +5984,52 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ChatMessageDto>
     for crate::api::project::ChatMessageDto
 {
     fn into_into_dart(self) -> crate::api::project::ChatMessageDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::ChatProposalDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.decided.into_into_dart().into_dart(),
+            self.why.into_into_dart().into_dart(),
+            self.considered.into_into_dart().into_dart(),
+            self.drafts.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::ChatProposalDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ChatProposalDto>
+    for crate::api::project::ChatProposalDto
+{
+    fn into_into_dart(self) -> crate::api::project::ChatProposalDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::ChatSentDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.name.into_into_dart().into_dart(),
+            self.title.into_into_dart().into_dart(),
+            self.work.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::ChatSentDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::ChatSentDto>
+    for crate::api::project::ChatSentDto
+{
+    fn into_into_dart(self) -> crate::api::project::ChatSentDto {
         self
     }
 }
@@ -6597,6 +6883,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ProjectProblem {
             Self::ServerUnreachable => 5.into_dart(),
             Self::BoardUnavailable => 6.into_dart(),
             Self::ServerMisbehaved => 7.into_dart(),
+            Self::ProposalGone => 8.into_dart(),
+            Self::ProposalHandled => 9.into_dart(),
+            Self::ProposalRefused => 10.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -7493,6 +7782,15 @@ impl SseEncode for crate::api::CardStatus {
     }
 }
 
+impl SseEncode for crate::api::project::ChatDraftDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.outcome, serializer);
+    }
+}
+
 impl SseEncode for crate::api::project::ChatMessageDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7501,6 +7799,28 @@ impl SseEncode for crate::api::project::ChatMessageDto {
         <bool>::sse_encode(self.is_me, serializer);
         <String>::sse_encode(self.ago, serializer);
         <String>::sse_encode(self.text, serializer);
+        <Vec<crate::api::project::ChatProposalDto>>::sse_encode(self.proposals, serializer);
+        <Vec<crate::api::project::ChatSentDto>>::sse_encode(self.sent, serializer);
+    }
+}
+
+impl SseEncode for crate::api::project::ChatProposalDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <Option<String>>::sse_encode(self.decided, serializer);
+        <Option<String>>::sse_encode(self.why, serializer);
+        <Vec<String>>::sse_encode(self.considered, serializer);
+        <Vec<crate::api::project::ChatDraftDto>>::sse_encode(self.drafts, serializer);
+    }
+}
+
+impl SseEncode for crate::api::project::ChatSentDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.name, serializer);
+        <String>::sse_encode(self.title, serializer);
+        <String>::sse_encode(self.work, serializer);
     }
 }
 
@@ -8017,12 +8337,42 @@ impl SseEncode for Vec<crate::api::CardDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::project::ChatDraftDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::project::ChatDraftDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::project::ChatMessageDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::project::ChatMessageDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::project::ChatProposalDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::project::ChatProposalDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::project::ChatSentDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::project::ChatSentDto>::sse_encode(item, serializer);
         }
     }
 }
@@ -8610,6 +8960,9 @@ impl SseEncode for crate::api::project::ProjectProblem {
                 crate::api::project::ProjectProblem::ServerUnreachable => 5,
                 crate::api::project::ProjectProblem::BoardUnavailable => 6,
                 crate::api::project::ProjectProblem::ServerMisbehaved => 7,
+                crate::api::project::ProjectProblem::ProposalGone => 8,
+                crate::api::project::ProjectProblem::ProposalHandled => 9,
+                crate::api::project::ProjectProblem::ProposalRefused => 10,
                 _ => {
                     unimplemented!("");
                 }

@@ -350,6 +350,20 @@ class ClientProjectDesk implements ProjectDesk {
       call((client) => client.removeWork(project: project, work: work));
 
   @override
+  Future<ProjectFailure?> acceptProposal(String project, String proposal) =>
+      call(
+        (client) =>
+            client.acceptChatProposal(project: project, proposal: proposal),
+      );
+
+  @override
+  Future<ProjectFailure?> discardProposal(String project, String proposal) =>
+      call(
+        (client) =>
+            client.discardChatProposal(project: project, proposal: proposal),
+      );
+
+  @override
   Future<ProjectFailure?> removeProject(String project) =>
       call((client) => client.removeProject(project: project));
 }
