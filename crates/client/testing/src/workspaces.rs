@@ -131,7 +131,7 @@ impl World {
 
     fn files(&self, id: &CommitId) -> Files {
         self.commit(id)
-            .map_or_default(|commit| commit.files.clone())
+            .map_or_else(Default::default, |commit| commit.files.clone())
     }
 
     fn commit(&self, id: &CommitId) -> Option<&Commit> {
@@ -315,7 +315,7 @@ impl World {
             .history(ours)
             .into_iter()
             .find(|commit| there.contains(commit))
-            .map_or_default(|commit| self.files(&commit));
+            .map_or_else(Default::default, |commit| self.files(&commit));
         let (mine, others) = (self.files(ours), self.files(theirs));
         let names: BTreeSet<&String> = mine.keys().chain(others.keys()).collect();
         let mut merged = Files::new();
@@ -461,7 +461,9 @@ impl FakeWorkspaces {
         text: &str,
     ) -> Option<CommitId> {
         let mut world = self.world();
-        let mut files = parents.first().map_or_default(|parent| world.files(parent));
+        let mut files = parents
+            .first()
+            .map_or_else(Default::default, |parent| world.files(parent));
         files.insert(file.to_owned(), text.to_owned());
         let commit = world.add(Commit {
             parents: parents.to_vec(),
@@ -606,7 +608,9 @@ impl FakeWorkspaces {
         self.world()
             .repos
             .get(repo)
-            .map_or_default(|known| known.saved.keys().cloned().collect())
+            .map_or_else(Default::default, |known| {
+                known.saved.keys().cloned().collect()
+            })
     }
 
     pub fn saved_file(&self, repo: &RepoName, branch: &BranchName, file: &str) -> Option<String> {
@@ -818,7 +822,7 @@ impl FakeWorkspaces {
                     .iter()
                     .all(|other| other == *commit || !world.history(other).contains(commit))
             })
-            .map_or_default(|commit| world.files(commit));
+            .map_or_else(Default::default, |commit| world.files(commit));
         let differing = |now: &Files| -> Vec<String> {
             let names: BTreeSet<&String> = base.keys().chain(now.keys()).collect();
             names
@@ -942,7 +946,7 @@ impl FakeWorkspaces {
             .repos
             .get(&repo.name)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
-            .map_or_default(|tip| world.history(tip));
+            .map_or_else(Default::default, |tip| world.history(tip));
         Ok(theirs
             .iter()
             .filter(|commit| !ours.contains(commit) && !default.contains(commit))
@@ -1041,7 +1045,7 @@ impl FakeWorkspaces {
             let before = commit
                 .parents
                 .first()
-                .map_or_default(|parent| world.files(parent));
+                .map_or_else(Default::default, |parent| world.files(parent));
             let mut files = world.files(&head);
             let mut clashes = Vec::new();
             let names: BTreeSet<&String> = before.keys().chain(commit.files.keys()).collect();
@@ -1144,7 +1148,7 @@ impl FakeWorkspaces {
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
-        let files = tip.map_or_default(|tip| world.files(&tip));
+        let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         let path = checks_of(&order.plume, repo);
         world.checkouts.insert(path.clone(), files);
         Ok(path)
@@ -1163,7 +1167,7 @@ impl FakeWorkspaces {
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
-        let files = tip.map_or_default(|tip| world.files(&tip));
+        let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
         world.checkouts.insert(path.clone(), files);
         Ok(path)
@@ -1538,7 +1542,9 @@ impl Hands for FakeWorkspaces {
             .get(repo)
             .and_then(|repo| repo.remote.get(branch))
             .cloned();
-        let mut files = tip.as_ref().map_or_default(|tip| world.files(tip));
+        let mut files = tip
+            .as_ref()
+            .map_or_else(Default::default, |tip| world.files(tip));
         files.insert(file.to_owned(), text.to_owned());
         let commit = world.add(Commit {
             parents: tip.into_iter().collect(),

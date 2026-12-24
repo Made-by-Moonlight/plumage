@@ -1412,9 +1412,7 @@ fn proposal_dto(proposal: &Proposal, now: UnixMillis) -> ProposalDto {
         age: ago(now, proposal.at),
         decided: ruling.map(|ruling| ruling.decided.to_string()),
         why: ruling.map(|ruling| ruling.why.to_string()),
-        considered: ruling
-            .map(|ruling| all(&ruling.considered))
-            .unwrap_or_default(),
+        considered: ruling.map_or_else(Default::default, |ruling| all(&ruling.considered)),
         drafts: proposal.drafts.iter().map(draft_dto).collect(),
         threads: proposal
             .threads
@@ -2634,14 +2632,13 @@ mod tests {
         dto.sections
             .into_iter()
             .find(|section| section.heading == "Waiting")
-            .map(|section| {
+            .map_or_else(Default::default, |section| {
                 section
                     .rows
                     .into_iter()
                     .map(|row| (row.label, row.value))
                     .collect()
             })
-            .unwrap_or_default()
     }
 
     #[test]

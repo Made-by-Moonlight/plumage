@@ -10,7 +10,8 @@ mod designer_chat {
     use plumage_backend_domain::Lease;
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        Awaited, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
+        Awaited, ChatFiling, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
+        WorkState,
     };
 
     const LEASE: Lease = Lease {
@@ -67,7 +68,12 @@ mod designer_chat {
                 store,
                 clock: &FixedClock::at(UnixMillis::new(at)),
             }
-            .run(&project(), &work_id(work), &plume("sam"), &prose(text)),
+            .run(
+                &project(),
+                Some(&work_id(work)),
+                &plume("sam"),
+                &prose(text),
+            ),
         )
         .unwrap();
     }
@@ -100,6 +106,7 @@ mod designer_chat {
                 &project(),
                 &work_id(work),
                 &prose("Here you go."),
+                None,
             ),
         )
     }
@@ -222,6 +229,7 @@ mod designer_chat {
                 &ProjectId::parse("other").unwrap(),
                 &work_id("store"),
                 &prose("x"),
+                None,
             ),
         );
         assert!(matches!(elsewhere, Err(AnswerInChatError::UnknownProject)));
@@ -261,5 +269,113 @@ mod designer_chat {
             .run(&plume("wren")),
         );
         assert!(matches!(taking, Err(TakeWorkError::Unavailable(_))));
+    }
+
+    fn say_unfiled(store: &InMemoryItemStore, at: i64, text: &str) -> WorkId {
+        block_on(
+            SayInProject {
+                store,
+                clock: &FixedClock::at(UnixMillis::new(at)),
+            }
+            .run(&project(), None, &plume("sam"), &prose(text)),
+        )
+        .unwrap()
+        .work
+    }
+
+    fn file(
+        store: &InMemoryItemStore,
+        work: &WorkId,
+        filing: &ChatFiling,
+    ) -> Result<plumage_kernel::ChatMessage, AnswerInChatError> {
+        block_on(
+            AnswerInChat {
+                store,
+                clock: &FixedClock::at(UnixMillis::new(30)),
+            }
+            .run(
+                &plume("wren"),
+                &project(),
+                work,
+                &prose("Filed it."),
+                Some(filing),
+            ),
+        )
+    }
+
+    fn work_ids(store: &InMemoryItemStore) -> Vec<String> {
+        block_on(store.project_work(&project()))
+            .unwrap()
+            .iter()
+            .map(|found| found.id.to_string())
+            .collect()
+    }
+
+    #[test]
+    fn a_message_naming_no_work_is_kept_at_once_and_waits_for_the_designer() {
+        let store = stocked();
+        let first = say_unfiled(&store, 5, "a new idea");
+        let second = say_unfiled(&store, 5, "another idea");
+        assert!(first.is_unfiled() && second.is_unfiled());
+        assert_ne!(first, second);
+        assert_eq!(
+            awaited(&store, first.as_str()).unwrap().asked_at,
+            UnixMillis::new(5)
+        );
+        let brief = take(&store, 10, "wren").unwrap();
+        assert_eq!(brief.work.id, first);
+        assert_eq!(brief.messages[0].text.as_str(), "a new idea");
+        let others: Vec<&str> = brief.others.iter().map(|other| other.id.as_str()).collect();
+        assert_eq!(others, ["store", "tui", "gui"]);
+    }
+
+    #[test]
+    fn the_designer_files_an_unfiled_message_under_new_work_and_answers_there() {
+        let store = stocked();
+        let unfiled = say_unfiled(&store, 5, "a new idea");
+        take(&store, 10, "wren").unwrap();
+        let said = file(
+            &store,
+            &unfiled,
+            &ChatFiling::New(Title::parse("Dark mode").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(said.work, work_id("dark-mode"));
+        assert_eq!(
+            work_ids(&store),
+            ["store", "tui", "gui", "old", "dark-mode"]
+        );
+        assert_eq!(awaited(&store, "dark-mode"), None);
+        let texts: Vec<String> = block_on(store.chat_messages(&project(), Some(&said.work)))
+            .unwrap()
+            .iter()
+            .map(|message| message.text.to_string())
+            .collect();
+        assert_eq!(texts, ["a new idea", "Filed it."]);
+    }
+
+    #[test]
+    fn the_designer_files_an_unfiled_message_under_open_work_it_is_about() {
+        let store = stocked();
+        let unfiled = say_unfiled(&store, 5, "about the tui");
+        take(&store, 10, "wren").unwrap();
+        assert!(matches!(
+            file(&store, &unfiled, &ChatFiling::Into(work_id("old"))),
+            Err(AnswerInChatError::NotOpen { work }) if work == work_id("old")
+        ));
+        let said = file(&store, &unfiled, &ChatFiling::Into(work_id("tui"))).unwrap();
+        assert_eq!(said.work, work_id("tui"));
+        assert_eq!(work_ids(&store), ["store", "tui", "gui", "old"]);
+        assert_eq!(awaited(&store, "tui"), None);
+        assert!(matches!(
+            file(&store, &work_id("tui"), &ChatFiling::Into(work_id("gui"))),
+            Err(AnswerInChatError::NotAwaited)
+        ));
+        say(&store, 40, "tui", "more");
+        take(&store, 41, "wren").unwrap();
+        assert!(matches!(
+            file(&store, &work_id("tui"), &ChatFiling::Into(work_id("gui"))),
+            Err(AnswerInChatError::AlreadyFiled)
+        ));
     }
 }

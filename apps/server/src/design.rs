@@ -107,9 +107,9 @@ pub fn thread(thread: &Thread) -> pb::Thread {
             let hold = awaited.hold.as_ref();
             pb::Awaited {
                 asked_at_ms: awaited.asked_at.get(),
-                held_by: hold.map_or_default(|hold| hold.by.to_string()),
-                held_since_ms: hold.map_or_default(|hold| hold.since.get()),
-                held_until_ms: hold.map_or_default(|hold| hold.until.get()),
+                held_by: hold.map_or_else(Default::default, |hold| hold.by.to_string()),
+                held_since_ms: hold.map_or_else(Default::default, |hold| hold.since.get()),
+                held_until_ms: hold.map_or_else(Default::default, |hold| hold.until.get()),
             }
         }),
         proposals: thread.proposals.iter().map(proposal).collect(),
@@ -123,7 +123,7 @@ pub fn thread(thread: &Thread) -> pb::Thread {
         opened_for: thread
             .opened_for
             .as_ref()
-            .map_or_default(ToString::to_string),
+            .map_or_else(Default::default, ToString::to_string),
     }
 }
 
@@ -153,12 +153,12 @@ fn proposal(proposal: &Proposal) -> pb::Proposal {
                 remote: repo.remote.as_str().to_owned(),
             })
             .collect(),
-        handled_by: handled.map_or_default(|it| it.by.to_string()),
-        handled_at_ms: handled.map_or_default(|it| it.at.get()),
+        handled_by: handled.map_or_else(Default::default, |it| it.by.to_string()),
+        handled_at_ms: handled.map_or_else(Default::default, |it| it.at.get()),
         accepted: handled.is_some_and(|it| it.accepted),
-        refused_by: refused.map_or_default(|it| it.by.to_string()),
-        refused_at_ms: refused.map_or_default(|it| it.at.get()),
-        refusal: refused.map_or_default(|it| it.reason.to_string()),
+        refused_by: refused.map_or_else(Default::default, |it| it.by.to_string()),
+        refused_at_ms: refused.map_or_else(Default::default, |it| it.at.get()),
+        refusal: refused.map_or_else(Default::default, |it| it.reason.to_string()),
     }
 }
 

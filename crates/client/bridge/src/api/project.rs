@@ -170,16 +170,19 @@ impl BoardClient {
     pub fn say_in_project(
         &self,
         project: &str,
-        work: &str,
+        work: Option<String>,
         text: &str,
     ) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
-        let work = work_id(work)?;
+        let work = work.as_deref().map(work_id).transpose()?;
         let text = Prose::parse(text).map_err(|_bad| failed(ProjectProblem::BadInput))?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
-            .block_on(self.api.say_in_project(&project, &work, &person(), &text))
+            .block_on(
+                self.api
+                    .say_in_project(&project, work.as_ref(), &person(), &text),
+            )
             .map(|_said| ())
             .map_err(|error| api_failure(&error))
     }

@@ -1,9 +1,13 @@
+use std::time::Duration;
+
 use plumage_backend_domain::ask_designer;
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, ProjectId, Prose, UnixMillis, WorkId, WorkState,
+    ChatMessage, Fault, PlumeName, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
 };
 
 use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError, MAX_ATTEMPTS};
+
+const UNFILED_LABEL: &str = "Not filed yet";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SayInProjectError {
@@ -18,7 +22,9 @@ pub enum SayInProjectError {
 }
 
 /// A person says something in a project's chat, filed under one of its pieces of work, which
-/// then waits for the designer to answer it unless the work is done.
+/// then waits for the designer to answer it unless the work is done. Said without naming work,
+/// it is kept at once under new unfiled work, which waits for the designer to file it under the
+/// work it is about and answer there.
 pub struct SayInProject<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -28,10 +34,11 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
     pub async fn run(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
     ) -> Result<ChatMessage, SayInProjectError> {
+        let at = self.clock.now();
         let projects = self.store.projects().await.map_err(|error| match error {
             ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
         })?;
@@ -45,16 +52,23 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
             .map_err(|error| match error {
                 ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
             })?;
-        if stored
-            .iter()
-            .any(|found| &found.id == work && found.archived)
-        {
-            return Err(SayInProjectError::Archived);
-        }
+        let work = match work {
+            Some(work) => {
+                if stored
+                    .iter()
+                    .any(|found| &found.id == work && found.archived)
+                {
+                    return Err(SayInProjectError::Archived);
+                }
+                work.clone()
+            }
+            None => self.unfiled(project, &stored, at).await?,
+        };
+        let work = &work;
         let message = ChatMessage {
             work: work.clone(),
             by: by.clone(),
-            at: self.clock.now(),
+            at,
             text: text.clone(),
         };
         self.store
@@ -70,6 +84,47 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
             })?;
         self.mark_waiting(project, work, message.at).await?;
         Ok(message)
+    }
+
+    async fn unfiled(
+        &self,
+        project: &ProjectId,
+        stored: &[Work],
+        at: UnixMillis,
+    ) -> Result<WorkId, SayInProjectError> {
+        let label = Title::parse(UNFILED_LABEL)
+            .map_err(|error| SayInProjectError::Unavailable(Fault::new(error)))?;
+        for later in (0_u64..).take(MAX_ATTEMPTS) {
+            let id = WorkId::unfiled(at.plus(Duration::from_millis(later)));
+            if stored.iter().any(|found| found.id == id) {
+                continue;
+            }
+            let work = Work {
+                id: id.clone(),
+                project: project.clone(),
+                label: label.clone(),
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            };
+            match self.store.add_work(&work).await {
+                Ok(()) => return Ok(id),
+                Err(ChatWriteError::AlreadyExists) => {}
+                Err(ChatWriteError::UnknownProject) => {
+                    return Err(SayInProjectError::UnknownProject);
+                }
+                Err(ChatWriteError::Unavailable(fault)) => {
+                    return Err(SayInProjectError::Unavailable(fault));
+                }
+                Err(error @ (ChatWriteError::UnknownWork | ChatWriteError::Changed)) => {
+                    return Err(SayInProjectError::Unavailable(Fault::new(error)));
+                }
+            }
+        }
+        Err(SayInProjectError::Unavailable(Fault::new(
+            ChatWriteError::AlreadyExists,
+        )))
     }
 
     async fn mark_waiting(

@@ -577,9 +577,11 @@ impl DesignApi for FakeDesignApi {
         let accepted = self
             .handle_now(id, &acceptance.by, Handling::Accept(acceptance))
             .map(|thread| AcceptedProposal {
-                items: thread.proposal(id).map_or_default(|proposal| {
-                    proposal.drafts.iter().map(|d| d.name.clone()).collect()
-                }),
+                items: thread
+                    .proposal(id)
+                    .map_or_else(Default::default, |proposal| {
+                        proposal.drafts.iter().map(|d| d.name.clone()).collect()
+                    }),
                 thread,
             });
         std::future::ready(accepted)

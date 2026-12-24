@@ -156,7 +156,7 @@ pub fn item_text(item: &ItemDetail) -> String {
             ],
         ),
         links_text(item),
-        decision.as_ref().map_or_default(|decision| {
+        decision.as_ref().map_or_else(Default::default, |decision| {
             format!(
                 "\nDecided in design thread {}\n{}",
                 decision.id.thread(),
@@ -181,7 +181,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
         result
             .as_ref()
-            .map_or_default(|result| result_text(result, card, *now)),
+            .map_or_else(Default::default, |result| result_text(result, card, *now)),
         cost_text(item),
         section(
             "Edits",

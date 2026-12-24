@@ -736,6 +736,8 @@ fn filing_refused(error: &WriteReplyError) -> String {
         | WriteReplyError::Lost
         | WriteReplyError::TooLong { .. }
         | WriteReplyError::OnlyText
+        | WriteReplyError::Unfiled
+        | WriteReplyError::Filed
         | WriteReplyError::NotWritten(_) => reply_refused(error),
     }
 }
@@ -791,7 +793,16 @@ fn reply_refused(error: &WriteReplyError) -> String {
              Then call `reply` again."
         ),
         WriteReplyError::OnlyText => "In this chat you answer in words only: `ruling`, `drafts`, \
-             `threads` and `repos` have no place here. Call `reply` again with `text` alone."
+             `threads` and `repos` have no place here. Call `reply` again with `text`, and `file_under` \
+             only if your brief asks for it."
+            .to_owned(),
+        WriteReplyError::Unfiled => "Your answer was not written: the person wrote this without \
+             naming work, so say where it goes. Set `file_under` to `work`, the id of the open work \
+             from `Other open work` it is about, or to `title`, a short label for new work if it is \
+             about none of them. Then call `reply` again."
+            .to_owned(),
+        WriteReplyError::Filed => "Your answer was not written: this work's messages are filed \
+             already, so leave out `file_under` and call `reply` again."
             .to_owned(),
         WriteReplyError::NotWritten(why) => because("Your reply was not written", why),
     }
@@ -979,20 +990,24 @@ const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redun
 
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
-    let mut text = format!(
-        "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
-         waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
-         checkout of the latest default branch to read. Do not commit or push: nothing you change \
-         there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only about \
-         this work; the other open work is listed so you know it exists, not to answer in. \
-         {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then end \
-         your turn.\n\n{THREAD_CONTENT}\n\n",
-        job.plume,
-        brief.work.label.as_str(),
-        brief.work.id,
-        brief.project.title.as_str(),
-        job.folder.display(),
-    );
+    let mut text = if brief.work.id.is_unfiled() {
+        unfiled_brief(job)
+    } else {
+        format!(
+            "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
+             waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
+             checkout of the latest default branch to read. Do not commit or push: nothing you \
+             change there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only \
+             about this work; the other open work is listed so you know it exists, not to answer \
+             in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then \
+             end your turn.\n\n{THREAD_CONTENT}\n\n",
+            job.plume,
+            brief.work.label.as_str(),
+            brief.work.id,
+            brief.project.title.as_str(),
+            job.folder.display(),
+        )
+    };
     let mut content = Content::default();
     for message in &brief.messages {
         content.line("");
@@ -1039,6 +1054,25 @@ fn chat_brief(job: &ChatJob) -> String {
     content.list("Other open work", &others);
     text.push_str(&content.0);
     text
+}
+
+fn unfiled_brief(job: &ChatJob) -> String {
+    format!(
+        "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
+         the work it is about, and waits for your answer.\n\nYour folder, {}, holds a fresh \
+         checkout of the latest default branch to read. Do not commit or push: nothing you change \
+         there is kept. Read any repo this roost holds with `read_repo`.\n\nFirst decide where \
+         the message goes. If it is about one piece of `Other open work`, file it there with \
+         `file_under` set to `{{\"work\": \"<its id>\"}}`. If it is about none of them, it starts \
+         new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
+         person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text` \
+         in Markdown, short enough to read at a glance: {SHORT_SHAPE} Call `reply` once, with \
+         your answer in `text` and where it goes in `file_under`, and nothing else. Then end your \
+         turn.\n\n{THREAD_CONTENT}\n\n",
+        job.plume,
+        job.brief.project.title.as_str(),
+        job.folder.display(),
+    )
 }
 
 fn feature_item_state(state: FeatureItemState) -> &'static str {

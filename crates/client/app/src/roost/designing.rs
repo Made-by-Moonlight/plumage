@@ -250,11 +250,11 @@ impl<P: RoostPorts> Keeper<P> {
         let limits = self.ports.pace().clone();
         let plume = self.ledger.record().setup.plume;
         let why = match session.standing() {
-            Standing::Answered { work, text } => {
+            Standing::Answered { work, text, filing } => {
                 let written = self
                     .ports
                     .projects()
-                    .answer_chat_reply(&brief.project.id, &work, &plume, &text)
+                    .answer_chat_reply(&brief.project.id, &work, &plume, &text, filing.as_ref())
                     .await;
                 return match written {
                     Ok(_) => {
@@ -300,7 +300,7 @@ impl<P: RoostPorts> Keeper<P> {
         let written = self
             .ports
             .projects()
-            .answer_chat_reply(&brief.project.id, &brief.work.id, &plume, &text)
+            .answer_chat_reply(&brief.project.id, &brief.work.id, &plume, &text, None)
             .await;
         written.map_err(|error| Trouble::server(&error))?;
         self.ledger.change(|record| record.tally.unfinished = 0)?;
@@ -364,6 +364,7 @@ impl<P: RoostPorts> Keeper<P> {
             drafts: Vec::new(),
             threads: Vec::new(),
             repos: Vec::new(),
+            filing: None,
         };
         let written = self.ports.board().reply(&thread.id, &plume, &reply).await;
         written.map_err(|error| Trouble::server(&error))?;
