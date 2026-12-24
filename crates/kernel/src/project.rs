@@ -103,6 +103,24 @@ impl WorkIdeas {
         self.decisions.iter().find(|decision| &decision.id == id)
     }
 
+    /// The place in `messages` of the chat answer that carried the proposal: the first message
+    /// of this work by its author sent at or after it was made. Failing that, the author's last
+    /// message of the work, then the last message of the work.
+    pub fn answer_index(&self, proposal: &ChatProposal, messages: &[ChatMessage]) -> Option<usize> {
+        let of_work = || {
+            messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| message.work == self.work)
+        };
+        let by_author = || of_work().filter(|(_, message)| message.by == proposal.by);
+        by_author()
+            .find(|(_, message)| message.at >= proposal.at)
+            .or_else(|| by_author().next_back())
+            .or_else(|| of_work().next_back())
+            .map(|(index, _)| index)
+    }
+
     /// The id the next proposal gets.
     pub fn next_proposal(&self) -> ProposalId {
         let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
@@ -113,5 +131,75 @@ impl WorkIdeas {
     pub fn next_decision(&self) -> DecisionId {
         let count = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
         DecisionId::of(&ThreadId::from_work(&self.work), count.saturating_add(1))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(by: &str, at: i64) -> ChatMessage {
+        ChatMessage {
+            work: "tokens".parse().unwrap(),
+            by: by.parse().unwrap(),
+            at: UnixMillis::new(at),
+            text: "hello".parse().unwrap(),
+        }
+    }
+
+    fn proposal(by: &str, at: i64) -> ChatProposal {
+        ChatProposal {
+            id: "tokens-p1".parse().unwrap(),
+            by: by.parse().unwrap(),
+            at: UnixMillis::new(at),
+            ruling: None,
+            drafts: Vec::new(),
+            handled: None,
+        }
+    }
+
+    fn ideas() -> WorkIdeas {
+        WorkIdeas::none(&"tokens".parse().unwrap())
+    }
+
+    #[test]
+    fn finds_the_answer_sent_just_after_the_proposal_was_made() {
+        let messages = [
+            message("ana", 10),
+            message("heron", 20),
+            message("ana", 30),
+            message("heron", 41),
+        ];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 40), &messages),
+            Some(3)
+        );
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 19), &messages),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn skips_follow_up_messages_of_other_people() {
+        let messages = [message("heron", 20), message("ana", 30)];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 20), &messages),
+            Some(0)
+        );
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 25), &messages),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn falls_back_to_the_last_message_of_the_work() {
+        let messages = [message("ana", 10), message("ana", 20)];
+        assert_eq!(
+            ideas().answer_index(&proposal("heron", 15), &messages),
+            Some(1)
+        );
+        assert_eq!(ideas().answer_index(&proposal("heron", 15), &[]), None);
     }
 }

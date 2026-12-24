@@ -3,7 +3,6 @@ use plumage_client_app::{
 };
 use plumage_kernel::{
     ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title, WorkId,
-    WorkIdeas,
 };
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
@@ -151,15 +150,6 @@ fn sent_dto(sent: &SentItem, work: &WorkId) -> ChatSentDto {
     }
 }
 
-fn answer_index(view: &ProjectView, ideas: &WorkIdeas, proposal: &ChatProposal) -> Option<usize> {
-    let of_work = |(_, message): &(usize, &ChatMessage)| message.work == ideas.work;
-    let answers = || view.messages.iter().enumerate().filter(of_work);
-    answers()
-        .rfind(|(_, message)| message.by != person() && message.at <= proposal.at)
-        .or_else(|| answers().next_back())
-        .map(|(index, _)| index)
-}
-
 fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
     let proposals = view
         .ideas
@@ -169,7 +159,7 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
                 .proposals
                 .iter()
                 .filter(|proposal| proposal.handled.is_none())
-                .filter(move |proposal| answer_index(view, ideas, proposal) == Some(index))
+                .filter(move |proposal| ideas.answer_index(proposal, &view.messages) == Some(index))
         })
         .map(proposal_dto)
         .collect();

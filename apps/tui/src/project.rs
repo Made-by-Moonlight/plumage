@@ -119,29 +119,54 @@ fn proposal_text(proposal: &ChatProposal, project: &ProjectId) -> String {
         .collect()
 }
 
-fn sent_text(sent: &SentItem, ideas: &WorkIdeas, label: &str) -> String {
+fn sent_text(sent: &SentItem, ideas: &WorkIdeas, project: &ProjectId, label: &str) -> String {
     format!(
         "    sent {}: {} (from {label}, plumage project {} --work {})\n",
         sent.draft.name,
         sent.draft.title.as_str(),
-        ideas.work,
+        project,
         ideas.work
     )
 }
 
-fn ideas_text(view: &ProjectView, ideas: &WorkIdeas, label: &str) -> String {
-    let mut text = String::new();
-    for proposal in ideas
-        .proposals
+fn answer_text(view: &ProjectView, index: usize, message: &ChatMessage) -> String {
+    view.ideas
         .iter()
-        .filter(|proposal| proposal.handled.is_none())
-    {
-        text.push_str(&proposal_text(proposal, &view.project.id));
-    }
-    for sent in &ideas.sent {
-        text.push_str(&sent_text(sent, ideas, label));
-    }
-    text
+        .flat_map(|ideas| {
+            ideas
+                .proposals
+                .iter()
+                .filter(|proposal| proposal.handled.is_none())
+                .filter(move |proposal| ideas.answer_index(proposal, &view.messages) == Some(index))
+        })
+        .map(|proposal| proposal_text(proposal, &view.project.id))
+        .chain(
+            view.ideas
+                .iter()
+                .filter(|ideas| ideas.work == message.work && is_last_of_work(view, index, message))
+                .flat_map(|ideas| ideas.sent.iter().map(move |sent| (ideas, sent)))
+                .map(|(ideas, sent)| {
+                    sent_text(sent, ideas, &view.project.id, &label_of(view, message))
+                }),
+        )
+        .collect()
+}
+
+fn is_last_of_work(view: &ProjectView, index: usize, message: &ChatMessage) -> bool {
+    view.messages
+        .iter()
+        .rposition(|other| other.work == message.work)
+        == Some(index)
+}
+
+fn label_of(view: &ProjectView, message: &ChatMessage) -> String {
+    view.open
+        .iter()
+        .find(|open| open.work.id == message.work)
+        .map_or_else(
+            || message.work.to_string(),
+            |open| open.work.label.as_str().to_owned(),
+        )
 }
 
 fn view_text(view: &ProjectView, more: bool) -> String {
@@ -158,25 +183,9 @@ fn view_text(view: &ProjectView, more: bool) -> String {
         text.push_str("  nothing said yet\n");
     }
     for (index, message) in view.messages.iter().enumerate() {
-        let label = view
-            .open
-            .iter()
-            .find(|open| open.work.id == message.work)
-            .map_or_else(
-                || message.work.to_string(),
-                |open| open.work.label.as_str().to_owned(),
-            );
+        let label = label_of(view, message);
         text.push_str(&message_text(message, &label, view.now));
-        let last_of_work = view
-            .messages
-            .iter()
-            .rposition(|other| other.work == message.work)
-            == Some(index);
-        if last_of_work {
-            for ideas in view.ideas.iter().filter(|ideas| ideas.work == message.work) {
-                text.push_str(&ideas_text(view, ideas, &label));
-            }
-        }
+        text.push_str(&answer_text(view, index, message));
     }
     text
 }
@@ -430,9 +439,32 @@ mod tests {
         assert!(text.contains("plumage accept-proposal plumage tokens-p1"));
         assert!(text.contains("plumage discard-proposal plumage tokens-p1"));
         assert!(text.contains("sent earlier-item: Rotate at midnight"));
-        assert!(text.contains("--work tokens"));
+        assert!(text.contains("plumage project plumage --work tokens"));
         let rail = text.find("heron on Side rail").unwrap();
         assert!(text.find("tokens-p1").unwrap() < rail);
+    }
+
+    #[test]
+    fn shows_a_proposal_under_the_answer_that_made_it_not_a_later_message() {
+        let mut ideas = WorkIdeas::none(&"tokens".parse().unwrap());
+        ideas.proposals.push(ChatProposal {
+            id: "tokens-p1".parse().unwrap(),
+            by: "heron".parse().unwrap(),
+            at: UnixMillis::new(80_000),
+            ruling: None,
+            drafts: Vec::new(),
+            handled: None,
+        });
+        let mut view = view();
+        view.messages = vec![
+            said("tokens", "heron", "Rotating at midnight."),
+            said("tokens", "ana", "Thanks, and the rail?"),
+        ];
+        view.ideas = vec![ideas];
+        let text = view_text(&view, false);
+        let proposal = text.find("tokens-p1").unwrap();
+        assert!(text.find("Rotating at midnight.").unwrap() < proposal);
+        assert!(proposal < text.find("Thanks, and the rail?").unwrap());
     }
 
     #[test]
