@@ -327,7 +327,8 @@ pub trait ChatStore: Send + Sync {
     /// Adds work to its project, whose work must not have its id yet.
     fn add_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Takes the place of the stored work of the same project and id.
+    /// Takes the place of the stored work of the same project and id, except for whether it is
+    /// archived.
     fn replace_work(&self, work: &Work) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Adds a message after the project's others, filed under work the project has.
@@ -335,6 +336,15 @@ pub trait ChatStore: Send + Sync {
         &self,
         project: &ProjectId,
         message: &ChatMessage,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
+    /// Puts the work away or brings it back, all of it or none, keeping every message and the
+    /// state of each piece. Fails with `UnknownWork` if the project lacks any of them.
+    fn set_archived(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        archived: bool,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Deletes the work with its messages, in one transaction.

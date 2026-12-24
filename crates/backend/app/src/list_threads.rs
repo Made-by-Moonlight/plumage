@@ -1,11 +1,12 @@
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::{Item, thread};
 use plumage_kernel::{DesignerSeen, Fault, ItemName, Thread, UnixMillis};
 
 use crate::list_questions::asked_about;
-use crate::{AskedQuestion, Clock, ItemStore, ItemStoreError, ThreadStore};
+use crate::read_project::archived_threads;
+use crate::{AskedQuestion, ChatStore, Clock, ItemStore, ItemStoreError, ThreadStore};
 
 /// A thread with the questions plumes asked about the items that came from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,13 +31,14 @@ pub enum ListThreadsError {
     Unavailable(#[source] Fault),
 }
 
-/// Every design thread, with what plumes asked about its items.
+/// Every design thread, with what plumes asked about its items. Threads of archived work show no
+/// questions, so they are not counted.
 pub struct ListThreads<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ThreadStore, C: Clock> ListThreads<'_, S, C> {
+impl<S: ItemStore + ThreadStore + ChatStore, C: Clock> ListThreads<'_, S, C> {
     pub async fn run(&self) -> Result<Threads, ListThreadsError> {
         let now = self.clock.now();
         let threads = self.store.threads().await.map_err(unavailable)?;
@@ -44,10 +46,16 @@ impl<S: ItemStore + ThreadStore, C: Clock> ListThreads<'_, S, C> {
         let all: Vec<&Item> = listed.iter().map(|stored| &stored.item).collect();
         let items: BTreeMap<&ItemName, &Item> =
             all.iter().map(|item| (&item.name, *item)).collect();
+        let archived = archived_threads(self.store).await.map_err(unavailable)?;
         let mut views = Vec::new();
         for stored in threads {
             let mut questions = Vec::new();
-            for name in thread::items_from(&stored.thread, &all) {
+            let asked_items = if archived.contains(&stored.thread.id) {
+                BTreeSet::new()
+            } else {
+                thread::items_from(&stored.thread, &all)
+            };
+            for name in asked_items {
                 let detail = self.store.detail(name).await.map_err(unavailable)?;
                 let asked = detail.into_iter().flat_map(|detail| detail.questions);
                 questions.extend(asked.filter_map(|question| asked_about(question, &items, now)));

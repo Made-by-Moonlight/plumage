@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::Item;
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, Project, ProjectId, UnixMillis, Work, WorkId, WorkState,
+    ChatMessage, Fault, ItemName, Project, ProjectId, ThreadId, UnixMillis, Work, WorkId, WorkState,
 };
 
 use crate::list_questions::asked_about;
 use crate::{AskedQuestion, ChatStore, Clock, ItemStore, ItemStoreError};
 
-/// A piece of work that is not done, with the question of a plume that waits on a person for it.
+/// A piece of work that is open, or archived when archived work was asked for, with the question of a plume that waits on a person for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenWork {
     pub work: Work,
@@ -37,7 +37,9 @@ pub enum ReadProjectError {
 }
 
 /// Lists a project's open work and the questions waiting on a person, with its chat, whole or
-/// filtered by one piece of work. Work that is done can be filtered by too.
+/// filtered by one piece of work. Work that is done can be filtered by too. Archived work, with its
+/// messages, is left out of the whole chat and of the work unless it is asked for; filtering by it
+/// shows its messages either way.
 pub struct ReadProject<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -48,6 +50,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
         &self,
         project: &ProjectId,
         only: Option<&WorkId>,
+        archived: bool,
     ) -> Result<ProjectView, ReadProjectError> {
         let now = self.clock.now();
         let projects = ChatStore::projects(self.store).await.map_err(unavailable)?;
@@ -66,8 +69,17 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
             .store
             .chat_messages(project, only)
             .await
-            .map_err(unavailable)?;
-        let open = open_work(self.store, all_work, now).await?;
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|message| {
+                only.is_some()
+                    || archived
+                    || all_work
+                        .iter()
+                        .any(|work| work.id == message.work && !work.archived)
+            })
+            .collect();
+        let open = open_work(self.store, all_work, now, archived).await?;
         Ok(ProjectView {
             now,
             project: found,
@@ -87,6 +99,7 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
     store: &S,
     all_work: Vec<Work>,
     now: UnixMillis,
+    archived: bool,
 ) -> Result<Vec<OpenWork>, ReadProjectError> {
     let listed = store.list().await.map_err(unavailable)?;
     let items: BTreeMap<&ItemName, &Item> = listed
@@ -94,10 +107,13 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
         .map(|stored| (&stored.item.name, &stored.item))
         .collect();
     let mut open = Vec::new();
-    for work in all_work
-        .into_iter()
-        .filter(|work| work.state == WorkState::Open)
-    {
+    for work in all_work.into_iter().filter(|work| {
+        if work.archived {
+            archived
+        } else {
+            work.state == WorkState::Open
+        }
+    }) {
         let mut asked = None;
         if let Some(id) = &work.waiting {
             let question = store.question(id).await.map_err(unavailable)?;
@@ -106,4 +122,22 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
         open.push(OpenWork { work, asked });
     }
     Ok(open)
+}
+
+/// The threads whose work is archived, which designers and counts leave out. Work and its thread
+/// share an id.
+pub(crate) async fn archived_threads<S: ChatStore>(
+    store: &S,
+) -> Result<BTreeSet<ThreadId>, ItemStoreError> {
+    let mut archived = BTreeSet::new();
+    for project in ChatStore::projects(store).await? {
+        for work in store.project_work(&project.id).await? {
+            if work.archived
+                && let Ok(id) = ThreadId::parse(work.id.as_str())
+            {
+                archived.insert(id);
+            }
+        }
+    }
+    Ok(archived)
 }

@@ -8,6 +8,8 @@ pub enum SayInProjectError {
     UnknownProject,
     #[error("the project has no work with this id")]
     UnknownWork,
+    #[error("the work is archived; bring it back to say more in it")]
+    Archived,
     #[error("the chat is unavailable")]
     Unavailable(#[source] Fault),
 }
@@ -31,6 +33,19 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
         })?;
         if projects.iter().all(|known| &known.id != project) {
             return Err(SayInProjectError::UnknownProject);
+        }
+        let stored = self
+            .store
+            .project_work(project)
+            .await
+            .map_err(|error| match error {
+                ItemStoreError::Unavailable(fault) => SayInProjectError::Unavailable(fault),
+            })?;
+        if stored
+            .iter()
+            .any(|found| &found.id == work && found.archived)
+        {
+            return Err(SayInProjectError::Archived);
         }
         let message = ChatMessage {
             work: work.clone(),

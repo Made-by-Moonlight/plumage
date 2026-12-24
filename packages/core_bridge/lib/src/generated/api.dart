@@ -27,6 +27,12 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> answer({required String questionId, required String text});
 
+  Future<List<String>> archiveWork({
+    required String project,
+    required List<String> work,
+    required bool anyway,
+  });
+
   Future<ClustersDto> atlasClusters();
 
   Future<FocusDto> atlasFocus({required String tag});
@@ -94,7 +100,7 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<ItemDto> item({required String name});
 
-  Future<List<ProjectSummaryDto>> listProjects();
+  Future<List<ProjectSummaryDto>> listProjects({required bool archived});
 
   Future<BoardDto> load();
 
@@ -106,7 +112,11 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<QuestionsDto> questions();
 
-  Future<ProjectDto> readProject({required String project, String? only});
+  Future<ProjectDto> readProject({
+    required String project,
+    String? only,
+    required bool archived,
+  });
 
   Future<String> recordDecision({
     required String thread,
@@ -122,6 +132,11 @@ abstract class BoardClient implements RustOpaqueInterface {
   Future<void> requestContext({
     required String questionId,
     required String missing,
+  });
+
+  Future<void> restoreWork({
+    required String project,
+    required List<String> work,
   });
 
   Future<void> say({required String thread, required String text});

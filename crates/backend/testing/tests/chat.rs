@@ -50,6 +50,7 @@ mod chat {
             label: Title::parse("Chat").unwrap(),
             state: WorkState::Open,
             waiting: None,
+            archived: false,
         };
         let message = ChatMessage {
             work: work.id.clone(),

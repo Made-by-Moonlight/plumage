@@ -226,6 +226,7 @@ final longQuestion = question(
 const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
+  archived: false,
   waiting: WaitingDto(
     questionId: 'plume-status-q1',
     statement: StatementDto(
@@ -237,7 +238,11 @@ const workSample = WorkDto(
   ),
 );
 
-const quietWork = WorkDto(id: 'tray-on-mac', label: 'tray on Mac');
+const quietWork = WorkDto(
+  id: 'tray-on-mac',
+  label: 'tray on Mac',
+  archived: false,
+);
 
 const summarySample = ProjectSummaryDto(
   id: 'plumage',
@@ -278,6 +283,19 @@ class FakeProjectDesk implements ProjectDesk {
   ProjectDto chat;
   ProjectFailure? failure;
   final List<String> calls = [];
+  final Set<String> archivedWork = {};
+
+  WorkDto marked(WorkDto work) => WorkDto(
+    id: work.id,
+    label: work.label,
+    archived: archivedWork.contains(work.id),
+    waiting: work.waiting,
+  );
+
+  List<WorkDto> shown(List<WorkDto> all, bool archived) => [
+    for (final work in all)
+      if (archived || !archivedWork.contains(work.id)) marked(work),
+  ];
 
   Future<ProjectFailure?> did(String call) async {
     calls.add(call);
@@ -285,10 +303,27 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectList> list() async => (projects: projects, failure: null);
+  Future<ProjectList> list({bool archived = false}) async {
+    calls.add('list ${archived ? 'with archived' : 'open'}');
+    return (
+      projects: [
+        for (final listed in projects)
+          ProjectSummaryDto(
+            id: listed.id,
+            title: listed.title,
+            open: shown(listed.open, archived),
+          ),
+      ],
+      failure: null,
+    );
+  }
 
   @override
-  Future<ProjectRead> read(String project, {String? only}) async {
+  Future<ProjectRead> read(
+    String project, {
+    String? only,
+    bool archived = false,
+  }) async {
     calls.add('read $project ${only ?? 'all'}');
     if (only != null && !chat.open.any((work) => work.id == only)) {
       return (
@@ -296,17 +331,18 @@ class FakeProjectDesk implements ProjectDesk {
         failure: const ProjectFailure(problem: ProjectProblem.unknownWork),
       );
     }
-    final kept = only == null
-        ? chat.messages
-        : [
-            for (final message in chat.messages)
-              if (message.work == only) message,
-          ];
+    final kept = [
+      for (final message in chat.messages)
+        if (only == null
+            ? archived || !archivedWork.contains(message.work)
+            : message.work == only)
+          message,
+    ];
     return (
       project: ProjectDto(
         id: chat.id,
         title: chat.title,
-        open: chat.open,
+        open: shown(chat.open, archived || only != null),
         messages: kept,
       ),
       failure: null,
@@ -327,6 +363,38 @@ class FakeProjectDesk implements ProjectDesk {
   @override
   Future<ProjectFailure?> say(String project, String work, String text) =>
       did('say $project $work $text');
+
+  @override
+  Future<ProjectArchived> archive(
+    String project,
+    List<String> work, {
+    bool anyway = false,
+  }) async {
+    final refused = await did(
+      'archive $project ${work.join(',')}${anyway ? ' anyway' : ''}',
+    );
+    if (refused != null) {
+      return (waiting: const <String>[], failure: refused);
+    }
+    final waiting = [
+      for (final open in chat.open)
+        if (work.contains(open.id) && open.waiting != null) open.id,
+    ];
+    if (waiting.isNotEmpty && !anyway) {
+      return (waiting: waiting, failure: null);
+    }
+    archivedWork.addAll(work);
+    return (waiting: const <String>[], failure: null);
+  }
+
+  @override
+  Future<ProjectFailure?> restore(String project, List<String> work) async {
+    final refused = await did('restore $project ${work.join(',')}');
+    if (refused == null) {
+      archivedWork.removeAll(work);
+    }
+    return refused;
+  }
 
   @override
   Future<ProjectFailure?> removeWork(String project, String work) async {

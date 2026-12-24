@@ -39,6 +39,16 @@ pub struct ProjectList {
     pub projects: Vec<ProjectOpen>,
 }
 
+/// What archiving did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Archival {
+    /// All of the work was put away.
+    Done,
+    /// A plume waits on a person for each of these, so nothing was put away. Archive again, saying
+    /// so is meant, to archive them anyway.
+    Waiting(Vec<WorkId>),
+}
+
 /// Every answer the project part of the server can give, named by its `ErrorReason`.
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectApiError {
@@ -66,11 +76,12 @@ pub enum ProjectApiError {
 /// of its work. Implemented over gRPC in `client/adapters/api`.
 pub trait ProjectApi: Send + Sync {
     /// The project's open work with the questions waiting, and its chat, whole or of one piece of
-    /// work.
+    /// work. Archived work and its messages are left out unless `archived` asks for them.
     fn read_project(
         &self,
         project: &ProjectId,
         only: Option<&WorkId>,
+        archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
     fn say_in_project(
@@ -81,8 +92,28 @@ pub trait ProjectApi: Send + Sync {
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
-    /// Every project with its open work and the questions waiting on a person for it.
-    fn list_projects(&self) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send;
+    /// Every project with its open work and the questions waiting on a person for it. Archived work
+    /// is left out unless `archived` asks for it.
+    fn list_projects(
+        &self,
+        archived: bool,
+    ) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send;
+
+    /// Puts work away, all or none, keeping its messages and decisions. Work a plume waits on a
+    /// person for is named and nothing is put away, unless `anyway` is set.
+    fn archive_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        anyway: bool,
+    ) -> impl Future<Output = Result<Archival, ProjectApiError>> + Send;
+
+    /// Brings archived work back, all or none, as it was.
+    fn restore_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// Starts a project; its id is made from the title.
     fn start_project(

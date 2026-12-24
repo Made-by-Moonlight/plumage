@@ -180,6 +180,14 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.file_message(project, message).await
         }
+        async fn set_archived(
+            &self,
+            project: &ProjectId,
+            work: &[WorkId],
+            archived: bool,
+        ) -> Result<(), ChatWriteError> {
+            self.store.set_archived(project, work, archived).await
+        }
         async fn remove_work(
             &self,
             project: &ProjectId,

@@ -1,5 +1,5 @@
 use plumage_client_app::{
-    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+    Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
 };
 use plumage_kernel::{
     ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
@@ -43,6 +43,7 @@ fn work(sent: &pb::Work) -> Result<Work, WireError> {
         label: Title::parse(&sent.label).map_err(WireError::BadTitle)?,
         state,
         waiting: given(&sent.waiting, |raw| question_id("work.waiting", raw))?,
+        archived: sent.archived,
     })
 }
 
@@ -98,6 +99,7 @@ impl ProjectApi for GrpcBoardApi {
         &self,
         project: &ProjectId,
         only: Option<&WorkId>,
+        archived: bool,
     ) -> Result<ProjectView, ProjectApiError> {
         let response = self
             .project
@@ -105,6 +107,7 @@ impl ProjectApi for GrpcBoardApi {
             .read_project(pb::ReadProjectRequest {
                 project: project.to_string(),
                 work: only.map(ToString::to_string),
+                archived,
             })
             .await
             .map_err(into_project_error)?
@@ -139,11 +142,11 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(unreadable)
     }
 
-    async fn list_projects(&self) -> Result<ProjectList, ProjectApiError> {
+    async fn list_projects(&self, archived: bool) -> Result<ProjectList, ProjectApiError> {
         let response = self
             .project
             .clone()
-            .list_projects(pb::ListProjectsRequest {})
+            .list_projects(pb::ListProjectsRequest { archived })
             .await
             .map_err(into_project_error)?
             .into_inner();
@@ -166,6 +169,51 @@ impl ProjectApi for GrpcBoardApi {
             .ok_or(WireError::MissingProject)
             .and_then(project)
             .map_err(unreadable)
+    }
+
+    async fn archive_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        anyway: bool,
+    ) -> Result<Archival, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .archive_work(pb::ArchiveWorkRequest {
+                project: project.to_string(),
+                work: work.iter().map(ToString::to_string).collect(),
+                anyway,
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        if response.waiting.is_empty() {
+            return Ok(Archival::Done);
+        }
+        response
+            .waiting
+            .iter()
+            .map(|raw| work_id("waiting", raw))
+            .collect::<Result<_, _>>()
+            .map(Archival::Waiting)
+            .map_err(unreadable)
+    }
+
+    async fn restore_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .restore_work(pb::RestoreWorkRequest {
+                project: project.to_string(),
+                work: work.iter().map(ToString::to_string).collect(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
     }
 
     async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ProjectApiError> {

@@ -145,12 +145,19 @@ class WaitingDto {
 class WorkDto {
   final String id;
   final String label;
+  final bool archived;
   final WaitingDto? waiting;
 
-  const WorkDto({required this.id, required this.label, this.waiting});
+  const WorkDto({
+    required this.id,
+    required this.label,
+    required this.archived,
+    this.waiting,
+  });
 
   @override
-  int get hashCode => id.hashCode ^ label.hashCode ^ waiting.hashCode;
+  int get hashCode =>
+      id.hashCode ^ label.hashCode ^ archived.hashCode ^ waiting.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -159,5 +166,6 @@ class WorkDto {
           runtimeType == other.runtimeType &&
           id == other.id &&
           label == other.label &&
+          archived == other.archived &&
           waiting == other.waiting;
 }

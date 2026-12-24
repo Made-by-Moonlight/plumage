@@ -542,6 +542,8 @@ enum ProjectCommand {
     Projects {
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work")]
+        archived: bool,
     },
     #[command(about = "Start a project from a title, which gives it its id.")]
     StartProject { title: String },
@@ -555,6 +557,8 @@ enum ProjectCommand {
         work: Option<WorkId>,
         #[arg(long, help = "Print each waiting question in full, not in one line")]
         more: bool,
+        #[arg(long, help = "Include archived work and its messages")]
+        archived: bool,
     },
     #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
     SayInProject {
@@ -563,6 +567,24 @@ enum ProjectCommand {
         text: Prose,
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
+    },
+    #[command(
+        about = "Archive pieces of work: put them away, with their messages and decisions, out of \
+                 the chat and the work list. Work a plume waits on you for is named and kept \
+                 unless you pass --anyway."
+    )]
+    ArchiveWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
+        #[arg(long, help = "Archive work even if a plume waits on you for it")]
+        anyway: bool,
+    },
+    #[command(about = "Bring archived pieces of work back, as they were.")]
+    RestoreWork {
+        project: ProjectId,
+        #[arg(required = true)]
+        work: Vec<WorkId>,
     },
     #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
