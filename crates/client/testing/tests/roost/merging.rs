@@ -630,3 +630,17 @@ fn a_merge_the_forge_does_not_yet_allow_is_tried_again() {
     assert_eq!(world.record().duty, Duty::Free);
     assert_eq!(world.record().notices, Vec::<String>::new());
 }
+
+#[test]
+fn a_refusal_that_ended_another_way_does_not_shorten_the_wait_for_the_next_one() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::MethodNotAllowed);
+    world.0.forge.fail_next_merge(MergeError::AlreadyMerged);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}

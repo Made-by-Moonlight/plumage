@@ -245,11 +245,11 @@ impl<P: RoostPorts> Keeper<P> {
                 .merge(repo, pull.number, commit, MergeMethod::Squash)
                 .await;
         }
+        if !matches!(merged, Err(MergeError::MethodNotAllowed)) {
+            self.refused_since = None;
+        }
         match merged {
-            Ok(landed) => {
-                self.refused_since = None;
-                Ok(Landing::Merged(Some(landed)))
-            }
+            Ok(landed) => Ok(Landing::Merged(Some(landed))),
             Err(MergeError::AlreadyMerged) => {
                 let landed = match self
                     .ports
@@ -268,7 +268,11 @@ impl<P: RoostPorts> Keeper<P> {
             ))),
             Err(MergeError::MethodNotAllowed) => {
                 let now = self.ports.clock().now();
-                let since = *self.refused_since.get_or_insert(now);
+                let since = match &self.refused_since {
+                    Some((refused, since)) if refused == commit => *since,
+                    Some(_) | None => now,
+                };
+                self.refused_since = Some((commit.clone(), since));
                 if now < since.plus(self.ports.pace().merge_allowed) {
                     return Ok(Landing::Waiting);
                 }

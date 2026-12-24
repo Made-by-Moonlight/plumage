@@ -106,8 +106,8 @@ pub struct Keeper<P: RoostPorts> {
     /// The verified commit whose pull request branch the forge was asked to bring up to date.
     /// Its head has moved on since, and only that move is accepted.
     pub(super) updated: Option<CommitId>,
-    /// Since when the forge refuses both merge methods for the pull request.
-    pub(super) refused_since: Option<UnixMillis>,
+    /// The commit whose merge the forge refuses with both methods, and since when.
+    pub(super) refused_since: Option<(CommitId, UnixMillis)>,
     /// What the next session of the plume has to hear about its pull request.
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
