@@ -23,6 +23,10 @@ impl<P: RoostPorts> Keeper<P> {
         let setup = self.ledger.record().setup;
         let ledger = Arc::clone(&self.ledger);
         let repos = self.repos();
+        if ledger.asks.intake_closed() {
+            ledger.show(Doing::WaitingForUpdate);
+            return Ok(Rest::UntilAsked);
+        }
         let Some(first) = repos.first().cloned() else {
             let wait = self.ask.step();
             ledger.show(Doing::Held {

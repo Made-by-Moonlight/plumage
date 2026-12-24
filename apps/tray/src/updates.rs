@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::{Clock, LocalServices, Machine, UpdateNotes, Updater, full_reason};
+use plumage_client_app::{Clock, LocalServices, Machine, RoostControl, Updater, full_reason};
 use plumage_client_control::RoostSocket;
 use plumage_client_homebrew::{BoardFolder, Homebrew};
 use plumage_client_records::UpdateFile;
@@ -11,7 +11,6 @@ use crate::clock::SystemClock;
 
 const FIRST_LOOK: Duration = Duration::from_mins(2);
 const BETWEEN_LOOKS: Duration = Duration::from_hours(1);
-const BETWEEN_WAITS: Duration = Duration::from_secs(30);
 
 pub struct Updates {
     pub roost: RoostSocket,
@@ -43,6 +42,7 @@ impl Updates {
             clock: &clock,
             running: env!("CARGO_PKG_VERSION"),
         };
+        drop(updater.machine.roost.set_intake_closed(false).await);
         clock.sleep(FIRST_LOOK).await;
         loop {
             match updater.look().await {
@@ -51,12 +51,7 @@ impl Updates {
                         "plumage-tray: Plumage {} is out; it is installed once no session or check runs",
                         release.version
                     );
-                    while !updater.is_quiet().await {
-                        clock.sleep(BETWEEN_WAITS).await;
-                    }
-                    if self.notes.is_on().await.unwrap_or(false) {
-                        self.install(&updater, &release).await;
-                    }
+                    self.install(&updater, &release).await;
                 }
                 Ok(None) => {}
                 Err(error) => eprintln!("plumage-tray: {}", full_reason(&error)),
@@ -79,8 +74,10 @@ impl Updates {
         >,
         release: &plumage_client_app::Release,
     ) {
-        eprintln!("plumage-tray: installing Plumage {}", release.version);
-        match updater.install(release).await {
+        let Some(installed) = updater.install_in_turn(release).await else {
+            return;
+        };
+        match installed {
             Ok(()) => {
                 let words = format!(
                     "Plumage {} is installed and running. Its board was backed up first.",

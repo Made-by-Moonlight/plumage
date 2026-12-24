@@ -45,6 +45,8 @@ enum Found<P: RoostPorts> {
     NoRepos,
     /// What the plume has to do changed. Look again.
     Changed,
+    /// A release waits to be installed, so nothing new is taken.
+    Closed,
     ToCheck(Box<ItemDetail>),
     /// The item it was given overlaps work in progress too much, and was given back.
     HeldBack(Box<ItemDetail>, Box<Crossing>),
@@ -366,6 +368,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::For(wait))
             }
             Found::Changed => Ok(Rest::No),
+            Found::Closed => {
+                self.retry.reset();
+                ledger.show(Doing::WaitingForUpdate);
+                Ok(Rest::UntilAsked)
+            }
             Found::ToCheck(item) => self.check(&item).await,
             Found::HeldBack(item, crossing) => self.hold_back(&item, &crossing).await,
             Found::OutOfTries(item, tries) => {
@@ -670,6 +677,7 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Found::Changed)
             }
             Duty::Merging { .. } => Ok(Found::Changed),
+            Duty::Free if self.ledger.asks.intake_closed() => Ok(Found::Closed),
             Duty::Free => {
                 let remote_answers = match self.remote_failed.clone() {
                     Some(failed) => Some((failed.name.clone(), self.open(&failed.name).await?)),

@@ -49,6 +49,7 @@ struct State {
     order: Order,
     running: Running,
     again: bool,
+    intake_closed: bool,
     ended: bool,
     farewell: Farewell,
     waiting: Vec<Waker>,
@@ -138,6 +139,20 @@ impl Asks {
             }
             state.again = true;
         });
+    }
+
+    /// Closing it lets what the plume holds finish, and keeps it from taking anything new.
+    pub fn set_intake_closed(&self, closed: bool) {
+        self.change(|state| {
+            if state.intake_closed != closed {
+                state.intake_closed = closed;
+                state.again = true;
+            }
+        });
+    }
+
+    pub fn intake_closed(&self) -> bool {
+        self.state().intake_closed
     }
 
     pub fn paused(&self) -> bool {
