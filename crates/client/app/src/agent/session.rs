@@ -9,10 +9,11 @@ use plumage_client_domain::{CardState, ItemDetail};
 use plumage_kernel::{
     BrainEntry, BranchName, CommitId, Craft, Decision, EntryName, ItemName, Line, PlumeName, Prose,
     Question, QuestionId, ReleaseReason, Remark, RepoName, Settled, Stage as QuestionStage,
-    Statement, Tag, ThreadId, UnixMillis, Verdict,
+    Statement, Tag, ThreadId, UnixMillis, Verdict, WorkId,
 };
 
 use super::assignment::{Assignment, Beginning, Finished, Job, Parent, ReadCheckout};
+use super::chat::ChatJob;
 use super::reply::DesignJob;
 use super::wording;
 use crate::crossing;
@@ -23,8 +24,8 @@ use crate::{
     LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
     ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
     SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkOrder, Workspaces,
-    full_reason,
+    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
+    Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -126,6 +127,15 @@ pub enum Standing {
     Replied {
         thread: ThreadId,
     },
+    /// A designer's agent was given the work it answers in and has not answered yet.
+    Chatting {
+        work: WorkId,
+    },
+    /// The designer's answer is written down, for the roost to put in the work's chat.
+    Answered {
+        work: WorkId,
+        text: Prose,
+    },
 }
 
 /// A workspace for an item could not be made ready.
@@ -210,6 +220,8 @@ pub enum Whoami {
     Done,
     /// The plume is the designer of a thread and writes one reply in it.
     Design(Box<DesignJob>),
+    /// The plume is the designer of a piece of work and answers in its chat.
+    Chat(Box<ChatJob>),
 }
 
 /// `whoami` has no answer yet. Asking again is safe.
@@ -491,6 +503,8 @@ pub struct AgentSession<B, W> {
     unrecorded: Vec<Leftovers>,
     /// Set for a designer's session, which writes one reply in this thread and does nothing else.
     pub(super) replying: Option<ThreadId>,
+    /// Set for a designer's session that answers in the chat of one piece of work.
+    pub(super) chatting: Option<Box<WorkBrief>>,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -529,6 +543,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             replying: None,
+            chatting: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
@@ -551,6 +566,30 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             replying: Some(thread),
+            chatting: None,
+            watch: None,
+            seen_entries: BTreeMap::new(),
+        }
+    }
+
+    /// A designer's session, which answers in the chat of one piece of work. Its folder is a fresh
+    /// checkout to read, made beforehand, which nothing is kept from.
+    pub fn chatting(
+        board: B,
+        workspaces: W,
+        seat: Seat,
+        folder: PathBuf,
+        brief: WorkBrief,
+    ) -> Self {
+        Self {
+            board,
+            workspaces,
+            seat,
+            folder,
+            stage: Stage::Waiting(Standing::NothingAsked),
+            unrecorded: Vec::new(),
+            replying: None,
+            chatting: Some(Box::new(brief)),
             watch: None,
             seen_entries: BTreeMap::new(),
         }

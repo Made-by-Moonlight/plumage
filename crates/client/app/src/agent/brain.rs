@@ -168,6 +168,12 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
                 default_repo: self.seat.repo.name.clone(),
             });
         }
+        if let Some(brief) = &self.chatting {
+            return Ok(Context::Design {
+                item: ItemName::from_work(&brief.work.id),
+                default_repo: self.seat.repo.name.clone(),
+            });
+        }
         match &self.stage {
             Stage::Working { assignment, .. } => {
                 let item = assignment.item.card.name.clone();

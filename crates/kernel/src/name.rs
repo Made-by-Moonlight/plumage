@@ -143,6 +143,12 @@ impl ItemName {
         Self(thread.0.clone())
     }
 
+    /// A work id and an item name share the same rules, so a piece of work can be named as an
+    /// author's item when a designer writes to the brain.
+    pub fn from_work(work: &WorkId) -> Self {
+        Self(work.0.clone())
+    }
+
     /// What the verification of a piece of work is called: `verify-x`, then `verify-x-2`. A name
     /// that would be too long loses the end of the work's own.
     pub fn for_verification(work: &Self, number: u32) -> Self {

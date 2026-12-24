@@ -1,0 +1,61 @@
+use std::path::PathBuf;
+
+use plumage_kernel::{PlumeName, Prose, WorkId};
+
+use super::reply::WriteReplyError;
+use super::session::{AgentSession, Stage, Standing, Whoami};
+use crate::{BoardApi, Reply, RepoSource, WorkBrief, Workspaces};
+
+/// Everything a designer's agent is told about the one piece of work it answers in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatJob {
+    pub plume: PlumeName,
+    /// A fresh checkout of the latest default branch to read. Nothing written there is kept.
+    pub folder: PathBuf,
+    pub brief: WorkBrief,
+    /// Every repo the plume's roost holds.
+    pub repos: Vec<RepoSource>,
+}
+
+impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
+    /// Gives a designer's agent the work it answers in, as it was when the plume took it.
+    pub(super) fn chat_whoami(&mut self) -> Whoami {
+        let Some(brief) = self.chatting.as_deref().cloned() else {
+            return Whoami::NoWork;
+        };
+        if let Stage::Over(_) = self.stage {
+            return Whoami::Done;
+        }
+        self.stage = Stage::Waiting(Standing::Chatting {
+            work: brief.work.id.clone(),
+        });
+        Whoami::Chat(Box::new(ChatJob {
+            plume: self.seat.plume.clone(),
+            folder: self.folder().to_owned(),
+            brief,
+            repos: self.seat.repos.clone(),
+        }))
+    }
+
+    /// Keeps the designer's answer for the roost to write in the chat. This is the session's one
+    /// job, so it is over once this worked.
+    pub fn answer_in_chat(&mut self, reply: &Reply) -> Result<(), WriteReplyError> {
+        let Some(brief) = &self.chatting else {
+            return Err(WriteReplyError::NotADesigner);
+        };
+        if let Stage::Over(_) = self.stage {
+            return Err(WriteReplyError::SessionOver);
+        }
+        if reply.ruling.is_some()
+            || !reply.drafts.is_empty()
+            || !reply.threads.is_empty()
+            || !reply.repos.is_empty()
+        {
+            return Err(WriteReplyError::OnlyText);
+        }
+        let work: WorkId = brief.work.id.clone();
+        let text: Prose = reply.text.clone();
+        self.stage = Stage::Over(Standing::Answered { work, text });
+        Ok(())
+    }
+}

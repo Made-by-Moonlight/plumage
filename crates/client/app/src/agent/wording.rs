@@ -14,6 +14,7 @@ use plumage_kernel::{
 
 use super::assignment::{Assignment, Beginning, Job, ReadCheckout};
 use super::brain::{BrainCallError, BrainLearn};
+use super::chat::ChatJob;
 use super::reply::{DesignJob, ReadRepoError, RecordAnswerError, WriteReplyError};
 use super::session::{
     AgentSession, AskPersonError, Division, FilesKept, GiveBackError, Handoff, Inquiry,
@@ -127,6 +128,10 @@ impl AgentAnswer {
 const ONLY_REPLY: &str = "You are this thread's designer, so your tools besides `whoami` are \
      `read_repo`, `file_thread`, `answer_question`, `reply`, `recall`, `learn`, `confirm_entry` \
      and `retire_entry`. You hold no item. Call `reply` with your answer, then end your turn.";
+const ONLY_CHAT: &str = "You are the designer of one piece of work in a project's chat, so your \
+     tools besides `whoami` are `read_repo`, `reply`, `recall`, `learn`, `confirm_entry` and \
+     `retire_entry`. You hold no item. Call `reply` with \
+     your answer, then end your turn.";
 const NOT_A_DESIGNER: &str = "Only a designer replies in a design thread, and you are not one. \
      Call `whoami` again and follow what it returns.";
 
@@ -138,6 +143,9 @@ impl<B: BoardApi + Replies + BrainApi, W: Workspaces> AgentSession<B, W> {
         }
         if let Some(thread) = self.replying.clone() {
             return self.answer_designer(&thread, call).await;
+        }
+        if self.chatting.is_some() {
+            return self.answer_chatting(call).await;
         }
         let answer = self.answer_item_call(call).await;
         self.reminded(answer)
@@ -244,6 +252,36 @@ impl<B: BoardApi + Replies + BrainApi, W: Workspaces> AgentSession<B, W> {
             | AgentCall::Status(_)
             | AgentCall::Split(_)
             | AgentCall::Suggest(_) => AgentAnswer::failed(ONLY_REPLY),
+        }
+    }
+
+    async fn answer_chatting(&mut self, call: AgentCall) -> AgentAnswer {
+        match call {
+            AgentCall::Whoami => AgentAnswer::done(introduce(&self.chat_whoami())),
+            AgentCall::ReadRepo(repo) => match self.read_repo(&repo).await {
+                Ok(folder) => AgentAnswer::done(repo_read(&repo, &folder)),
+                Err(error) => AgentAnswer::failed(repo_unread(&error)),
+            },
+            AgentCall::Reply(reply) => match self.answer_in_chat(&reply) {
+                Ok(()) => {
+                    AgentAnswer::done(format!("Your answer is on its way to the chat. {END}"))
+                }
+                Err(error) => AgentAnswer::failed(reply_refused(&error)),
+            },
+            AgentCall::FileThread(_)
+            | AgentCall::AnswerQuestion { .. }
+            | AgentCall::SaveHandoff(_)
+            | AgentCall::Submit { .. }
+            | AgentCall::Ask(_)
+            | AgentCall::WithdrawQuestion { .. }
+            | AgentCall::Release { .. }
+            | AgentCall::Recall { .. }
+            | AgentCall::Learn(_)
+            | AgentCall::ConfirmEntry { .. }
+            | AgentCall::RetireEntry { .. }
+            | AgentCall::Status(_)
+            | AgentCall::Split(_)
+            | AgentCall::Suggest(_) => AgentAnswer::failed(ONLY_CHAT),
         }
     }
 
@@ -640,6 +678,7 @@ fn introduce(whoami: &Whoami) -> String {
         ),
         Whoami::Done => OVER.to_owned(),
         Whoami::Design(job) => design_brief(job),
+        Whoami::Chat(job) => chat_brief(job),
     }
 }
 
@@ -697,6 +736,7 @@ fn filing_refused(error: &WriteReplyError) -> String {
         | WriteReplyError::SessionOver
         | WriteReplyError::Lost
         | WriteReplyError::TooLong { .. }
+        | WriteReplyError::OnlyText
         | WriteReplyError::NotWritten(_) => reply_refused(error),
     }
 }
@@ -751,6 +791,9 @@ fn reply_refused(error: &WriteReplyError) -> String {
              a glance. Say it shorter: {SHORT_SHAPE} End by offering more detail if they want it. \
              Then call `reply` again."
         ),
+        WriteReplyError::OnlyText => "In this chat you answer in words only: `ruling`, `drafts`, \
+             `threads` and `repos` have no place here. Call `reply` again with `text` alone."
+            .to_owned(),
         WriteReplyError::NotWritten(why) => because("Your reply was not written", why),
     }
 }
@@ -926,6 +969,85 @@ fn design_brief(job: &DesignJob) -> String {
     content.designer_brain_entries(&job.brain.entries, job.brain.freshness);
     text.push_str(&content.0);
     text
+}
+
+const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redundant or \
+     superseded: name it from `Other open work` or this one, say why, and let the person decide. \
+     Never remove anything yourself.";
+
+fn chat_brief(job: &ChatJob) -> String {
+    let brief = &job.brief;
+    let mut text = format!(
+        "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
+         waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
+         checkout of the latest default branch to read. Do not commit or push: nothing you change \
+         there is kept. Read any repo this roost holds with `read_repo`.\n\nAnswer only about \
+         this work; the other open work is listed so you know it exists, not to answer in. \
+         {CHAT_OFFER}\n\nWrite `text` in Markdown, short enough to read at a glance: \
+         {SHORT_SHAPE} Call `reply` once, with your answer in `text` and nothing else. Then end \
+         your turn.\n\n{THREAD_CONTENT}\n\n",
+        job.plume,
+        brief.work.label.as_str(),
+        brief.work.id,
+        brief.project.title.as_str(),
+        job.folder.display(),
+    );
+    let mut content = Content::default();
+    for message in &brief.messages {
+        content.line("");
+        content.line(format_args!("{} wrote:", message.by));
+        content.line(&message.text);
+    }
+    for decision in &brief.decisions {
+        let ruling = decision.ruling();
+        content.line("");
+        content.line(format_args!("Decision {}:", decision.id));
+        content.field("Decided", Some(&ruling.decided));
+        content.field("Why", Some(&ruling.why));
+        content.list("Considered and not taken", &ruling.considered);
+    }
+    let items: Vec<String> = brief
+        .items
+        .iter()
+        .map(|item| {
+            format!(
+                "{} (\"{}\"): {}",
+                item.name,
+                item.title.as_str(),
+                feature_item_state(item.state)
+            )
+        })
+        .collect();
+    content.list("Items sent to the board from this work", &items);
+    let questions: Vec<String> = brief
+        .questions
+        .iter()
+        .map(|question| {
+            format!(
+                "{} about {}: {}",
+                question.id, question.item, question.opening.statement.question
+            )
+        })
+        .collect();
+    content.list("Open questions", &questions);
+    let others: Vec<String> = brief
+        .others
+        .iter()
+        .map(|other| format!("{}: {}", other.id, other.label.as_str()))
+        .collect();
+    content.list("Other open work", &others);
+    text.push_str(&content.0);
+    text
+}
+
+fn feature_item_state(state: FeatureItemState) -> &'static str {
+    match state {
+        FeatureItemState::Open => "open",
+        FeatureItemState::Waiting => "waiting",
+        FeatureItemState::InProgress => "in progress",
+        FeatureItemState::Done => "done",
+        FeatureItemState::Withdrawn => "withdrawn",
+    }
 }
 
 fn repos(content: &mut Content, job: &DesignJob) {
@@ -1272,13 +1394,7 @@ impl Content {
                 ));
             }
             for item in &feature.items {
-                let state = match item.state {
-                    FeatureItemState::Open => "open",
-                    FeatureItemState::Waiting => "waiting",
-                    FeatureItemState::InProgress => "in progress",
-                    FeatureItemState::Done => "done",
-                    FeatureItemState::Withdrawn => "withdrawn",
-                };
+                let state = feature_item_state(item.state);
                 self.line(format_args!(
                     "  Item {} (\"{}\"): {state}",
                     item.name,

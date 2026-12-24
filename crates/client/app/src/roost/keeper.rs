@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
 use plumage_kernel::{
-    CommitId, Craft, ItemLevel, ItemName, Line, Prose, ReleaseReason, RepoName, ThreadId,
-    UnixMillis,
+    CommitId, Craft, ItemLevel, ItemName, Line, ProjectId, Prose, ReleaseReason, RepoName,
+    ThreadId, UnixMillis, WorkId,
 };
 
 use super::ledger::{Ledger, Scribe};
@@ -86,6 +86,8 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) pause_ends: Option<UnixMillis>,
     /// The thread whose reply a designer's running session writes.
     pub(super) replying: Option<ThreadId>,
+    /// The work whose chat a designer's running session answers in.
+    pub(super) chatting: Option<(ProjectId, WorkId)>,
     /// An item was held since the build output was last removed. A roost that was killed cannot
     /// tell, so this starts out true.
     pub(super) unswept: bool,
@@ -133,6 +135,7 @@ impl<P: RoostPorts> Keeper<P> {
             may_hold,
             pause_ends: None,
             replying: None,
+            chatting: None,
             unswept: true,
             awaiting: None,
             rerun: None,
@@ -1068,6 +1071,28 @@ impl<P: RoostPorts> Keeper<P> {
     }
 
     /// Decides what a session that ended means for the plume. Nothing of it is running any more.
+    fn workspace_failed(
+        &mut self,
+        problem: &crate::WorkspaceProblem,
+        limits: &crate::Pace,
+    ) -> Result<Rest, Trouble> {
+        self.ledger.change(|record| {
+            record.tally.no_files += 1;
+            record.duty = Duty::Free;
+        })?;
+        if let Some(what) = problem.damage() {
+            return Err(Trouble::Damaged(what.to_owned()));
+        }
+        let why = full_reason(problem);
+        let times = self.ledger.record().tally.no_files;
+        if times >= limits.no_files {
+            return self.give_up_on_plume(format!(
+                "its files could not be made ready {times} times in a row, last because {why}"
+            ));
+        }
+        Err(Trouble::Workspace(why))
+    }
+
     async fn settle(&mut self, ending: Ending, session: Session<P>) -> Result<Rest, Trouble> {
         self.surface(&session).await?;
         let limits = self.ports.pace().clone();
@@ -1101,27 +1126,13 @@ impl<P: RoostPorts> Keeper<P> {
                 Ok(Rest::No)
             }
             Standing::NoWork | Standing::ClaimLost { .. } => self.lost(limits.unfinished),
-            Standing::Designing { .. } | Standing::Replied { .. } => Ok(Rest::No),
+            Standing::Designing { .. }
+            | Standing::Chatting { .. }
+            | Standing::Answered { .. }
+            | Standing::Replied { .. } => Ok(Rest::No),
             Standing::RemoteUnreachable { why, .. } => Err(Trouble::Remote(why)),
             Standing::Unanswered { why } => Err(Trouble::Server(why)),
-            Standing::WorkspaceFailed { problem, .. } => {
-                self.ledger.change(|record| {
-                    record.tally.no_files += 1;
-                    record.duty = Duty::Free;
-                })?;
-                if let Some(what) = problem.damage() {
-                    return Err(Trouble::Damaged(what.to_owned()));
-                }
-                let why = full_reason(&*problem);
-                let times = self.ledger.record().tally.no_files;
-                if times >= limits.no_files {
-                    return self.give_up_on_plume(format!(
-                        "its files could not be made ready {times} times in a row, last because \
-                         {why}"
-                    ));
-                }
-                Err(Trouble::Workspace(why))
-            }
+            Standing::WorkspaceFailed { problem, .. } => self.workspace_failed(&problem, &limits),
             Standing::NothingAsked => self.never_asked(ending, limits.never_asked),
             Standing::Working {
                 item,
@@ -1369,6 +1380,8 @@ fn to_carry_on(standing: Standing, session: SessionId) -> Option<Conversation> {
         Standing::NothingAsked
         | Standing::Working { .. }
         | Standing::Designing { .. }
+        | Standing::Chatting { .. }
+        | Standing::Answered { .. }
         | Standing::Replied { .. }
         | Standing::Judged { .. }
         | Standing::GaveUp { .. }

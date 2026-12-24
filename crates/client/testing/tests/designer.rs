@@ -9,9 +9,9 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Asking, BoardApi, BoardApiError, BrainCallError,
-        BrainLearn, Clock, DesignApiError, Doing, Draft, Keeper, PlumeSetup, ReadRepoError,
-        RecordAnswerError, RemoteAddress, Reply, RepoSource, Role, Roost, Seat, Standing, Whoami,
-        WhoamiError, WriteReplyError,
+        BrainLearn, Clock, DesignApiError, Doing, Draft, Keeper, PlumeSetup, ProjectApi as _,
+        ReadRepoError, RecordAnswerError, RemoteAddress, Reply, RepoSource, Role, Roost, Seat,
+        Standing, Whoami, WhoamiError, WriteReplyError,
     };
     use plumage_client_domain::{Brief, CardState, Links};
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands};
@@ -21,9 +21,10 @@ mod designer {
     };
     use plumage_kernel::{
         AnswerText, Awaited, BrainEntry, Choice, Choices, Closing, CommitId, Decision, DecisionId,
-        DraftItem, EntryKind, EntryName, Fault, ItemName, Line, Message, PlumeName, ProposedRepo,
-        QuestionId, Recorded, RepoName, Ruling, SentItem, Settled, Stage, Statement, Tag, Thread,
-        ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage, UnixMillis,
+        DraftItem, EntryKind, EntryName, Fault, ItemName, Line, Message, PlumeName, Project,
+        ProjectId, ProposedRepo, Prose, QuestionId, Recorded, RepoName, Ruling, SentItem, Settled,
+        Stage, Statement, Tag, Thread, ThreadFiling, ThreadId, ThreadKind, Title, TokenUsage,
+        UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -967,5 +968,172 @@ mod designer {
             !failed && text.contains("Recorded brain entry `infra-repo`"),
             "{text}"
         );
+    }
+
+    fn project() -> ProjectId {
+        ProjectId::parse("plumage").unwrap()
+    }
+
+    fn work_named(raw: &str) -> Work {
+        Work {
+            id: WorkId::parse(raw).unwrap(),
+            project: project(),
+            label: Title::parse(&format!("The {raw}")).unwrap(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: None,
+        }
+    }
+
+    fn chat_ports() -> FakeRoostPorts {
+        let mut ports = FakeRoostPorts::default();
+        ports
+            .workspaces
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "hello")
+            .unwrap();
+        let (roost, _) = block_on(Roost::open(ports.clone())).unwrap();
+        roost.add(&setup(Role::Designer), Some(&source())).unwrap();
+        let created = Project {
+            id: project(),
+            title: Title::parse("Plumage").unwrap(),
+            created_at: UnixMillis::new(1),
+        };
+        ports.projects = ports
+            .projects
+            .clone()
+            .with_project(created)
+            .with_work(work_named("store"))
+            .with_work(work_named("tui"));
+        ports
+    }
+
+    fn run_roost(ports: &FakeRoostPorts) {
+        let clock = ports.clock.clone();
+        clock.run(async {
+            let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(HOUR).await;
+                roost.stop();
+            };
+            both(keep(keepers), person).await;
+        });
+    }
+
+    fn chat_reply(text: &str) -> Reply {
+        Reply {
+            text: text.parse().unwrap(),
+            ruling: None,
+            drafts: Vec::new(),
+            threads: Vec::new(),
+            repos: Vec::new(),
+        }
+    }
+
+    fn sam() -> PlumeName {
+        PlumeName::parse("sam").unwrap()
+    }
+
+    fn said(ports: &FakeRoostPorts, raw: &str) {
+        block_on(ports.projects.say_in_project(
+            &project(),
+            &WorkId::parse(raw).unwrap(),
+            &sam(),
+            &Prose::parse("What now?").unwrap(),
+        ))
+        .unwrap();
+    }
+
+    #[test]
+    fn a_designer_answers_waiting_chat_work_in_a_fresh_session_and_lets_the_work_rest() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Start with the store."))),
+        ]));
+
+        run_roost(&ports);
+
+        assert_eq!(ports.harnesses.launches().len(), 1);
+        let work = ports
+            .projects
+            .work(&project(), &WorkId::parse("store").unwrap());
+        assert_eq!(work.unwrap().awaited, None);
+        let view = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        let last = view.messages.last().unwrap();
+        assert_eq!(
+            (last.by.clone(), last.text.as_str()),
+            (owl(), "Start with the store.")
+        );
+    }
+
+    #[test]
+    fn a_chat_designer_is_briefed_on_one_work_and_a_line_for_each_other_and_answers_in_words_only()
+    {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&owl()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+        let AgentAnswer {
+            failed: false,
+            text,
+        } = block_on(session.answer(AgentCall::Whoami))
+        else {
+            panic!("whoami answers");
+        };
+        assert!(
+            text.contains("store") && text.contains("What now?"),
+            "{text}"
+        );
+        assert!(
+            text.contains("tui: The tui") && !text.contains("store: The store"),
+            "{text}"
+        );
+        assert!(text.contains("done, redundant or superseded"), "{text}");
+        assert!(matches!(session.standing(), Standing::Chatting { .. }));
+
+        let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Reply(reply())))
+        else {
+            panic!("a ruling has no place in the chat");
+        };
+        assert!(matches!(
+            session.answer_in_chat(&reply()),
+            Err(WriteReplyError::OnlyText)
+        ));
+        let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Release {
+            why: "tired".parse().unwrap(),
+        })) else {
+            panic!("a chat designer holds no item");
+        };
+        session.answer_in_chat(&chat_reply("Hello.")).unwrap();
+        assert!(matches!(session.standing(), Standing::Answered { .. }));
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply("Again.")),
+            Err(WriteReplyError::SessionOver)
+        ));
+    }
+
+    #[test]
+    fn only_a_chat_designer_answers_in_the_chat() {
+        let board = FakeBoardApi::leasing(&FakeClock::default(), HOUR);
+        let mut session = replying(&board);
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply("Hello.")),
+            Err(WriteReplyError::NotADesigner)
+        ));
     }
 }

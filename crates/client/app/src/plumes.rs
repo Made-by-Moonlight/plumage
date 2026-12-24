@@ -180,7 +180,7 @@ fn activity_of(doing: &Doing) -> PlumeActivity {
         | Doing::Working { .. }
         | Doing::AwaitingCheck { .. }
         | Doing::Checking { .. } => PlumeActivity::Working,
-        Doing::Replying { .. } => PlumeActivity::Replying,
+        Doing::Replying { .. } | Doing::Answering { .. } => PlumeActivity::Replying,
         Doing::Paused { .. }
         | Doing::Held { .. }
         | Doing::Faulty { .. }

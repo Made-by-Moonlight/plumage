@@ -1,6 +1,8 @@
 use std::future::Future;
 
-use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis};
+use plumage_kernel::{
+    CheckCommand, Fault, ItemName, PlumeName, RepoName, ThreadId, UnixMillis, WorkId,
+};
 
 use crate::{
     ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
@@ -24,6 +26,10 @@ pub enum Doing {
     /// A designer plume writes its reply in a design thread.
     Replying {
         thread: ThreadId,
+    },
+    /// A designer plume answers in the chat of one piece of work.
+    Answering {
+        work: WorkId,
     },
     /// Its work is submitted, and is made ready to be checked or reported on.
     AwaitingCheck {
@@ -71,6 +77,7 @@ impl Doing {
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
             Self::Replying { thread } => format!("replying in design thread {thread}"),
+            Self::Answering { work } => format!("answering in the chat of {work}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
             Self::Checking {
                 item,
@@ -120,6 +127,7 @@ impl Doing {
             | Self::Starting { .. }
             | Self::Working { .. }
             | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
@@ -132,6 +140,7 @@ impl Doing {
             Self::Starting { .. }
             | Self::Working { .. }
             | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. } => true,
             Self::ClearingUp
@@ -155,6 +164,7 @@ impl Doing {
             | Self::Starting { .. }
             | Self::Working { .. }
             | Self::Replying { .. }
+            | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::Checking { .. }
             | Self::Paused { .. }

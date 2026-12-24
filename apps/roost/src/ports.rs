@@ -39,6 +39,7 @@ pub struct Outside<F> {
 
 impl<F: Forge + 'static> RoostPorts for Outside<F> {
     type Board = GrpcBoardApi;
+    type Projects = GrpcBoardApi;
     type Workspaces = GitWorkspaces;
     type Harnesses = AcpHarnesses;
     type Checks = ShellChecks;
@@ -48,6 +49,10 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
     type Clock = SystemClock;
 
     fn board(&self) -> &GrpcBoardApi {
+        &self.board
+    }
+
+    fn projects(&self) -> &GrpcBoardApi {
         &self.board
     }
 

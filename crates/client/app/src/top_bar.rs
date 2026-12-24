@@ -580,6 +580,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::Starting { .. }
             | Doing::Working { .. }
             | Doing::Replying { .. }
+            | Doing::Answering { .. }
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
             | Doing::Held { .. }
@@ -593,7 +594,9 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::Starting { item } | Doing::Working { item } => {
             format!("{}: being built", feature(item))
         }
-        Doing::Replying { .. } => "A reply in the design chat is being written".to_owned(),
+        Doing::Replying { .. } | Doing::Answering { .. } => {
+            "A reply in the design chat is being written".to_owned()
+        }
         Doing::AwaitingCheck { item } | Doing::Checking { item, .. } => {
             format!("{}: being checked", feature(item))
         }

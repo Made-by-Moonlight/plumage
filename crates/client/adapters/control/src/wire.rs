@@ -224,6 +224,7 @@ enum State {
     Starting(String),
     Working(String),
     Replying(String),
+    Answering(String),
     AwaitingCheck(String),
     Checking {
         item: String,
@@ -551,6 +552,7 @@ impl Plume {
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
                 Doing::Replying { thread } => State::Replying(thread.to_string()),
+                Doing::Answering { work } => State::Answering(work.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
                 Doing::Checking {
                     item,
@@ -600,6 +602,9 @@ impl Plume {
                 },
                 State::Replying(thread) => Doing::Replying {
                     thread: parse("thread", &thread)?,
+                },
+                State::Answering(work) => Doing::Answering {
+                    work: parse("work", &work)?,
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,
