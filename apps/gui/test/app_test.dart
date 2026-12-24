@@ -831,6 +831,38 @@ void main() {
       expect(find.byKey(const Key('message-other')), findsOneWidget);
     });
 
+    testWidgets('a proposal under the designer answer is sent in one step', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.text('Decision: Keep two status lines per item'), findsOne);
+      expect(find.byKey(const Key('draft-two-status-lines')), findsOne);
+      expect(find.textContaining('status-earlier'), findsOne);
+      await tester.tap(find.byKey(const Key('sent-work-status-earlier')));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing plume status only'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('accept-plume-status-p1')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('accept plumage plume-status-p1'));
+    });
+
+    testWidgets('a proposal can be put aside', (tester) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('discard-plume-status-p1')));
+      await tester.pumpAndSettle();
+      expect(desk.calls, contains('discard plumage plume-status-p1'));
+    });
+
     testWidgets('a work label on a message filters the chat', (tester) async {
       await tester.pumpWidget(app());
       await openDesign(tester);
