@@ -199,13 +199,11 @@ impl JobStep {
 }
 
 fn before_cleanup(log: &str) -> Vec<&str> {
-    let lines: Vec<&str> = log.lines().collect();
-    let end = lines
-        .iter()
-        .position(|line| line.contains(CLEANUP_MARKER))
-        .filter(|end| *end > 0)
-        .unwrap_or(lines.len());
-    lines[..end].to_vec()
+    log.lines()
+        .enumerate()
+        .take_while(|(at, line)| *at == 0 || !line.contains(CLEANUP_MARKER))
+        .map(|(_, line)| line)
+        .collect()
 }
 
 #[derive(Debug, Deserialize)]
