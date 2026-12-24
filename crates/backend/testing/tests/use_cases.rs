@@ -12,7 +12,7 @@ mod board {
         ListBoardError, ListQuestions, ListQuestionsError, NewItem, NewThread, OfferAgain,
         OfferAgainError, OpenRework, OpenReworkError, RecordDecision, RepoWanted, ReportChecks,
         ReportChecksError, ReportStatus, ReportStatusError, RequestContext, RequestContextError,
-        Revision, SaveProgress, SaveProgressError, StartThread, Submission, SubmitItem,
+        Revision, SaveProgress, SaveProgressError, SplitItem, StartThread, Submission, SubmitItem,
         SubmitItemError, TakeError, UpdateError, WithdrawQuestion, WithdrawQuestionError,
     };
     use plumage_backend_domain::{
@@ -1417,6 +1417,77 @@ mod board {
         let passed = world.judge("verify-x-rework-1", "heron", Verdict::Pass);
         assert_eq!(passed.unwrap(), None);
         assert_eq!(world.assign("tawny").unwrap().as_deref(), Some("later"));
+    }
+
+    #[test]
+    fn a_split_item_its_parts_delivered_is_verified_closed_and_frees_what_needs_it() {
+        let world = World::new();
+        world.add_here("big", Task::Work);
+        world.claim("big", "tawny").unwrap();
+        let brief = world.get("big").unwrap().brief;
+        let part = NewItem {
+            brief: Brief {
+                checks: vec![CheckCommand::parse("just check").unwrap()],
+                ..brief.clone()
+            },
+            ..new_item("one", Task::Work)
+        };
+        let note = ProgressNote {
+            done: Prose::parse("Cut the work in pieces.").unwrap(),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: None,
+        };
+        let split = SplitItem {
+            store: &world.store,
+            clock: &world.clock,
+            default_checks: &world.default_checks,
+        };
+        block_on(split.run(&name("big"), &plume("tawny"), vec![part], &note)).unwrap();
+        world
+            .add_new(NewItem {
+                brief,
+                links: Links {
+                    needs: [name("big")].into(),
+                    ..Links::default()
+                },
+                ..new_item("later", Task::Work)
+            })
+            .unwrap();
+        world.claim("one", "tawny").unwrap();
+        world.submit("one", "tawny", "Done.").unwrap();
+        let built = world
+            .report("one", "tawny", "a", &[("just check", true)])
+            .unwrap();
+        world
+            .claim(built.verification.unwrap().as_str(), "snowy")
+            .unwrap();
+        world.judge("verify-one", "snowy", Verdict::Pass).unwrap();
+        assert_eq!(world.assign("heron").unwrap().as_deref(), Some("big"));
+
+        world
+            .hand_in("big", "heron", "The parts delivered it.", Some("a"), None)
+            .unwrap();
+        let verification = world.report("big", "heron", "a", &[]).unwrap();
+        assert_eq!(verification.verification, Some(name("verify-big")));
+        assert_eq!(
+            world.assign("tawny").unwrap().as_deref(),
+            Some("verify-big")
+        );
+        assert_eq!(world.assign("snowy").unwrap(), None);
+
+        let passed = world.judge("verify-big", "tawny", Verdict::Pass);
+        assert_eq!(passed.unwrap(), None);
+        assert!(matches!(
+            world.get("verify-big").unwrap().state,
+            ItemState::Done(_)
+        ));
+        assert!(matches!(
+            world.get("big").unwrap().state,
+            ItemState::Done(_)
+        ));
+        assert_eq!(world.assign("snowy").unwrap().as_deref(), Some("later"));
     }
 
     #[test]

@@ -452,6 +452,22 @@ impl FakeWorkspaces {
         Some(id)
     }
 
+    pub fn push_beside_default(
+        &self,
+        repo: &RepoName,
+        branch: &str,
+        file: &str,
+        text: &str,
+    ) -> Option<CommitId> {
+        let tip = self
+            .world()
+            .repos
+            .get(repo)
+            .and_then(|repo| repo.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        self.push_onto(repo, branch, tip.as_slice(), file, text)
+    }
+
     pub fn push_onto(
         &self,
         repo: &RepoName,
@@ -917,7 +933,15 @@ impl FakeWorkspaces {
         if !world.knows(&repo.name, commit) {
             return Err(MergeabilityError::UnknownCommit(commit.clone()));
         }
-        Ok(world.changes_found.clone())
+        let on_default = world
+            .repos
+            .get(&repo.name)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .is_some_and(|tip| world.history(tip).contains(commit));
+        Ok(Changes {
+            on_default,
+            ..world.changes_found.clone()
+        })
     }
 
     fn only_brings_in_default_now(

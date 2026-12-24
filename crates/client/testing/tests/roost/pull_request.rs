@@ -46,6 +46,31 @@ fn a_green_mergeable_pull_request_opens_the_verification() {
 }
 
 #[test]
+fn work_the_default_branch_already_delivered_is_verified_without_a_pull_request() {
+    let world = World::new();
+    world.add_checked("a", &[CHECK]);
+    world.0.checks.on(
+        CHECK,
+        FakeCheck::Ends(plumage_client_app::CheckEnd::Exited(0), Vec::new()),
+    );
+    world.0.harnesses.every_agent(agent([
+        WHOAMI,
+        FakeStep::Call(AgentCall::Submit {
+            summary: prose("The parts did it."),
+            verdict: None,
+            commit: None,
+            evidence: Some(prose("Both parts are merged.")),
+        }),
+    ]));
+
+    let status = world.doing_after(HOUR);
+
+    world.has_finished("a", &status.doing);
+    assert_eq!(world.0.forge.pulls().len(), 0);
+    assert_eq!(world.count("mergeability"), 0);
+}
+
+#[test]
 fn a_pull_request_is_titled_by_the_kind_of_its_commits() {
     let world = World::with_pull_request();
     world

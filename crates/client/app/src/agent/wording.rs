@@ -58,6 +58,9 @@ pub enum AgentCall {
         verdict: Option<Verdict>,
         /// What to call the commit Plumage makes of files the agent could not commit itself.
         commit: Option<Line>,
+        /// How a builder knows that the default branch already makes the outcome true, when it
+        /// changed nothing.
+        evidence: Option<Prose>,
     },
     Ask(Inquiry),
     /// The question this session was to explain needs no answer.
@@ -311,7 +314,11 @@ impl<B: BoardApi + Replies + BrainApi, W: Workspaces> AgentSession<B, W> {
                 summary,
                 verdict,
                 commit,
-            } => match self.submit(summary, verdict, commit.as_ref()).await {
+                evidence,
+            } => match self
+                .submit_or_deliver(summary, verdict, commit.as_ref(), evidence)
+                .await
+            {
                 Ok(()) if verdict.is_some() => {
                     AgentAnswer::done(format!("Your verdict is recorded. {END}"))
                 }
@@ -528,7 +535,8 @@ fn submission_refused(error: &SubmitWorkError) -> String {
         SubmitWorkError::NothingChanged => "Not submitted, because your work changes nothing \
              over the default branch: your final commit adds nothing to the commit you started \
              from. Make the change the item asks for, commit it, run the item's checks and call \
-             `submit` again. If the item needs no change, call `release` and say why."
+             `submit` again. If the default branch already makes the outcome true, call \
+             `submit` again with `evidence`: how you know, point by point."
             .to_owned(),
         SubmitWorkError::NotReached(why) => format!(
             "{} Make the same call again. If it fails three times in a row, call `release` and \

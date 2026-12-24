@@ -336,6 +336,8 @@ pub struct Changes {
     pub rules: Option<String>,
     /// The first line of each commit it adds, newest first, without merge commits.
     pub subjects: Vec<String>,
+    /// Whether the commit is already part of the default branch, so there is nothing to merge.
+    pub on_default: bool,
 }
 
 /// Whether a commit merges, or what it changes, could not be found out.

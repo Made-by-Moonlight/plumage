@@ -420,6 +420,7 @@ mod designer {
             summary: "Done.".parse().unwrap(),
             verdict: None,
             commit: None,
+            evidence: None,
         };
         let AgentAnswer { failed: true, .. } = block_on(session.answer(submit)) else {
             panic!("a designer cannot submit");
