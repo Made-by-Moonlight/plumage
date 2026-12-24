@@ -52,7 +52,7 @@ void main() {
     expect(find.text('Done in the last day'), findsOneWidget);
     expect(find.text('Waiting on a design decision'), findsNothing);
     expect(find.text('token-rotation'), findsOneWidget);
-    expect(find.text('in progress with claude opus (high)'), findsOneWidget);
+    expect(find.text('in progress'), findsOneWidget);
     expect(find.text('Checks token-rotation'), findsOneWidget);
     expect(find.text('unclaimed'), findsOneWidget);
     expect(mark, findsNothing);
@@ -675,7 +675,7 @@ void main() {
       await tester.pump();
 
       expect(find.text('Merge verified work'), findsOneWidget);
-      expect(find.text('port · wren'), findsOneWidget);
+      expect(find.text('port · done'), findsOneWidget);
       expect(find.text('adapter · unclaimed'), findsOneWidget);
       expect(find.text('budget · unclaimed · waits on 1 item'), findsOneWidget);
       expect(find.text('Open'), findsNothing);
@@ -800,7 +800,7 @@ void main() {
         find.text('Should a plume with no status yet show a blank line?'),
         findsOneWidget,
       );
-      expect(find.text('wren asks · plume status'), findsOneWidget);
+      expect(find.text('plume status · waits for your answer'), findsOneWidget);
       expect(find.text('Every plume row shows it.'), findsNothing);
       await tester.tap(find.byKey(const Key('ask-more-plume-status')));
       await tester.pump();
