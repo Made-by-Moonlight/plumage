@@ -1,8 +1,8 @@
 import 'package:core_bridge/core_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:plumage_gui/design_screen.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/markdown_text.dart';
 
 const reply = '''
@@ -132,18 +132,25 @@ void main() {
     );
   });
 
-  testWidgets('a designer message in a thread is rendered, not raw', (
+  testWidgets('a message in the project chat is rendered, not raw', (
     tester,
   ) async {
     await tester.pumpWidget(
-      const PlumageApp(
+      PlumageApp(
         home: Scaffold(
-          body: MessageBubble(
-            message: MessageDto(
-              by: 'owl',
-              age: 'just now',
-              text: '**Folding #158 in.** Keep `token.rs`.',
-              designer: true,
+          body: Messages(
+            chat: ProjectDto(
+              id: 'plumage',
+              title: 'Plumage',
+              open: const [],
+              messages: const [
+                ChatMessageDto(
+                  work: 'tray',
+                  by: 'heron',
+                  ago: 'just now',
+                  text: '**Folding #158 in.** Keep `token.rs`.',
+                ),
+              ],
             ),
           ),
         ),
