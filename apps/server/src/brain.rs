@@ -227,7 +227,7 @@ fn thread_decision(decision: &ThreadDecision) -> pb::ThreadDecision {
     }
 }
 
-fn feature_item(item: &FeatureItem) -> pb::FeatureItem {
+pub fn feature_item(item: &FeatureItem) -> pb::FeatureItem {
     pb::FeatureItem {
         name: item.name.to_string(),
         title: item.title.as_str().to_owned(),

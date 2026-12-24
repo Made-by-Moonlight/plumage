@@ -19,6 +19,7 @@ mod draft_work;
 mod edit_decision;
 mod file_thread;
 mod get_item;
+mod keep_chat_reply;
 mod linked_issues;
 mod list_board;
 mod list_plumes;
@@ -84,6 +85,7 @@ pub use file_thread::{FileThread, FileThreadError};
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
 };
+pub use keep_chat_reply::{KeepChatReply, KeepChatReplyError};
 pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
 pub use list_board::{Board, ListBoard, ListBoardError};
 pub use list_plumes::{ListPlumes, ListPlumesError};
@@ -129,7 +131,9 @@ pub use start_project::{StartProject, StartProjectError};
 pub use start_thread::{NewThread, StartThread, StartThreadError};
 pub use submit_item::{Submission, SubmitItem, SubmitItemError};
 pub use suggest_item::SuggestItem;
-pub use take_work::{OtherWork, TakeWork, TakeWorkError, WorkBrief};
+pub use take_work::{
+    OtherWork, ReadWorkBrief, ReadWorkBriefError, TakeWork, TakeWorkError, WorkBrief,
+};
 pub use withdraw_question::{WithdrawQuestion, WithdrawQuestionError};
 
 /// How many times a use case rereads an item after losing a race to update it.

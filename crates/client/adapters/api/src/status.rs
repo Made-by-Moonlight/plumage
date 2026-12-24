@@ -360,6 +360,14 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         ErrorReason::ProjectNotFound => ProjectApiError::UnknownProject,
         ErrorReason::WorkNotFound => ProjectApiError::UnknownWork,
         ErrorReason::BoardUnavailable => ProjectApiError::BoardUnavailable,
+        ErrorReason::Contended => ProjectApiError::Contended,
+        ErrorReason::ReplyNotAwaited => match info.metadata.get("by") {
+            None => ProjectApiError::NotHeld { by: None },
+            Some(by) => match wire::plume("by", by) {
+                Ok(by) => ProjectApiError::NotHeld { by: Some(by) },
+                Err(error) => project_bad(error),
+            },
+        },
         ErrorReason::BrainUnavailable
         | ErrorReason::BrainUnreachable
         | ErrorReason::BrainEntryNotFound
@@ -390,7 +398,6 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::ChecksDiffer
         | ErrorReason::NotClaimed
         | ErrorReason::LeaseExpired
-        | ErrorReason::Contended
         | ErrorReason::ItemWithdrawn
         | ErrorReason::NeedsItself
         | ErrorReason::OutcomeOnVerification
@@ -407,7 +414,6 @@ pub fn into_project_error(status: Status) -> ProjectApiError {
         | ErrorReason::ProposalNotFound
         | ErrorReason::ProposalHandled
         | ErrorReason::OnlyProposes
-        | ErrorReason::ReplyNotAwaited
         | ErrorReason::DraftedTwice
         | ErrorReason::NoRepo
         | ErrorReason::BigPicture
@@ -783,6 +789,23 @@ mod tests {
                 DesignApiError::BadResponse(_)
             ));
         }
+    }
+
+    #[test]
+    fn reads_what_a_chat_reply_error_names_from_metadata() {
+        assert!(matches!(
+            into_project_error(with_reason(ErrorReason::Contended.as_str_name(), &[])),
+            ProjectApiError::Contended
+        ));
+        let awaited = ErrorReason::ReplyNotAwaited.as_str_name();
+        assert!(matches!(
+            into_project_error(with_reason(awaited, &[])),
+            ProjectApiError::NotHeld { by: None }
+        ));
+        assert!(matches!(
+            into_project_error(with_reason(awaited, &[("by", "owl")])),
+            ProjectApiError::NotHeld { by: Some(by) } if by.as_str() == "owl"
+        ));
     }
 
     #[test]

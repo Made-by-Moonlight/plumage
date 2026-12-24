@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    ArchiveWork, Archived, BrainStore, ChatStore, Clock, ItemStore, ListProjects, OpenWork,
-    ProjectOpen, ProjectView, ReadProject, RemoveProject, RemoveWork, RestoreWork, SayInProject,
-    StartProject, ThreadStore,
+    AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock, ItemStore, KeepChatReply,
+    ListProjects, OpenWork, OtherWork, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief,
+    RemoveProject, RemoveWork, RestoreWork, SayInProject, StartProject, TakeWork, ThreadStore,
+    WorkBrief,
 };
+use plumage_backend_domain::Lease;
 use plumage_kernel::{
     ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
 };
@@ -19,14 +21,16 @@ pub struct ProjectHandler<S, C, B> {
     store: Arc<S>,
     clock: Arc<C>,
     brain: Arc<B>,
+    lease: Lease,
 }
 
 impl<S, C, B> ProjectHandler<S, C, B> {
-    pub fn new(store: Arc<S>, clock: Arc<C>, brain: Arc<B>) -> Self {
+    pub fn new(store: Arc<S>, clock: Arc<C>, brain: Arc<B>, lease: Lease) -> Self {
         Self {
             store,
             clock,
             brain,
+            lease,
         }
     }
 }
@@ -83,6 +87,25 @@ fn project_open(listed: &ProjectOpen) -> pb::ProjectOpen {
     pb::ProjectOpen {
         project: Some(project(&listed.project)),
         open: listed.open.iter().map(open_work).collect(),
+    }
+}
+
+fn other_work(other: &OtherWork) -> pb::OtherWork {
+    pb::OtherWork {
+        id: other.id.to_string(),
+        label: other.label.as_str().to_owned(),
+    }
+}
+
+fn brief(brief: &WorkBrief) -> pb::WorkBrief {
+    pb::WorkBrief {
+        project: Some(project(&brief.project)),
+        work: Some(work(&brief.work)),
+        decisions: brief.decisions.iter().map(wire::decision).collect(),
+        messages: brief.messages.iter().map(message).collect(),
+        items: brief.items.iter().map(crate::brain::feature_item).collect(),
+        questions: brief.questions.iter().map(wire::question).collect(),
+        others: brief.others.iter().map(other_work).collect(),
     }
 }
 
@@ -286,5 +309,97 @@ where
         .await
         .map_err(|error| status::remove_project(&error))?;
         Ok(Response::new(pb::RemoveProjectResponse {}))
+    }
+
+    async fn take_chat_reply(
+        &self,
+        request: Request<pb::TakeChatReplyRequest>,
+    ) -> Result<Response<pb::TakeChatReplyResponse>, Status> {
+        let mut reader = Reader::default();
+        let plume = reader.one("plume", PlumeName::parse(&request.get_ref().plume));
+        let Some(plume) = plume else {
+            return Err(invalid(&reader));
+        };
+        let taken = TakeWork {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&plume)
+        .await
+        .map_err(|error| status::take_chat_reply(&error))?;
+        Ok(Response::new(pb::TakeChatReplyResponse {
+            brief: taken.as_ref().map(brief),
+        }))
+    }
+
+    async fn keep_chat_reply(
+        &self,
+        request: Request<pb::KeepChatReplyRequest>,
+    ) -> Result<Response<pb::KeepChatReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let (Some(id), Some(on), Some(plume)) = (id, on, plume) else {
+            return Err(invalid(&reader));
+        };
+        KeepChatReply {
+            store: &*self.store,
+            clock: &*self.clock,
+            lease: &self.lease,
+        }
+        .run(&plume, &id, &on, request.let_go)
+        .await
+        .map_err(|error| status::keep_chat_reply(&error))?;
+        Ok(Response::new(pb::KeepChatReplyResponse {}))
+    }
+
+    async fn answer_chat_reply(
+        &self,
+        request: Request<pb::AnswerChatReplyRequest>,
+    ) -> Result<Response<pb::AnswerChatReplyResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let plume = reader.one("plume", PlumeName::parse(&request.plume));
+        let text = reader.one("text", Prose::parse(&request.text));
+        let (Some(id), Some(on), Some(plume), Some(text)) = (id, on, plume, text) else {
+            return Err(invalid(&reader));
+        };
+        let filed = AnswerInChat {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&plume, &id, &on, &text)
+        .await
+        .map_err(|error| status::answer_chat_reply(&error))?;
+        Ok(Response::new(pb::AnswerChatReplyResponse {
+            message: Some(message(&filed)),
+        }))
+    }
+
+    async fn read_work_brief(
+        &self,
+        request: Request<pb::ReadWorkBriefRequest>,
+    ) -> Result<Response<pb::ReadWorkBriefResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let on = reader.one("work", WorkId::parse(&request.work));
+        let (Some(id), Some(on)) = (id, on) else {
+            return Err(invalid(&reader));
+        };
+        let read = ReadWorkBrief {
+            store: &*self.store,
+        }
+        .run(&id, &on)
+        .await
+        .map_err(|error| status::read_work_brief(&error))?;
+        Ok(Response::new(pb::ReadWorkBriefResponse {
+            brief: Some(brief(&read)),
+        }))
     }
 }

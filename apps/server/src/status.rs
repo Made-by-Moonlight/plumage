@@ -14,8 +14,9 @@ use plumage_backend_app::{
     SplitItemError, SubmitItemError, WithdrawItemError, WithdrawQuestionError,
 };
 use plumage_backend_app::{
-    ArchiveWorkError, ListProjectsError, ReadProjectError, RemoveProjectError, RestoreWorkError,
-    SayInProjectError, StartProjectError,
+    AnswerInChatError, ArchiveWorkError, KeepChatReplyError, ListProjectsError, ReadProjectError,
+    ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError,
+    TakeWorkError,
 };
 use plumage_kernel::{Fault, ItemName, PlumeName, QuestionId};
 use plumage_protocol::errors::v1::ErrorReason;
@@ -769,6 +770,46 @@ pub fn say_in_project(error: &SayInProjectError) -> Status {
         SayInProjectError::UnknownProject => no_project(message),
         SayInProjectError::UnknownWork | SayInProjectError::Archived => no_work(message),
         SayInProjectError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn take_chat_reply(error: &TakeWorkError) -> Status {
+    match error {
+        TakeWorkError::Contended => contended(error.to_string()),
+        TakeWorkError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn keep_chat_reply(error: &KeepChatReplyError) -> Status {
+    let message = error.to_string();
+    match error {
+        KeepChatReplyError::UnknownProject => no_project(message),
+        KeepChatReplyError::UnknownWork => no_work(message),
+        KeepChatReplyError::NotAwaited | KeepChatReplyError::NotHeld => not_awaited(None, message),
+        KeepChatReplyError::HeldByOther { by } => not_awaited(Some(by), message),
+        KeepChatReplyError::Contended => contended(message),
+        KeepChatReplyError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn answer_chat_reply(error: &AnswerInChatError) -> Status {
+    let message = error.to_string();
+    match error {
+        AnswerInChatError::UnknownProject => no_project(message),
+        AnswerInChatError::UnknownWork => no_work(message),
+        AnswerInChatError::NotAwaited | AnswerInChatError::NotHeld => not_awaited(None, message),
+        AnswerInChatError::HeldByOther { by } => not_awaited(Some(by), message),
+        AnswerInChatError::Contended => contended(message),
+        AnswerInChatError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_work_brief(error: &ReadWorkBriefError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadWorkBriefError::UnknownProject => no_project(message),
+        ReadWorkBriefError::UnknownWork => no_work(message),
+        ReadWorkBriefError::Unavailable(fault) => unavailable(fault),
     }
 }
 

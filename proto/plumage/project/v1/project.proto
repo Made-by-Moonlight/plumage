@@ -3,6 +3,7 @@ syntax = "proto3";
 package plumage.project.v1;
 
 import "plumage/board/v1/board.proto";
+import "plumage/brain/v1/brain.proto";
 
 // What people are building and the one chat each project has. Every message is filed under a piece
 // of work of the project.
@@ -29,6 +30,18 @@ service ProjectService {
   // Removes a project with its work and chat, after its decisions and a summary of it are written to
   // the brain. If the brain refuses, nothing is removed.
   rpc RemoveProject(RemoveProjectRequest) returns (RemoveProjectResponse);
+  // Gives a designer plume the one piece of work it answers in now, held for it on a lease: the one
+  // it holds, or else the one that has waited longest for the designer, in any project. Not set if
+  // nothing waits.
+  rpc TakeChatReply(TakeChatReplyRequest) returns (TakeChatReplyResponse);
+  // Renews the designer's hold on the work it answers in, or lets go of it so that another designer
+  // may take it.
+  rpc KeepChatReply(KeepChatReplyRequest) returns (KeepChatReplyResponse);
+  // The designer that holds a piece of work answers in its chat, which clears the mark that the
+  // work waits for the designer.
+  rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
+  // What a designer needs to answer in one piece of work, without taking it.
+  rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
 }
 
 enum WorkState {
@@ -155,4 +168,65 @@ message StartProjectRequest {
 
 message StartProjectResponse {
   Project project = 1;
+}
+
+message OtherWork {
+  string id = 1;
+  string label = 2;
+}
+
+// One piece of work with what a designer needs to answer in it, and a line for each other piece
+// of the project that is open.
+message WorkBrief {
+  Project project = 1;
+  Work work = 2;
+  // Those of the thread that shares the work's id, in the order they were recorded.
+  repeated plumage.board.v1.Decision decisions = 3;
+  // Oldest first.
+  repeated ChatMessage messages = 4;
+  // The board items sent from that thread, with where each stands.
+  repeated plumage.brain.v1.FeatureItem items = 5;
+  // The questions about those items that are not settled, and the one the work waits on.
+  repeated plumage.board.v1.Question questions = 6;
+  // In the order the work was added.
+  repeated OtherWork others = 7;
+}
+
+message TakeChatReplyRequest {
+  string plume = 1;
+}
+
+message TakeChatReplyResponse {
+  // Not set if no work waits for the designer.
+  optional WorkBrief brief = 1;
+}
+
+message KeepChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  // Lets go of the work instead of renewing the hold on it.
+  bool let_go = 4;
+}
+
+message KeepChatReplyResponse {}
+
+message AnswerChatReplyRequest {
+  string project = 1;
+  string work = 2;
+  string plume = 3;
+  string text = 4;
+}
+
+message AnswerChatReplyResponse {
+  ChatMessage message = 1;
+}
+
+message ReadWorkBriefRequest {
+  string project = 1;
+  string work = 2;
+}
+
+message ReadWorkBriefResponse {
+  WorkBrief brief = 1;
 }

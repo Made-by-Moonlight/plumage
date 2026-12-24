@@ -173,7 +173,7 @@ fn parse_thread_kind(raw: i32) -> Result<ThreadKind, WireError> {
     }
 }
 
-fn parse_feature_item_state(raw: i32) -> Result<FeatureItemState, WireError> {
+pub fn parse_feature_item_state(raw: i32) -> Result<FeatureItemState, WireError> {
     match pb::FeatureItemState::try_from(raw) {
         Ok(pb::FeatureItemState::Open) => Ok(FeatureItemState::Open),
         Ok(pb::FeatureItemState::Waiting) => Ok(FeatureItemState::Waiting),

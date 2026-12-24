@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use plumage_backend_domain::{Item, Lease, take_work};
 use plumage_kernel::{
-    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumeName, Project, Question, Stage,
-    ThreadId, Title, Work, WorkId, WorkState,
+    ChatMessage, Decision, Fault, FeatureItem, ItemName, PlumeName, Project, ProjectId, Question,
+    Stage, ThreadId, Title, Work, WorkId, WorkState,
 };
 
 use crate::brain_brief::item_state;
@@ -100,91 +100,135 @@ impl<S: ChatStore + ItemStore + ThreadStore, C: Clock> TakeWork<'_, S, C> {
                 .into_iter()
                 .filter(|found| found.project == work.project)
                 .collect();
-            return self.brief(project, work, &siblings).await.map(Some);
+            return work_brief(self.store, project, work, &siblings)
+                .await
+                .map(Some)
+                .map_err(unreadable);
         }
         Err(TakeWorkError::Contended)
-    }
-
-    async fn brief(
-        &self,
-        project: Project,
-        work: Work,
-        siblings: &[Work],
-    ) -> Result<WorkBrief, TakeWorkError> {
-        let messages = self
-            .store
-            .chat_messages(&project.id, Some(&work.id))
-            .await
-            .map_err(unreadable)?;
-        let thread = match ThreadId::parse(work.id.as_str()) {
-            Ok(id) => self.store.thread(&id).await.map_err(unreadable)?,
-            Err(_) => None,
-        };
-        let listed = self.store.list().await.map_err(unreadable)?;
-        let items: BTreeMap<&ItemName, &Item> = listed
-            .iter()
-            .map(|stored| (&stored.item.name, &stored.item))
-            .collect();
-        let mut decisions = Vec::new();
-        let mut featured = Vec::new();
-        if let Some(stored) = thread {
-            decisions = stored.thread.decisions;
-            featured = stored
-                .thread
-                .sent
-                .iter()
-                .map(|sent| FeatureItem {
-                    name: sent.draft.name.clone(),
-                    title: sent.draft.title.clone(),
-                    state: items
-                        .get(&sent.draft.name)
-                        .map_or(plumage_kernel::FeatureItemState::Open, |item| {
-                            item_state(item)
-                        }),
-                })
-                .collect();
-        }
-        let mut questions: Vec<Question> = self
-            .store
-            .questions(0)
-            .await
-            .map_err(unreadable)?
-            .into_iter()
-            .filter(|question| {
-                !matches!(question.stage(), Stage::Settled(_))
-                    && featured.iter().any(|item| item.name == question.item)
-            })
-            .collect();
-        if let Some(id) = &work.waiting
-            && questions.iter().all(|question| &question.id != id)
-            && let Some(question) = self.store.question(id).await.map_err(unreadable)?
-        {
-            questions.push(question);
-        }
-        let others = siblings
-            .iter()
-            .filter(|other| {
-                other.id != work.id && other.state == WorkState::Open && !other.archived
-            })
-            .map(|other| OtherWork {
-                id: other.id.clone(),
-                label: other.label.clone(),
-            })
-            .collect();
-        Ok(WorkBrief {
-            project,
-            work,
-            decisions,
-            messages,
-            items: featured,
-            questions,
-            others,
-        })
     }
 }
 
 fn unreadable(error: ItemStoreError) -> TakeWorkError {
     match error {
         ItemStoreError::Unavailable(fault) => TakeWorkError::Unavailable(fault),
+    }
+}
+
+pub(crate) async fn work_brief<S: ChatStore + ItemStore + ThreadStore>(
+    store: &S,
+    project: Project,
+    work: Work,
+    siblings: &[Work],
+) -> Result<WorkBrief, ItemStoreError> {
+    let messages = store.chat_messages(&project.id, Some(&work.id)).await?;
+    let thread = match ThreadId::parse(work.id.as_str()) {
+        Ok(id) => store.thread(&id).await?,
+        Err(_) => None,
+    };
+    let listed = store.list().await?;
+    let items: BTreeMap<&ItemName, &Item> = listed
+        .iter()
+        .map(|stored| (&stored.item.name, &stored.item))
+        .collect();
+    let mut decisions = Vec::new();
+    let mut featured = Vec::new();
+    if let Some(stored) = thread {
+        decisions = stored.thread.decisions;
+        featured = stored
+            .thread
+            .sent
+            .iter()
+            .map(|sent| FeatureItem {
+                name: sent.draft.name.clone(),
+                title: sent.draft.title.clone(),
+                state: items
+                    .get(&sent.draft.name)
+                    .map_or(plumage_kernel::FeatureItemState::Open, |item| {
+                        item_state(item)
+                    }),
+            })
+            .collect();
+    }
+    let mut questions: Vec<Question> = store
+        .questions(0)
+        .await?
+        .into_iter()
+        .filter(|question| {
+            !matches!(question.stage(), Stage::Settled(_))
+                && featured.iter().any(|item| item.name == question.item)
+        })
+        .collect();
+    if let Some(id) = &work.waiting
+        && questions.iter().all(|question| &question.id != id)
+        && let Some(question) = store.question(id).await?
+    {
+        questions.push(question);
+    }
+    let others = siblings
+        .iter()
+        .filter(|other| other.id != work.id && other.state == WorkState::Open && !other.archived)
+        .map(|other| OtherWork {
+            id: other.id.clone(),
+            label: other.label.clone(),
+        })
+        .collect();
+    Ok(WorkBrief {
+        project,
+        work,
+        decisions,
+        messages,
+        items: featured,
+        questions,
+        others,
+    })
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReadWorkBriefError {
+    #[error("there is no project with this id")]
+    UnknownProject,
+    #[error("the project has no work with this id")]
+    UnknownWork,
+    #[error("the chat is unavailable")]
+    Unavailable(#[source] Fault),
+}
+
+/// Reads the brief of one piece of work, without taking it or changing anything.
+pub struct ReadWorkBrief<'a, S> {
+    pub store: &'a S,
+}
+
+impl<S: ChatStore + ItemStore + ThreadStore> ReadWorkBrief<'_, S> {
+    pub async fn run(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<WorkBrief, ReadWorkBriefError> {
+        let found = ChatStore::projects(self.store)
+            .await
+            .map_err(read_unavailable)?
+            .into_iter()
+            .find(|found| &found.id == project)
+            .ok_or(ReadWorkBriefError::UnknownProject)?;
+        let siblings = self
+            .store
+            .project_work(project)
+            .await
+            .map_err(read_unavailable)?;
+        let this = siblings
+            .iter()
+            .find(|sibling| &sibling.id == work)
+            .cloned()
+            .ok_or(ReadWorkBriefError::UnknownWork)?;
+        work_brief(self.store, found, this, &siblings)
+            .await
+            .map_err(read_unavailable)
+    }
+}
+
+fn read_unavailable(error: ItemStoreError) -> ReadWorkBriefError {
+    match error {
+        ItemStoreError::Unavailable(fault) => ReadWorkBriefError::Unavailable(fault),
     }
 }

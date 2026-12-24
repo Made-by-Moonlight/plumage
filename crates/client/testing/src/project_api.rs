@@ -1,0 +1,491 @@
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use plumage_client_app::{
+    Archival, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
+    ProjectOpen, ProjectView, WorkBrief,
+};
+use plumage_kernel::{
+    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, ReplyHold, Title, Work, WorkId,
+    WorkState,
+};
+
+use crate::FakeClock;
+
+#[derive(Debug)]
+struct State {
+    clock: FakeClock,
+    lease: Duration,
+    projects: Vec<Project>,
+    work: Vec<Work>,
+    messages: Vec<(ProjectId, ChatMessage)>,
+}
+
+impl State {
+    fn project(&self, id: &ProjectId) -> Result<&Project, ProjectApiError> {
+        self.projects
+            .iter()
+            .find(|project| &project.id == id)
+            .ok_or(ProjectApiError::UnknownProject)
+    }
+
+    fn work_mut(&mut self, project: &ProjectId, id: &WorkId) -> Result<&mut Work, ProjectApiError> {
+        self.project(project)?;
+        self.work
+            .iter_mut()
+            .find(|work| &work.project == project && &work.id == id)
+            .ok_or(ProjectApiError::UnknownWork)
+    }
+
+    fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
+        self.work
+            .iter()
+            .filter(|work| {
+                &work.project == project
+                    && work.state == WorkState::Open
+                    && (archived || !work.archived)
+            })
+            .map(|work| OpenWork {
+                work: work.clone(),
+                asked: None,
+            })
+            .collect()
+    }
+
+    fn brief(&self, project: &ProjectId, id: &WorkId) -> Result<WorkBrief, ProjectApiError> {
+        let found = self.project(project)?;
+        let work = self
+            .work
+            .iter()
+            .find(|work| &work.project == project && &work.id == id)
+            .ok_or(ProjectApiError::UnknownWork)?;
+        Ok(WorkBrief {
+            project: found.clone(),
+            work: work.clone(),
+            decisions: Vec::new(),
+            messages: self
+                .messages
+                .iter()
+                .filter(|(owner, message)| owner == project && &message.work == id)
+                .map(|(_, message)| message.clone())
+                .collect(),
+            items: Vec::new(),
+            questions: Vec::new(),
+            others: self
+                .work
+                .iter()
+                .filter(|other| {
+                    &other.project == project
+                        && &other.id != id
+                        && other.state == WorkState::Open
+                        && !other.archived
+                })
+                .map(|other| OtherWork {
+                    id: other.id.clone(),
+                    label: other.label.clone(),
+                })
+                .collect(),
+        })
+    }
+
+    fn waiting_since(
+        work: &Work,
+        plume: &PlumeName,
+        now: plumage_kernel::UnixMillis,
+    ) -> Option<(plumage_kernel::UnixMillis, bool)> {
+        if work.archived || work.state == WorkState::Done {
+            return None;
+        }
+        let awaited = work.awaited.as_ref()?;
+        match &awaited.hold {
+            Some(hold) if &hold.by == plume => Some((awaited.asked_at, true)),
+            Some(hold) if hold.until > now => None,
+            Some(_) | None => Some((awaited.asked_at, false)),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FakeProjectApi(Arc<Mutex<State>>);
+
+impl FakeProjectApi {
+    pub fn new(clock: &FakeClock, lease: Duration) -> Self {
+        Self(Arc::new(Mutex::new(State {
+            clock: clock.clone(),
+            lease,
+            projects: Vec::new(),
+            work: Vec::new(),
+            messages: Vec::new(),
+        })))
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    #[must_use]
+    pub fn with_project(self, project: Project) -> Self {
+        self.state().projects.push(project);
+        self
+    }
+
+    #[must_use]
+    pub fn with_work(self, work: Work) -> Self {
+        self.state().work.push(work);
+        self
+    }
+
+    pub fn work(&self, project: &ProjectId, id: &WorkId) -> Option<Work> {
+        self.state()
+            .work
+            .iter()
+            .find(|work| &work.project == project && &work.id == id)
+            .cloned()
+    }
+}
+
+impl FakeProjectApi {
+    fn read_project_now(
+        &self,
+        project: &ProjectId,
+        only: Option<&WorkId>,
+        archived: bool,
+    ) -> Result<ProjectView, ProjectApiError> {
+        let state = self.state();
+        let found = state.project(project)?.clone();
+        if let Some(id) = only
+            && state
+                .open_of(project, true)
+                .iter()
+                .all(|open| &open.work.id != id)
+        {
+            return Err(ProjectApiError::UnknownWork);
+        }
+        Ok(ProjectView {
+            now: state.clock.now(),
+            project: found,
+            open: state.open_of(project, archived),
+            messages: state
+                .messages
+                .iter()
+                .filter(|(owner, message)| {
+                    owner == project && only.is_none_or(|id| &message.work == id)
+                })
+                .map(|(_, message)| message.clone())
+                .collect(),
+        })
+    }
+
+    fn say_in_project_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Prose,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let found = state.work_mut(project, work)?;
+        if found.state == WorkState::Open {
+            found.awaited = Some(Awaited {
+                asked_at: at,
+                hold: found
+                    .awaited
+                    .as_ref()
+                    .and_then(|awaited| awaited.hold.clone()),
+            });
+        }
+        let message = ChatMessage {
+            work: work.clone(),
+            by: by.clone(),
+            at,
+            text: text.clone(),
+        };
+        state.messages.push((project.clone(), message.clone()));
+        Ok(message)
+    }
+
+    fn list_projects_now(&self, archived: bool) -> ProjectList {
+        let state = self.state();
+        let mut projects: Vec<ProjectOpen> = state
+            .projects
+            .iter()
+            .map(|project| ProjectOpen {
+                project: project.clone(),
+                open: state.open_of(&project.id, archived),
+            })
+            .collect();
+        projects.sort_by(|a, b| a.project.id.cmp(&b.project.id));
+        ProjectList {
+            now: state.clock.now(),
+            projects,
+        }
+    }
+
+    fn archive_work_now(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> Result<Archival, ProjectApiError> {
+        let mut state = self.state();
+        for id in work {
+            state.work_mut(project, id)?;
+        }
+        for id in work {
+            state.work_mut(project, id)?.archived = true;
+        }
+        Ok(Archival::Done)
+    }
+
+    fn restore_work_now(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        for id in work {
+            state.work_mut(project, id)?;
+        }
+        for id in work {
+            state.work_mut(project, id)?.archived = false;
+        }
+        Ok(())
+    }
+
+    fn start_project_now(&self, title: &Title) -> Result<Project, ProjectApiError> {
+        let mut state = self.state();
+        let id = ProjectId::parse(&title.as_str().to_lowercase().replace(' ', "-"))
+            .map_err(|_error| ProjectApiError::InvalidFields(vec!["title".to_owned()]))?;
+        let project = Project {
+            id,
+            title: title.clone(),
+            created_at: state.clock.now(),
+        };
+        state.projects.push(project.clone());
+        Ok(project)
+    }
+
+    fn remove_work_now(&self, project: &ProjectId, work: &WorkId) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        state.work_mut(project, work)?;
+        state
+            .work
+            .retain(|found| !(&found.project == project && &found.id == work));
+        state
+            .messages
+            .retain(|(owner, message)| !(owner == project && &message.work == work));
+        Ok(())
+    }
+
+    fn remove_project_now(&self, project: &ProjectId) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        state.project(project)?;
+        state.projects.retain(|found| &found.id != project);
+        state.work.retain(|found| &found.project != project);
+        state.messages.retain(|(owner, _)| owner != project);
+        Ok(())
+    }
+
+    fn take_chat_reply_now(&self, plume: &PlumeName) -> Result<Option<WorkBrief>, ProjectApiError> {
+        let mut state = self.state();
+        let now = state.clock.now();
+        let until = now.plus(state.lease);
+        let taken = state
+            .work
+            .iter()
+            .enumerate()
+            .filter_map(|(index, work)| {
+                let (asked_at, own) = State::waiting_since(work, plume, now)?;
+                Some((!own, asked_at, work.project.clone(), work.id.clone(), index))
+            })
+            .min();
+        let Some((_, _, project, id, index)) = taken else {
+            return Ok(None);
+        };
+        if let Some(awaited) = state
+            .work
+            .get_mut(index)
+            .and_then(|found| found.awaited.as_mut())
+        {
+            let since = match &awaited.hold {
+                Some(hold) if &hold.by == plume => hold.since,
+                Some(_) | None => now,
+            };
+            awaited.hold = Some(ReplyHold {
+                by: plume.clone(),
+                since,
+                until,
+            });
+        }
+        state.brief(&project, &id).map(Some)
+    }
+
+    fn keep_chat_reply_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        let until = state.clock.now().plus(state.lease);
+        let found = state.work_mut(project, work)?;
+        let awaited = held_by(found, plume)?;
+        match (&mut awaited.hold, let_go) {
+            (hold @ Some(_), true) => *hold = None,
+            (Some(hold), false) => hold.until = until,
+            (None, true | false) => {}
+        }
+        Ok(())
+    }
+
+    fn answer_chat_reply_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        text: &Prose,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let found = state.work_mut(project, work)?;
+        let awaited = held_by(found, plume)?;
+        let since = awaited.hold.as_ref().map_or(at, |hold| hold.since);
+        if awaited.asked_at <= since {
+            found.awaited = None;
+        } else {
+            awaited.hold = None;
+        }
+        let message = ChatMessage {
+            work: work.clone(),
+            by: plume.clone(),
+            at,
+            text: text.clone(),
+        };
+        state.messages.push((project.clone(), message.clone()));
+        Ok(message)
+    }
+
+    fn read_work_brief_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<WorkBrief, ProjectApiError> {
+        self.state().brief(project, work)
+    }
+}
+
+impl ProjectApi for FakeProjectApi {
+    fn read_project(
+        &self,
+        project: &ProjectId,
+        only: Option<&WorkId>,
+        archived: bool,
+    ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send {
+        std::future::ready(self.read_project_now(project, only, archived))
+    }
+
+    fn say_in_project(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        by: &PlumeName,
+        text: &Prose,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
+        std::future::ready(self.say_in_project_now(project, work, by, text))
+    }
+
+    fn list_projects(
+        &self,
+        archived: bool,
+    ) -> impl Future<Output = Result<ProjectList, ProjectApiError>> + Send {
+        std::future::ready(Ok(self.list_projects_now(archived)))
+    }
+
+    fn archive_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+        _anyway: bool,
+    ) -> impl Future<Output = Result<Archival, ProjectApiError>> + Send {
+        std::future::ready(self.archive_work_now(project, work))
+    }
+
+    fn restore_work(
+        &self,
+        project: &ProjectId,
+        work: &[WorkId],
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.restore_work_now(project, work))
+    }
+
+    fn start_project(
+        &self,
+        title: &Title,
+    ) -> impl Future<Output = Result<Project, ProjectApiError>> + Send {
+        std::future::ready(self.start_project_now(title))
+    }
+
+    fn remove_work(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.remove_work_now(project, work))
+    }
+
+    fn remove_project(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.remove_project_now(project))
+    }
+
+    fn take_chat_reply(
+        &self,
+        plume: &PlumeName,
+    ) -> impl Future<Output = Result<Option<WorkBrief>, ProjectApiError>> + Send {
+        std::future::ready(self.take_chat_reply_now(plume))
+    }
+
+    fn keep_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.keep_chat_reply_now(project, work, plume, let_go))
+    }
+
+    fn answer_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        text: &Prose,
+    ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
+        std::future::ready(self.answer_chat_reply_now(project, work, plume, text))
+    }
+
+    fn read_work_brief(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send {
+        std::future::ready(self.read_work_brief_now(project, work))
+    }
+}
+
+fn held_by<'w>(work: &'w mut Work, plume: &PlumeName) -> Result<&'w mut Awaited, ProjectApiError> {
+    let by = work
+        .awaited
+        .as_ref()
+        .and_then(|awaited| awaited.hold.as_ref())
+        .map(|hold| hold.by.clone());
+    match (by, work.awaited.as_mut()) {
+        (Some(holder), Some(awaited)) if &holder == plume => Ok(awaited),
+        (holder, _) => Err(ProjectApiError::NotHeld { by: holder }),
+    }
+}

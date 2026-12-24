@@ -32,9 +32,10 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::BrainRefused => ProjectProblem::BrainRefused,
         ProjectApiError::BoardUnavailable => ProjectProblem::BoardUnavailable,
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
-        ProjectApiError::Unimplemented | ProjectApiError::BadResponse(_) => {
-            ProjectProblem::ServerMisbehaved
-        }
+        ProjectApiError::Contended
+        | ProjectApiError::NotHeld { .. }
+        | ProjectApiError::Unimplemented
+        | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,
     })
 }
 

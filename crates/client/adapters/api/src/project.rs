@@ -1,13 +1,16 @@
 use plumage_client_app::{
-    Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+    Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
+    ProjectView, WorkBrief,
 };
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
-    WorkState,
+    ChatMessage, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work,
+    WorkId, WorkState,
 };
+use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
 
 use crate::GrpcBoardApi;
+use crate::brain::parse_feature_item_state;
 use crate::status::into_project_error;
 use crate::wire::{self, WireError, given, plume, prose, question_id};
 
@@ -45,6 +48,53 @@ fn work(sent: &pb::Work) -> Result<Work, WireError> {
         waiting: given(&sent.waiting, |raw| question_id("work.waiting", raw))?,
         archived: sent.archived,
         awaited: None,
+    })
+}
+
+fn other_work(sent: &pb::OtherWork) -> Result<OtherWork, WireError> {
+    Ok(OtherWork {
+        id: work_id("others.id", &sent.id)?,
+        label: Title::parse(&sent.label).map_err(WireError::BadTitle)?,
+    })
+}
+
+fn feature_item(sent: &BrainFeatureItem) -> Result<FeatureItem, WireError> {
+    Ok(FeatureItem {
+        name: wire::name("items.name", &sent.name)?,
+        title: Title::parse(&sent.title).map_err(WireError::BadTitle)?,
+        state: parse_feature_item_state(sent.state)?,
+    })
+}
+
+fn brief(sent: &pb::WorkBrief) -> Result<WorkBrief, WireError> {
+    Ok(WorkBrief {
+        project: project(sent.project.as_ref().ok_or(WireError::MissingProject)?)?,
+        work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
+        decisions: sent
+            .decisions
+            .iter()
+            .map(wire::decision)
+            .collect::<Result<_, _>>()?,
+        messages: sent
+            .messages
+            .iter()
+            .map(message)
+            .collect::<Result<_, _>>()?,
+        items: sent
+            .items
+            .iter()
+            .map(feature_item)
+            .collect::<Result<_, _>>()?,
+        questions: sent
+            .questions
+            .iter()
+            .map(|question| wire::required_question(Some(question)))
+            .collect::<Result<_, _>>()?,
+        others: sent
+            .others
+            .iter()
+            .map(other_work)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -238,5 +288,96 @@ impl ProjectApi for GrpcBoardApi {
             .await
             .map_err(into_project_error)?;
         Ok(())
+    }
+
+    async fn take_chat_reply(
+        &self,
+        plume: &PlumeName,
+    ) -> Result<Option<WorkBrief>, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .take_chat_reply(pb::TakeChatReplyRequest {
+                plume: plume.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .brief
+            .as_ref()
+            .map(brief)
+            .transpose()
+            .map_err(unreadable)
+    }
+
+    async fn keep_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        let_go: bool,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .keep_chat_reply(pb::KeepChatReplyRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+                plume: plume.to_string(),
+                let_go,
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
+    async fn answer_chat_reply(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        plume: &PlumeName,
+        text: &Prose,
+    ) -> Result<ChatMessage, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .answer_chat_reply(pb::AnswerChatReplyRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+                plume: plume.to_string(),
+                text: text.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .message
+            .as_ref()
+            .ok_or(WireError::MissingMessage)
+            .and_then(message)
+            .map_err(unreadable)
+    }
+
+    async fn read_work_brief(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+    ) -> Result<WorkBrief, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .read_work_brief(pb::ReadWorkBriefRequest {
+                project: project.to_string(),
+                work: work.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        response
+            .brief
+            .as_ref()
+            .ok_or(WireError::MissingBrief)
+            .and_then(brief)
+            .map_err(unreadable)
     }
 }
