@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::TryFromIntError;
+use std::time::Duration;
 
 use plumage_backend_app::{Revision, Stored};
 use plumage_backend_domain::{
@@ -54,6 +55,7 @@ pub struct ItemRow {
     withdrawn_reason: Option<String>,
     claimed_before: bool,
     first_claimed_at: Option<i64>,
+    worked_ms: i64,
     harness: Option<String>,
     model: Option<String>,
     effort: Option<String>,
@@ -192,6 +194,7 @@ pub struct Columns<'a> {
     pub withdrawn_reason: Option<&'a str>,
     pub claimed_before: bool,
     pub first_claimed_at: Option<i64>,
+    pub worked_ms: i64,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
@@ -253,6 +256,7 @@ impl<'a> Columns<'a> {
             withdrawn_reason: item.withdrawn.as_ref().map(|w| w.reason.as_str()),
             claimed_before: item.claimed_before,
             first_claimed_at: item.first_claimed_at.map(UnixMillis::get),
+            worked_ms: i64::try_from(item.worked.as_millis()).unwrap_or(i64::MAX),
             harness: None,
             model: None,
             effort: None,
@@ -455,6 +459,7 @@ impl ItemRow {
                 withdrawn: self.withdrawal()?,
                 claimed_before: self.claimed_before,
                 first_claimed_at: self.first_claimed_at.map(UnixMillis::new),
+                worked: Duration::from_millis(u64::try_from(self.worked_ms).unwrap_or(0)),
             },
             revision: Revision(revision),
         })

@@ -869,6 +869,7 @@ pub(crate) fn item_from_draft(
         withdrawn: None,
         claimed_before: false,
         first_claimed_at: None,
+        worked: std::time::Duration::ZERO,
     }
 }
 
