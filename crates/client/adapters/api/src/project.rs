@@ -1,10 +1,11 @@
 use plumage_client_app::{
-    Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
-    ProjectView, WorkBrief,
+    Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
+    ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Title,
-    UnixMillis, Work, WorkId, WorkState,
+    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DraftItem, Fault, FeatureItem, Handled,
+    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Title,
+    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::brain::v1::FeatureItem as BrainFeatureItem;
 use plumage_protocol::project::v1 as pb;
@@ -12,7 +13,10 @@ use plumage_protocol::project::v1 as pb;
 use crate::GrpcBoardApi;
 use crate::brain::parse_feature_item_state;
 use crate::status::into_project_error;
-use crate::wire::{self, WireError, given, plume, prose, question_id};
+use crate::wire::{
+    self, WireError, all_sent, decision_id, each, given, issues, name, plume, prose, question_id,
+    sent, tag, text,
+};
 
 fn unreadable(error: WireError) -> ProjectApiError {
     ProjectApiError::BadResponse(Fault::new(error))
@@ -114,6 +118,112 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     })
 }
 
+fn chat_draft(raw: &pb::ChatDraft) -> Result<DraftItem, WireError> {
+    Ok(DraftItem {
+        name: name("draft.name", &raw.name)?,
+        title: Title::parse(&raw.title).map_err(WireError::BadTitle)?,
+        decision: decision_id("draft.decision", &raw.decision)?,
+        tags: each(&raw.tags, |tag_raw| tag("draft.tags", tag_raw))?
+            .into_iter()
+            .collect(),
+        outcome: text("draft.outcome", Outcome::parse)(&raw.outcome)?,
+        why: given(&raw.why, text("draft.why", Prose::parse))?,
+        repo: given(&raw.repo, text("draft.repo", RepoName::parse))?,
+        checks: each(&raw.checks, text("draft.checks", CheckCommand::parse))?,
+        paths: each(&raw.paths, text("draft.paths", Line::parse))?,
+        out_of_scope: each(&raw.out_of_scope, text("draft.out_of_scope", Line::parse))?,
+        reads: each(&raw.reads, text("draft.reads", RepoName::parse))?
+            .into_iter()
+            .collect(),
+        needs: each(&raw.needs, |need| name("draft.needs", need))?
+            .into_iter()
+            .collect(),
+        issues: issues("draft.issues", &raw.issues)?,
+        priority: raw.priority,
+    })
+}
+
+fn chat_draft_request(draft: &DraftItem, carries_ruling: bool) -> pb::ChatDraft {
+    pb::ChatDraft {
+        name: draft.name.to_string(),
+        title: draft.title.as_str().to_owned(),
+        decision: if carries_ruling {
+            String::new()
+        } else {
+            draft.decision.to_string()
+        },
+        tags: draft.tags.iter().map(ToString::to_string).collect(),
+        outcome: draft.outcome.to_string(),
+        why: sent(draft.why.as_ref()),
+        repo: sent(draft.repo.as_ref()),
+        checks: all_sent(&draft.checks),
+        paths: all_sent(&draft.paths),
+        out_of_scope: all_sent(&draft.out_of_scope),
+        needs: draft.needs.iter().map(ToString::to_string).collect(),
+        reads: draft.reads.iter().map(ToString::to_string).collect(),
+        issues: draft.issues.iter().map(ToString::to_string).collect(),
+        priority: draft.priority,
+    }
+}
+
+fn chat_proposal(raw: &pb::ChatProposal) -> Result<ChatProposal, WireError> {
+    let handled = if raw.handled_by.is_empty() {
+        None
+    } else {
+        Some(Handled {
+            by: plume("proposal.handled_by", &raw.handled_by)?,
+            at: UnixMillis::new(raw.handled_at_ms),
+            accepted: raw.accepted,
+        })
+    };
+    Ok(ChatProposal {
+        id: ProposalId::parse(&raw.id).map_err(|source| WireError::BadName {
+            field: "proposal.id",
+            source,
+        })?,
+        by: plume("proposal.by", &raw.by)?,
+        at: UnixMillis::new(raw.at_ms),
+        ruling: raw
+            .ruling
+            .as_ref()
+            .map(|ruling| wire::ruling(Some(ruling)))
+            .transpose()?,
+        drafts: raw
+            .drafts
+            .iter()
+            .map(chat_draft)
+            .collect::<Result<_, _>>()?,
+        handled,
+    })
+}
+
+fn ideas(raw: &pb::WorkIdeas) -> Result<WorkIdeas, WireError> {
+    Ok(WorkIdeas {
+        work: work_id("ideas.work", &raw.work)?,
+        decisions: raw
+            .decisions
+            .iter()
+            .map(wire::decision)
+            .collect::<Result<_, _>>()?,
+        proposals: raw
+            .proposals
+            .iter()
+            .map(chat_proposal)
+            .collect::<Result<_, _>>()?,
+        sent: raw
+            .sent
+            .iter()
+            .map(|item| {
+                Ok(SentItem {
+                    draft: chat_draft(item.draft.as_ref().ok_or(WireError::MissingDraft)?)?,
+                    by: plume("sent.by", &item.by)?,
+                    at: UnixMillis::new(item.at_ms),
+                })
+            })
+            .collect::<Result<_, WireError>>()?,
+    })
+}
+
 fn view(sent: &pb::ReadProjectResponse) -> Result<ProjectView, WireError> {
     Ok(ProjectView {
         now: UnixMillis::new(sent.now_ms),
@@ -124,6 +234,7 @@ fn view(sent: &pb::ReadProjectResponse) -> Result<ProjectView, WireError> {
             .iter()
             .map(message)
             .collect::<Result<_, _>>()?,
+        ideas: sent.ideas.iter().map(ideas).collect::<Result<_, _>>()?,
     })
 }
 
@@ -338,7 +449,9 @@ impl ProjectApi for GrpcBoardApi {
         plume: &PlumeName,
         text: &Prose,
         filing: Option<&ChatFiling>,
+        proposing: &Proposing,
     ) -> Result<ChatMessage, ProjectApiError> {
+        let carries_ruling = proposing.ruling.is_some();
         let file_under = filing.map(|filing| match filing {
             ChatFiling::Into(work) => {
                 pb::answer_chat_reply_request::FileUnder::Into(work.to_string())
@@ -356,8 +469,12 @@ impl ProjectApi for GrpcBoardApi {
                 plume: plume.to_string(),
                 text: text.to_string(),
                 file_under,
-                ruling: None,
-                drafts: Vec::new(),
+                ruling: proposing.ruling.as_ref().map(wire::ruling_request),
+                drafts: proposing
+                    .drafts
+                    .iter()
+                    .map(|draft| chat_draft_request(draft, carries_ruling))
+                    .collect(),
             })
             .await
             .map_err(into_project_error)?
@@ -368,6 +485,51 @@ impl ProjectApi for GrpcBoardApi {
             .ok_or(WireError::MissingMessage)
             .and_then(message)
             .map_err(unreadable)
+    }
+
+    async fn accept_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<Accepted, ProjectApiError> {
+        let response = self
+            .project
+            .clone()
+            .accept_chat_proposal(pb::AcceptChatProposalRequest {
+                project: project.to_string(),
+                id: id.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?
+            .into_inner();
+        let decision = response
+            .decision
+            .as_ref()
+            .map(wire::decision)
+            .transpose()
+            .map_err(unreadable)?;
+        let items = each(&response.items, |item| name("items", item)).map_err(unreadable)?;
+        Ok(Accepted { decision, items })
+    }
+
+    async fn discard_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .discard_chat_proposal(pb::DiscardChatProposalRequest {
+                project: project.to_string(),
+                id: id.to_string(),
+                by: by.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
     }
 
     async fn read_work_brief(
