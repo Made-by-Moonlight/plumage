@@ -20,7 +20,7 @@ use plumage_kernel::{
     FeatureSummary, FieldChange, ItemEdit, ItemField, ItemKind, ItemName, Message, Opening,
     PlumeName, PlumePresence, PlumeRole, Proposal, Prose, Question, QuestionId, Remark, ReplyHold,
     RepoName, Settled, Stage, Step, Thread, ThreadDecision, ThreadFiling, ThreadId, ThreadKind,
-    UnixMillis, Verdict, Withdrawal,
+    UnixMillis, Verdict, VerifyAgainReason, Withdrawal,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -897,7 +897,78 @@ fn reported(item: &ItemDetail, passed: bool) -> CheckReport {
     }
 }
 
+pub const MOST_VERIFICATIONS: usize = 3;
+
 impl FakeBoardApi {
+    fn verify_again_now(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        let mut state = self.state();
+        state.called("verify_again")?;
+        let verified = state
+            .items
+            .iter()
+            .find(|item| &item.card.name == work)
+            .cloned()
+            .ok_or(BoardApiError::NotFound)?;
+        let verifications: Vec<&ItemDetail> = state
+            .items
+            .iter()
+            .filter(|item| item.card.verifies.as_ref() == Some(work))
+            .collect();
+        if let Some(before) = verifications
+            .iter()
+            .find(|item| item.brief.base_commit.as_ref() == Some(commit))
+        {
+            return Ok(before.card.name.clone());
+        }
+        let passed = verifications.iter().any(|item| {
+            matches!(
+                item.card.state,
+                CardState::Done {
+                    verdict: Some(Verdict::Pass),
+                    ..
+                }
+            )
+        });
+        let settled = verifications
+            .iter()
+            .all(|item| matches!(item.card.state, CardState::Done { .. }));
+        if !passed || !settled {
+            return Err(BoardApiError::NotVerified);
+        }
+        if verifications.len() >= MOST_VERIFICATIONS {
+            return Err(BoardApiError::VerifiedTooOften);
+        }
+        let name = (1..=u32::try_from(MOST_VERIFICATIONS).unwrap_or(u32::MAX))
+            .map(|number| ItemName::for_verification(work, number))
+            .find(|name| state.items.iter().all(|item| &item.card.name != name))
+            .ok_or(BoardApiError::Contended)?;
+        let draft = Draft {
+            name: name.clone(),
+            title: verified.card.title.clone(),
+            verifies: Some(work.clone()),
+            level: verified.card.level,
+            tags: verified.card.tags.clone(),
+            brief: plumage_client_domain::Brief {
+                repo: verified.brief.repo.clone(),
+                base_commit: Some(commit.clone()),
+                ..plumage_client_domain::Brief::default()
+            },
+            links: plumage_client_domain::Links::default(),
+        };
+        state.insert(&draft, false)?;
+        let now = state.clock.now();
+        let done = Prose::verification_opened_again(VerifyAgainReason::DiffChanged, commit);
+        if let Some(item) = state.items.iter_mut().find(|item| item.card.name == name) {
+            item.progress.push(note(by, now, done));
+        }
+        Ok(name)
+    }
+
     fn report_checks_now(
         &self,
         name: &ItemName,
@@ -1552,6 +1623,19 @@ impl BoardApi for FakeBoardApi {
             Verdict::Pass => None,
             Verdict::Fail => Some(ItemName::for_rework(name, 1)),
         })
+    }
+
+    async fn verify_again(
+        &self,
+        work: &ItemName,
+        commit: &CommitId,
+        reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> Result<ItemName, BoardApiError> {
+        self.answering().await;
+        match reason {
+            VerifyAgainReason::DiffChanged => self.verify_again_now(work, commit, by),
+        }
     }
 
     async fn report_checks(

@@ -382,6 +382,8 @@ fn answer_refused(error: BoardApiError) -> RecordAnswerError {
         | BoardApiError::NotSubmitted
         | BoardApiError::SplitRefused(_)
         | BoardApiError::ChecksDiffer
+        | BoardApiError::NotVerified
+        | BoardApiError::VerifiedTooOften
         | BoardApiError::Withdrawn { .. }
         | BoardApiError::NeedsItself
         | BoardApiError::OutcomeOnVerification

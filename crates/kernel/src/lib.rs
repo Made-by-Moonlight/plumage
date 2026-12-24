@@ -19,6 +19,7 @@ mod time;
 mod title;
 mod usage;
 mod verdict;
+mod verify_again_reason;
 mod verify_when;
 
 pub use brain::{
@@ -56,4 +57,5 @@ pub use time::UnixMillis;
 pub use title::{Title, TitleError};
 pub use usage::{ItemCost, Micros, SessionCost, TokenUsage};
 pub use verdict::Verdict;
+pub use verify_again_reason::VerifyAgainReason;
 pub use verify_when::VerifyWhen;

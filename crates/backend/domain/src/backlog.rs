@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use plumage_kernel::{
     CommitId, Craft, ItemName, PlumeName, Prose, RepoName, ReworkReason, Tag, Title, UnixMillis,
-    Verdict,
+    Verdict, VerifyAgainReason,
 };
 
 use crate::{
@@ -12,6 +12,8 @@ use crate::{
 };
 
 pub const REWORKS_WITHOUT_NEWS: usize = 1;
+
+pub const MOST_VERIFICATIONS: usize = 3;
 
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
 
@@ -476,6 +478,52 @@ impl<'a> Backlog<'a> {
             note: Self::rework_note(commit, reason),
         };
         (rework, entry)
+    }
+
+    pub fn verifications_listed(&self, work: &ItemName) -> Vec<&'a ItemName> {
+        self.items
+            .get_key_value(work)
+            .map_or_else(Vec::new, |(work, _)| {
+                self.verifications_of(work).map(|item| &item.name).collect()
+            })
+    }
+
+    pub fn can_verify_again(&self, work: &ItemName) -> bool {
+        let settled = self.items.get_key_value(work).is_some_and(|(work, _)| {
+            self.verifications_of(work)
+                .all(|item| matches!(item.state, ItemState::Done(_)))
+        });
+        settled && self.is_verified_and_not_reworked(work) && self.has_passed_verification(work)
+    }
+
+    pub fn verifies_too_often(&self, work: &ItemName) -> bool {
+        self.verifications_listed(work).len() >= MOST_VERIFICATIONS
+    }
+
+    pub fn verification_again(
+        &self,
+        verified: &Item,
+        commit: &CommitId,
+        reason: VerifyAgainReason,
+        by: &PlumeName,
+    ) -> (Item, ProgressEntry) {
+        let verification = self.verification_for(verified, Some(commit));
+        let entry = ProgressEntry {
+            by: by.clone(),
+            at: self.now,
+            note: Self::verify_again_note(commit, reason),
+        };
+        (verification, entry)
+    }
+
+    pub fn verify_again_note(commit: &CommitId, reason: VerifyAgainReason) -> ProgressNote {
+        ProgressNote {
+            done: Prose::verification_opened_again(reason, commit),
+            learned: None,
+            left: None,
+            branch: None,
+            commit: Some(commit.clone()),
+        }
     }
 
     pub fn rework_note(commit: &CommitId, reason: ReworkReason) -> ProgressNote {

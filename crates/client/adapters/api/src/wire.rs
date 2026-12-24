@@ -16,7 +16,7 @@ use plumage_kernel::{
     Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
     Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
     Step, Tag, TextError, ThreadId, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyWhen, Withdrawal,
+    VerifyAgainReason, VerifyWhen, Withdrawal,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -138,6 +138,12 @@ pub fn commit_id(field: &'static str, raw: &str) -> Result<CommitId, WireError> 
 
 pub fn required_decision(sent: Option<&pb::Decision>) -> Result<Decision, WireError> {
     decision(sent.ok_or(WireError::MissingDecision)?)
+}
+
+pub fn verify_again_reason(reason: VerifyAgainReason) -> pb::VerifyAgainReason {
+    match reason {
+        VerifyAgainReason::DiffChanged => pb::VerifyAgainReason::DiffChanged,
+    }
 }
 
 pub fn name(field: &'static str, raw: &str) -> Result<ItemName, WireError> {

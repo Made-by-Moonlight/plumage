@@ -99,6 +99,12 @@ service BoardService {
   // for the same commit and reason names the rework opened before and creates nothing, even once
   // that rework is done.
   rpc OpenRework(OpenReworkRequest) returns (OpenReworkResponse);
+  // Opens another verification of work that was verified but changed before it landed, at the
+  // commit given; its first progress note says why. Only work that passed its verification, was
+  // not reworked since and is not being verified now is accepted, and work is verified a few times
+  // at most. Asking again for the same commit and reason names the verification opened before and
+  // creates nothing, even once it is done.
+  rpc VerifyAgain(VerifyAgainRequest) returns (VerifyAgainResponse);
 
 
   // A roost says how many tokens one run of a session spent on an item. Saying it again for the
@@ -947,6 +953,27 @@ message OpenReworkRequest {
 message OpenReworkResponse {
   // The rework item, opened now or before.
   string rework = 1;
+}
+
+enum VerifyAgainReason {
+  VERIFY_AGAIN_REASON_UNSPECIFIED = 0;
+  // The work's own diff changed after its verification passed.
+  VERIFY_AGAIN_REASON_DIFF_CHANGED = 1;
+}
+
+message VerifyAgainRequest {
+  // The verified work item.
+  string work = 1;
+  // The commit to verify.
+  string commit = 2;
+  VerifyAgainReason reason = 3;
+  // Who asks, for the progress log.
+  string by = 4;
+}
+
+message VerifyAgainResponse {
+  // The verification, opened now or before.
+  string verification = 1;
 }
 
 message ReportUsageRequest {
