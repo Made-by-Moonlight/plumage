@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use plumage_kernel::{
     Awaited, Closing, Decision, DecisionId, DraftItem, DraftLabels, Handled, ItemLevel, ItemName,
     Message, PlumeName, Proposal, ProposalId, ProposedRepo, ProposedThread, Prose, QuestionId,
-    Recorded, Refusal, ReplyHold, Ruling, SentItem, Thread, ThreadFiling, ThreadId, ThreadKind,
-    Title, UnixMillis,
+    Recorded, Refusal, ReplyHold, Ruling, SentItem, Tag, Thread, ThreadFiling, ThreadId,
+    ThreadKind, Title, UnixMillis,
 };
 
 use crate::brevity::{TooLong, reply_fits};
@@ -822,8 +822,17 @@ pub fn send(
 }
 
 fn item_from(thread: &Thread, draft: &DraftItem, at: UnixMillis, defaults: &DefaultChecks) -> Item {
+    item_from_draft(&thread.tags, draft, at, defaults)
+}
+
+pub(crate) fn item_from_draft(
+    fallback_tags: &BTreeSet<Tag>,
+    draft: &DraftItem,
+    at: UnixMillis,
+    defaults: &DefaultChecks,
+) -> Item {
     let tags = if draft.tags.is_empty() {
-        thread.tags.clone()
+        fallback_tags.clone()
     } else {
         draft.tags.clone()
     };

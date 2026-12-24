@@ -1,5 +1,6 @@
 //! Board use cases and the ports they drive.
 
+mod accept_chat_proposal;
 mod act_on_claim;
 mod add_item;
 mod allow_item;
@@ -10,6 +11,7 @@ mod ask_question;
 mod assign_item;
 mod brain_brief;
 mod brain_store;
+mod chat_ideas;
 mod claim_item;
 mod close_thread;
 mod curate_item;
@@ -57,6 +59,10 @@ mod suggest_item;
 mod take_work;
 mod withdraw_question;
 
+pub use accept_chat_proposal::{
+    AcceptChatProposal, AcceptChatProposalError, AcceptedChatProposal, DiscardChatProposal,
+    DiscardChatProposalError,
+};
 pub use act_on_claim::{ActOnClaim, ActOnClaimError, ClaimAction};
 pub use add_item::{AddItem, AddItemError, NewItem};
 pub use allow_item::{AllowItem, AllowItemError};
@@ -72,6 +78,7 @@ pub use brain_brief::{
 pub use brain_store::{
     Author, Brain, BrainStore, BrainStoreError, Edit, Freshness, Kept, Overlap, Written,
 };
+pub use chat_ideas::work_ideas;
 pub use claim_item::{ClaimItem, ClaimItemError};
 pub use close_thread::{CloseThread, CloseThreadError};
 pub use curate_item::{
@@ -97,9 +104,9 @@ pub use open_big_picture::{OpenBigPicture, OpenBigPictureError};
 pub use open_rework::{OpenRework, OpenReworkError};
 pub use plume_costs::{ListPlumeCosts, ListPlumeCostsError};
 pub use ports::{
-    Change, ChatStore, ChatWriteError, Clock, Detail, InsertError, ItemStore, ItemStoreError,
-    PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
-    TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore, WorkAsked,
+    Change, ChatStore, ChatWriteError, Clock, Detail, IdeasWrite, InsertError, ItemStore,
+    ItemStoreError, PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange,
+    ThreadStore, TrackedIssue, Tracker, TrackerError, UpdateError, UsageStore, WorkAsked,
 };
 pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError};
 pub use proposals::{

@@ -1,5 +1,5 @@
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, InsertError, ItemStore, ItemStoreError,
+    Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
     PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
     UpdateError, UsageStore, WorkAsked,
 };
@@ -8,7 +8,7 @@ use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
     Awaited, ChatMessage, DesignerSeen, ItemName, PlumeName, PlumePresence, Project, ProjectId,
-    QuestionId, ThreadId, UnixMillis, Work, WorkId,
+    QuestionId, ThreadId, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -277,6 +277,26 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.chat_messages(project, only).await,
             AnyStore::Postgres(store) => store.chat_messages(project, only).await,
+        }
+    }
+
+    async fn work_ideas(&self, project: &ProjectId) -> Result<Vec<WorkIdeas>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.work_ideas(project).await,
+            AnyStore::Postgres(store) => store.work_ideas(project).await,
+        }
+    }
+
+    async fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.write_ideas(project, work, write, items).await,
+            AnyStore::Postgres(store) => store.write_ideas(project, work, write, items).await,
         }
     }
 

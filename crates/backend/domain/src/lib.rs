@@ -13,6 +13,7 @@ mod filing;
 mod finishing;
 mod history;
 mod hold;
+mod ideas;
 mod item;
 mod links;
 mod question;
@@ -45,6 +46,10 @@ pub use history::{
     WorkResult,
 };
 pub use hold::FailedVerdict;
+pub use ideas::{
+    Accepted as AcceptedIdeas, ChatProposalError, ChatProposed, ProposeError,
+    accept as accept_ideas, discard as discard_ideas, propose,
+};
 pub use item::{
     Claim, ClaimError, ClaimLimits, Completion, HoldError, Item, ItemState, Lease, NewItemError,
     PauseLimit, Task, Term,

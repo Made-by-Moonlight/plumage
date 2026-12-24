@@ -1,7 +1,10 @@
-use plumage_backend_app::{ChatStore, ChatWriteError};
+use std::collections::BTreeSet;
+
+use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite};
 use plumage_kernel::{
-    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold, Title,
-    UnixMillis, Work, WorkId, WorkState,
+    Awaited, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line, Outcome,
+    PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
+    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -447,6 +450,198 @@ async fn refiles_unfiled_work_under_its_work<S: ChatStore>(store: &S) -> Result<
     must(store.remove_project(&plumage).await, check)
 }
 
+fn proposal_of(ideas: &WorkIdeas, ruled: bool, names: &[&str]) -> Result<ChatProposal, Breach> {
+    let decision = ideas.next_decision();
+    let drafts = names
+        .iter()
+        .map(|raw| {
+            Ok(DraftItem {
+                name: valid(ItemName::parse(raw))?,
+                title: valid(Title::parse("Keep proposals"))?,
+                decision: decision.clone(),
+                tags: BTreeSet::new(),
+                outcome: valid(Outcome::parse("Proposals survive a restart."))?,
+                why: None,
+                repo: Some(valid(RepoName::parse("plumage"))?),
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                reads: BTreeSet::new(),
+                needs: BTreeSet::new(),
+                issues: BTreeSet::new(),
+                priority: false,
+            })
+        })
+        .collect::<Result<Vec<_>, Breach>>()?;
+    Ok(ChatProposal {
+        id: ideas.next_proposal(),
+        by: valid(PlumeName::parse("wren"))?,
+        at: UnixMillis::new(3),
+        ruling: if ruled {
+            Some(Ruling {
+                decided: valid(Line::parse("Keep them in the work"))?,
+                why: valid(Prose::parse("The chat is where they are agreed."))?,
+                considered: vec![valid(Line::parse("Design threads"))?],
+            })
+        } else {
+            None
+        },
+        drafts,
+        handled: None,
+    })
+}
+
+fn handled(accepted: bool, at: i64) -> Result<Handled, Breach> {
+    Ok(Handled {
+        by: valid(PlumeName::parse("ethan"))?,
+        at: UnixMillis::new(at),
+        accepted,
+    })
+}
+
+async fn proposes_in_the_order_it_expects<S: ChatStore>(
+    store: &S,
+) -> Result<(WorkIdeas, ChatProposal, ChatProposal), Breach> {
+    let check = "keeps proposals in the order made, and refuses one out of turn";
+    let plumage = project_id("plumage")?;
+    let ideas_work = work_id("ideas")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    must(store.add_work(&work("plumage", "ideas")?).await, check)?;
+    must(store.add_work(&work("plumage", "other")?).await, check)?;
+
+    let none = must(store.work_ideas(&plumage).await, check)?;
+    ensure(none.is_empty(), check, &none)?;
+
+    let mut ideas = WorkIdeas::none(&ideas_work);
+    let first = proposal_of(&ideas, true, &["keep-one", "keep-two"])?;
+    let propose = IdeasWrite::Propose(first.clone());
+    must(
+        store
+            .write_ideas(&plumage, &ideas_work, &propose, &[])
+            .await,
+        check,
+    )?;
+    let again = store
+        .write_ideas(&plumage, &ideas_work, &propose, &[])
+        .await;
+    ensure(matches!(again, Err(ChatWriteError::Changed)), check, &again)?;
+    let lost = store
+        .write_ideas(&plumage, &work_id("missing")?, &propose, &[])
+        .await;
+    ensure(
+        matches!(lost, Err(ChatWriteError::UnknownWork)),
+        check,
+        &lost,
+    )?;
+    ideas.proposals.push(first.clone());
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![ideas.clone()], check, &read)?;
+
+    let second = proposal_of(&ideas, false, &["keep-three"])?;
+    must(
+        store
+            .write_ideas(
+                &plumage,
+                &ideas_work,
+                &IdeasWrite::Propose(second.clone()),
+                &[],
+            )
+            .await,
+        check,
+    )?;
+    ideas.proposals.push(second.clone());
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![ideas.clone()], check, &read)?;
+    Ok((ideas, first, second))
+}
+
+async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatStore>(
+    store: &S,
+    (ideas, first, second): (WorkIdeas, ChatProposal, ChatProposal),
+) -> Result<(), Breach> {
+    let check = "takes or puts a proposal aside once, and drops it with the work";
+    let plumage = project_id("plumage")?;
+    let ideas_work = ideas.work.clone();
+    let ruling = must(
+        first.ruling.clone().ok_or("the proposal has a ruling"),
+        check,
+    )?;
+    let by = valid(PlumeName::parse("ethan"))?;
+    let decision = Decision {
+        id: ideas.next_decision(),
+        answers: None,
+        first: Recorded {
+            by: by.clone(),
+            at: UnixMillis::new(5),
+            ruling,
+        },
+        edits: Vec::new(),
+    };
+    let carried = |draft: &DraftItem| SentItem {
+        draft: DraftItem {
+            decision: decision.id.clone(),
+            ..draft.clone()
+        },
+        by: by.clone(),
+        at: UnixMillis::new(5),
+    };
+    let sent: Vec<SentItem> = first.drafts.iter().rev().map(carried).collect();
+    let accept = IdeasWrite::Accept {
+        proposal: first.id.clone(),
+        decision: Some(decision.clone()),
+        sent: sent.clone(),
+        handled: handled(true, 5)?,
+    };
+    must(
+        store.write_ideas(&plumage, &ideas_work, &accept, &[]).await,
+        check,
+    )?;
+    let twice = store.write_ideas(&plumage, &ideas_work, &accept, &[]).await;
+    ensure(matches!(twice, Err(ChatWriteError::Changed)), check, &twice)?;
+    let discard = IdeasWrite::Discard {
+        proposal: second.id.clone(),
+        handled: handled(false, 6)?,
+    };
+    must(
+        store
+            .write_ideas(&plumage, &ideas_work, &discard, &[])
+            .await,
+        check,
+    )?;
+    let after = store
+        .write_ideas(&plumage, &ideas_work, &discard, &[])
+        .await;
+    ensure(matches!(after, Err(ChatWriteError::Changed)), check, &after)?;
+
+    let expected = WorkIdeas {
+        work: ideas_work.clone(),
+        decisions: vec![decision.clone()],
+        proposals: vec![
+            ChatProposal {
+                drafts: first
+                    .drafts
+                    .iter()
+                    .map(|draft| carried(draft).draft)
+                    .collect(),
+                handled: Some(handled(true, 5)?),
+                ..first
+            },
+            ChatProposal {
+                handled: Some(handled(false, 6)?),
+                ..second
+            },
+        ],
+        sent,
+    };
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read == vec![expected], check, &read)?;
+
+    must(store.remove_work(&plumage, &ideas_work).await, check)?;
+    let left = must(store.work_ideas(&plumage).await, check)?;
+    ensure(left.is_empty(), check, &left)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
 pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
     let check = "takes no design thread for a project";
     let projects = must(store.projects().await, check)?;
@@ -468,5 +663,7 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;
     swaps_the_designer_wait_only_from_what_it_was(store).await?;
-    refiles_unfiled_work_under_its_work(store).await
+    refiles_unfiled_work_under_its_work(store).await?;
+    let proposed = proposes_in_the_order_it_expects(store).await?;
+    takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work(store, proposed).await
 }

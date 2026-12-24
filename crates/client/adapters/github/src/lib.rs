@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+    ReadCiError, RepoSource,
 };
 use plumage_client_domain::is_semantic;
 use plumage_kernel::{BranchName, CommitId, Fault};
@@ -17,9 +17,11 @@ use crate::fault::GithubFault;
 use crate::gh::{ApiErrorDetail, GhCli, GhFailure};
 use crate::remote::Repository;
 use crate::wire::{
-    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, MergeResponse,
+    Annotation, CheckRun, CheckRunsResponse, CombinedStatus, Count, JobDetail, MergeResponse,
     PullRequestSummary, RepositoryInfo, aggregate_ci, decode_json, has_no_runner_annotation,
 };
+
+const LOG_LINES: usize = 60;
 
 #[derive(Debug, Clone)]
 pub struct GithubForge {
@@ -95,6 +97,82 @@ impl GithubForge {
             }
         }
         Ok(false)
+    }
+
+    async fn failed_check(
+        &self,
+        parsed: &Repository,
+        run: &CheckRun,
+        commit: &CommitId,
+    ) -> Result<FailedCheck, ReadCiError> {
+        let job = run
+            .name
+            .clone()
+            .unwrap_or_else(|| "unnamed check".to_owned());
+        let Some(id) = run.job() else {
+            return Ok(FailedCheck {
+                job,
+                step: None,
+                log_tail: Vec::new(),
+            });
+        };
+        let detail_endpoint = format!("{}/actions/jobs/{id}", parsed.api_prefix());
+        let detail_stdout = match self
+            .gh
+            .api(
+                &parsed.host,
+                &detail_endpoint,
+                ["-X", "GET", detail_endpoint.as_str()],
+            )
+            .await
+        {
+            Ok(stdout) => stdout,
+            Err(failure) => return unreadable_job(job, failure, commit),
+        };
+        let detail: JobDetail = match decode_json(&detail_endpoint, &detail_stdout) {
+            Ok(detail) => detail,
+            Err(_) => {
+                return Ok(FailedCheck {
+                    job,
+                    step: None,
+                    log_tail: Vec::new(),
+                });
+            }
+        };
+        let step = detail.failed_step();
+        let log_endpoint = format!("{detail_endpoint}/logs");
+        let log = match self
+            .gh
+            .api(
+                &parsed.host,
+                &log_endpoint,
+                ["-X", "GET", log_endpoint.as_str()],
+            )
+            .await
+        {
+            Ok(log) => log,
+            Err(failure) => {
+                return unreadable_job(job, failure, commit).map(|check| FailedCheck {
+                    step: step.map(|step| step.name),
+                    ..check
+                });
+            }
+        };
+        let text = String::from_utf8_lossy(&log);
+        let lines = match &step {
+            Some(step) => step.slice_of(&text),
+            None => text.lines().collect(),
+        };
+        let log_tail = lines
+            .iter()
+            .skip(lines.len().saturating_sub(LOG_LINES))
+            .map(|line| (*line).to_owned())
+            .collect();
+        Ok(FailedCheck {
+            job,
+            step: step.map(|step| step.name),
+            log_tail,
+        })
     }
 
     async fn is_stranded(
@@ -472,6 +550,20 @@ impl Forge for GithubForge {
         }
     }
 
+    async fn failures_at(
+        &self,
+        repo: &RepoSource,
+        commit: &CommitId,
+    ) -> Result<Vec<FailedCheck>, ReadCiError> {
+        let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
+        let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
+        let mut failures = Vec::new();
+        for run in runs.iter().filter(|run| run.failed()) {
+            failures.push(self.failed_check(&parsed, run, commit).await?);
+        }
+        Ok(failures)
+    }
+
     async fn rerun_failed(&self, repo: &RepoSource, commit: &CommitId) -> Result<(), ReadCiError> {
         let parsed = Repository::parse(&repo.remote).map_err(ci_unavailable)?;
         let runs = self.read_check_runs(&parsed, commit).await?.into_runs();
@@ -623,6 +715,21 @@ fn is_pull_already_exists(message: &str, errors: &[ApiErrorDetail]) -> bool {
                 .contains("pull request already exists")
         })
     })
+}
+
+fn unreadable_job(
+    job: String,
+    failure: GhFailure,
+    commit: &CommitId,
+) -> Result<FailedCheck, ReadCiError> {
+    match failure {
+        GhFailure::Api { .. } => Ok(FailedCheck {
+            job,
+            step: None,
+            log_tail: Vec::new(),
+        }),
+        GhFailure::Unreachable(_) | GhFailure::Fault(_) => Err(map_ci_failure(failure, commit)),
+    }
 }
 
 fn open_unavailable(fault: GithubFault) -> OpenPullRequestError {

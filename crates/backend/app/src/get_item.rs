@@ -3,10 +3,14 @@ use plumage_backend_domain::{
     Backlog, DesignUsage, Item, SessionUsage, Task, design_cost, item_cost,
 };
 use plumage_kernel::{
-    Decision, Fault, ItemCost, ItemName, RepoName, SessionCost, ThreadId, UnixMillis,
+    Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, ThreadId, UnixMillis,
+    WorkId,
 };
 
-use crate::{Clock, Detail, ItemStore, ItemStoreError, Stored, ThreadStore, UsageStore};
+use crate::{
+    ChatStore, Clock, Detail, ItemStore, ItemStoreError, Stored, ThreadStore, UsageStore,
+    work_ideas,
+};
 
 /// Everything known about one item, with its state as of `now`: a lapsed claim reads as open, and
 /// only the plumes it is still not offered to as having given it up.
@@ -80,7 +84,7 @@ pub struct GetItem<'a, S, C> {
     pub clock: &'a C,
 }
 
-impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
+impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
     pub async fn run(&self, name: &ItemName) -> Result<ItemView, GetItemError> {
         let now = self.clock.now();
         let detail = self
@@ -90,12 +94,7 @@ impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
             .map_err(unavailable)?
             .ok_or(GetItemError::NotFound)?;
         let decision = match &detail.item.links.decided_in {
-            Some(id) => self
-                .store
-                .thread(id.thread())
-                .await
-                .map_err(unavailable)?
-                .and_then(|stored| stored.thread.decision(id).cloned()),
+            Some(id) => self.decision(id, name).await?,
             None => None,
         };
         let mut waits_on_withdrawn = Vec::new();
@@ -153,6 +152,40 @@ impl<S: ItemStore + ThreadStore + UsageStore, C: Clock> GetItem<'_, S, C> {
                 ..detail
             },
         })
+    }
+}
+
+impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
+    /// The decision as it is worded now, in the design thread or the piece of work that recorded it.
+    async fn decision(
+        &self,
+        id: &DecisionId,
+        name: &ItemName,
+    ) -> Result<Option<Decision>, GetItemError> {
+        let in_thread = self
+            .store
+            .thread(id.thread())
+            .await
+            .map_err(unavailable)?
+            .and_then(|stored| stored.thread.decision(id).cloned());
+        if in_thread.is_some() {
+            return Ok(in_thread);
+        }
+        let work = WorkId::from_thread(id.thread());
+        let mut first = None;
+        for project in ChatStore::projects(self.store).await.map_err(unavailable)? {
+            let ideas = work_ideas(self.store, &project.id, &work)
+                .await
+                .map_err(unavailable)?;
+            let Some(found) = ideas.decision(id) else {
+                continue;
+            };
+            if ideas.sent.iter().any(|sent| &sent.draft.name == name) {
+                return Ok(Some(found.clone()));
+            }
+            first.get_or_insert_with(|| found.clone());
+        }
+        Ok(first)
     }
 }
 

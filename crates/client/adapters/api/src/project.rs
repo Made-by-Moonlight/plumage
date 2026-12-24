@@ -356,6 +356,8 @@ impl ProjectApi for GrpcBoardApi {
                 plume: plume.to_string(),
                 text: text.to_string(),
                 file_under,
+                ruling: None,
+                drafts: Vec::new(),
             })
             .await
             .map_err(into_project_error)?
