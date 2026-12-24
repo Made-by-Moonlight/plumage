@@ -85,8 +85,8 @@ pub use port::{
     Splitting, StatusSaid, Submission, Threads, replaced_words,
 };
 pub use project::{
-    Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
-    ProjectView, WorkBrief,
+    Accepted, Archival, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen,
+    ProjectView, Proposing, WorkBrief,
 };
 pub use reason::full_reason;
 pub use roost::{

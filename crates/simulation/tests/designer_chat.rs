@@ -7,13 +7,13 @@ mod designer_chat {
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, ProjectApi, ProjectApiError, RemoteAddress, Reply,
-        RepoSource, Seat, Standing,
+        AgentAnswer, AgentCall, AgentSession, BoardApi, ProjectApi, ProjectApiError, Proposing,
+        RemoteAddress, Reply, RepoSource, Seat, Standing,
     };
     use plumage_client_testing::FakeWorkspaces;
     use plumage_kernel::{
-        ChatFiling, PlumeName, Project, ProjectId, Prose, RepoName, Title, UnixMillis, Work,
-        WorkId, WorkState,
+        ChatFiling, DraftItem, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName,
+        Ruling, Title, UnixMillis, Work, WorkId, WorkState,
     };
     use tonic::transport::server::TcpIncoming;
 
@@ -118,6 +118,7 @@ mod designer_chat {
                 &plume("kite"),
                 &prose("Hi."),
                 None,
+                &Proposing::default(),
             )
             .await
             .unwrap();
@@ -128,7 +129,8 @@ mod designer_chat {
                 &work("store"),
                 &plume("kite"),
                 &prose("Again."),
-                None
+                None,
+                &Proposing::default()
             )
             .await,
             Err(ProjectApiError::NotHeld { by: None })
@@ -188,7 +190,8 @@ mod designer_chat {
                 &work("nowhere"),
                 &plume("kite"),
                 &prose("x"),
-                None
+                None,
+                &Proposing::default()
             )
             .await,
             Err(ProjectApiError::UnknownWork)
@@ -244,6 +247,7 @@ mod designer_chat {
             work: unfiled,
             text,
             filing,
+            proposing,
         } = session.standing()
         else {
             panic!("the session answered");
@@ -255,6 +259,7 @@ mod designer_chat {
                 &plume("kite"),
                 &text,
                 filing.as_ref(),
+                &proposing,
             )
             .await
             .unwrap();
@@ -298,6 +303,7 @@ mod designer_chat {
                 &plume("kite"),
                 &prose("x"),
                 Some(&ChatFiling::Into(work("nowhere"))),
+                &Proposing::default(),
             )
             .await,
             Err(ProjectApiError::UnknownWork)
@@ -309,6 +315,7 @@ mod designer_chat {
                 &plume("kite"),
                 &prose("Soon."),
                 Some(&ChatFiling::Into(work("tui"))),
+                &Proposing::default(),
             )
             .await
             .unwrap();
@@ -325,6 +332,193 @@ mod designer_chat {
         assert_eq!(texts, ["And the tui?", "Soon."]);
         let ids: Vec<&str> = tui.open.iter().map(|open| open.work.id.as_str()).collect();
         assert_eq!(ids, ["store", "tui"]);
+    }
+
+    fn proposing(repo: Option<&str>) -> Proposing {
+        let decision = "tomatoes-d1".parse().unwrap();
+        Proposing {
+            ruling: Some(Ruling {
+                decided: "Plant tomatoes in May.".parse().unwrap(),
+                why: "They frost over before.".parse().unwrap(),
+                considered: Vec::new(),
+            }),
+            drafts: vec![DraftItem {
+                name: ItemName::parse("plant-tomatoes").unwrap(),
+                title: Title::parse("Plant the tomatoes").unwrap(),
+                decision,
+                tags: std::collections::BTreeSet::new(),
+                outcome: Outcome::parse("The tomatoes are in the ground.").unwrap(),
+                why: None,
+                repo: repo.map(|raw| RepoName::parse(raw).unwrap()),
+                checks: Vec::new(),
+                paths: Vec::new(),
+                out_of_scope: Vec::new(),
+                reads: std::collections::BTreeSet::new(),
+                needs: std::collections::BTreeSet::new(),
+                issues: std::collections::BTreeSet::new(),
+                priority: false,
+            }],
+        }
+    }
+
+    async fn proposed_in_new_chat(
+        api: &GrpcBoardApi,
+        proposing: &Proposing,
+    ) -> (ProjectId, plumage_kernel::ProposalId) {
+        let started = api
+            .start_project(&Title::parse("Garden").unwrap())
+            .await
+            .unwrap();
+        api.say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
+            .await
+            .unwrap();
+        let brief = api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        let mut session = AgentSession::chatting(
+            api.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/kite/garden".into(),
+            brief,
+        );
+        let AgentAnswer { text, .. } = session.answer(AgentCall::Whoami).await;
+        assert!(
+            text.contains("`ruling`") && text.contains("`drafts`"),
+            "{text}"
+        );
+        let AgentAnswer { failed: false, .. } = session
+            .answer(AgentCall::Reply(Reply {
+                text: prose("Yes, in May."),
+                ruling: proposing.ruling.clone(),
+                drafts: proposing.drafts.clone(),
+                threads: Vec::new(),
+                repos: Vec::new(),
+                filing: Some(ChatFiling::New(Title::parse("Tomatoes").unwrap())),
+            }))
+            .await
+        else {
+            panic!("the answer is kept");
+        };
+        let Standing::Answered {
+            work: unfiled,
+            text,
+            filing,
+            proposing,
+        } = session.standing()
+        else {
+            panic!("the session answered");
+        };
+        api.answer_chat_reply(
+            &started.id,
+            &unfiled,
+            &plume("kite"),
+            &text,
+            filing.as_ref(),
+            &proposing,
+        )
+        .await
+        .unwrap();
+        let chat = api.read_project(&started.id, None, false).await.unwrap();
+        let [ideas] = chat.ideas.as_slice() else {
+            panic!("one work has ideas");
+        };
+        assert_eq!(ideas.work, work("tomatoes"));
+        let [proposal] = ideas.proposals.as_slice() else {
+            panic!("the answer proposed once");
+        };
+        assert_eq!(proposal.drafts.len(), 1);
+        assert!(proposal.handled.is_none() && ideas.decisions.is_empty());
+        (started.id, proposal.id.clone())
+    }
+
+    #[tokio::test]
+    async fn a_chat_started_project_with_no_thread_gets_an_accepted_item_naming_the_works_decision()
+    {
+        let api = serve(InMemoryItemStore::new());
+        let (project, id) = proposed_in_new_chat(&api, &proposing(Some("garden"))).await;
+
+        let accepted = api
+            .accept_chat_proposal(&project, &id, &plume("sam"))
+            .await
+            .unwrap();
+        let decision = accepted.decision.expect("the ruling is recorded");
+        assert_eq!(decision.id.to_string(), "tomatoes-d1");
+        assert_eq!(decision.first.by, plume("sam"));
+        assert_eq!(accepted.items, [ItemName::parse("plant-tomatoes").unwrap()]);
+
+        let detail = api.detail(&accepted.items[0]).await.unwrap();
+        assert_eq!(detail.links.decided_in, Some(decision.id.clone()));
+
+        let again = api
+            .accept_chat_proposal(&project, &id, &plume("sam"))
+            .await
+            .unwrap();
+        assert!(again.decision.is_none() && again.items.is_empty());
+        assert!(matches!(
+            api.accept_chat_proposal(&project, &id, &plume("ana")).await,
+            Err(ProjectApiError::ProposalHandled { by, accepted: true }) if by == plume("sam")
+        ));
+        let chat = api
+            .read_project(&project, Some(&work("tomatoes")), false)
+            .await
+            .unwrap();
+        assert_eq!(chat.ideas[0].decisions, [decision]);
+        assert_eq!(chat.ideas[0].sent.len(), 1);
+        let brief = api
+            .read_work_brief(&project, &work("tomatoes"))
+            .await
+            .unwrap();
+        assert_eq!(brief.decisions.len(), 1);
+        assert_eq!(brief.items.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_person_puts_a_chat_proposal_aside_and_it_stays_off_the_board() {
+        let api = serve(InMemoryItemStore::new());
+        let (project, id) = proposed_in_new_chat(&api, &proposing(Some("garden"))).await;
+
+        api.discard_chat_proposal(&project, &id, &plume("sam"))
+            .await
+            .unwrap();
+        api.discard_chat_proposal(&project, &id, &plume("sam"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            api.accept_chat_proposal(&project, &id, &plume("sam")).await,
+            Err(ProjectApiError::ProposalHandled { by, accepted: false }) if by == plume("sam")
+        ));
+        let missing = plumage_kernel::ProposalId::parse("tomatoes-p9").unwrap();
+        assert!(matches!(
+            api.discard_chat_proposal(&project, &missing, &plume("sam"))
+                .await,
+            Err(ProjectApiError::ProposalNotFound)
+        ));
+        let chat = api.read_project(&project, None, false).await.unwrap();
+        assert!(chat.ideas[0].decisions.is_empty() && chat.ideas[0].sent.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_chat_answer_whose_draft_names_no_repo_is_refused() {
+        let api = serve(InMemoryItemStore::new());
+        let started = api
+            .start_project(&Title::parse("Garden").unwrap())
+            .await
+            .unwrap();
+        let said = api
+            .say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
+            .await
+            .unwrap();
+        api.take_chat_reply(&plume("kite")).await.unwrap().unwrap();
+        let refused = api
+            .answer_chat_reply(
+                &started.id,
+                &said.work,
+                &plume("kite"),
+                &prose("Yes."),
+                Some(&ChatFiling::New(Title::parse("Tomatoes").unwrap())),
+                &proposing(None),
+            )
+            .await;
+        assert!(matches!(refused, Err(ProjectApiError::ProposalRefused(_))));
     }
 
     fn seat() -> Seat {

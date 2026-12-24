@@ -3,7 +3,7 @@ mod project_api {
     use std::time::Duration;
 
     use futures_executor::block_on;
-    use plumage_client_app::{ProjectApi, ProjectApiError};
+    use plumage_client_app::{ProjectApi, ProjectApiError, Proposing};
     use plumage_client_testing::{FakeClock, FakeProjectApi};
     use plumage_kernel::{
         PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
@@ -165,6 +165,7 @@ mod project_api {
             &plume("one"),
             &prose("hello"),
             None,
+            &Proposing::default(),
         ))
         .unwrap();
         assert_eq!(message.by, plume("one"));
@@ -199,6 +200,7 @@ mod project_api {
             &plume("two"),
             &prose("no"),
             None,
+            &Proposing::default(),
         ));
         match answered {
             Err(ProjectApiError::NotHeld { by }) => assert_eq!(by, Some(plume("one"))),

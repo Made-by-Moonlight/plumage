@@ -256,6 +256,7 @@ mod tests {
                 said("tokens", "heron", "Rotating at midnight."),
                 said("rail", "heron", "The rail ends in Settings."),
             ],
+            ideas: Vec::new(),
         }
     }
 
