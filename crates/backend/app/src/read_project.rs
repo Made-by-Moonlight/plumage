@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use plumage_backend_domain::Item;
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, Project, ProjectId, ThreadId, UnixMillis, Work, WorkId, WorkState,
+    ChatMessage, Fault, ItemName, Project, ProjectId, ThreadId, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::list_questions::asked_about;
@@ -24,6 +25,8 @@ pub struct ProjectView {
     pub open: Vec<OpenWork>,
     /// Oldest first; of one piece of work when the view was filtered by it.
     pub messages: Vec<ChatMessage>,
+    /// The decisions, proposals and sent items of the work the view shows, where it has any.
+    pub ideas: Vec<WorkIdeas>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -79,12 +82,29 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
                         .any(|work| work.id == message.work && !work.archived)
             })
             .collect();
+        let ideas = self
+            .store
+            .work_ideas(project)
+            .await
+            .map_err(unavailable)?
+            .into_iter()
+            .filter(|ideas| match only {
+                Some(only) => &ideas.work == only,
+                None => {
+                    archived
+                        || all_work
+                            .iter()
+                            .any(|work| work.id == ideas.work && !work.archived)
+                }
+            })
+            .collect();
         let open = open_work(self.store, all_work, now, archived).await?;
         Ok(ProjectView {
             now,
             project: found,
             open,
             messages,
+            ideas,
         })
     }
 }

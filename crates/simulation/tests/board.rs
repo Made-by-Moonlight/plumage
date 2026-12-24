@@ -164,6 +164,21 @@ mod board {
         ) -> Result<Vec<ChatMessage>, ItemStoreError> {
             self.store.chat_messages(project, only).await
         }
+        async fn work_ideas(
+            &self,
+            project: &ProjectId,
+        ) -> Result<Vec<plumage_kernel::WorkIdeas>, ItemStoreError> {
+            self.store.work_ideas(project).await
+        }
+        async fn write_ideas(
+            &self,
+            project: &ProjectId,
+            work: &WorkId,
+            write: &plumage_backend_app::IdeasWrite,
+            items: &[Change],
+        ) -> Result<(), ChatWriteError> {
+            self.store.write_ideas(project, work, write, items).await
+        }
         async fn add_project(&self, project: &Project) -> Result<(), ChatWriteError> {
             self.store.add_project(project).await
         }

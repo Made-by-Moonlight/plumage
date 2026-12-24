@@ -1,7 +1,16 @@
-use plumage_backend_domain::{AnswerError, FilingError, answered_wait, filed_under, own_hold};
-use plumage_kernel::{ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId};
+use plumage_backend_domain::{
+    AnswerError, ChatProposed, FilingError, ProposeError, answered_wait, filed_under, own_hold,
+    propose,
+};
+use plumage_kernel::{
+    ChatFiling, ChatMessage, Fault, PlumeName, ProjectId, Prose, Work, WorkId, WorkIdeas,
+};
 
-use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError, MAX_ATTEMPTS};
+use crate::draft_work::on_board;
+use crate::{
+    ChatStore, ChatWriteError, Clock, IdeasWrite, ItemStore, ItemStoreError, MAX_ATTEMPTS,
+    work_ideas,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum AnswerInChatError {
@@ -19,6 +28,8 @@ pub enum AnswerInChatError {
     AlreadyFiled,
     #[error("the project has no open work {work} to file the message under")]
     NotOpen { work: WorkId },
+    #[error("the proposal cannot be kept: {0}")]
+    BadProposal(ProposeError),
     #[error("others kept writing in this work; try again")]
     Contended,
     #[error("the chat is unavailable")]
@@ -28,13 +39,14 @@ pub enum AnswerInChatError {
 /// The designer that holds a piece of work answers in its chat, which clears the mark that the
 /// work waits for the designer. If a person wrote in it since the designer took it, the mark stays,
 /// free for the next take. Work that keeps a message written without naming work is first filed,
-/// in one step, under the open work it is about or under new work, and the answer goes there.
+/// in one step, under the open work it is about or under new work, and the answer goes there. The
+/// answer may propose a decision and drafts for the work, which count once a person accepts them.
 pub struct AnswerInChat<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
 }
 
-impl<S: ChatStore, C: Clock> AnswerInChat<'_, S, C> {
+impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
     pub async fn run(
         &self,
         plume: &PlumeName,
@@ -42,13 +54,21 @@ impl<S: ChatStore, C: Clock> AnswerInChat<'_, S, C> {
         work: &WorkId,
         text: &Prose,
         filing: Option<&ChatFiling>,
+        proposed: Option<&ChatProposed>,
     ) -> Result<ChatMessage, AnswerInChatError> {
         let stored = self.find(project, work).await?;
         own_hold(&stored, plume).map_err(answer_refused)?;
+        if let (Some(filing), Some(proposed)) = (filing, proposed) {
+            self.check_proposal(plume, project, work, filing, proposed)
+                .await?;
+        }
         let work = &match filing {
             Some(filing) => self.file(plume, project, work, filing).await?,
             None => work.clone(),
         };
+        if let Some(proposed) = proposed {
+            self.keep_proposal(plume, project, work, proposed).await?;
+        }
         let message = ChatMessage {
             work: work.clone(),
             by: plume.clone(),
@@ -72,6 +92,56 @@ impl<S: ChatStore, C: Clock> AnswerInChat<'_, S, C> {
                 .await
             {
                 Ok(()) => return Ok(message),
+                Err(ChatWriteError::Changed) => {}
+                Err(error) => return Err(written(error)),
+            }
+        }
+        Err(AnswerInChatError::Contended)
+    }
+
+    async fn check_proposal(
+        &self,
+        plume: &PlumeName,
+        project: &ProjectId,
+        unfiled: &WorkId,
+        filing: &ChatFiling,
+        proposed: &ChatProposed,
+    ) -> Result<(), AnswerInChatError> {
+        let ideas = match filing {
+            ChatFiling::Into(target) => work_ideas(self.store, project, target)
+                .await
+                .map_err(unreadable)?,
+            ChatFiling::New(_) => WorkIdeas::none(unfiled),
+        };
+        let board = on_board(self.store).await.map_err(unreadable)?;
+        propose(&ideas, plume, self.clock.now(), proposed, &board)
+            .map_err(AnswerInChatError::BadProposal)?;
+        Ok(())
+    }
+
+    async fn keep_proposal(
+        &self,
+        plume: &PlumeName,
+        project: &ProjectId,
+        work: &WorkId,
+        proposed: &ChatProposed,
+    ) -> Result<(), AnswerInChatError> {
+        for _ in 0..MAX_ATTEMPTS {
+            let ideas = work_ideas(self.store, project, work)
+                .await
+                .map_err(unreadable)?;
+            let board = on_board(self.store).await.map_err(unreadable)?;
+            let made = propose(&ideas, plume, self.clock.now(), proposed, &board)
+                .map_err(AnswerInChatError::BadProposal)?;
+            let Some(made) = made else {
+                return Ok(());
+            };
+            match self
+                .store
+                .write_ideas(project, work, &IdeasWrite::Propose(made), &[])
+                .await
+            {
+                Ok(()) => return Ok(()),
                 Err(ChatWriteError::Changed) => {}
                 Err(error) => return Err(written(error)),
             }

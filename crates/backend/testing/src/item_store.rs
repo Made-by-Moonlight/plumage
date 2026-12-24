@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use plumage_backend_app::{
-    Change, ChatStore, ChatWriteError, Detail, InsertError, ItemStore, ItemStoreError,
+    Change, ChatStore, ChatWriteError, Detail, IdeasWrite, InsertError, ItemStore, ItemStoreError,
     PresenceStore, Revision, Stored, StoredThread, TakeError, ThreadChange, ThreadStore,
     UpdateError, UsageStore, WorkAsked,
 };
@@ -16,7 +16,7 @@ use plumage_backend_domain::{
 use plumage_kernel::ItemEdit;
 use plumage_kernel::{
     Awaited, ChatMessage, DesignerSeen, Fault, ItemName, PlumeName, PlumePresence, Project,
-    ProjectId, QuestionId, RepoName, ThreadId, UnixMillis, Work, WorkId,
+    ProjectId, QuestionId, RepoName, ThreadId, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 use crate::InjectedFault;
@@ -59,6 +59,7 @@ struct Chats {
     projects: BTreeMap<ProjectId, Project>,
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
+    ideas: BTreeMap<(ProjectId, WorkId), WorkIdeas>,
 }
 
 impl Chats {
@@ -131,6 +132,79 @@ impl InMemoryItemStore {
             Some(fault) => Err(ChatWriteError::Unavailable(fault)),
             None => write(&mut self.chats()),
         }
+    }
+
+    fn write_ideas_now(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        changes: &[Change],
+    ) -> Result<(), ChatWriteError> {
+        if let Some(fault) = self.fault() {
+            return Err(ChatWriteError::Unavailable(fault));
+        }
+        let mut chats = self.chats();
+        if !chats.projects.contains_key(project) {
+            return Err(ChatWriteError::UnknownProject);
+        }
+        if !chats.has_work(project, work) {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        if self.take_stale() {
+            return Err(ChatWriteError::Changed);
+        }
+        let key = (project.clone(), work.clone());
+        let mut ideas = chats
+            .ideas
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| WorkIdeas::none(work));
+        match write {
+            IdeasWrite::Propose(proposal) => {
+                if proposal.id != ideas.next_proposal() {
+                    return Err(ChatWriteError::Changed);
+                }
+                ideas.proposals.push(proposal.clone());
+            }
+            IdeasWrite::Accept {
+                proposal,
+                decision,
+                sent,
+                handled,
+            } => {
+                let stored = ideas
+                    .proposals
+                    .iter_mut()
+                    .find(|stored| &stored.id == proposal)
+                    .filter(|stored| stored.handled.is_none())
+                    .ok_or(ChatWriteError::Changed)?;
+                stored.handled = Some(handled.clone());
+                for draft in &mut stored.drafts {
+                    if let Some(carried) = sent.iter().find(|it| it.draft.name == draft.name) {
+                        draft.clone_from(&carried.draft);
+                    }
+                }
+                ideas.decisions.extend(decision.clone());
+                ideas.sent.extend(sent.iter().cloned());
+            }
+            IdeasWrite::Discard { proposal, handled } => {
+                let stored = ideas
+                    .proposals
+                    .iter_mut()
+                    .find(|stored| &stored.id == proposal)
+                    .filter(|stored| stored.handled.is_none())
+                    .ok_or(ChatWriteError::Changed)?;
+                stored.handled = Some(handled.clone());
+            }
+        }
+        let mut items = self.items();
+        *items = applied(&items, changes).map_err(|error| match error {
+            UpdateError::Stale => ChatWriteError::Changed,
+            UpdateError::Unavailable(fault) => ChatWriteError::Unavailable(fault),
+        })?;
+        chats.ideas.insert(key, ideas);
+        Ok(())
     }
 
     fn fault(&self) -> Option<Fault> {
@@ -453,6 +527,35 @@ impl ChatStore for InMemoryItemStore {
         }))
     }
 
+    fn work_ideas(
+        &self,
+        project: &ProjectId,
+    ) -> impl Future<Output = Result<Vec<WorkIdeas>, ItemStoreError>> {
+        ready(self.chat_read(|chats| {
+            chats
+                .work
+                .iter()
+                .filter(|work| &work.project == project)
+                .filter_map(|work| {
+                    chats
+                        .ideas
+                        .get(&(project.clone(), work.id.clone()))
+                        .cloned()
+                })
+                .collect()
+        }))
+    }
+
+    fn write_ideas(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        write: &IdeasWrite,
+        items: &[Change],
+    ) -> impl Future<Output = Result<(), ChatWriteError>> {
+        ready(self.write_ideas_now(project, work, write, items))
+    }
+
     fn add_project(&self, project: &Project) -> impl Future<Output = Result<(), ChatWriteError>> {
         ready(self.chat_write(|chats| {
             if chats.projects.contains_key(&project.id) {
@@ -597,6 +700,7 @@ impl ChatStore for InMemoryItemStore {
             chats
                 .messages
                 .retain(|(of, message)| !(of == project && &message.work == work));
+            chats.ideas.remove(&(project.clone(), work.clone()));
             Ok(())
         }))
     }
@@ -612,6 +716,7 @@ impl ChatStore for InMemoryItemStore {
                 .ok_or(ChatWriteError::UnknownProject)?;
             chats.work.retain(|stored| &stored.project != project);
             chats.messages.retain(|(of, _)| of != project);
+            chats.ideas.retain(|(of, _), _| of != project);
             Ok(())
         }))
     }

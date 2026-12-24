@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ClaimAction,
-    ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard, ListPlumeCosts,
-    ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework, PresenceStore,
-    ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage, RequestContext,
-    SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem, ThreadStore, Tracker,
-    UsageStore, WithdrawItem, WithdrawQuestion,
+    ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
+    ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard,
+    ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
+    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage,
+    RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem,
+    ThreadStore, Tracker, UsageStore, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -371,7 +371,7 @@ fn tested(request: &pb::ReportChecksRequest) -> Result<Tested, Status> {
 
 impl<S, C, T> BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
@@ -403,7 +403,7 @@ where
 #[tonic::async_trait]
 impl<S, C, T> BoardService for BoardHandler<S, C, T>
 where
-    S: ItemStore + ThreadStore + PresenceStore + UsageStore + 'static,
+    S: ItemStore + ThreadStore + ChatStore + PresenceStore + UsageStore + 'static,
     C: Clock + 'static,
     T: Tracker + 'static,
 {
