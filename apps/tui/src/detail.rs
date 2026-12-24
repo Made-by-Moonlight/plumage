@@ -156,16 +156,13 @@ pub fn item_text(item: &ItemDetail) -> String {
             ],
         ),
         links_text(item),
-        decision
-            .as_ref()
-            .map(|decision| {
-                format!(
-                    "\nDecided in design thread {}\n{}",
-                    decision.id.thread(),
-                    decision_text(decision, *now)
-                )
-            })
-            .unwrap_or_default(),
+        decision.as_ref().map_or_else(Default::default, |decision| {
+            format!(
+                "\nDecided in design thread {}\n{}",
+                decision.id.thread(),
+                decision_text(decision, *now)
+            )
+        }),
         section(
             "Questions",
             questions.iter().flat_map(|question| {
@@ -184,8 +181,7 @@ pub fn item_text(item: &ItemDetail) -> String {
         ),
         result
             .as_ref()
-            .map(|result| result_text(result, card, *now))
-            .unwrap_or_default(),
+            .map_or_else(Default::default, |result| result_text(result, card, *now)),
         cost_text(item),
         section(
             "Edits",

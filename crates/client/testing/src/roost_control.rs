@@ -265,11 +265,11 @@ impl RoostControl for FakeRoostControl {
             .check()
             .and_then(|()| known(&mut state, plume).map(|_| ()));
         let shown = state.transcripts.iter().find(|(known, _)| known == plume);
-        ready(seen.map(|()| {
-            shown
-                .map(|(_, transcript)| transcript.clone())
-                .unwrap_or_default()
-        }))
+        ready(
+            seen.map(|()| {
+                shown.map_or_else(Default::default, |(_, transcript)| transcript.clone())
+            }),
+        )
     }
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {

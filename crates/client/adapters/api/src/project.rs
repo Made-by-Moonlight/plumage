@@ -178,7 +178,7 @@ impl ProjectApi for GrpcBoardApi {
             .clone()
             .say_in_project(pb::SayInProjectRequest {
                 project: project.to_string(),
-                work: work.map(ToString::to_string).unwrap_or_default(),
+                work: work.map_or_else(Default::default, ToString::to_string),
                 by: by.to_string(),
                 text: said.to_string(),
             })

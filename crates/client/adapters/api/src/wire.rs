@@ -313,13 +313,11 @@ pub(crate) fn craft_to_wire(craft: &Craft) -> pb::Craft {
         model: craft
             .model
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         effort: craft
             .effort
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
     }
 }
 
@@ -484,8 +482,7 @@ pub fn assign_request(assignee: &Assignee) -> pb::AssignItemRequest {
         repo: assignee
             .repos
             .first()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: assignee.tags.iter().map(ToString::to_string).collect(),
         explains_questions: true,
         repos: assignee.repos.iter().map(ToString::to_string).collect(),
@@ -650,7 +647,10 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
             .iter()
             .map(run_cost)
             .collect::<Result<_, _>>()?,
-        cost: response.cost.as_ref().map(item_cost).unwrap_or_default(),
+        cost: response
+            .cost
+            .as_ref()
+            .map_or_else(Default::default, item_cost),
         shared_design: response
             .shared_design
             .iter()
@@ -658,7 +658,10 @@ pub fn detail(response: pb::GetItemResponse) -> Result<ItemDetail, WireError> {
                 Ok(SharedDesign {
                     thread: thread_id("shared_design.thread", &shared.thread)?,
                     items: shared.items,
-                    cost: shared.cost.as_ref().map(item_cost).unwrap_or_default(),
+                    cost: shared
+                        .cost
+                        .as_ref()
+                        .map_or_else(Default::default, item_cost),
                 })
             })
             .collect::<Result<_, WireError>>()?,
@@ -724,7 +727,7 @@ fn run_cost(sent: &pb::SessionCost) -> Result<RunCost, WireError> {
 pub fn plume_cost(sent: &pb::PlumeCost) -> Result<(PlumeName, ItemCost), WireError> {
     Ok((
         plume("plume", &sent.plume)?,
-        sent.cost.as_ref().map(item_cost).unwrap_or_default(),
+        sent.cost.as_ref().map_or_else(Default::default, item_cost),
     ))
 }
 
@@ -863,7 +866,7 @@ pub fn check_run_request(run: &CheckRun) -> pb::CheckRun {
 }
 
 pub fn sent<T: Display>(value: Option<&T>) -> String {
-    value.map(ToString::to_string).unwrap_or_default()
+    value.map_or_else(Default::default, ToString::to_string)
 }
 
 pub(crate) fn all_sent<T: Display>(values: &[T]) -> Vec<String> {
@@ -889,8 +892,7 @@ pub fn add_item_request(draft: &Draft) -> pb::AddItemRequest {
         verifies: draft
             .verifies
             .as_ref()
-            .map(ToString::to_string)
-            .unwrap_or_default(),
+            .map_or_else(Default::default, ToString::to_string),
         tags: draft.tags.iter().map(ToString::to_string).collect(),
         brief: Some(brief_request(&draft.brief)),
         links: Some(links_request(&draft.links)),

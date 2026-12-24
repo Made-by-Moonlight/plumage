@@ -119,8 +119,7 @@ fn issue_after(steps: impl IntoIterator<Item = FakeStep>, wait: std::time::Durat
     world.doing_after(wait);
     let said = world.0.board.status_of(&name("a")).unwrap();
     said.issue
-        .map(|line| line.as_str().to_owned())
-        .unwrap_or_default()
+        .map_or_else(Default::default, |line| line.as_str().to_owned())
 }
 
 #[test]

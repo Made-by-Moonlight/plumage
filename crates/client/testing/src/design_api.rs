@@ -579,8 +579,9 @@ impl DesignApi for FakeDesignApi {
             .map(|thread| AcceptedProposal {
                 items: thread
                     .proposal(id)
-                    .map(|proposal| proposal.drafts.iter().map(|d| d.name.clone()).collect())
-                    .unwrap_or_default(),
+                    .map_or_else(Default::default, |proposal| {
+                        proposal.drafts.iter().map(|d| d.name.clone()).collect()
+                    }),
                 thread,
             });
         std::future::ready(accepted)
