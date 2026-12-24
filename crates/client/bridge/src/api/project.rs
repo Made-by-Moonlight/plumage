@@ -42,6 +42,9 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
         ProjectApiError::Unreachable(_) => ProjectProblem::ServerUnreachable,
         ProjectApiError::Contended
         | ProjectApiError::NotHeld { .. }
+        | ProjectApiError::ProposalNotFound
+        | ProjectApiError::ProposalHandled { .. }
+        | ProjectApiError::ProposalRefused(_)
         | ProjectApiError::Unimplemented
         | ProjectApiError::BadResponse(_) => ProjectProblem::ServerMisbehaved,
     })
