@@ -584,7 +584,7 @@ mod project_chat {
             summary.repos,
             vec![RepoName::parse("made-by-moonlight/plumage").unwrap()]
         );
-        assert_eq!(summary.confirmed_by, commit("b"));
+        assert_eq!(summary.confirmed_by, Some(commit("b")));
     }
 
     #[test]

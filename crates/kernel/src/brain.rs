@@ -21,7 +21,7 @@ pub struct EntryDraft {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
 }
 
 /// One page of the brain, with its name and current state.
@@ -34,7 +34,7 @@ pub struct BrainEntry {
     pub paths: Vec<Line>,
     pub tags: Vec<Tag>,
     pub links: Vec<Line>,
-    pub confirmed_by: CommitId,
+    pub confirmed_by: Option<CommitId>,
     pub stale: bool,
     pub over_limit: bool,
     pub retired: bool,

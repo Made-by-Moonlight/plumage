@@ -571,7 +571,7 @@ mod agent_session {
                 paths: vec![Line::parse("greeting").unwrap()],
                 tags: vec![Tag::parse("greet").unwrap()],
                 links: Vec::new(),
-                confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+                confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
             })
             .unwrap()
             .after_merge(&merged);

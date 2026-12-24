@@ -270,7 +270,7 @@ mod tests {
             paths: vec![Line::parse(path).unwrap()],
             tags: vec![Tag::parse(tag).unwrap()],
             links: vec![],
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
         })
         .unwrap()
     }

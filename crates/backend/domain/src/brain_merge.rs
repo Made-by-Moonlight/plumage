@@ -117,7 +117,7 @@ mod tests {
             paths: vec![Line::parse("crates/backend").unwrap()],
             tags: vec![Tag::parse("auth").unwrap()],
             links: vec![Line::parse("one").unwrap()],
-            confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+            confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
         })
         .unwrap()
     }
@@ -193,10 +193,10 @@ mod tests {
         let base = entry("base");
         let mut ours = base.clone();
         ours.kind = EntryKind::Lesson;
-        ours.confirmed_by = CommitId::parse(&"b".repeat(40)).unwrap();
+        ours.confirmed_by = Some(CommitId::parse(&"b".repeat(40)).unwrap());
         let mut theirs = base.clone();
         theirs.kind = EntryKind::Feature;
-        theirs.confirmed_by = CommitId::parse(&"c".repeat(40)).unwrap();
+        theirs.confirmed_by = Some(CommitId::parse(&"c".repeat(40)).unwrap());
         let merged = reconcile(Some(&base), &ours, &theirs);
         assert_eq!(merged.overlaps, [Field::Kind, Field::ConfirmedBy]);
         assert_eq!(merged.entry.kind, EntryKind::Lesson);
