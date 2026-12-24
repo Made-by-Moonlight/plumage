@@ -482,10 +482,10 @@ mod designer {
         assert!(!failed);
         assert!(text.contains("file_thread") && text.contains("untitled"));
         for asked_for in [
-            "one or two plain sentences",
-            "Markdown table",
-            "your pick and why, in one sentence",
-            "Leave out file paths, function names and API detail",
+            "the way a colleague answers in a chat",
+            "Ask at most one question",
+            "never the plume",
+            "never a placeholder",
             "over 1,200 characters",
             "up to 4,000 characters",
         ] {
@@ -1121,6 +1121,17 @@ mod designer {
         })) else {
             panic!("a chat designer holds no item");
         };
+        for nothing in ["placeholder", "Placeholder.", " TODO "] {
+            assert!(matches!(
+                session.answer_in_chat(&chat_reply(nothing)),
+                Err(WriteReplyError::Placeholder)
+            ));
+        }
+        assert!(matches!(
+            session.answer_in_chat(&chat_reply(&"w".repeat(1_201))),
+            Err(WriteReplyError::TooLong { max: 1_200 })
+        ));
+        assert!(matches!(session.standing(), Standing::Chatting { .. }));
         session.answer_in_chat(&chat_reply("Hello.")).unwrap();
         assert!(matches!(session.standing(), Standing::Answered { .. }));
         assert!(matches!(

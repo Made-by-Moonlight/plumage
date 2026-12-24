@@ -44,8 +44,8 @@ pub use release_reason::ReleaseReason;
 pub use rework_reason::ReworkReason;
 pub use text::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, EffortLevel,
-    HarnessName, Line, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, ModelName, Outcome, Prose,
-    QuestionText, Remark, RepoName, TextError,
+    HarnessName, Line, MOST_CHOICES, MOST_FACTS, MOST_QUESTION, MOST_REPLY, ModelName, Outcome,
+    Prose, QuestionText, Remark, RepoName, TextError,
 };
 pub use thread::{
     Awaited, Closing, Decision, DesignerSeen, DraftItem, DraftLabels, Handled, Message, Proposal,

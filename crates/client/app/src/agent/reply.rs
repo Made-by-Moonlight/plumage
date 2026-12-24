@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    AnswerText, DecisionId, PlumeName, QuestionId, RepoName, Thread, ThreadFiling, ThreadId,
+    AnswerText, DecisionId, MOST_REPLY, PlumeName, Prose, QuestionId, RepoName, Thread,
+    ThreadFiling, ThreadId,
 };
 
 use super::session::{AgentSession, Stage, Standing, Whoami, WhoamiError};
@@ -55,6 +56,9 @@ pub enum WriteReplyError {
     /// Only a message written without naming work is filed by the designer.
     #[error("this work's messages are filed already")]
     Filed,
+    /// A reply that says nothing is no answer.
+    #[error("the reply says nothing")]
+    Placeholder,
     /// Sending the same again may work.
     #[error("the reply was not written")]
     NotWritten(#[source] DesignApiError),
@@ -281,6 +285,7 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
         if let Stage::Over(_) = self.stage {
             return Err(WriteReplyError::SessionOver);
         }
+        says_something(&reply.text)?;
         let mut reply = reply;
         if reply.ruling.is_some() {
             for draft in &mut reply.drafts {
@@ -330,6 +335,23 @@ impl<B: BoardApi + Replies, W: Workspaces> AgentSession<B, W> {
                 Err(WriteReplyError::NotWritten(error))
             }
         }
+    }
+}
+
+pub(super) fn says_something(text: &Prose) -> Result<(), WriteReplyError> {
+    if text.is_placeholder() {
+        Err(WriteReplyError::Placeholder)
+    } else {
+        Ok(())
+    }
+}
+
+pub(super) fn reply_fits(text: &Prose) -> Result<(), WriteReplyError> {
+    says_something(text)?;
+    if text.as_str().chars().count() > MOST_REPLY {
+        Err(WriteReplyError::TooLong { max: MOST_REPLY })
+    } else {
+        Ok(())
     }
 }
 

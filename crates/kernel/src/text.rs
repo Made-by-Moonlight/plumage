@@ -147,6 +147,8 @@ pub struct QuestionText(String);
 pub const MOST_QUESTION: usize = 150;
 /// The most characters the facts that come with a question may have.
 pub const MOST_FACTS: usize = 1_000;
+/// The most characters a designer's reply may have unless the person asked for detail.
+pub const MOST_REPLY: usize = 1_200;
 const MOST_STORED_QUESTION: usize = 2_000;
 const SHORTEST_HASH: usize = 7;
 const MOST_ITEM_WORDS: usize = 2;
@@ -347,6 +349,23 @@ impl Prose {
     /// For the progress log of an item whose question was answered.
     pub fn answered(id: &QuestionId, question: &QuestionText, answer: &AnswerText) -> Self {
         Self(format!("Answered {id}: {question}\nThe answer: {answer}"))
+    }
+}
+
+impl Prose {
+    /// Whether this says nothing, as the one word "placeholder" or a bare "todo" does, however it
+    /// is cased or punctuated.
+    pub fn is_placeholder(&self) -> bool {
+        let word: String = self
+            .0
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        matches!(
+            word.as_str(),
+            "placeholder" | "todo" | "tbd" | "reply" | "text" | "answer"
+        )
     }
 }
 
