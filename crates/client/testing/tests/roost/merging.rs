@@ -447,3 +447,51 @@ fn verified_work_of_a_repo_without_ci_is_merged() {
 
     assert_eq!(world.0.forge.merges().len(), 1);
 }
+
+#[test]
+fn a_branch_brought_up_to_date_by_the_forge_is_merged_at_its_new_head_once_its_checks_pass() {
+    let world = World::with_item("a");
+    world.built_by_someone_else();
+    let updated = world
+        .0
+        .workspaces
+        .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "feature", "main moved")
+        .unwrap();
+    world.0.forge.push(&branch(), &updated);
+
+    world.verify_with(Verdict::Pass);
+    assert_eq!(world.0.forge.merges(), []);
+    assert!(matches!(world.record().duty, Duty::Merging { .. }));
+
+    world.0.forge.report_ci(&updated, CiState::Passed);
+    world.doing_after(HOUR);
+
+    let merges = world.0.forge.merges();
+    assert_eq!(merges.len(), 1);
+    assert_eq!(merges[0].head, updated);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert_eq!(world.record().notices, Vec::<String>::new());
+}
+
+#[test]
+fn a_commit_that_changes_the_diff_after_verification_is_not_merged_unchecked() {
+    let world = World::with_item("a");
+    let verified = world.built_by_someone_else();
+    let changed = world
+        .0
+        .workspaces
+        .push_onto(&repo(), "stray", &[verified], "backdoor", "x")
+        .unwrap();
+    world.0.forge.push(&branch(), &changed);
+    world.0.forge.report_ci(&changed, CiState::Passed);
+
+    world.verify_with(Verdict::Pass);
+
+    assert_eq!(world.0.forge.merges(), []);
+    assert_eq!(world.record().duty, Duty::Free);
+    assert!(
+        world.record().notices[0].contains("more than the default branch"),
+        "{:?}",
+        world.record().notices
+    );
+}
