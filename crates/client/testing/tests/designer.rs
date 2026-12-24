@@ -914,7 +914,7 @@ mod designer {
                 paths: Vec::new(),
                 tags: Vec::new(),
                 links: Vec::new(),
-                confirmed_by: CommitId::parse(&"a".repeat(40)).unwrap(),
+                confirmed_by: Some(CommitId::parse(&"a".repeat(40)).unwrap()),
                 stale,
                 over_limit: false,
                 retired: false,

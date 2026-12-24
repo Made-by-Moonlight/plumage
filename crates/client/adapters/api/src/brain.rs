@@ -81,7 +81,10 @@ fn parse_entry(raw: &pb::BrainEntry) -> Result<BrainEntry, WireError> {
             .iter()
             .map(|l| wire::line("links", l))
             .collect::<Result<_, _>>()?,
-        confirmed_by: wire::commit_id("confirmed_by", &raw.confirmed_by)?,
+        confirmed_by: match raw.confirmed_by.as_str() {
+            "" => None,
+            sent => Some(wire::commit_id("confirmed_by", sent)?),
+        },
         stale: raw.stale,
         over_limit: raw.over_limit,
         retired: raw.retired,
@@ -97,7 +100,11 @@ fn entry_req(entry: &BrainEntry) -> pb::BrainEntry {
         paths: entry.paths.iter().map(Line::to_string).collect(),
         tags: entry.tags.iter().map(Tag::to_string).collect(),
         links: entry.links.iter().map(Line::to_string).collect(),
-        confirmed_by: entry.confirmed_by.to_string(),
+        confirmed_by: entry
+            .confirmed_by
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
         stale: entry.stale,
         over_limit: entry.over_limit,
         retired: entry.retired,
@@ -112,7 +119,11 @@ fn draft_req(draft: &EntryDraft) -> pb::EntryDraft {
         paths: draft.paths.iter().map(Line::to_string).collect(),
         tags: draft.tags.iter().map(Tag::to_string).collect(),
         links: draft.links.iter().map(Line::to_string).collect(),
-        confirmed_by: draft.confirmed_by.to_string(),
+        confirmed_by: draft
+            .confirmed_by
+            .as_ref()
+            .map(ToString::to_string)
+            .unwrap_or_default(),
     }
 }
 

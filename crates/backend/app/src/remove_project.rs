@@ -216,7 +216,7 @@ async fn keep<B: BrainStore, T: ThreadStore, C: Clock>(
         paths: Vec::new(),
         tags: Vec::new(),
         links: Vec::new(),
-        confirmed_by: keeping.commit.clone(),
+        confirmed_by: Some(keeping.commit.clone()),
     };
     writer
         .write(&name, draft, None, keeping.author.clone())

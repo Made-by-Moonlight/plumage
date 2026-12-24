@@ -368,10 +368,10 @@ fn recall_answer(found: &BrainSearch) -> String {
 }
 
 fn brain_written(verb: &str, outcome: &BrainWriteOutcome) -> String {
-    let mut text = format!(
-        "{verb} brain entry `{}` at {}.",
-        outcome.entry.name, outcome.entry.confirmed_by
-    );
+    let mut text = match &outcome.entry.confirmed_by {
+        Some(commit) => format!("{verb} brain entry `{}` at {commit}.", outcome.entry.name),
+        None => format!("{verb} brain entry `{}`, unconfirmed.", outcome.entry.name),
+    };
     if let Some(overlap) = &outcome.overlap {
         let fields: Vec<&str> = overlap
             .fields
@@ -1200,7 +1200,7 @@ impl Content {
             .map(plumage_kernel::Line::as_str)
             .collect();
         self.field("Links", (!links.is_empty()).then(|| links.join(", ")));
-        self.field("Confirmed at", Some(&entry.confirmed_by));
+        self.field("Confirmed at", entry.confirmed_by.as_ref());
         if entry.stale {
             self.line(
                 "Stale: paths changed since this was confirmed; confirm with `confirm_entry`, \
