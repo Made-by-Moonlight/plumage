@@ -1,6 +1,6 @@
 use plumage_backend_domain::thread::{DesignShare, design_share};
 use plumage_backend_domain::{
-    Backlog, DesignUsage, Item, SessionUsage, Task, design_cost, item_cost,
+    Backlog, DesignUsage, Item, SessionUsage, Taking, Task, design_cost, item_cost, taking,
 };
 use plumage_kernel::{
     Decision, DecisionId, Fault, ItemCost, ItemName, RepoName, SessionCost, ThreadId, UnixMillis,
@@ -37,6 +37,9 @@ pub struct ItemView {
     /// What every session in `sessions` and `design` cost, which includes the verifications and
     /// reworks of the item.
     pub cost: ItemCost,
+    /// How long the item took with its reworks and verifications, from the first pickup of any of
+    /// them. `None` if none was ever picked up with its time kept.
+    pub taking: Option<Taking>,
 }
 
 /// A run of a designer's session and what it cost.
@@ -134,12 +137,20 @@ impl<S: ItemStore + ThreadStore + UsageStore + ChatStore, C: Clock> GetItem<'_, 
         let verified = backlog.has_passed_verification(&detail.item.name);
         let skipping = backlog.as_skipping(&detail.item);
         let costs = self.costs(name, &backlog, &listed).await?;
+        let family = backlog.with_what_followed(name);
+        let followed: Vec<&Item> = listed
+            .iter()
+            .map(|stored| &stored.item)
+            .filter(|item| family.contains(&item.name))
+            .collect();
+        let taking = taking(&followed, now);
         Ok(ItemView {
             now,
             sessions: costs.sessions,
             design: costs.design,
             shared_design: costs.shared_design,
             cost: costs.cost,
+            taking,
             decision,
             waits_on_withdrawn,
             repos,

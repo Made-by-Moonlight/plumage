@@ -126,6 +126,7 @@ pub struct Item {
     pub to_explain: Option<Box<Question>>,
     pub withdrawn: Option<Withdrawal>,
     pub claimed_before: bool,
+    pub first_claimed_at: Option<UnixMillis>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -191,6 +192,7 @@ impl Item {
             to_explain: None,
             withdrawn: None,
             claimed_before: false,
+            first_claimed_at: None,
         })
     }
 
@@ -268,6 +270,7 @@ impl Item {
         };
         Ok(Item {
             claimed_before: true,
+            first_claimed_at: self.first_claimed_at.or(Some(now)),
             ..self.with_state(ItemState::Claimed(Claim {
                 plume: plume.clone(),
                 claimed_at,
@@ -781,6 +784,7 @@ mod tests {
     fn claimed_once() -> Item {
         Item {
             claimed_before: true,
+            first_claimed_at: Some(at(10)),
             ..work()
         }
     }

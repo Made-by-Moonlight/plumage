@@ -6,7 +6,7 @@ expression: "render(&Screen\n{\n    server: \"http://127.0.0.1:7457\", board: So
 "3 items                                                                                         "
 "In progress 1────────────────── Open 1────────────────────────── Done in the last day 1─────────"
 "■ Rotate plume tokens daily     □ Rotate plume tokens daily      ■ Rotate plume tokens daily    "
-"  in progress with claude opus    Checks token-rotation            done  done 1 min ago         "
+"  in progress with claude opus    Checks token-rotation            done  done, time not known   "
 "(high)  renewed 20 s ago          unclaimed  added 2 min ago       auth                         "
 "  auth                            auth                                                          "
 "                                  ↳ verifies token-rotation                                     "

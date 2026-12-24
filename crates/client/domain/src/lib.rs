@@ -15,7 +15,7 @@ mod overlap;
 mod question;
 mod semantic;
 
-pub use age::age_label;
+pub use age::{age_label, span_label};
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
 pub use board::{AfterMerge, BoardView, Card, CardState, Column, ColumnKind, GaveUp, Pausing};
 pub use board_links::{CardLinks, DecisionGroup, Need, NeedState, TreeRow};
@@ -31,7 +31,7 @@ pub use cost::{
 pub use design::{DESIGNER_AROUND, DesignView, Designing, ThreadView};
 pub use detail::{
     Brief, CheckRun, Checked, ItemDetail, Links, ProgressEntry, ROOST_SILENT, RepoWanted, RunCost,
-    SharedDesign, ShownStatus, StatusRow, WorkResult,
+    SharedDesign, ShownStatus, StatusRow, Taking, WorkResult,
 };
 pub use guarded::Guarded;
 pub use lineage::{

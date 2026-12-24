@@ -431,8 +431,8 @@ mod agent_session {
         let first_part = world.item("greeting-word").await;
         assert_eq!(first_part.links.parent, Some(name("greeting")));
 
-        finish_piece(&world, "snowy", "barn", "greeting-word").await;
-        finish_piece(&world, "owl", "wren", "greeting-page").await;
+        Box::pin(finish_piece(&world, "snowy", "barn", "greeting-word")).await;
+        Box::pin(finish_piece(&world, "owl", "wren", "greeting-page")).await;
 
         let (mut resumed, folder) = world.session("kite").await;
         assert!(matches!(

@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt::Display;
+use std::time::Duration;
 
 use plumage_backend_app::{
     AskedQuestion, ItemView, LinkedIssue, NewPrice, PricedDesign, PricedSession, Questions,
@@ -8,7 +9,7 @@ use plumage_backend_app::{
 use plumage_backend_domain::{
     Brief, CheckRun, CheckRuns, DesignUsage, GIVING_UP_LASTS, Item, ItemChanges, ItemState, Links,
     ModelPrice, Opening, ProgressEntry, Question, SessionUsage, Statement, StatusReport, Step,
-    Task, Term, WorkResult,
+    Taking, Task, Term, WorkResult,
 };
 use plumage_kernel::{
     CheckCommand, CheckOutput, Choice, Choices, CommitId, Craft, Decision, EffortLevel,
@@ -90,6 +91,7 @@ pub fn item(item: &Item) -> pb::Item {
         decided_in: text(item.links.decided_in.as_ref()),
         decision: text(item.links.decision.as_ref()),
         claimed_before: item.claimed_before,
+        picked_up_at_ms: item.picked_up_at().map(UnixMillis::get),
         verify_after_merge: text(item.brief.verify.reason()),
         after_merge_verified: false,
         given_up: item
@@ -372,7 +374,21 @@ pub fn item_view(view: &ItemView) -> pb::GetItemResponse {
             .collect(),
         cost: Some(item_cost(&view.cost)),
         shared_design: view.shared_design.iter().map(shared_design).collect(),
+        taking: view.taking.as_ref().map(taking),
     }
+}
+
+fn taking(taking: &Taking) -> pb::Taking {
+    pb::Taking {
+        started_at_ms: taking.started_at.get(),
+        building_ms: millis(taking.building),
+        checking_ms: millis(taking.checking),
+        waiting_ms: millis(taking.waiting),
+    }
+}
+
+fn millis(duration: Duration) -> i64 {
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 fn tokens(usage: &TokenUsage) -> pb::TokenUsage {

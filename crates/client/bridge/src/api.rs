@@ -21,7 +21,7 @@ use plumage_client_app::{
     PlumesView, PriceChange, ProposalAcceptance, ProposalActionError, QuestionsView,
     RecordDecisionError, RequestContextError, SayInThreadError, SendDraftsError, ServiceState,
     StartThreadError, SwitchDesignAgentError, ThreadView, add_proposed_repos, age_label,
-    date_label, full_reason, price_dollars, replaced_words, total_text,
+    date_label, full_reason, price_dollars, replaced_words, span_label, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -2077,6 +2077,23 @@ fn field_label(field: ItemField) -> &'static str {
     }
 }
 
+fn taking_section(detail: &ItemDetail) -> Option<SectionDto> {
+    let taking = detail.taking?;
+    section(
+        "Time",
+        vec![
+            Some(row(
+                "First picked up",
+                format!("{} ago", age_label(detail.now, taking.started_at)),
+            )),
+            Some(row("Total", span_label(taking.total()))),
+            Some(row("Building", span_label(taking.building))),
+            Some(row("Checking", span_label(taking.checking))),
+            Some(row("Waiting", span_label(taking.waiting))),
+        ],
+    )
+}
+
 fn cost_section(detail: &ItemDetail) -> Option<SectionDto> {
     if !detail.has_cost() {
         return None;
@@ -2148,6 +2165,7 @@ fn item_dto(detail: &ItemDetail) -> ItemDto {
         questions_section(detail),
         progress_section(detail),
         result_section(detail),
+        taking_section(detail),
         cost_section(detail),
         edits_section(detail),
     ];
@@ -2606,6 +2624,7 @@ mod tests {
                 decided_in: None,
                 decision: None,
                 claimed_before: false,
+                picked_up_at: None,
                 given_up: Vec::new(),
                 after_merge: None,
                 level: plumage_kernel::ItemLevel::Standard,
@@ -2622,6 +2641,7 @@ mod tests {
             sessions: Vec::new(),
             cost: ItemCost::default(),
             shared_design: Vec::new(),
+            taking: None,
             reported: None,
             observed: None,
         }
