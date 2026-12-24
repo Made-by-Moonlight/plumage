@@ -12,6 +12,7 @@ use crate::{
 /// How long a program that was just installed has to answer before it counts as broken.
 pub const COMING_UP: Duration = Duration::from_secs(90);
 const BETWEEN_LOOKS: Duration = Duration::from_secs(2);
+const BETWEEN_WAITS: Duration = Duration::from_secs(30);
 
 /// A version of Plumage that was released, such as `0.9.0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -246,6 +247,29 @@ where
                 .all(|plume| !plume.doing.is_at_work() && plume.doing != Doing::ClearingUp),
             Err(_) => !self.machine.answers(Program::Roost).await,
         }
+    }
+
+    /// Has plumes finish what they hold and take nothing new, waits until no session or check runs,
+    /// installs the release, and lets plumes take work again whatever came of it. `None` if
+    /// updates were turned off while it waited, in which case nothing was installed. A person's
+    /// pause is left as it was.
+    pub async fn install_in_turn(
+        &self,
+        release: &Release,
+    ) -> Option<Result<(), InstallUpdateError>> {
+        let roost = &self.machine.roost;
+        drop(roost.set_intake_closed(true).await);
+        while !self.is_quiet().await {
+            self.clock.sleep(BETWEEN_WAITS).await;
+        }
+        let is_on = self.notes.is_on().await.unwrap_or(false);
+        let installed = if is_on {
+            Some(self.install(release).await)
+        } else {
+            None
+        };
+        drop(roost.set_intake_closed(false).await);
+        installed
     }
 
     /// Stops Plumage, backs up its board, installs the release and starts Plumage again. If the

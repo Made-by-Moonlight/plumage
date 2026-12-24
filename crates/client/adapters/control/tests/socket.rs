@@ -58,6 +58,7 @@ mod socket {
                 number: 1,
                 of: 2,
             },
+            Doing::WaitingForUpdate,
             Doing::Held {
                 why: "two\nlines".to_owned(),
                 until: UnixMillis::new(7),
@@ -175,6 +176,13 @@ mod socket {
             ready(self.answer("resume".to_owned(), ()))
         }
 
+        fn set_intake_closed(
+            &self,
+            closed: bool,
+        ) -> impl Future<Output = Result<(), RoostControlError>> {
+            ready(self.answer(format!("intake closed {closed}"), ()))
+        }
+
         fn watch(
             &self,
             plume: &PlumeName,
@@ -287,6 +295,8 @@ mod socket {
         assert_eq!(socket.status().await.unwrap(), status());
         socket.pause().await.unwrap();
         socket.resume().await.unwrap();
+        socket.set_intake_closed(true).await.unwrap();
+        socket.set_intake_closed(false).await.unwrap();
         socket.retry(&tawny).await.unwrap();
         assert_eq!(socket.watch(&tawny).await.unwrap(), heard());
         socket.set_toolchain(&toolchain()).await.unwrap();
@@ -314,6 +324,8 @@ mod socket {
                 "plumes".to_owned(),
                 "pause".to_owned(),
                 "resume".to_owned(),
+                "intake closed true".to_owned(),
+                "intake closed false".to_owned(),
                 "retry tawny".to_owned(),
                 "watch tawny".to_owned(),
                 format!("toolchain {:?}", toolchain().folders()),
@@ -453,6 +465,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 15);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 16);
     }
 }

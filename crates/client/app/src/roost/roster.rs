@@ -30,6 +30,7 @@ pub struct Known<P> {
     pub plumes: Plumes<P>,
     paused: Option<UnixMillis>,
     design_paused: bool,
+    intake_closed: bool,
     pub toolchain: Toolchain,
     /// What plumes without an identity of their own commit with, in place of the machine's.
     pub identity: Option<GitIdentity>,
@@ -89,6 +90,7 @@ impl<P: RoostPorts> Roost<P> {
             plumes,
             paused,
             design_paused: false,
+            intake_closed: false,
             toolchain,
             identity,
             machine,
@@ -158,6 +160,7 @@ impl<P: RoostPorts> Roost<P> {
         if let Some(repo) = bringing {
             self.note_repo(&mut known.repos, repo)?;
         }
+        let intake_closed = known.intake_closed;
         let plumes = &mut known.plumes;
         let record = PlumeRecord::new(setup.clone());
         self.ports
@@ -168,6 +171,7 @@ impl<P: RoostPorts> Roost<P> {
         if paused {
             ledger.asks.pause();
         }
+        ledger.asks.set_intake_closed(intake_closed);
         plumes.insert(setup.plume.clone(), Arc::clone(&ledger));
         Ok(Keeper::new(
             Arc::clone(&self.ports),
@@ -481,6 +485,16 @@ impl<P: RoostPorts> Roost<P> {
         Ok(())
     }
 
+    /// Has every plume finish what it holds and take nothing new, or take work again. A person's
+    /// pause is not touched.
+    pub fn set_intake_closed(&self, closed: bool) {
+        let mut known = self.known();
+        known.intake_closed = closed;
+        for ledger in known.plumes.values() {
+            ledger.asks.set_intake_closed(closed);
+        }
+    }
+
     fn set_paused(&self, since: Option<UnixMillis>) -> Result<(), RoostControlError> {
         let set = self.ports.records().set_paused(since);
         set.map_err(|error| RoostControlError::NotRecorded(full_reason(&error)))
@@ -566,6 +580,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::AwaitingCheck { .. }
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }
+                    | Doing::WaitingForUpdate
                     | Doing::Held { .. }
                     | Doing::Faulty { .. }
                     | Doing::Stopped => None,

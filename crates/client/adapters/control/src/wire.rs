@@ -40,6 +40,8 @@ pub enum Request {
     Pause,
     PauseDesign,
     Resume,
+    CloseIntake,
+    OpenIntake,
     Retry {
         plume: String,
     },
@@ -240,6 +242,7 @@ enum State {
         why: String,
         until: i64,
     },
+    WaitingForUpdate,
     Faulty(String),
     Removing {
         waiting: Option<String>,
@@ -569,6 +572,7 @@ impl Plume {
                     item: item.map(|item| item.to_string()),
                     untold,
                 },
+                Doing::WaitingForUpdate => State::WaitingForUpdate,
                 Doing::Held { why, until } => State::Held {
                     why,
                     until: until.get(),
@@ -627,6 +631,7 @@ impl Plume {
                     },
                     untold,
                 },
+                State::WaitingForUpdate => Doing::WaitingForUpdate,
                 State::Held { why, until } => Doing::Held {
                     why,
                     until: UnixMillis::new(until),
