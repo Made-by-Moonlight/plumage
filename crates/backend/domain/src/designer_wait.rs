@@ -77,6 +77,22 @@ pub fn own_hold<'w>(work: &'w Work, plume: &PlumeName) -> Result<&'w ReplyHold, 
     }
 }
 
+pub fn kept_wait(
+    awaited: &Awaited,
+    hold: &ReplyHold,
+    now: UnixMillis,
+    lease: &Lease,
+    let_go: bool,
+) -> Awaited {
+    Awaited {
+        asked_at: awaited.asked_at,
+        hold: (!let_go).then(|| ReplyHold {
+            until: now.plus(lease.ttl),
+            ..hold.clone()
+        }),
+    }
+}
+
 pub fn answered_wait(awaited: &Awaited, hold: &ReplyHold) -> Option<Awaited> {
     if awaited.asked_at <= hold.since {
         return None;
