@@ -224,8 +224,16 @@ final longQuestion = question(
 const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
-  waitingQuestion: 'plume-status-q1',
-  waitingAbout: 'Should a plume with no status yet show a blank line?',
+  waiting: WaitingDto(
+    questionId: 'plume-status-q1',
+    by: 'wren',
+    statement: StatementDto(
+      question: 'Should a plume with no status yet show a blank line?',
+      whyItMatters: 'Every plume row shows it.',
+      facts: 'Both ways are used today.',
+      choices: [ChoiceDto(text: 'Blank line', leadsTo: 'The row stays quiet.')],
+    ),
+  ),
 );
 
 const quietWork = WorkDto(id: 'tray-on-mac', label: 'tray on Mac');
@@ -244,12 +252,14 @@ const chatSample = ProjectDto(
     ChatMessageDto(
       work: 'tray-on-mac',
       by: 'ana',
+      isMe: true,
       ago: '2 h ago',
       text: 'The tray needs to work on a Mac.',
     ),
     ChatMessageDto(
       work: 'plume-status',
       by: 'heron',
+      isMe: false,
       ago: '1 h ago',
       text: 'Decided: keep two status lines per item.',
     ),
@@ -279,6 +289,12 @@ class FakeProjectDesk implements ProjectDesk {
   @override
   Future<ProjectRead> read(String project, {String? only}) async {
     calls.add('read $project ${only ?? 'all'}');
+    if (only != null && !chat.open.any((work) => work.id == only)) {
+      return (
+        project: null,
+        failure: const ProjectFailure(problem: ProjectProblem.unknownWork),
+      );
+    }
     final kept = only == null
         ? chat.messages
         : [
@@ -312,8 +328,35 @@ class FakeProjectDesk implements ProjectDesk {
       did('say $project $work $text');
 
   @override
-  Future<ProjectFailure?> removeWork(String project, String work) =>
-      did('remove work $project $work');
+  Future<ProjectFailure?> removeWork(String project, String work) async {
+    final refused = await did('remove work $project $work');
+    if (refused == null) {
+      projects = [
+        for (final listed in projects)
+          ProjectSummaryDto(
+            id: listed.id,
+            title: listed.title,
+            open: [
+              for (final open in listed.open)
+                if (open.id != work) open,
+            ],
+          ),
+      ];
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: [
+          for (final open in chat.open)
+            if (open.id != work) open,
+        ],
+        messages: [
+          for (final message in chat.messages)
+            if (message.work != work) message,
+        ],
+      );
+    }
+    return refused;
+  }
 
   @override
   Future<ProjectFailure?> removeProject(String project) =>

@@ -1,9 +1,9 @@
 use plumage_client_app::{
-    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView, age_label,
+    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
 };
 use plumage_kernel::{ChatMessage, ProjectId, Prose, Title, WorkId, WorkState};
 
-use super::{BoardClient, person, runtime};
+use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
 
 pub enum ProjectProblem {
     RuntimeUnavailable,
@@ -41,13 +41,19 @@ fn api_failure(error: &ProjectApiError) -> ProjectFailure {
 pub struct WorkDto {
     pub id: String,
     pub label: String,
-    pub waiting_question: Option<String>,
-    pub waiting_about: Option<String>,
+    pub waiting: Option<WaitingDto>,
+}
+
+pub struct WaitingDto {
+    pub question_id: String,
+    pub by: String,
+    pub statement: StatementDto,
 }
 
 pub struct ChatMessageDto {
     pub work: String,
     pub by: String,
+    pub is_me: bool,
     pub ago: String,
     pub text: String,
 }
@@ -69,14 +75,11 @@ fn work_dto(open: &OpenWork) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
-        waiting_question: open
-            .asked
-            .as_ref()
-            .map(|asked| asked.question.id.to_string()),
-        waiting_about: open
-            .asked
-            .as_ref()
-            .map(|asked| asked.title.as_str().to_owned()),
+        waiting: open.asked.as_ref().map(|asked| WaitingDto {
+            question_id: asked.question.id.to_string(),
+            by: asked.question.asked_by().to_string(),
+            statement: statement_dto(asked.question.statement()),
+        }),
     }
 }
 
@@ -84,7 +87,8 @@ fn message_dto(message: &ChatMessage, view: &ProjectView) -> ChatMessageDto {
     ChatMessageDto {
         work: message.work.to_string(),
         by: message.by.to_string(),
-        ago: age_label(view.now, message.at),
+        is_me: message.by == person(),
+        ago: ago(view.now, message.at),
         text: message.text.to_string(),
     }
 }

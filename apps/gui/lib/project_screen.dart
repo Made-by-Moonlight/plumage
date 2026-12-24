@@ -105,7 +105,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> refresh() async {
     final listed = await widget.desk.list();
     final all = listed.projects;
-    if (!mounted || all == null) {
+    if (!mounted) {
+      return;
+    }
+    if (all == null) {
+      setState(() => refused = listed.failure);
       return;
     }
     setState(() {
@@ -205,28 +209,56 @@ class _ProjectScreenState extends State<ProjectScreen> {
     if (current == null || work == null) {
       return;
     }
-    typed.clear();
     await run(() => widget.desk.say(current.id, work, text));
+    if (refused == null && mounted) {
+      typed.clear();
+    }
   }
 
   Future<void> removeWork(ProjectDto current, String work) async {
-    await run(() => widget.desk.removeWork(current.id, work));
-    if (refused == null && mounted) {
-      setState(() => only = null);
+    final failure = await removeThen(
+      () => widget.desk.removeWork(current.id, work),
+      () => only = null,
+    );
+    if (failure == null && mounted) {
       await refresh();
     }
   }
 
   Future<void> removeProject(ProjectDto current) async {
-    await run(() => widget.desk.removeProject(current.id));
-    if (refused == null && mounted) {
-      setState(() {
+    final failure = await removeThen(
+      () => widget.desk.removeProject(current.id),
+      () {
         projectId = null;
         only = null;
         chat = null;
-      });
+      },
+    );
+    if (failure == null && mounted) {
       await refresh();
     }
+  }
+
+  Future<ProjectFailure?> removeThen(
+    Future<ProjectFailure?> Function() call,
+    void Function() afterwards,
+  ) async {
+    setState(() {
+      isBusy = true;
+      refused = null;
+    });
+    final failure = await call();
+    if (!mounted) {
+      return failure;
+    }
+    setState(() {
+      isBusy = false;
+      refused = failure;
+      if (failure == null) {
+        afterwards();
+      }
+    });
+    return failure;
   }
 
   @override
@@ -255,6 +287,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             typed: typed,
             target: chat == null ? null : targetWork(chat!),
             onWholeChat: () => unawaited(choose(chat!.id)),
+            onWork: (work) => unawaited(choose(chat!.id, work: work)),
             onRemoveWork: (work) => unawaited(removeWork(chat!, work)),
             onRemoveProject: () => unawaited(removeProject(chat!)),
             onSend: () => unawaited(send()),
@@ -357,7 +390,7 @@ class ProjectsList extends StatelessWidget {
                           style: TextStyle(color: colors.text2, fontSize: 13),
                         ),
                       ),
-                      if (work.waitingQuestion != null)
+                      if (work.waiting != null)
                         Semantics(
                           label: 'A question waits',
                           child: Container(
@@ -393,6 +426,7 @@ class ChatPane extends StatelessWidget {
     required this.typed,
     required this.target,
     required this.onWholeChat,
+    required this.onWork,
     required this.onRemoveWork,
     required this.onRemoveProject,
     required this.onSend,
@@ -407,6 +441,7 @@ class ChatPane extends StatelessWidget {
   final TextEditingController typed;
   final String? target;
   final VoidCallback onWholeChat;
+  final void Function(String work) onWork;
   final void Function(String work) onRemoveWork;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
@@ -481,12 +516,11 @@ class ChatPane extends StatelessWidget {
                 )
               : current == null
               ? const SizedBox.shrink()
-              : Messages(chat: current),
+              : Messages(chat: current, onWork: onWork),
         ),
         if (current != null)
           for (final work in current.open)
-            if (work.waitingQuestion != null &&
-                (only == null || only == work.id))
+            if (work.waiting != null && (only == null || only == work.id))
               AskLine(work: work),
         if (refused case final problem?)
           Padding(
@@ -513,9 +547,10 @@ class ChatPane extends StatelessWidget {
 }
 
 class Messages extends StatelessWidget {
-  const Messages({super.key, required this.chat});
+  const Messages({super.key, required this.chat, required this.onWork});
 
   final ProjectDto chat;
+  final void Function(String work) onWork;
 
   String labelOf(String work) {
     for (final open in chat.open) {
@@ -526,6 +561,12 @@ class Messages extends StatelessWidget {
     return work;
   }
 
+  TextStyle caption(PlumageColors colors) => TextStyle(
+    color: colors.textMuted,
+    fontSize: 12,
+    fontWeight: FontWeight.w600,
+  );
+
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
@@ -535,27 +576,57 @@ class Messages extends StatelessWidget {
         for (final message in chat.messages)
           Padding(
             padding: const EdgeInsets.only(bottom: 14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${message.by} · ${labelOf(message.work)} · ${message.ago}',
-                  style: TextStyle(
-                    color: colors.textMuted,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+            child: Align(
+              alignment: message.isMe
+                  ? Alignment.centerRight
+                  : Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Container(
+                  key: Key('message-${message.isMe ? 'me' : 'other'}'),
+                  padding: message.isMe
+                      ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+                      : EdgeInsets.zero,
+                  decoration: BoxDecoration(
+                    color: message.isMe ? colors.raised : null,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: message.isMe
+                        ? CrossAxisAlignment.end
+                        : CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        children: [
+                          Text(
+                            message.isMe ? '' : '${message.by} · ',
+                            style: caption(colors),
+                          ),
+                          InkWell(
+                            key: Key('message-work-${message.work}'),
+                            onTap: () => onWork(message.work),
+                            child: Text(
+                              labelOf(message.work),
+                              style: caption(colors)
+                                  .copyWith(color: colors.accent),
+                            ),
+                          ),
+                          Text(' · ${message.ago}', style: caption(colors)),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      MarkdownText(
+                        message.text,
+                        style: TextStyle(
+                          color: colors.text2,
+                          fontSize: 15,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 2),
-                MarkdownText(
-                  message.text,
-                  style: TextStyle(
-                    color: colors.text2,
-                    fontSize: 15,
-                    height: 1.5,
-                  ),
-                ),
-              ],
+              ),
             ),
           ),
       ],
@@ -563,14 +634,27 @@ class Messages extends StatelessWidget {
   }
 }
 
-class AskLine extends StatelessWidget {
+class AskLine extends StatefulWidget {
   const AskLine({super.key, required this.work});
 
   final WorkDto work;
 
   @override
+  State<AskLine> createState() => _AskLineState();
+}
+
+class _AskLineState extends State<AskLine> {
+  bool isUnfolded = false;
+
+  @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
+    final work = widget.work;
+    final waiting = work.waiting;
+    if (waiting == null) {
+      return const SizedBox.shrink();
+    }
+    final statement = waiting.statement;
     return Container(
       key: Key('ask-${work.id}'),
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -578,11 +662,51 @@ class AskLine extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(left: BorderSide(color: colors.attention, width: 2)),
       ),
-      child: Text(
-        '${work.label} asks: ${work.waitingAbout ?? ''}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(color: colors.text2, fontSize: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${waiting.by} asks · ${work.label}',
+            style: TextStyle(
+              color: colors.textMuted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  statement.question,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: colors.text2, fontSize: 14),
+                ),
+              ),
+              TextButton(
+                key: Key('ask-more-${work.id}'),
+                onPressed: () => setState(() => isUnfolded = !isUnfolded),
+                child: Text(isUnfolded ? 'Less' : 'More'),
+              ),
+            ],
+          ),
+          if (isUnfolded) ...[
+            Text(
+              statement.whyItMatters,
+              style: TextStyle(color: colors.text2, fontSize: 13),
+            ),
+            if (statement.facts.isNotEmpty)
+              Text(
+                statement.facts,
+                style: TextStyle(color: colors.text2, fontSize: 13),
+              ),
+            for (final choice in statement.choices)
+              Text(
+                '${choice.text} → ${choice.leadsTo}',
+                style: TextStyle(color: colors.text2, fontSize: 13),
+              ),
+          ],
+        ],
       ),
     );
   }

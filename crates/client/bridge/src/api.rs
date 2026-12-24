@@ -452,7 +452,7 @@ fn questions_dto(view: &QuestionsView) -> QuestionsDto {
     }
 }
 
-fn statement_dto(statement: &Statement) -> StatementDto {
+pub(crate) fn statement_dto(statement: &Statement) -> StatementDto {
     let choices = statement.choices.as_slice().iter().map(|choice| ChoiceDto {
         text: choice.text.to_string(),
         leads_to: choice.leads_to.to_string(),
@@ -1343,7 +1343,7 @@ fn decide_question_refused(error: &DecideQuestionError) -> DesignFailure {
     }
 }
 
-fn ago(now: UnixMillis, at: UnixMillis) -> String {
+pub(crate) fn ago(now: UnixMillis, at: UnixMillis) -> String {
     format!("{} ago", age_label(now, at))
 }
 

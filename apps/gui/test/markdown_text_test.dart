@@ -139,6 +139,7 @@ void main() {
       PlumageApp(
         home: Scaffold(
           body: Messages(
+            onWork: (_) {},
             chat: ProjectDto(
               id: 'plumage',
               title: 'Plumage',
@@ -147,6 +148,7 @@ void main() {
                 ChatMessageDto(
                   work: 'tray',
                   by: 'heron',
+                  isMe: false,
                   ago: 'just now',
                   text: '**Folding #158 in.** Keep `token.rs`.',
                 ),

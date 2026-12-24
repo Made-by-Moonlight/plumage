@@ -790,14 +790,35 @@ void main() {
       expect(find.byKey(const Key('new-project')), findsOneWidget);
       expect(find.byKey(const Key('work-plume-status')), findsOneWidget);
       expect(find.byKey(const Key('work-tray-on-mac')), findsOneWidget);
-      expect(find.textContaining('plume status · 1 h ago'), findsOneWidget);
-      expect(find.textContaining('tray on Mac · 2 h ago'), findsOneWidget);
       expect(
-        find.text(
-          'plume status asks: Should a plume with no status yet show a blank line?',
-        ),
+        find.byKey(const Key('message-work-plume-status')),
         findsOneWidget,
       );
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsOneWidget);
+      expect(
+        find.text('Should a plume with no status yet show a blank line?'),
+        findsOneWidget,
+      );
+      expect(find.text('wren asks · plume status'), findsOneWidget);
+      expect(find.text('Every plume row shows it.'), findsNothing);
+      await tester.tap(find.byKey(const Key('ask-more-plume-status')));
+      await tester.pump();
+      expect(find.text('Every plume row shows it.'), findsOneWidget);
+      expect(find.text('Blank line → The row stays quiet.'), findsOneWidget);
+      await tester.tap(find.text('Less'));
+      await tester.pump();
+      expect(find.text('Every plume row shows it.'), findsNothing);
+      expect(find.byKey(const Key('message-me')), findsOneWidget);
+      expect(find.byKey(const Key('message-other')), findsOneWidget);
+    });
+
+    testWidgets('a work label on a message filters the chat', (tester) async {
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('message-work-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.text('Showing plume status only'), findsOneWidget);
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsNothing);
     });
 
     testWidgets('a work label filters the chat and Remove clears the work', (
@@ -810,7 +831,7 @@ void main() {
       await tester.tap(find.byKey(const Key('work-plume-status')));
       await tester.pumpAndSettle();
       expect(find.text('Showing plume status only'), findsOneWidget);
-      expect(find.textContaining('tray on Mac · 2 h ago'), findsNothing);
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsNothing);
 
       await tester.enterText(
         find.byKey(const Key('project-message')),
@@ -824,6 +845,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(desk.calls, contains('remove work plumage plume-status'));
       expect(find.text('Showing plume status only'), findsNothing);
+      expect(find.textContaining('does not know this piece'), findsNothing);
+      expect(find.byKey(const Key('work-plume-status')), findsNothing);
+      expect(find.byKey(const Key('work-tray-on-mac')), findsOneWidget);
     });
 
     testWidgets('Whole chat leaves the filter', (tester) async {
@@ -833,7 +857,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Whole chat ×'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('tray on Mac · 2 h ago'), findsOneWidget);
+      expect(find.byKey(const Key('message-work-tray-on-mac')), findsOneWidget);
     });
 
     testWidgets('New starts a project from the first message', (tester) async {

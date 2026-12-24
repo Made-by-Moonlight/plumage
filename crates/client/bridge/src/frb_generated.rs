@@ -3033,11 +3033,13 @@ impl SseDecode for crate::api::project::ChatMessageDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_work = <String>::sse_decode(deserializer);
         let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_isMe = <bool>::sse_decode(deserializer);
         let mut var_ago = <String>::sse_decode(deserializer);
         let mut var_text = <String>::sse_decode(deserializer);
         return crate::api::project::ChatMessageDto {
             work: var_work,
             by: var_by,
+            is_me: var_isMe,
             ago: var_ago,
             text: var_text,
         };
@@ -4265,6 +4267,17 @@ impl SseDecode for Option<u32> {
     }
 }
 
+impl SseDecode for Option<crate::api::project::WaitingDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::project::WaitingDto>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::WithdrawnDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4807,6 +4820,20 @@ impl SseDecode for usize {
     }
 }
 
+impl SseDecode for crate::api::project::WaitingDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_questionId = <String>::sse_decode(deserializer);
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_statement = <crate::api::StatementDto>::sse_decode(deserializer);
+        return crate::api::project::WaitingDto {
+            question_id: var_questionId,
+            by: var_by,
+            statement: var_statement,
+        };
+    }
+}
+
 impl SseDecode for crate::api::WithdrawnDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4844,13 +4871,11 @@ impl SseDecode for crate::api::project::WorkDto {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_label = <String>::sse_decode(deserializer);
-        let mut var_waitingQuestion = <Option<String>>::sse_decode(deserializer);
-        let mut var_waitingAbout = <Option<String>>::sse_decode(deserializer);
+        let mut var_waiting = <Option<crate::api::project::WaitingDto>>::sse_decode(deserializer);
         return crate::api::project::WorkDto {
             id: var_id,
             label: var_label,
-            waiting_question: var_waitingQuestion,
-            waiting_about: var_waitingAbout,
+            waiting: var_waiting,
         };
     }
 }
@@ -5463,6 +5488,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ChatMessageDto {
         [
             self.work.into_into_dart().into_dart(),
             self.by.into_into_dart().into_dart(),
+            self.is_me.into_into_dart().into_dart(),
             self.ago.into_into_dart().into_dart(),
             self.text.into_into_dart().into_dart(),
         ]
@@ -6724,6 +6750,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::TurnKind> for crate::api::Tur
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::WaitingDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.question_id.into_into_dart().into_dart(),
+            self.by.into_into_dart().into_dart(),
+            self.statement.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::WaitingDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::WaitingDto>
+    for crate::api::project::WaitingDto
+{
+    fn into_into_dart(self) -> crate::api::project::WaitingDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::WithdrawnDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6765,8 +6813,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WorkDto {
         [
             self.id.into_into_dart().into_dart(),
             self.label.into_into_dart().into_dart(),
-            self.waiting_question.into_into_dart().into_dart(),
-            self.waiting_about.into_into_dart().into_dart(),
+            self.waiting.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7171,6 +7218,7 @@ impl SseEncode for crate::api::project::ChatMessageDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.work, serializer);
         <String>::sse_encode(self.by, serializer);
+        <bool>::sse_encode(self.is_me, serializer);
         <String>::sse_encode(self.ago, serializer);
         <String>::sse_encode(self.text, serializer);
     }
@@ -8137,6 +8185,16 @@ impl SseEncode for Option<u32> {
     }
 }
 
+impl SseEncode for Option<crate::api::project::WaitingDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::project::WaitingDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::WithdrawnDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8554,6 +8612,15 @@ impl SseEncode for usize {
     }
 }
 
+impl SseEncode for crate::api::project::WaitingDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.question_id, serializer);
+        <String>::sse_encode(self.by, serializer);
+        <crate::api::StatementDto>::sse_encode(self.statement, serializer);
+    }
+}
+
 impl SseEncode for crate::api::WithdrawnDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8579,8 +8646,7 @@ impl SseEncode for crate::api::project::WorkDto {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.label, serializer);
-        <Option<String>>::sse_encode(self.waiting_question, serializer);
-        <Option<String>>::sse_encode(self.waiting_about, serializer);
+        <Option<crate::api::project::WaitingDto>>::sse_encode(self.waiting, serializer);
     }
 }
 
