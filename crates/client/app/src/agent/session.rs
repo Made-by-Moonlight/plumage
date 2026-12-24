@@ -21,11 +21,11 @@ use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
     ClaimAction, Clock, DesignApiError, Draft, JudgeItemError, Judgement, Leftovers,
-    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, ReachError,
-    ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
-    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
-    Workspaces, full_reason,
+    LoadBoardError, Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing,
+    ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder,
+    SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting,
+    StartFrom, StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief,
+    WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -137,6 +137,7 @@ pub enum Standing {
         text: Prose,
         /// Where a message written without naming work goes, before the answer is written there.
         filing: Option<ChatFiling>,
+        proposing: Box<Proposing>,
     },
 }
 

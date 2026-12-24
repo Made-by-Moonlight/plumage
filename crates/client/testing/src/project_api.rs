@@ -1,14 +1,16 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    Archival, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectOpen, ProjectView, WorkBrief,
+    Accepted, Archival, Clock as _, OpenWork, OtherWork, ProjectApi, ProjectApiError, ProjectList,
+    ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatFiling, ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, ReplyHold,
-    Title, Work, WorkId, WorkState,
+    Awaited, ChatFiling, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled, PlumeName,
+    Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::FakeClock;
@@ -20,6 +22,7 @@ struct State {
     projects: Vec<Project>,
     work: Vec<Work>,
     messages: Vec<(ProjectId, ChatMessage)>,
+    ideas: Vec<(ProjectId, WorkIdeas)>,
 }
 
 impl State {
@@ -75,6 +78,46 @@ impl State {
         Ok(into)
     }
 
+    fn ideas_of(&self, project: &ProjectId, work: &WorkId) -> WorkIdeas {
+        self.ideas
+            .iter()
+            .find(|(owner, ideas)| owner == project && &ideas.work == work)
+            .map_or_else(|| WorkIdeas::none(work), |(_, ideas)| ideas.clone())
+    }
+
+    fn keep_ideas(&mut self, project: &ProjectId, kept: WorkIdeas) {
+        let held = self
+            .ideas
+            .iter_mut()
+            .find(|(owner, ideas)| owner == project && ideas.work == kept.work);
+        match held {
+            Some((_, ideas)) => *ideas = kept,
+            None => self.ideas.push((project.clone(), kept)),
+        }
+    }
+
+    fn proposed(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+    ) -> Result<(WorkId, WorkIdeas, ChatProposal), ProjectApiError> {
+        let work = WorkId::from_thread(id.thread());
+        self.project(project)?;
+        let known = self
+            .work
+            .iter()
+            .any(|held| &held.project == project && held.id == work);
+        if !known {
+            return Err(ProjectApiError::UnknownWork);
+        }
+        let ideas = self.ideas_of(project, &work);
+        let proposal = ideas
+            .proposal(id)
+            .cloned()
+            .ok_or(ProjectApiError::ProposalNotFound)?;
+        Ok((work, ideas, proposal))
+    }
+
     fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
         self.work
             .iter()
@@ -100,7 +143,7 @@ impl State {
         Ok(WorkBrief {
             project: found.clone(),
             work: work.clone(),
-            decisions: Vec::new(),
+            decisions: self.ideas_of(project, id).decisions,
             messages: self
                 .messages
                 .iter()
@@ -154,6 +197,7 @@ impl FakeProjectApi {
             projects: Vec::new(),
             work: Vec::new(),
             messages: Vec::new(),
+            ideas: Vec::new(),
         })))
     }
 
@@ -210,6 +254,14 @@ impl FakeProjectApi {
                     owner == project && only.is_none_or(|id| &message.work == id)
                 })
                 .map(|(_, message)| message.clone())
+                .collect(),
+            ideas: state
+                .ideas
+                .iter()
+                .filter(|(owner, ideas)| {
+                    owner == project && only.is_none_or(|id| &ideas.work == id)
+                })
+                .map(|(_, ideas)| ideas.clone())
                 .collect(),
         })
     }
@@ -401,6 +453,7 @@ impl FakeProjectApi {
         plume: &PlumeName,
         text: &Prose,
         filing: Option<&ChatFiling>,
+        proposing: &Proposing,
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
@@ -409,6 +462,57 @@ impl FakeProjectApi {
             Some(filing) => state.file(project, work, filing)?,
             None => work.clone(),
         };
+        if proposing.ruling.is_some() || !proposing.drafts.is_empty() {
+            let mut ideas = state.ideas_of(project, work);
+            let id = ideas.next_proposal();
+            let bound = ideas.next_decision();
+            let mut names = BTreeSet::new();
+            for draft in &proposing.drafts {
+                if draft.repo.is_none() {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} names no repo",
+                        draft.name
+                    )));
+                }
+                if !names.insert(draft.name.clone()) {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} appears twice",
+                        draft.name
+                    )));
+                }
+                let known = ideas
+                    .decisions
+                    .iter()
+                    .any(|decision| decision.id == draft.decision);
+                if proposing.ruling.is_none() && !known {
+                    return Err(ProjectApiError::ProposalRefused(format!(
+                        "draft {} carries out an unknown decision",
+                        draft.name
+                    )));
+                }
+            }
+            let drafts = proposing
+                .drafts
+                .iter()
+                .map(|draft| DraftItem {
+                    decision: if proposing.ruling.is_some() {
+                        bound.clone()
+                    } else {
+                        draft.decision.clone()
+                    },
+                    ..draft.clone()
+                })
+                .collect();
+            ideas.proposals.push(ChatProposal {
+                id,
+                by: plume.clone(),
+                at,
+                ruling: proposing.ruling.clone(),
+                drafts,
+                handled: None,
+            });
+            state.keep_ideas(project, ideas);
+        }
         let found = state.work_mut(project, work)?;
         let awaited = held_by(found, plume)?;
         let since = awaited.hold.as_ref().map_or(at, |hold| hold.since);
@@ -425,6 +529,104 @@ impl FakeProjectApi {
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
+    }
+
+    fn accept_chat_proposal_now(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<Accepted, ProjectApiError> {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let (_, mut ideas, proposal) = state.proposed(project, id)?;
+        match proposal.handled {
+            Some(Handled {
+                by: ref earlier,
+                accepted: true,
+                ..
+            }) if earlier == by => {
+                return Ok(Accepted {
+                    decision: None,
+                    items: Vec::new(),
+                });
+            }
+            Some(Handled {
+                by: earlier,
+                accepted,
+                ..
+            }) => {
+                return Err(ProjectApiError::ProposalHandled {
+                    by: earlier,
+                    accepted,
+                });
+            }
+            None => {}
+        }
+        let decision = proposal.ruling.as_ref().map(|ruling| Decision {
+            id: ideas.next_decision(),
+            answers: None,
+            first: Recorded {
+                by: by.clone(),
+                at,
+                ruling: ruling.clone(),
+            },
+            edits: Vec::new(),
+        });
+        let carried_out: Vec<DraftItem> = proposal
+            .drafts
+            .iter()
+            .map(|draft| DraftItem {
+                decision: decision
+                    .as_ref()
+                    .map_or_else(|| draft.decision.clone(), |it| it.id.clone()),
+                ..draft.clone()
+            })
+            .collect();
+        let items = carried_out.iter().map(|draft| draft.name.clone()).collect();
+        ideas.decisions.extend(decision.clone());
+        ideas
+            .sent
+            .extend(carried_out.into_iter().map(|draft| SentItem {
+                draft,
+                by: by.clone(),
+                at,
+            }));
+        mark_handled(&mut ideas, id, by, at, true);
+        state.keep_ideas(project, ideas);
+        Ok(Accepted { decision, items })
+    }
+
+    fn discard_chat_proposal_now(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        let at = state.clock.now();
+        let (_, mut ideas, proposal) = state.proposed(project, id)?;
+        match proposal.handled {
+            Some(Handled {
+                by: ref earlier,
+                accepted: false,
+                ..
+            }) if earlier == by => return Ok(()),
+            Some(Handled {
+                by: earlier,
+                accepted,
+                ..
+            }) => {
+                return Err(ProjectApiError::ProposalHandled {
+                    by: earlier,
+                    accepted,
+                });
+            }
+            None => {}
+        }
+        mark_handled(&mut ideas, id, by, at, false);
+        state.keep_ideas(project, ideas);
+        Ok(())
     }
 
     fn read_work_brief_now(
@@ -526,8 +728,29 @@ impl ProjectApi for FakeProjectApi {
         plume: &PlumeName,
         text: &Prose,
         filing: Option<&ChatFiling>,
+        proposing: &Proposing,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
-        std::future::ready(self.answer_chat_reply_now(project, work, plume, text, filing))
+        std::future::ready(
+            self.answer_chat_reply_now(project, work, plume, text, filing, proposing),
+        )
+    }
+
+    fn accept_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<Accepted, ProjectApiError>> + Send {
+        std::future::ready(self.accept_chat_proposal_now(project, id, by))
+    }
+
+    fn discard_chat_proposal(
+        &self,
+        project: &ProjectId,
+        id: &ProposalId,
+        by: &PlumeName,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.discard_chat_proposal_now(project, id, by))
     }
 
     fn read_work_brief(
@@ -536,6 +759,24 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
     ) -> impl Future<Output = Result<WorkBrief, ProjectApiError>> + Send {
         std::future::ready(self.read_work_brief_now(project, work))
+    }
+}
+
+fn mark_handled(
+    ideas: &mut WorkIdeas,
+    id: &ProposalId,
+    by: &PlumeName,
+    at: plumage_kernel::UnixMillis,
+    accepted: bool,
+) {
+    for proposal in &mut ideas.proposals {
+        if &proposal.id == id {
+            proposal.handled = Some(Handled {
+                by: by.clone(),
+                at,
+                accepted,
+            });
+        }
     }
 }
 
