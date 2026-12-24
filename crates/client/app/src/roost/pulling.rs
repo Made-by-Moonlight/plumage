@@ -153,7 +153,11 @@ impl<P: RoostPorts> Keeper<P> {
              when they were run once more"
         )];
         if let Ok(failures) = self.ports.forge().failures_at(repo, commit).await {
-            facts.extend(failures.iter().map(failure_fact));
+            facts.extend(failures.iter().take(MOST_SHOWN_JOBS).map(failure_fact));
+            let unshown = failures.len().saturating_sub(MOST_SHOWN_JOBS);
+            if unshown > 0 {
+                facts.push(format!("{unshown} more failed jobs are not shown"));
+            }
         }
         facts
     }
@@ -232,15 +236,36 @@ impl<P: RoostPorts> Keeper<P> {
 
 const SHOWN_LOG_LINES: usize = 30;
 const SHOWN_LINE_CHARS: usize = 300;
+const SHOWN_LOG_CHARS: usize = 1_800;
+const SHOWN_NAME_CHARS: usize = 100;
+const MOST_SHOWN_JOBS: usize = 3;
 const FENCE: &str = "```";
 
+fn plain(text: &str, most: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control())
+        .take(most)
+        .collect()
+}
+
 fn failure_fact(failure: &FailedCheck) -> String {
+    let job = plain(&failure.job, SHOWN_NAME_CHARS);
     let mut fact = match &failure.step {
-        Some(step) => format!("Failed job: {}, step: {step}", failure.job),
-        None => format!("Failed job: {}", failure.job),
+        Some(step) => format!("Failed job: {job}, step: {}", plain(step, SHOWN_NAME_CHARS)),
+        None => format!("Failed job: {job}"),
     };
     let skipped = failure.log_tail.len().saturating_sub(SHOWN_LOG_LINES);
-    let lines: Vec<&String> = failure.log_tail.iter().skip(skipped).collect();
+    let mut budget = SHOWN_LOG_CHARS;
+    let mut lines: Vec<&String> = Vec::new();
+    for line in failure.log_tail.iter().skip(skipped).rev() {
+        let cost = line.chars().count().min(SHOWN_LINE_CHARS) + 1;
+        if cost > budget {
+            break;
+        }
+        budget -= cost;
+        lines.push(line);
+    }
+    lines.reverse();
     if lines.is_empty() {
         return fact;
     }

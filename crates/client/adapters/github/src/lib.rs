@@ -117,7 +117,7 @@ impl GithubForge {
             });
         };
         let detail_endpoint = format!("{}/actions/jobs/{id}", parsed.api_prefix());
-        let detail_stdout = self
+        let detail_stdout = match self
             .gh
             .api(
                 &parsed.host,
@@ -125,11 +125,23 @@ impl GithubForge {
                 ["-X", "GET", detail_endpoint.as_str()],
             )
             .await
-            .map_err(|failure| map_ci_failure(failure, commit))?;
-        let detail: JobDetail =
-            decode_json(&detail_endpoint, &detail_stdout).map_err(ci_unavailable)?;
+        {
+            Ok(stdout) => stdout,
+            Err(failure) => return unreadable_job(job, failure, commit),
+        };
+        let detail: JobDetail = match decode_json(&detail_endpoint, &detail_stdout) {
+            Ok(detail) => detail,
+            Err(_) => {
+                return Ok(FailedCheck {
+                    job,
+                    step: None,
+                    log_tail: Vec::new(),
+                });
+            }
+        };
+        let step = detail.failed_step();
         let log_endpoint = format!("{detail_endpoint}/logs");
-        let log = self
+        let log = match self
             .gh
             .api(
                 &parsed.host,
@@ -137,17 +149,28 @@ impl GithubForge {
                 ["-X", "GET", log_endpoint.as_str()],
             )
             .await
-            .map_err(|failure| map_ci_failure(failure, commit))?;
+        {
+            Ok(log) => log,
+            Err(failure) => {
+                return unreadable_job(job, failure, commit).map(|check| FailedCheck {
+                    step: step.map(|step| step.name),
+                    ..check
+                });
+            }
+        };
         let text = String::from_utf8_lossy(&log);
-        let total = text.lines().count();
-        let log_tail = text
-            .lines()
-            .skip(total.saturating_sub(LOG_LINES))
-            .map(str::to_owned)
+        let lines = match &step {
+            Some(step) => step.slice_of(&text),
+            None => text.lines().collect(),
+        };
+        let log_tail = lines
+            .iter()
+            .skip(lines.len().saturating_sub(LOG_LINES))
+            .map(|line| (*line).to_owned())
             .collect();
         Ok(FailedCheck {
             job,
-            step: detail.failed_step(),
+            step: step.map(|step| step.name),
             log_tail,
         })
     }
@@ -692,6 +715,21 @@ fn is_pull_already_exists(message: &str, errors: &[ApiErrorDetail]) -> bool {
                 .contains("pull request already exists")
         })
     })
+}
+
+fn unreadable_job(
+    job: String,
+    failure: GhFailure,
+    commit: &CommitId,
+) -> Result<FailedCheck, ReadCiError> {
+    match failure {
+        GhFailure::Api { .. } => Ok(FailedCheck {
+            job,
+            step: None,
+            log_tail: Vec::new(),
+        }),
+        GhFailure::Unreachable(_) | GhFailure::Fault(_) => Err(map_ci_failure(failure, commit)),
+    }
 }
 
 fn open_unavailable(fault: GithubFault) -> OpenPullRequestError {

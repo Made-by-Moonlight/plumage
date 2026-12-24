@@ -719,6 +719,45 @@ mod forge {
     }
 
     #[tokio::test]
+    async fn failures_at_shows_the_failed_step_and_not_the_cleanup_after_it() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"failure","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
+        let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
+        let mut lines = vec!["error: test failed".to_owned()];
+        lines.extend((0..50).map(|n| format!("cleanup {n}")));
+        lines.insert(1, "Post job cleanup.".to_owned());
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::ok(&lines.join("\n")),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures[0].log_tail, vec!["error: test failed".to_owned()]);
+    }
+
+    #[tokio::test]
+    async fn failures_at_keeps_the_job_and_step_when_its_log_cannot_be_read() {
+        let runs = r#"[{"total_count":1,"check_runs":[{"name":"build","status":"completed","conclusion":"cancelled","details_url":"https://github.com/plumage-dev/plumage/actions/runs/900/job/55"}]}]"#;
+        let job = r#"{"steps":[{"name":"cargo test","conclusion":"failure"}]}"#;
+        let gh = FakeGh::replaying(&[
+            RecordedReply::ok(runs),
+            RecordedReply::ok(job),
+            RecordedReply::err(
+                1,
+                r#"{"message":"Not Found","status":"404"}"#,
+                "gh: Not Found (HTTP 404)\n",
+            ),
+        ]);
+
+        let failures = gh.forge.failures_at(&repo(), &commit("a")).await.unwrap();
+
+        assert_eq!(failures[0].job, "build");
+        assert_eq!(failures[0].step.as_deref(), Some("cargo test"));
+        assert_eq!(failures[0].log_tail, Vec::<String>::new());
+    }
+
+    #[tokio::test]
     async fn failures_at_names_a_failed_check_that_keeps_no_log() {
         let runs = r#"[{"total_count":1,"check_runs":[{"name":"external","status":"completed","conclusion":"failure"}]}]"#;
         let gh = FakeGh::replaying(&[RecordedReply::ok(runs)]);

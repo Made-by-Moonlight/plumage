@@ -144,20 +144,68 @@ pub struct JobStep {
     pub name: String,
     #[serde(default)]
     pub conclusion: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
 }
 
 impl JobDetail {
-    pub fn failed_step(self) -> Option<String> {
-        self.steps
-            .into_iter()
-            .find(|step| {
-                step.conclusion.as_deref().is_some_and(|conclusion| {
-                    conclusion.eq_ignore_ascii_case("failure")
-                        || conclusion.eq_ignore_ascii_case("timed_out")
-                })
+    pub fn failed_step(self) -> Option<JobStep> {
+        self.steps.into_iter().find(|step| {
+            step.conclusion.as_deref().is_some_and(|conclusion| {
+                conclusion.eq_ignore_ascii_case("failure")
+                    || conclusion.eq_ignore_ascii_case("timed_out")
             })
-            .map(|step| step.name)
+        })
     }
+}
+
+const TIMESTAMP_SECONDS: usize = 19;
+const CLEANUP_MARKER: &str = "Post job cleanup.";
+
+fn seconds(timestamp: &str) -> Option<&str> {
+    timestamp.get(..TIMESTAMP_SECONDS)
+}
+
+impl JobStep {
+    pub fn slice_of<'a>(&self, log: &'a str) -> Vec<&'a str> {
+        let window = self
+            .started_at
+            .as_deref()
+            .and_then(seconds)
+            .zip(self.completed_at.as_deref().and_then(seconds));
+        let Some((from, to)) = window else {
+            return before_cleanup(log);
+        };
+        let mut inside = false;
+        let mut kept = Vec::new();
+        for line in log.lines() {
+            if let Some(stamp) =
+                seconds(line).filter(|stamp| stamp.as_bytes().get(4) == Some(&b'-'))
+            {
+                inside = stamp >= from && stamp <= to;
+            }
+            if inside {
+                kept.push(line);
+            }
+        }
+        if kept.is_empty() {
+            before_cleanup(log)
+        } else {
+            kept
+        }
+    }
+}
+
+fn before_cleanup(log: &str) -> Vec<&str> {
+    let lines: Vec<&str> = log.lines().collect();
+    let end = lines
+        .iter()
+        .position(|line| line.contains(CLEANUP_MARKER))
+        .filter(|end| *end > 0)
+        .unwrap_or(lines.len());
+    lines[..end].to_vec()
 }
 
 #[derive(Debug, Deserialize)]
