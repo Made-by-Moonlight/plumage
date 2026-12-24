@@ -3,12 +3,12 @@ use std::future::{Future, ready};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
-    RepoSource,
+    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+    ReadCiError, RepoSource,
 };
 use plumage_kernel::{BranchName, CommitId, Fault};
 
-use crate::FakeWorkspaces;
+use crate::{FakeWorkspaces, InjectedFault};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FakeMerge {
@@ -24,6 +24,8 @@ struct World {
     titles: Vec<String>,
     branches: HashMap<BranchName, CommitId>,
     ci: HashMap<CommitId, CiState>,
+    failures: Vec<FailedCheck>,
+    failures_unreadable: bool,
     conflicting: HashSet<BranchName>,
     forbidden: HashSet<BranchName>,
     rebase_forbidden: HashSet<BranchName>,
@@ -101,6 +103,14 @@ impl FakeForge {
 
     pub fn report_ci(&self, commit: &CommitId, state: CiState) {
         self.world().ci.insert(commit.clone(), state);
+    }
+
+    pub fn report_failures(&self, failures: Vec<FailedCheck>) {
+        self.world().failures = failures;
+    }
+
+    pub fn cannot_read_failures(&self) {
+        self.world().failures_unreadable = true;
     }
 
     pub fn conflict(&self, branch: &BranchName) {
@@ -299,6 +309,19 @@ impl Forge for FakeForge {
         commit: &CommitId,
     ) -> impl Future<Output = Result<CiState, ReadCiError>> + Send {
         ready(self.read_ci(commit))
+    }
+
+    fn failures_at(
+        &self,
+        _repo: &RepoSource,
+        _commit: &CommitId,
+    ) -> impl Future<Output = Result<Vec<FailedCheck>, ReadCiError>> + Send {
+        let world = self.world();
+        ready(if world.failures_unreadable {
+            Err(ReadCiError::Unavailable(Fault::new(InjectedFault)))
+        } else {
+            Ok(world.failures.clone())
+        })
     }
 
     fn rerun_failed(

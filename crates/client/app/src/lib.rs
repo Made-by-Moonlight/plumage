@@ -51,7 +51,8 @@ pub use design::{
     add_proposed_repos,
 };
 pub use forge::{
-    CiState, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest, ReadCiError,
+    CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
+    ReadCiError,
 };
 pub use harness::{
     EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
