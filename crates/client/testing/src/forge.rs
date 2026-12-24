@@ -35,6 +35,7 @@ struct World {
     rerun_failures: VecDeque<ReadCiError>,
     merge_failures: VecDeque<MergeError>,
     behind_until: VecDeque<CommitId>,
+    moved_until: VecDeque<CommitId>,
     follows: Option<FakeWorkspaces>,
     new_commits_are: Option<CiState>,
     reruns: Vec<CommitId>,
@@ -145,6 +146,10 @@ impl FakeForge {
         self.world().behind_until.push_back(updated_head.clone());
     }
 
+    pub fn move_branch_before_next_merge(&self, updated_head: &CommitId) {
+        self.world().moved_until.push_back(updated_head.clone());
+    }
+
     pub fn pulls(&self) -> Vec<PullRequest> {
         self.world().pulls.clone()
     }
@@ -235,6 +240,13 @@ impl FakeForge {
         let mut world = self.world();
         if let Some(error) = world.merge_failures.pop_front() {
             return Err(error);
+        }
+        if let Some(updated) = world.moved_until.pop_front() {
+            for pull in &mut world.pulls {
+                if pull.number == number && !pull.merged {
+                    pull.head = updated.clone();
+                }
+            }
         }
         if let Some(updated) = world.behind_until.pop_front() {
             for pull in &mut world.pulls {
