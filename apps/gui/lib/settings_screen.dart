@@ -158,14 +158,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton(
-                    onPressed: widget.onOpenPlumes,
-                    child: const Text('Plumes on this computer'),
-                  ),
-                ),
-                const SizedBox(height: 12),
                 Semantics(
                   header: true,
                   child: Text(

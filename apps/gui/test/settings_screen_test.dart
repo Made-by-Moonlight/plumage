@@ -57,6 +57,8 @@ void main() {
   testWidgets('shows each model price with when it was set', (tester) async {
     await openSettings(tester, FakePricesDesk());
 
+    expect(find.text('Plumes on this computer'), findsOneWidget);
+
     expect(find.text('claude-sonnet-5-5'), findsOneWidget);
     expect(
       find.text(

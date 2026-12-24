@@ -74,6 +74,7 @@ class ThemeCard extends StatelessWidget {
                         ],
                       ),
                     ),
+                    if (isInUse) const SizedBox(width: 8),
                     if (isInUse)
                       Container(
                         padding: const EdgeInsets.symmetric(
