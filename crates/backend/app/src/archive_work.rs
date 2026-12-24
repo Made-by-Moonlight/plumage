@@ -96,8 +96,8 @@ impl<S: ChatStore> RestoreWork<'_, S> {
                 ChatWriteError::UnknownProject => RestoreWorkError::UnknownProject,
                 ChatWriteError::UnknownWork => RestoreWorkError::UnknownWork,
                 ChatWriteError::Unavailable(fault) => RestoreWorkError::Unavailable(fault),
-                ChatWriteError::AlreadyExists => {
-                    RestoreWorkError::Unavailable(Fault::new(ChatWriteError::AlreadyExists))
+                error @ (ChatWriteError::AlreadyExists | ChatWriteError::Changed) => {
+                    RestoreWorkError::Unavailable(Fault::new(error))
                 }
             })
     }
@@ -114,8 +114,8 @@ fn written(error: ChatWriteError) -> ArchiveWorkError {
         ChatWriteError::UnknownProject => ArchiveWorkError::UnknownProject,
         ChatWriteError::UnknownWork => ArchiveWorkError::UnknownWork,
         ChatWriteError::Unavailable(fault) => ArchiveWorkError::Unavailable(fault),
-        ChatWriteError::AlreadyExists => {
-            ArchiveWorkError::Unavailable(Fault::new(ChatWriteError::AlreadyExists))
+        error @ (ChatWriteError::AlreadyExists | ChatWriteError::Changed) => {
+            ArchiveWorkError::Unavailable(Fault::new(error))
         }
     }
 }

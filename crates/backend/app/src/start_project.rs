@@ -32,7 +32,11 @@ impl<S: ChatStore, C: Clock> StartProject<'_, S, C> {
                 Err(ChatWriteError::Unavailable(fault)) => {
                     return Err(StartProjectError::Unavailable(fault));
                 }
-                Err(error @ (ChatWriteError::UnknownProject | ChatWriteError::UnknownWork)) => {
+                Err(
+                    error @ (ChatWriteError::UnknownProject
+                    | ChatWriteError::UnknownWork
+                    | ChatWriteError::Changed),
+                ) => {
                     return Err(StartProjectError::Unavailable(Fault::new(error)));
                 }
             }

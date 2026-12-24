@@ -1,4 +1,4 @@
-use crate::{PlumeName, ProjectId, Prose, QuestionId, Title, UnixMillis, WorkId};
+use crate::{Awaited, PlumeName, ProjectId, Prose, QuestionId, Title, UnixMillis, WorkId};
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
 /// uses.
@@ -30,6 +30,9 @@ pub struct Work {
     /// Put away: left out of the chat, the work list and the designer's brief until a person asks
     /// for archived work. It keeps its state, question and messages, and can be brought back.
     pub archived: bool,
+    /// Set while a person waits for the designer to answer in this work. Saying more moves its
+    /// time on; the designer's answer clears it.
+    pub awaited: Option<Awaited>,
 }
 
 /// Something said in a project's chat, filed under the piece of work it is about.

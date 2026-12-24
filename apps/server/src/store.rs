@@ -7,8 +7,8 @@ use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsa
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    ChatMessage, DesignerSeen, ItemName, PlumeName, PlumePresence, Project, ProjectId, QuestionId,
-    ThreadId, UnixMillis, Work, WorkId,
+    Awaited, ChatMessage, DesignerSeen, ItemName, PlumeName, PlumePresence, Project, ProjectId,
+    QuestionId, ThreadId, UnixMillis, Work, WorkId,
 };
 
 pub enum AnyStore {
@@ -298,6 +298,19 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.replace_work(work).await,
             AnyStore::Postgres(store) => store.replace_work(work).await,
+        }
+    }
+
+    async fn swap_awaited(
+        &self,
+        project: &ProjectId,
+        work: &WorkId,
+        expected: Option<&Awaited>,
+        next: Option<&Awaited>,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.swap_awaited(project, work, expected, next).await,
+            AnyStore::Postgres(store) => store.swap_awaited(project, work, expected, next).await,
         }
     }
 

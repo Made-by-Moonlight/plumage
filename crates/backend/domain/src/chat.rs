@@ -58,6 +58,7 @@ impl Chat {
             .ok_or_else(|| ChatError::UnknownWork(id.clone()))?;
         work.state = WorkState::Done;
         work.waiting = None;
+        work.awaited = None;
         Ok(())
     }
 
@@ -147,6 +148,7 @@ mod tests {
             state: WorkState::Open,
             waiting: None,
             archived: false,
+            awaited: None,
         }
     }
 
