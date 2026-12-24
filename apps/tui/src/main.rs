@@ -560,6 +560,17 @@ enum ProjectCommand {
         #[arg(long, help = "Include archived work and its messages")]
         archived: bool,
     },
+    #[command(
+        about = "Say something in a project's chat without naming work, as a new idea or about \
+                 open work. It is kept at once, and the designer files it under the work it is \
+                 about, or under new work it names, and answers there."
+    )]
+    Say {
+        project: ProjectId,
+        text: Prose,
+        #[arg(long = "as", help = AS_PERSON)]
+        person: Option<PlumeName>,
+    },
     #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
     SayInProject {
         project: ProjectId,

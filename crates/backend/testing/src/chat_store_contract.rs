@@ -349,6 +349,104 @@ async fn swaps_the_designer_wait_only_from_what_it_was<S: ChatStore>(
     must(store.remove_project(&plumage).await, check)
 }
 
+async fn refiles_unfiled_work_under_its_work<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "files an unfiled message under new or open work, and drops the unfiled work";
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    let plumage = project_id("plumage")?;
+    let asked = Awaited {
+        asked_at: UnixMillis::new(40),
+        hold: Some(ReplyHold {
+            by: valid(PlumeName::parse("wren"))?,
+            since: UnixMillis::new(41),
+            until: UnixMillis::new(90),
+        }),
+    };
+    must(store.add_work(&work("plumage", "store")?).await, check)?;
+    let mut loose = work("plumage", "unfiled-40")?;
+    loose.awaited = Some(asked.clone());
+    must(store.add_work(&loose).await, check)?;
+    must(
+        store
+            .file_message(&plumage, &said("store", 30, "before")?)
+            .await,
+        check,
+    )?;
+    must(
+        store
+            .file_message(&plumage, &said("unfiled-40", 40, "new idea")?)
+            .await,
+        check,
+    )?;
+
+    let mut named = work("plumage", "new-idea")?;
+    named.awaited = Some(asked.clone());
+    must(
+        store.refile_work(&plumage, &loose.id, &named, None).await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    let ids: Vec<&str> = found.iter().map(|stored| stored.id.as_str()).collect();
+    ensure(ids == ["store", "new-idea"], check, &ids)?;
+    ensure(found.get(1) == Some(&named), check, &found)?;
+    let moved = must(store.chat_messages(&plumage, Some(&named.id)).await, check)?;
+    ensure(texts(&moved) == ["new idea"], check, &moved)?;
+
+    let mut again = work("plumage", "unfiled-50")?;
+    again.awaited = Some(asked.clone());
+    must(store.add_work(&again).await, check)?;
+    must(
+        store
+            .file_message(&plumage, &said("unfiled-50", 50, "about the store")?)
+            .await,
+        check,
+    )?;
+    let mut store_work = work("plumage", "store")?;
+    store_work.awaited = Some(asked.clone());
+    let stale = store
+        .refile_work(&plumage, &again.id, &store_work, Some(&asked))
+        .await;
+    ensure(matches!(stale, Err(ChatWriteError::Changed)), check, &stale)?;
+    let kept = must(store.chat_messages(&plumage, Some(&again.id)).await, check)?;
+    ensure(texts(&kept) == ["about the store"], check, &kept)?;
+    must(
+        store
+            .refile_work(&plumage, &again.id, &store_work, None)
+            .await,
+        check,
+    )?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    ensure(
+        found.first() == Some(&store_work) && found.len() == 2,
+        check,
+        &found,
+    )?;
+    let all = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(
+        texts(&all) == ["before", "new idea", "about the store"],
+        check,
+        &all,
+    )?;
+    let filed = must(
+        store.chat_messages(&plumage, Some(&store_work.id)).await,
+        check,
+    )?;
+    ensure(
+        texts(&filed) == ["before", "about the store"],
+        check,
+        &filed,
+    )?;
+
+    let gone = store
+        .refile_work(&plumage, &again.id, &store_work, None)
+        .await;
+    ensure(
+        matches!(gone, Err(ChatWriteError::UnknownWork)),
+        check,
+        &gone,
+    )?;
+    must(store.remove_project(&plumage).await, check)
+}
+
 pub async fn starts_chats_empty<S: ChatStore>(store: &S) -> Result<(), Breach> {
     let check = "takes no design thread for a project";
     let projects = must(store.projects().await, check)?;
@@ -369,5 +467,6 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;
-    swaps_the_designer_wait_only_from_what_it_was(store).await
+    swaps_the_designer_wait_only_from_what_it_was(store).await?;
+    refiles_unfiled_work_under_its_work(store).await
 }

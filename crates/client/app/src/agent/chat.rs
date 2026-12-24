@@ -54,8 +54,14 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             return Err(WriteReplyError::OnlyText);
         }
         let work: WorkId = brief.work.id.clone();
+        match (work.is_unfiled(), &reply.filing) {
+            (true, None) => return Err(WriteReplyError::Unfiled),
+            (false, Some(_)) => return Err(WriteReplyError::Filed),
+            (true, Some(_)) | (false, None) => {}
+        }
         let text: Prose = reply.text.clone();
-        self.stage = Stage::Over(Standing::Answered { work, text });
+        let filing = reply.filing.clone();
+        self.stage = Stage::Over(Standing::Answered { work, text, filing });
         Ok(())
     }
 }

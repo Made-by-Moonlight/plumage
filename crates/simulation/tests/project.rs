@@ -140,11 +140,11 @@ mod project {
     #[tokio::test]
     async fn saying_files_a_message_that_reading_returns_whole_or_by_work() {
         let api = served().await;
-        api.say_in_project(&project(), &work("store"), &wren(), &prose("one"))
+        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
             .await
             .unwrap();
         let said = api
-            .say_in_project(&project(), &work("tui"), &wren(), &prose("two"))
+            .say_in_project(&project(), Some(&work("tui")), &wren(), &prose("two"))
             .await
             .unwrap();
         assert_eq!(said.at, UnixMillis::new(1_000_000));
@@ -177,7 +177,7 @@ mod project {
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(
-            api.say_in_project(&project(), &work("nothing"), &wren(), &prose("x"))
+            api.say_in_project(&project(), Some(&work("nothing")), &wren(), &prose("x"))
                 .await,
             Err(ProjectApiError::UnknownWork)
         ));
@@ -186,7 +186,7 @@ mod project {
     #[tokio::test]
     async fn removing_work_and_then_the_project_deletes_them() {
         let api = served().await;
-        api.say_in_project(&project(), &work("store"), &wren(), &prose("one"))
+        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
             .await
             .unwrap();
         api.remove_work(&project(), &work("store")).await.unwrap();
@@ -204,7 +204,7 @@ mod project {
     #[tokio::test]
     async fn archiving_work_over_the_wire_hides_it_and_restoring_brings_it_back() {
         let api = served().await;
-        api.say_in_project(&project(), &work("store"), &wren(), &prose("one"))
+        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
             .await
             .unwrap();
 
@@ -230,7 +230,7 @@ mod project {
             1
         );
         assert!(matches!(
-            api.say_in_project(&project(), &work("store"), &wren(), &prose("two"))
+            api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("two"))
                 .await,
             Err(ProjectApiError::UnknownWork)
         ));

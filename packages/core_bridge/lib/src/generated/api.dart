@@ -143,7 +143,7 @@ abstract class BoardClient implements RustOpaqueInterface {
 
   Future<void> sayInProject({
     required String project,
-    required String work,
+    String? work,
     required String text,
   });
 

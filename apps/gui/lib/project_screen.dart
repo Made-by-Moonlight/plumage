@@ -33,7 +33,7 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> restore(String project, List<String> work);
   Future<ProjectStarted> start(String title);
-  Future<ProjectFailure?> say(String project, String work, String text);
+  Future<ProjectFailure?> say(String project, String? work, String text);
   Future<ProjectFailure?> removeWork(String project, String work);
   Future<ProjectFailure?> removeProject(String project);
 }
@@ -219,20 +219,15 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   String? targetWork(ProjectDto current) {
     final filtered = only;
-    if (filtered != null) {
-      final work = current.open.where((work) => work.id == filtered);
-      return work.any((work) => work.archived) ? null : filtered;
+    if (filtered == null) {
+      return null;
     }
-    for (final message in current.messages.reversed) {
-      if (writable(current).any((work) => work.id == message.work)) {
-        return message.work;
-      }
-    }
-    return writable(current).firstOrNull?.id;
+    final work = current.open.where((work) => work.id == filtered);
+    return work.any((work) => work.archived) ? null : filtered;
   }
 
-  Iterable<WorkDto> writable(ProjectDto current) =>
-      current.open.where((work) => !work.archived);
+  bool canWrite(ProjectDto current) =>
+      only == null || targetWork(current) != null;
 
   Future<void> send() async {
     final text = typed.text.trim();
@@ -259,10 +254,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     final current = chat;
-    final work = current == null ? null : targetWork(current);
-    if (current == null || work == null) {
+    if (current == null || !canWrite(current)) {
       return;
     }
+    final work = targetWork(current);
     await run(() => widget.desk.say(current.id, work, text));
     if (refused == null && mounted) {
       typed.clear();
@@ -397,6 +392,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
             isBusy: isBusy,
             typed: typed,
             target: chat == null ? null : targetWork(chat!),
+            canWrite: chat != null && canWrite(chat!),
             onWholeChat: () => unawaited(choose(chat!.id)),
             onWork: (work) => unawaited(choose(chat!.id, work: work)),
             showArchived: showArchived,
@@ -574,6 +570,7 @@ class ChatPane extends StatelessWidget {
     required this.isBusy,
     required this.typed,
     required this.target,
+    required this.canWrite,
     required this.showArchived,
     required this.isPicking,
     required this.picked,
@@ -599,6 +596,7 @@ class ChatPane extends StatelessWidget {
   final bool isBusy;
   final TextEditingController typed;
   final String? target;
+  final bool canWrite;
   final bool showArchived;
   final bool isPicking;
   final Set<String> picked;
@@ -787,13 +785,13 @@ class ChatPane extends StatelessWidget {
         Composer(
           typed: typed,
           isBusy: isBusy,
-          enabled: isStarting || target != null,
+          enabled: isStarting || canWrite,
           hint: isStarting
               ? 'Say what the work is'
+              : !canWrite
+              ? 'Archived work: bring it back to write in it'
               : target == null
-              ? current != null && only != null
-                    ? 'Archived work: bring it back to write in it'
-                    : 'No open work to write in'
+              ? 'Message: a new idea or about any work; the designer files it'
               : 'Message, filed under ${labelOf(current!, target!) ?? target}',
           onSend: onSend,
         ),

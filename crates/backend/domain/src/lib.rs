@@ -9,6 +9,7 @@ mod chat;
 mod cost;
 mod curation;
 mod designer_wait;
+mod filing;
 mod finishing;
 mod history;
 mod hold;
@@ -37,6 +38,7 @@ pub use cost::{
 };
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
 pub use designer_wait::{AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work};
+pub use filing::{FilingError, filed_under};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{
     CheckRun, CheckRuns, CheckRunsError, Checked, ProgressEntry, ProgressNote, StatusReport,

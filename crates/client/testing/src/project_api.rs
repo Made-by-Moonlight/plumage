@@ -7,8 +7,8 @@ use plumage_client_app::{
     ProjectOpen, ProjectView, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, ReplyHold, Title, Work, WorkId,
-    WorkState,
+    Awaited, ChatFiling, ChatMessage, Fault, PlumeName, Project, ProjectId, Prose, ReplyHold,
+    Title, Work, WorkId, WorkState,
 };
 
 use crate::FakeClock;
@@ -36,6 +36,43 @@ impl State {
             .iter_mut()
             .find(|work| &work.project == project && &work.id == id)
             .ok_or(ProjectApiError::UnknownWork)
+    }
+
+    fn file(
+        &mut self,
+        project: &ProjectId,
+        unfiled: &WorkId,
+        filing: &ChatFiling,
+    ) -> Result<WorkId, ProjectApiError> {
+        let moved = self.work_mut(project, unfiled)?.awaited.clone();
+        let into = match filing {
+            ChatFiling::Into(id) => {
+                let target = self.work_mut(project, id)?;
+                target.awaited.clone_from(&moved);
+                id.clone()
+            }
+            ChatFiling::New(label) => {
+                let id = WorkId::from_title(label.as_str(), 1);
+                self.work.push(Work {
+                    id: id.clone(),
+                    project: project.clone(),
+                    label: label.clone(),
+                    state: WorkState::Open,
+                    waiting: None,
+                    archived: false,
+                    awaited: moved,
+                });
+                id
+            }
+        };
+        for (owner, message) in &mut self.messages {
+            if owner == project && &message.work == unfiled {
+                message.work = into.clone();
+            }
+        }
+        self.work
+            .retain(|work| !(&work.project == project && &work.id == unfiled));
+        Ok(into)
     }
 
     fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
@@ -180,12 +217,29 @@ impl FakeProjectApi {
     fn say_in_project_now(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
+        let work = &if let Some(work) = work {
+            work.clone()
+        } else {
+            state.project(project)?;
+            let id = WorkId::unfiled(at);
+            state.work.push(Work {
+                id: id.clone(),
+                project: project.clone(),
+                label: Title::parse("Not filed yet")
+                    .map_err(|error| ProjectApiError::BadResponse(Fault::new(error)))?,
+                state: WorkState::Open,
+                waiting: None,
+                archived: false,
+                awaited: None,
+            });
+            id
+        };
         let found = state.work_mut(project, work)?;
         if found.state == WorkState::Open {
             found.awaited = Some(Awaited {
@@ -346,9 +400,15 @@ impl FakeProjectApi {
         work: &WorkId,
         plume: &PlumeName,
         text: &Prose,
+        filing: Option<&ChatFiling>,
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
+        held_by(state.work_mut(project, work)?, plume)?;
+        let work = &match filing {
+            Some(filing) => state.file(project, work, filing)?,
+            None => work.clone(),
+        };
         let found = state.work_mut(project, work)?;
         let awaited = held_by(found, plume)?;
         let since = awaited.hold.as_ref().map_or(at, |hold| hold.since);
@@ -389,7 +449,7 @@ impl ProjectApi for FakeProjectApi {
     fn say_in_project(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
@@ -465,8 +525,9 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
         plume: &PlumeName,
         text: &Prose,
+        filing: Option<&ChatFiling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
-        std::future::ready(self.answer_chat_reply_now(project, work, plume, text))
+        std::future::ready(self.answer_chat_reply_now(project, work, plume, text, filing))
     }
 
     fn read_work_brief(

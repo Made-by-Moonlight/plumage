@@ -8,7 +8,7 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::Lease;
 use plumage_kernel::{
-    ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
+    ChatFiling, ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -192,17 +192,20 @@ where
         let request = request.get_ref();
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
-        let on = reader.one("work", WorkId::parse(&request.work));
+        let on = reader.optional("work", &request.work, WorkId::parse);
         let by = reader.one("by", PlumeName::parse(&request.by));
         let said = reader.one("text", Prose::parse(&request.text));
-        let (Some(id), Some(on), Some(by), Some(said)) = (id, on, by, said) else {
+        let (Some(id), Some(by), Some(said)) = (id, by, said) else {
             return Err(invalid(&reader));
         };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
         let filed = SayInProject {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, &on, &by, &said)
+        .run(&id, on.as_ref(), &by, &said)
         .await
         .map_err(|error| status::say_in_project(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {
@@ -366,14 +369,26 @@ where
         let on = reader.one("work", WorkId::parse(&request.work));
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
         let text = reader.one("text", Prose::parse(&request.text));
+        let filing = match &request.file_under {
+            Some(pb::answer_chat_reply_request::FileUnder::Into(into)) => reader
+                .one("into", WorkId::parse(into))
+                .map(ChatFiling::Into),
+            Some(pb::answer_chat_reply_request::FileUnder::NewWork(label)) => reader
+                .one("new_work", Title::parse(label))
+                .map(ChatFiling::New),
+            None => None,
+        };
         let (Some(id), Some(on), Some(plume), Some(text)) = (id, on, plume, text) else {
             return Err(invalid(&reader));
         };
+        if !reader.violations.is_empty() {
+            return Err(invalid(&reader));
+        }
         let filed = AnswerInChat {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&plume, &id, &on, &text)
+        .run(&plume, &id, &on, &text, filing.as_ref())
         .await
         .map_err(|error| status::answer_chat_reply(&error))?;
         Ok(Response::new(pb::AnswerChatReplyResponse {

@@ -2,8 +2,8 @@ use std::future::Future;
 
 use plumage_client_domain::AskedQuestion;
 use plumage_kernel::{
-    ChatMessage, Decision, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose, Question,
-    Title, UnixMillis, Work, WorkId,
+    ChatFiling, ChatMessage, Decision, Fault, FeatureItem, PlumeName, Project, ProjectId, Prose,
+    Question, Title, UnixMillis, Work, WorkId,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -114,10 +114,12 @@ pub trait ProjectApi: Send + Sync {
         archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
+    /// Says something in the project's chat, filed under `work`. Without work, it is kept at once
+    /// under new unfiled work, and the designer files it under the work it is about.
     fn say_in_project(
         &self,
         project: &ProjectId,
-        work: &WorkId,
+        work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
@@ -183,13 +185,15 @@ pub trait ProjectApi: Send + Sync {
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// The designer that holds the work answers in its chat, which clears the mark that the work
-    /// waits for the designer.
+    /// waits for the designer. Unfiled work is first filed as `filing` says, and the answer goes
+    /// there.
     fn answer_chat_reply(
         &self,
         project: &ProjectId,
         work: &WorkId,
         plume: &PlumeName,
         text: &Prose,
+        filing: Option<&ChatFiling>,
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
     /// What a designer needs to answer in one piece of work, without taking it.
