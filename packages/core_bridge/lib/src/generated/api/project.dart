@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `bad`, `failed`, `keeping`, `message_dto`, `project_dto`, `project_id`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `failed`, `message_dto`, `project_dto`, `project_id`, `summaries`, `summary_dto`, `work_dto`, `work_id`
 
 class ChatMessageDto {
   final String work;
@@ -35,41 +35,6 @@ class ChatMessageDto {
           by == other.by &&
           ago == other.ago &&
           text == other.text;
-}
-
-class KeepingDto {
-  final String repo;
-  final String commit;
-  final String plume;
-  final String item;
-  final String model;
-
-  const KeepingDto({
-    required this.repo,
-    required this.commit,
-    required this.plume,
-    required this.item,
-    required this.model,
-  });
-
-  @override
-  int get hashCode =>
-      repo.hashCode ^
-      commit.hashCode ^
-      plume.hashCode ^
-      item.hashCode ^
-      model.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is KeepingDto &&
-          runtimeType == other.runtimeType &&
-          repo == other.repo &&
-          commit == other.commit &&
-          plume == other.plume &&
-          item == other.item &&
-          model == other.model;
 }
 
 class ProjectDto {
@@ -125,6 +90,30 @@ enum ProjectProblem {
   serverUnreachable,
   boardUnavailable,
   serverMisbehaved,
+}
+
+class ProjectSummaryDto {
+  final String id;
+  final String title;
+  final List<WorkDto> open;
+
+  const ProjectSummaryDto({
+    required this.id,
+    required this.title,
+    required this.open,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ title.hashCode ^ open.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ProjectSummaryDto &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          open == other.open;
 }
 
 class WorkDto {

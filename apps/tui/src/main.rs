@@ -536,22 +536,12 @@ enum DesignCommand {
     },
 }
 
-#[derive(Debug, ClapArgs)]
-struct KeepingArgs {
-    #[arg(long, help = "The repo the brain entries of what is kept are about")]
-    repo: RepoName,
-    #[arg(long, help = "The full id of the commit that confirms what is kept")]
-    commit: CommitId,
-    #[arg(long, help = "The item the removal is on behalf of")]
-    item: ItemName,
-    #[arg(long, default_value = "plumage-cli", help = "The model to record")]
-    model: Line,
-    #[arg(long = "as", help = AS_PERSON)]
-    person: Option<PlumeName>,
-}
-
 #[derive(Debug, Subcommand)]
 enum ProjectCommand {
+    #[command(about = "List the projects with their open work and the questions waiting.")]
+    Projects,
+    #[command(about = "Start a project from a title, which gives it its id.")]
+    StartProject { title: String },
     #[command(
         about = "Print a project's open work with the questions waiting, and its chat, whole or \
                  of one piece of work."
@@ -572,21 +562,12 @@ enum ProjectCommand {
     #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
     )]
-    RemoveWork {
-        project: ProjectId,
-        work: WorkId,
-        #[command(flatten)]
-        keeping: KeepingArgs,
-    },
+    RemoveWork { project: ProjectId, work: WorkId },
     #[command(
         about = "Remove a project with its work and chat; its decisions and a summary of it go to \
                  the brain first."
     )]
-    RemoveProject {
-        project: ProjectId,
-        #[command(flatten)]
-        keeping: KeepingArgs,
-    },
+    RemoveProject { project: ProjectId },
 }
 
 #[derive(Debug, Subcommand)]

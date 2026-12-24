@@ -1,9 +1,7 @@
 use plumage_client_app::{
-    BrainAuthor, Keeping, OpenWork, ProjectApi, ProjectApiError, ProjectView, age_label,
+    OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView, age_label,
 };
-use plumage_kernel::{
-    ChatMessage, CommitId, ItemName, Line, PlumeName, ProjectId, Prose, RepoName, WorkId, WorkState,
-};
+use plumage_kernel::{ChatMessage, PlumeName, ProjectId, Prose, Title, WorkId, WorkState};
 
 use super::{BoardClient, runtime};
 
@@ -61,12 +59,10 @@ pub struct ProjectDto {
     pub messages: Vec<ChatMessageDto>,
 }
 
-pub struct KeepingDto {
-    pub repo: String,
-    pub commit: String,
-    pub plume: String,
-    pub item: String,
-    pub model: String,
+pub struct ProjectSummaryDto {
+    pub id: String,
+    pub title: String,
+    pub open: Vec<WorkDto>,
 }
 
 fn work_dto(open: &OpenWork) -> WorkDto {
@@ -119,23 +115,42 @@ fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
     WorkId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
-fn bad<E>(_error: E) -> ProjectFailure {
-    failed(ProjectProblem::BadInput)
+fn summary_dto(listed: &ProjectOpen) -> ProjectSummaryDto {
+    ProjectSummaryDto {
+        id: listed.project.id.to_string(),
+        title: listed.project.title.as_str().to_owned(),
+        open: listed.open.iter().map(work_dto).collect(),
+    }
 }
 
-fn keeping(raw: &KeepingDto) -> Result<Keeping, ProjectFailure> {
-    Ok(Keeping {
-        repo: RepoName::parse(&raw.repo).map_err(bad)?,
-        commit: CommitId::parse(&raw.commit).map_err(bad)?,
-        author: BrainAuthor {
-            plume: PlumeName::parse(&raw.plume).map_err(bad)?,
-            item: ItemName::parse(&raw.item).map_err(bad)?,
-            model: Line::parse(&raw.model).map_err(bad)?,
-        },
-    })
+fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
+    list.projects.iter().map(summary_dto).collect()
 }
 
 impl BoardClient {
+    pub fn list_projects(&self) -> Result<Vec<ProjectSummaryDto>, ProjectFailure> {
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        let list = runtime
+            .block_on(self.api.list_projects())
+            .map_err(|error| api_failure(&error))?;
+        Ok(summaries(&list))
+    }
+
+    pub fn start_project(&self, title: &str) -> Result<ProjectSummaryDto, ProjectFailure> {
+        let title = Title::parse(title).map_err(|_bad| failed(ProjectProblem::BadInput))?;
+        let runtime =
+            runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
+        let started = runtime
+            .block_on(self.api.start_project(&title))
+            .map_err(|error| api_failure(&error))?;
+        Ok(ProjectSummaryDto {
+            id: started.id.to_string(),
+            title: started.title.as_str().to_owned(),
+            open: Vec::new(),
+        })
+    }
+
     pub fn read_project(
         &self,
         project: &str,
@@ -170,33 +185,22 @@ impl BoardClient {
             .map_err(|error| api_failure(&error))
     }
 
-    pub fn remove_work(
-        &self,
-        project: &str,
-        work: &str,
-        keeping_: &KeepingDto,
-    ) -> Result<(), ProjectFailure> {
+    pub fn remove_work(&self, project: &str, work: &str) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
         let work = work_id(work)?;
-        let kept = keeping(keeping_)?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
-            .block_on(self.api.remove_work(&project, &work, &kept))
+            .block_on(self.api.remove_work(&project, &work))
             .map_err(|error| api_failure(&error))
     }
 
-    pub fn remove_project(
-        &self,
-        project: &str,
-        keeping_: &KeepingDto,
-    ) -> Result<(), ProjectFailure> {
+    pub fn remove_project(&self, project: &str) -> Result<(), ProjectFailure> {
         let project = project_id(project)?;
-        let kept = keeping(keeping_)?;
         let runtime =
             runtime().map_err(|_unstartable| failed(ProjectProblem::RuntimeUnavailable))?;
         runtime
-            .block_on(self.api.remove_project(&project, &kept))
+            .block_on(self.api.remove_project(&project))
             .map_err(|error| api_failure(&error))
     }
 }

@@ -1,20 +1,60 @@
-use plumage_backend_domain::EntryKind;
+use plumage_backend_domain::{EntryKind, ItemState, Task};
 use plumage_kernel::{
-    CommitId, EntryDraft, EntryName, Fault, NameError, ProjectId, Prose, RepoName, TextError,
-    ThreadId, WorkId, WorkState,
+    CommitId, EntryDraft, EntryName, Fault, Line, NameError, PlumeName, ProjectId, Prose, RepoName,
+    TextError, ThreadId, WorkId, WorkState,
 };
 
 use crate::{
-    Author, BrainStore, ChatStore, ChatWriteError, Clock, ItemStoreError, ThreadStore, WriteBrain,
-    WriteBrainError,
+    Author, BrainStore, ChatStore, ChatWriteError, Clock, ItemStore, ItemStoreError, ThreadStore,
+    WriteBrain, WriteBrainError,
 };
 
 /// Where and as whom what a removal keeps is written to the brain.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Keeping {
-    pub repo: RepoName,
-    pub commit: CommitId,
-    pub author: Author,
+struct Keeping {
+    repo: RepoName,
+    commit: CommitId,
+    author: Author,
+}
+
+/// The first repo with work on the board, confirmed by the commit of the latest work of it that
+/// was merged, as the person who removes, whose model is not known.
+async fn keeping_of<S: ItemStore>(store: &S) -> Result<Keeping, RemoveProjectError> {
+    let listed = store.list().await.map_err(read_fault)?;
+    let repo = listed
+        .iter()
+        .find_map(|stored| stored.item.brief.repo.clone())
+        .ok_or(RemoveProjectError::NothingMerged)?;
+    let mut latest = None;
+    for stored in &listed {
+        let item = &stored.item;
+        let ItemState::Done(done) = &item.state else {
+            continue;
+        };
+        if item.task != Task::Work || item.brief.repo.as_ref() != Some(&repo) {
+            continue;
+        }
+        if latest.as_ref().is_some_and(|(at, _)| *at >= done.at) {
+            continue;
+        }
+        let detail = store.detail(&item.name).await.map_err(read_fault)?;
+        let commit = detail
+            .and_then(|detail| detail.result)
+            .and_then(|result| result.final_commit);
+        if let Some(commit) = commit {
+            latest = Some((done.at, (item.name.clone(), commit)));
+        }
+    }
+    let (_, (item, commit)) = latest.ok_or(RemoveProjectError::NothingMerged)?;
+    Ok(Keeping {
+        repo,
+        commit,
+        author: Author {
+            plume: PlumeName::for_person(""),
+            item,
+            model: Line::parse("unknown").map_err(RemoveProjectError::Unwordable)?,
+        },
+    })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -27,6 +67,8 @@ pub enum RemoveProjectError {
     Unnameable(#[source] NameError),
     #[error("what the removal keeps cannot be worded for the brain")]
     Unwordable(#[source] TextError),
+    #[error("the board has no merged work of a repo to confirm what the removal keeps")]
+    NothingMerged,
     #[error("the brain refused what the removal keeps; nothing was removed")]
     Brain(#[source] WriteBrainError),
     #[error("the chat is unavailable")]
@@ -42,12 +84,9 @@ pub struct RemoveProject<'a, S, B, C> {
     pub clock: &'a C,
 }
 
-impl<S: ChatStore + ThreadStore, B: BrainStore, C: Clock> RemoveProject<'_, S, B, C> {
-    pub async fn run(
-        &self,
-        project: &ProjectId,
-        keeping: &Keeping,
-    ) -> Result<(), RemoveProjectError> {
+impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveProject<'_, S, B, C> {
+    pub async fn run(&self, project: &ProjectId) -> Result<(), RemoveProjectError> {
+        let keeping = &keeping_of(self.store).await?;
         let found = known_project(self.store, project).await?;
         let work = self.store.project_work(project).await.map_err(read_fault)?;
         let messages = self
@@ -92,13 +131,9 @@ pub struct RemoveWork<'a, S, B, C> {
     pub clock: &'a C,
 }
 
-impl<S: ChatStore + ThreadStore, B: BrainStore, C: Clock> RemoveWork<'_, S, B, C> {
-    pub async fn run(
-        &self,
-        project: &ProjectId,
-        work: &WorkId,
-        keeping: &Keeping,
-    ) -> Result<(), RemoveProjectError> {
+impl<S: ChatStore + ThreadStore + ItemStore, B: BrainStore, C: Clock> RemoveWork<'_, S, B, C> {
+    pub async fn run(&self, project: &ProjectId, work: &WorkId) -> Result<(), RemoveProjectError> {
+        let keeping = &keeping_of(self.store).await?;
         let found = known_project(self.store, project).await?;
         let all = self.store.project_work(project).await.map_err(read_fault)?;
         let Some(removed) = all.into_iter().find(|candidate| &candidate.id == work) else {

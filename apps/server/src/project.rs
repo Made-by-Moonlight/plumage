@@ -1,12 +1,11 @@
 use std::sync::Arc;
 
 use plumage_backend_app::{
-    Author, BrainStore, ChatStore, Clock, ItemStore, Keeping, OpenWork, ProjectView, ReadProject,
-    RemoveProject, RemoveWork, SayInProject, ThreadStore,
+    BrainStore, ChatStore, Clock, ItemStore, ListProjects, OpenWork, ProjectOpen, ProjectView,
+    ReadProject, RemoveProject, RemoveWork, SayInProject, StartProject, ThreadStore,
 };
 use plumage_kernel::{
-    ChatMessage, CommitId, ItemName, Line, PlumeName, Project, ProjectId, Prose, RepoName, Work,
-    WorkId, WorkState,
+    ChatMessage, PlumeName, Project, ProjectId, Prose, Title, Work, WorkId, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -78,23 +77,11 @@ fn view(view: &ProjectView) -> pb::ReadProjectResponse {
     }
 }
 
-fn keeping(reader: &mut Reader, raw: Option<&pb::Keeping>) -> Option<Keeping> {
-    let missing = pb::Keeping::default();
-    let raw = raw.unwrap_or(&missing);
-    let repo = reader.one("keeping.repo", RepoName::parse(&raw.repo));
-    let commit = reader.one("keeping.commit", CommitId::parse(&raw.commit));
-    let plume = reader.one("keeping.plume", PlumeName::parse(&raw.plume));
-    let item = reader.one("keeping.item", ItemName::parse(&raw.item));
-    let model = reader.one("keeping.model", Line::parse(&raw.model));
-    Some(Keeping {
-        repo: repo?,
-        commit: commit?,
-        author: Author {
-            plume: plume?,
-            item: item?,
-            model: model?,
-        },
-    })
+fn project_open(listed: &ProjectOpen) -> pb::ProjectOpen {
+    pb::ProjectOpen {
+        project: Some(project(&listed.project)),
+        open: listed.open.iter().map(open_work).collect(),
+    }
 }
 
 fn invalid(reader: &Reader) -> Status {
@@ -108,6 +95,44 @@ where
     C: Clock + 'static,
     B: BrainStore + 'static,
 {
+    async fn list_projects(
+        &self,
+        _request: Request<pb::ListProjectsRequest>,
+    ) -> Result<Response<pb::ListProjectsResponse>, Status> {
+        let listed = ListProjects {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run()
+        .await
+        .map_err(|error| status::list_projects(&error))?;
+        Ok(Response::new(pb::ListProjectsResponse {
+            now_ms: listed.now.get(),
+            projects: listed.projects.iter().map(project_open).collect(),
+        }))
+    }
+
+    async fn start_project(
+        &self,
+        request: Request<pb::StartProjectRequest>,
+    ) -> Result<Response<pb::StartProjectResponse>, Status> {
+        let mut reader = Reader::default();
+        let title = reader.one("title", Title::parse(&request.get_ref().title));
+        let Some(title) = title else {
+            return Err(invalid(&reader));
+        };
+        let started = StartProject {
+            store: &*self.store,
+            clock: &*self.clock,
+        }
+        .run(&title)
+        .await
+        .map_err(|error| status::start_project(&error))?;
+        Ok(Response::new(pb::StartProjectResponse {
+            project: Some(project(&started)),
+        }))
+    }
+
     async fn read_project(
         &self,
         request: Request<pb::ReadProjectRequest>,
@@ -168,8 +193,7 @@ where
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
         let on = reader.one("work", WorkId::parse(&request.work));
-        let keeping = keeping(&mut reader, request.keeping.as_ref());
-        let (Some(id), Some(on), Some(keeping)) = (id, on, keeping) else {
+        let (Some(id), Some(on)) = (id, on) else {
             return Err(invalid(&reader));
         };
         RemoveWork {
@@ -177,7 +201,7 @@ where
             brain: &*self.brain,
             clock: &*self.clock,
         }
-        .run(&id, &on, &keeping)
+        .run(&id, &on)
         .await
         .map_err(|error| status::remove_project(&error))?;
         Ok(Response::new(pb::RemoveWorkResponse {}))
@@ -190,8 +214,7 @@ where
         let request = request.get_ref();
         let mut reader = Reader::default();
         let id = reader.one("project", ProjectId::parse(&request.project));
-        let keeping = keeping(&mut reader, request.keeping.as_ref());
-        let (Some(id), Some(keeping)) = (id, keeping) else {
+        let Some(id) = id else {
             return Err(invalid(&reader));
         };
         RemoveProject {
@@ -199,7 +222,7 @@ where
             brain: &*self.brain,
             clock: &*self.clock,
         }
-        .run(&id, &keeping)
+        .run(&id)
         .await
         .map_err(|error| status::remove_project(&error))?;
         Ok(Response::new(pb::RemoveProjectResponse {}))
