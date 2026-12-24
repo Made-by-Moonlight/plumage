@@ -14,6 +14,13 @@ Toolchain is pinned in `mise.toml` and `rust-toolchain.toml`; run `mise install`
 
 **You are done when `just check` and `just test` pass.** CI runs `just ci`, nothing else.
 
+## Commits
+
+Semantic: `feat: `, `fix: `, `perf: `, `refactor: `, `test: `, `docs: `, `build: `, `ci: `, `chore: `.
+Merging `feat`, `fix` or `perf` releases a new version by itself, so use them only for what a person
+using Plumage can notice once merged; a part that nothing shows yet is a `refactor`. `!` marks a
+change that breaks something. The version is the last tag; never write one into a file.
+
 ## Where code goes
 
 Two hexagons. Dependencies point inward; `just rules` enforces every edge in `tools/rules.toml`.

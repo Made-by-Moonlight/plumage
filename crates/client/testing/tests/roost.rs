@@ -87,6 +87,7 @@ mod roost {
         FakeStep::Call(AgentCall::Submit {
             summary: prose("Done."),
             verdict: None,
+            commit: None,
         })
     }
 
@@ -556,6 +557,7 @@ mod roost {
         let verdict = FakeStep::Call(AgentCall::Submit {
             summary: prose("Seen it."),
             verdict: Some(Verdict::Pass),
+            commit: None,
         });
         agent([WHOAMI, verdict])
     }
@@ -740,6 +742,7 @@ mod roost {
             let judge = FakeStep::Call(AgentCall::Submit {
                 summary: prose("Seen it."),
                 verdict: Some(verdict),
+                commit: None,
             });
             world.0.harnesses.next_agent(agent([WHOAMI, judge]));
             world.0.harnesses.next_agent(agent([

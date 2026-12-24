@@ -2587,7 +2587,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plumage-backend-app"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-domain",
  "plumage-kernel",
@@ -2596,7 +2596,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-brain-embedder"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "model2vec-rs",
  "plumage-backend-app",
@@ -2610,7 +2610,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-brain-folder"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-backend-domain",
@@ -2623,7 +2623,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-brain-git"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-backend-domain",
@@ -2636,7 +2636,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-brain-s3"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "hmac",
  "plumage-backend-app",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-brain-vectors"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-kernel",
@@ -2662,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-domain"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-kernel",
  "thiserror 2.0.21",
@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-github"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-kernel",
@@ -2682,7 +2682,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-gitlab"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "bytes",
  "http",
@@ -2701,7 +2701,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-linear"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "axum",
  "plumage-backend-app",
@@ -2715,7 +2715,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-postgres"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-backend-domain",
@@ -2729,7 +2729,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-sqlite"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-backend-domain",
@@ -2743,7 +2743,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-backend-testing"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "futures-executor",
  "plumage-backend-app",
@@ -2754,7 +2754,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-acp"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "nix 0.32.0",
  "plumage-client-app",
@@ -2772,7 +2772,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-api"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "plumage-client-domain",
@@ -2786,7 +2786,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-app"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-domain",
  "plumage-kernel",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-bubblewrap"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "tempfile",
@@ -2803,7 +2803,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-control"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "plumage-client-testing",
@@ -2817,7 +2817,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-domain"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-kernel",
  "thiserror 2.0.21",
@@ -2825,7 +2825,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-git"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "nix 0.32.0",
  "plumage-client-app",
@@ -2842,9 +2842,10 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-github"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
+ "plumage-client-domain",
  "plumage-kernel",
  "serde",
  "serde_json",
@@ -2855,7 +2856,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-mcp"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "getrandom 0.4.4",
  "nix 0.32.0",
@@ -2874,7 +2875,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-records"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "plumage-client-testing",
@@ -2887,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-systemd"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-client-app",
  "plumage-kernel",
@@ -2898,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-client-testing"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "futures-executor",
  "insta",
@@ -2910,14 +2911,14 @@ dependencies = [
 
 [[package]]
 name = "plumage-kernel"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "plumage-protocol"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "prost",
  "tonic",
@@ -2927,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-repo"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "proc-macro2",
  "serde",
@@ -2940,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-roost"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "clap",
  "plumage-client-acp",
@@ -2959,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-server"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "clap",
  "insta",
@@ -2985,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-simulation"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-backend-domain",
@@ -3011,7 +3012,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-tray"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "clap",
  "dispatch2",
@@ -3034,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-tui"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "clap",
  "insta",
@@ -3052,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "plumage-worker"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "plumage-backend-app",
  "plumage-kernel",
@@ -3060,7 +3061,7 @@ dependencies = [
 
 [[package]]
 name = "plumage_client_bridge"
-version = "0.7.16"
+version = "0.0.0"
 dependencies = [
  "flutter_rust_bridge",
  "jiff",

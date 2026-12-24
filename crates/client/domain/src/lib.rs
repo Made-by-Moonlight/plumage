@@ -13,6 +13,7 @@ mod guarded;
 mod lineage;
 mod overlap;
 mod question;
+mod semantic;
 
 pub use age::age_label;
 pub use atlas::{Area, AreaGraph, AreaLink, FOCUS_REACH, Focus, Neighbour, PLUME_PRESENT};
@@ -38,3 +39,4 @@ pub use lineage::{
 };
 pub use overlap::{Footprint, Overlap, Weight, overlap};
 pub use question::{AskedQuestion, QuestionsView};
+pub use semantic::{is_semantic, pull_title};

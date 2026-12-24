@@ -9,6 +9,8 @@ pub struct PullRequestSummary {
     pub number: u64,
     pub state: String,
     #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
     pub merged: Option<bool>,
     #[serde(default)]
     pub merged_at: Option<String>,

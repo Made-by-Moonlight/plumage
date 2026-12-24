@@ -366,7 +366,7 @@ async fn submitted_uncommitted_work_is_named_as_submitted_and_not_saved_on_a_sav
     bench.write(&path, "new_file", "from codex");
     bench.write(&path, "build/output", "cache");
 
-    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    let submitted = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
         .await
         .unwrap();
     assert!(!submitted.merge_open);
@@ -468,7 +468,7 @@ async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinis
     let bench = Bench::new();
     let path = bench.prepare("first").await.path;
     bench.write(&path, "draft", "one");
-    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    let commit = Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
         .await
         .unwrap()
         .commit
@@ -490,7 +490,7 @@ async fn work_edited_after_submit_or_packed_while_still_held_is_saved_as_unfinis
     let bench = Bench::new();
     let path = bench.prepare("second").await.path;
     bench.write(&path, "draft", "submitted");
-    Workspaces::save_submitted(&bench.workspaces, &bench.place())
+    Workspaces::save_submitted(&bench.workspaces, &bench.place(), None)
         .await
         .unwrap();
     bench.write(&path, "late", "after submit");

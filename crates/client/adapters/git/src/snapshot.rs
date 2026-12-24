@@ -4,7 +4,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use plumage_client_app::{Leftovers, Reach, SavedKind, SavedWork, Submitted};
-use plumage_kernel::{BranchName, CommitId, PlumeName};
+use plumage_kernel::{BranchName, CommitId, Line, PlumeName};
 
 use crate::command::Git;
 use crate::disk::{self, Lock};
@@ -120,7 +120,7 @@ fn index_lines<'e>(entries: impl Iterator<Item = (&'e Vec<u8>, &'e Entry)>) -> V
 }
 
 impl<'a> Snapshot<'a> {
-    pub async fn submit(&self) -> Result<Submitted, Trouble> {
+    pub async fn submit(&self, subject: Option<&Line>) -> Result<Submitted, Trouble> {
         let tree = self.tree.to_owned();
         let (found, repos) = disk::aside(self.lock, move || {
             Ok((
@@ -155,7 +155,9 @@ impl<'a> Snapshot<'a> {
             });
         }
         let files = self.files(&view, &indexed, &repos).await?;
-        let commit = self.submitted_work(&view, &head, &files.tree).await?;
+        let commit = self
+            .submitted_work(&view, &head, &files.tree, subject)
+            .await?;
         view.offer(&commit).await?;
         self.mirror.receive(&view.dir, self.plume).await?;
         if !self.mirror.is_on_remote(&commit).await? {
@@ -455,6 +457,7 @@ impl<'a> Snapshot<'a> {
         view: &View<'a>,
         head: &CommitId,
         files: &str,
+        subject: Option<&Line>,
     ) -> Result<CommitId, Trouble> {
         let about = view.call(&["show", "--no-patch", "--format=%T %ct", head.as_str()]);
         let about = self.git.run(about).await?;
@@ -468,8 +471,11 @@ impl<'a> Snapshot<'a> {
         let date = format!("@{seconds} +0000");
         let item = &self.held.item;
         let plume = self.plume;
-        let message =
-            format!("Submitted work on {item}\n\nCommitted from the workspace of {plume}.");
+        let subject = match subject {
+            Some(subject) => subject.as_str().to_owned(),
+            None => format!("Submitted work on {item}"),
+        };
+        let message = format!("{subject}\n\nCommitted from the workspace of {plume}.");
         let commit = view
             .call(&["commit-tree", files, "-p", head.as_str(), "-m", &message])
             .dated(&date);

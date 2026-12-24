@@ -1242,6 +1242,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
         &mut self,
         summary: Prose,
         verdict: Option<Verdict>,
+        subject: Option<&Line>,
     ) -> Result<(), SubmitWorkError> {
         let assignment = self.assignment().map_err(|missing| match missing {
             NoItem::Yet => SubmitWorkError::NoItemYet,
@@ -1267,12 +1268,17 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             }
             (Job::Verify { .. }, None) => Err(SubmitWorkError::VerdictMissing),
             (Job::Build { .. }, Some(_)) => Err(SubmitWorkError::VerdictNotYours),
-            (Job::Build { .. }, None) => self.hand_in(item, summary).await,
+            (Job::Build { .. }, None) => self.hand_in(item, summary, subject).await,
         }
     }
 
-    async fn hand_in(&mut self, item: ItemName, summary: Prose) -> Result<(), SubmitWorkError> {
-        let captured = self.workspaces.save_submitted(&self.place()).await;
+    async fn hand_in(
+        &mut self,
+        item: ItemName,
+        summary: Prose,
+        subject: Option<&Line>,
+    ) -> Result<(), SubmitWorkError> {
+        let captured = self.workspaces.save_submitted(&self.place(), subject).await;
         let captured = captured.map_err(SubmitWorkError::FilesNotSaved)?;
         if captured.merge_open {
             return Err(SubmitWorkError::MergeOpen);
