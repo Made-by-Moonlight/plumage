@@ -225,12 +225,7 @@ enum State {
     Idle,
     Starting(String),
     Working(String),
-    Answering {
-        project: String,
-        work: String,
-        #[serde(default)]
-        cut_off: Option<String>,
-    },
+    Answering(String),
     AwaitingCheck(String),
     Checking {
         item: String,
@@ -558,15 +553,7 @@ impl Plume {
                 Doing::Idle => State::Idle,
                 Doing::Starting { item } => State::Starting(item.to_string()),
                 Doing::Working { item } => State::Working(item.to_string()),
-                Doing::Answering {
-                    project,
-                    work,
-                    cut_off,
-                } => State::Answering {
-                    project: project.to_string(),
-                    work: work.to_string(),
-                    cut_off,
-                },
+                Doing::Answering { work } => State::Answering(work.to_string()),
                 Doing::AwaitingCheck { item } => State::AwaitingCheck(item.to_string()),
                 Doing::Checking {
                     item,
@@ -615,14 +602,8 @@ impl Plume {
                 State::Working(item) => Doing::Working {
                     item: parse("item", &item)?,
                 },
-                State::Answering {
-                    project,
-                    work,
-                    cut_off,
-                } => Doing::Answering {
-                    project: parse("project", &project)?,
+                State::Answering(work) => Doing::Answering {
                     work: parse("work", &work)?,
-                    cut_off,
                 },
                 State::AwaitingCheck(item) => Doing::AwaitingCheck {
                     item: parse("item", &item)?,

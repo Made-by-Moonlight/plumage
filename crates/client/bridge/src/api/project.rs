@@ -263,7 +263,7 @@ impl BoardClient {
         let view = runtime
             .block_on(self.api.read_project(&project, only.as_ref(), archived))
             .map_err(|error| api_failure(&error))?;
-        let notice = runtime.block_on(chat_notice(self.roost.as_ref(), &view.project.id));
+        let notice = runtime.block_on(chat_notice(self.roost.as_ref()));
         Ok(project_dto(&view, notice))
     }
 

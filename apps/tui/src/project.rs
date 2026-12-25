@@ -256,7 +256,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
         } => {
             let view = api.read_project(&project, work.as_ref(), archived).await;
             let notice = match &view {
-                Ok(view) => chat_notice(roost, &view.project.id).await,
+                Ok(_) => chat_notice(roost).await,
                 Err(_failed) => None,
             };
             print(view.map(|view| view_text(&view, notice, more)))

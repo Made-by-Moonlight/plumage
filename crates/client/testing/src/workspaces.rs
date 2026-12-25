@@ -653,6 +653,10 @@ impl FakeWorkspaces {
         world.files(tip).get(file).cloned()
     }
 
+    pub fn file_in(&self, folder: &Path, file: &str) -> Option<String> {
+        self.world().checkouts.get(folder)?.get(file).cloned()
+    }
+
     pub fn checkouts(&self) -> usize {
         self.world().checkouts.len()
     }
@@ -1215,22 +1219,49 @@ impl FakeWorkspaces {
     }
 
     fn open_read_now(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
+        self.read_beside_now(order, false)
+            .map(|reading| reading.path)
+    }
+
+    fn read_beside_now(
+        &self,
+        order: &ReadOrder,
+        from_copy: bool,
+    ) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_read");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
+        let freshness = match world.checkout_failures.pop_front() {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) if from_copy => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
-        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
         world.checkouts.insert(path.clone(), files);
-        Ok(path)
+        Ok(Reading { path, freshness })
     }
 
     fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
@@ -1512,6 +1543,13 @@ impl Workspaces for FakeWorkspaces {
         order: &ReadOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
         ready(self.open_read_now(order))
+    }
+
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
+        ready(self.read_beside_now(order, true))
     }
 
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {

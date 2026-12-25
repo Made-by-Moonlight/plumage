@@ -9,9 +9,9 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
-        CommandAccess, Doing, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
-        REMOTE_CUT_OFF, ReadRepoError, RemoteAddress, Reply, RepoSource, Role, Roost, Seat,
-        Standing, WriteReplyError,
+        CommandAccess, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
+        REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
+        Seat, Standing, Workspaces, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
@@ -417,9 +417,11 @@ mod designer {
             text.contains("read_repo") && text.contains("notes (fake-notes)"),
             "{text}"
         );
-        assert_eq!(block_on(session.read_repo(&repo())).unwrap(), folder);
+        let own = block_on(session.read_repo(&repo())).unwrap();
+        assert_eq!((own.path, own.freshness), (folder, Freshness::Latest));
         let read = block_on(session.read_repo(&notes().name)).unwrap();
-        assert!(read.ends_with("notes"), "{read:?}");
+        assert!(read.path.ends_with("notes"), "{read:?}");
+        assert_eq!(read.freshness, Freshness::Latest);
         let billing = RepoName::parse("billing").unwrap();
         assert!(matches!(
             block_on(session.read_repo(&billing)),
@@ -694,21 +696,211 @@ mod designer {
         }
     }
 
+    fn status_after_hours(ports: &FakeRoostPorts) -> Vec<Option<&'static str>> {
+        let clock = ports.clock.clone();
+        let seen = std::cell::RefCell::new(Vec::new());
+        clock.run(async {
+            let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
+            let person = async {
+                for _ in 0..2 {
+                    clock.sleep(HOUR).await;
+                    seen.borrow_mut().push(roost.status().chat_notice());
+                }
+                roost.stop();
+            };
+            both(keep(keepers), person).await;
+        });
+        seen.into_inner()
+    }
+
     #[test]
-    fn a_project_chat_says_so_only_while_its_designer_answers_cut_off_from_the_remote() {
-        let answering = |project: &str, cut_off: Option<&str>| Doing::Answering {
-            project: ProjectId::parse(project).unwrap(),
-            work: WorkId::parse("store").unwrap(),
-            cut_off: cut_off.map(str::to_owned),
-        };
-        let ours = project();
-        assert_eq!(
-            answering(ours.as_str(), Some("locked")).chat_notice(&ours),
-            Some(REMOTE_CUT_OFF)
-        );
-        assert_eq!(answering(ours.as_str(), None).chat_notice(&ours), None);
-        assert_eq!(answering("other", Some("locked")).chat_notice(&ours), None);
-        assert_eq!(Doing::Idle.chat_notice(&ours), None);
+    fn the_chat_keeps_saying_so_after_the_answer_while_the_remote_stays_out_of_reach() {
+        let ports = chat_ports();
+        ports.workspaces.fail_next_checkout(refused_login());
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("From the board."))),
+        ]));
+
+        let seen = status_after_hours(&ports);
+
+        assert_eq!(last_words(&ports), "From the board.");
+        assert_eq!(seen, vec![Some(REMOTE_CUT_OFF); 2]);
         assert!(!REMOTE_CUT_OFF.contains('\n') && REMOTE_CUT_OFF.contains("SSH keys"));
+        assert!(REMOTE_CUT_OFF.contains("held up"));
+    }
+
+    #[test]
+    fn the_chat_stops_saying_so_once_the_remote_answers_again() {
+        let ports = chat_ports();
+        ports.workspaces.fail_next_checkout(refused_login());
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Answered."))),
+        ]));
+        let clock = ports.clock.clone();
+        let seen = std::cell::RefCell::new(Vec::new());
+        clock.run(async {
+            let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
+            let person = async {
+                clock.sleep(HOUR).await;
+                seen.borrow_mut().push(roost.status().chat_notice());
+                said(&ports, "tui");
+                clock.sleep(HOUR).await;
+                seen.borrow_mut().push(roost.status().chat_notice());
+                roost.stop();
+            };
+            both(keep(keepers), person).await;
+        });
+        assert_eq!(seen.into_inner(), vec![Some(REMOTE_CUT_OFF), None]);
+    }
+
+    #[test]
+    fn a_designer_reads_another_repo_from_its_last_copy_and_is_told_it_may_be_behind() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let workspaces = FakeWorkspaces::new();
+        workspaces
+            .push_from_elsewhere(&notes().name, DEFAULT_BRANCH, "plan", "old notes")
+            .unwrap();
+        workspaces.take_copy_of(&notes().name);
+        workspaces
+            .push_from_elsewhere(&notes().name, DEFAULT_BRANCH, "plan", "new notes")
+            .unwrap();
+        workspaces.fail_next_checkout(refused_login());
+        let seat = Seat {
+            repos: vec![source(), notes()],
+            ..seat()
+        };
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            workspaces.clone(),
+            seat,
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+
+        let read = block_on(session.read_repo(&notes().name)).unwrap();
+        assert!(
+            matches!(read.freshness, Freshness::Behind { .. }),
+            "{read:?}"
+        );
+        assert_eq!(
+            workspaces.file_in(&read.path, "plan").as_deref(),
+            Some("old notes")
+        );
+        workspaces.fail_next_checkout(refused_login());
+        let AgentAnswer { text, failed, .. } =
+            block_on(session.answer(AgentCall::ReadRepo(notes().name)));
+        assert!(!failed && text.contains("may be behind"), "{text}");
+    }
+
+    #[test]
+    fn a_designer_reading_a_repo_with_no_copy_finds_it_empty_and_is_told() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let workspaces = FakeWorkspaces::new();
+        workspaces
+            .push_from_elsewhere(&notes().name, DEFAULT_BRANCH, "plan", "notes")
+            .unwrap();
+        workspaces.fail_next_checkout(refused_login());
+        let seat = Seat {
+            repos: vec![source(), notes()],
+            ..seat()
+        };
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            workspaces.clone(),
+            seat,
+            "/checks/owl/plumage".into(),
+            brief,
+        );
+
+        let read = block_on(session.read_repo(&notes().name)).unwrap();
+        assert!(
+            matches!(read.freshness, Freshness::Missing { .. }),
+            "{read:?}"
+        );
+        assert_eq!(workspaces.file_in(&read.path, "plan"), None);
+    }
+
+    #[test]
+    fn a_designer_reading_its_own_repo_is_told_when_it_may_be_behind() {
+        let ports = chat_ports();
+        said(&ports, "store");
+        let brief = block_on(ports.projects.take_chat_reply(&designer()))
+            .unwrap()
+            .unwrap();
+        let mut session = AgentSession::chatting(
+            ports.board.clone(),
+            FakeWorkspaces::new(),
+            seat(),
+            "/checks/owl/plumage".into(),
+            brief,
+        )
+        .reading(Freshness::Behind {
+            why: "locked".to_owned(),
+        });
+        let AgentAnswer { text, failed, .. } =
+            block_on(session.answer(AgentCall::ReadRepo(repo())));
+        assert!(!failed && text.contains("may be behind"), "{text}");
+        assert!(!text.contains("at its latest default branch"), "{text}");
+    }
+
+    #[test]
+    fn the_folder_a_designer_reads_holds_the_last_copy_and_not_the_newer_remote() {
+        let world = FakeWorkspaces::new();
+        world
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "old")
+            .unwrap();
+        world.take_copy_of(&repo());
+        world
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "new")
+            .unwrap();
+        let order = ReadingOrder {
+            plume: owl(),
+            repo: source(),
+        };
+
+        world.fail_next_checkout(refused_login());
+        let behind = block_on(Workspaces::open_reading(&world, &order)).unwrap();
+        assert!(matches!(behind.freshness, Freshness::Behind { .. }));
+        assert_eq!(
+            world.file_in(&behind.path, "readme").as_deref(),
+            Some("old")
+        );
+
+        let latest = block_on(Workspaces::open_reading(&world, &order)).unwrap();
+        assert_eq!(latest.freshness, Freshness::Latest);
+        assert_eq!(
+            world.file_in(&latest.path, "readme").as_deref(),
+            Some("new")
+        );
+    }
+
+    #[test]
+    fn with_no_copy_the_folder_a_designer_reads_is_empty() {
+        let world = FakeWorkspaces::new();
+        world
+            .push_from_elsewhere(&repo(), DEFAULT_BRANCH, "readme", "new")
+            .unwrap();
+        world.fail_next_checkout(refused_login());
+        let order = ReadingOrder {
+            plume: owl(),
+            repo: source(),
+        };
+
+        let missing = block_on(Workspaces::open_reading(&world, &order)).unwrap();
+
+        assert!(matches!(missing.freshness, Freshness::Missing { .. }));
+        assert_eq!(world.file_in(&missing.path, "readme"), None);
     }
 }

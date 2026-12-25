@@ -22,7 +22,7 @@ use crate::check::last_of;
 use crate::full_reason;
 use crate::{
     BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Freshness,
-    Leftovers, Needed, ProgressNote, Reply, SavedKind, StatusSaid, Workspaces,
+    Leftovers, Needed, ProgressNote, Reading, Reply, SavedKind, StatusSaid, Workspaces,
 };
 
 const MOST_NOTES: usize = 20;
@@ -199,7 +199,7 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         match call {
             AgentCall::Whoami => AgentAnswer::done(introduce(&self.chat_whoami())),
             AgentCall::ReadRepo(repo) => match self.read_repo(&repo).await {
-                Ok(folder) => AgentAnswer::done(repo_read(&repo, &folder)),
+                Ok(reading) => AgentAnswer::done(repo_read(&repo, &reading)),
                 Err(error) => AgentAnswer::failed(repo_unread(&error)),
             },
             AgentCall::Reply(reply) => match self.answer_in_chat(&reply) {
@@ -616,12 +616,25 @@ fn introduce(whoami: &Whoami) -> String {
     }
 }
 
-fn repo_read(repo: &RepoName, folder: &std::path::Path) -> String {
-    format!(
-        "{repo} is checked out at {}, at its latest default branch. Read it there; nothing you \
-         change in it is kept.",
-        folder.display()
-    )
+fn repo_read(repo: &RepoName, reading: &Reading) -> String {
+    let folder = reading.path.display();
+    match &reading.freshness {
+        Freshness::Latest => format!(
+            "{repo} is checked out at {folder}, at its latest default branch. Read it there; \
+             nothing you change in it is kept."
+        ),
+        Freshness::Behind { why } => format!(
+            "{repo} is at {folder}, as the last copy this machine has of its default branch, which \
+             may be behind: the remote could not be reached ({why}). Read it there, and say so in \
+             your answer when what you read may have changed since; nothing you change in it is \
+             kept."
+        ),
+        Freshness::Missing { why } => format!(
+            "{repo} could not be read: the remote could not be reached ({why}) and this machine \
+             has no copy of it, so {folder} is empty. Say in your answer that you could not read \
+             the code."
+        ),
+    }
 }
 
 fn repo_unread(error: &ReadRepoError) -> String {

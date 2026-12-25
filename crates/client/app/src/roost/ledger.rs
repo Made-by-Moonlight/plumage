@@ -4,7 +4,8 @@ use super::signal::Asks;
 use super::trouble::Trouble;
 use crate::{
     Doing, HarnessEvent, Harnesses as _, KnownProcess, PlumeRecord, PlumeRecords as _, PlumeStatus,
-    RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness, Transcript,
+    REMOTE_CUT_OFF, RoostPorts, SaveRecordError, SessionMarker, SessionTrace, SessionWitness,
+    Transcript,
 };
 
 const MOST_NOTICES: usize = 20;
@@ -15,6 +16,7 @@ pub struct Ledger<P> {
     ports: Arc<P>,
     record: Mutex<PlumeRecord>,
     doing: Mutex<Doing>,
+    cut_off: Mutex<bool>,
     transcript: Mutex<Transcript>,
     pub asks: Asks,
 }
@@ -29,6 +31,7 @@ impl<P: RoostPorts> Ledger<P> {
             ports,
             record: Mutex::new(record),
             doing: Mutex::new(Doing::LookingForWork),
+            cut_off: Mutex::new(false),
             transcript: Mutex::default(),
             asks: Asks::default(),
         }
@@ -55,6 +58,10 @@ impl<P: RoostPorts> Ledger<P> {
         *lock(&self.doing) = doing;
     }
 
+    pub fn cut_off(&self, cut_off: bool) {
+        *lock(&self.cut_off) = cut_off;
+    }
+
     pub fn hear(&self, event: &HarnessEvent) {
         lock(&self.transcript).hear(event);
     }
@@ -73,13 +80,17 @@ impl<P: RoostPorts> Ledger<P> {
             (doing @ Doing::Removing { .. }, _) | (doing, None) => doing,
             (_, Some(_)) => Doing::Removing { waiting: None },
         };
+        let mut notices = record.notices;
+        if *lock(&self.cut_off) {
+            notices.push(REMOTE_CUT_OFF.to_owned());
+        }
         PlumeStatus {
             plume: record.setup.plume,
             harness: record.setup.harness,
             repo: record.duty.holding().map(|(_, repo)| repo.clone()),
             doing,
             identity: None,
-            notices: record.notices,
+            notices,
         }
     }
 

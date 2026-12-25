@@ -713,6 +713,14 @@ pub trait Workspaces: Send + Sync {
         order: &ReadOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
 
+    /// Makes the same folder as [`open_read`](Self::open_read) for a designer's agent. When the
+    /// remote cannot be reached it holds the last copy of the default branch, or is empty if
+    /// there never was one, and says so in [`Reading::freshness`].
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
+
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
     /// was written there. It is fine if there are none.
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send;

@@ -150,13 +150,9 @@ impl<P: RoostPorts> Keeper<P> {
             }),
         };
         let ledger = Arc::clone(&self.ledger);
+        ledger.cut_off(freshness != Freshness::Latest);
         ledger.show(Doing::Answering {
-            project: brief.project.id.clone(),
             work: brief.work.id.clone(),
-            cut_off: match freshness {
-                Freshness::Latest => None,
-                Freshness::Behind { why } | Freshness::Missing { why } => Some(why),
-            },
         });
         let started_at = self.ports.clock().now();
         let running = match self.launch(&launch).await {
