@@ -296,6 +296,78 @@ mod sqlite {
     }
 
     #[tokio::test]
+    async fn only_work_held_for_overlap_alone_is_released_by_the_held_back_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}", dir.path().join("board.db").display());
+        let pool = SqlitePool::connect(&format!("{url}?mode=rwc"))
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(33, &pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO items (name, title, tags, added_at, state, revision, needs_person, given_up_by) \
+             VALUES ('overlap-only', 'A', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('failed-checks', 'B', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('mixed', 'C', '', 5, 'open', 1, 1, 'barn@600 owl@500'), \
+             ('asked', 'D', '', 5, 'open', 1, 1, 'barn@600')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO questions (id, item) VALUES ('q1', 'asked')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let overlap =
+            "Gave this item back, because it changes most of the same files as work in progress: x";
+        let failed = "Gave this item back: checks failed 3 times";
+        for (revision, (item, plume, done)) in [
+            ("overlap-only", "barn", overlap),
+            ("overlap-only", "owl", overlap),
+            ("failed-checks", "barn", failed),
+            ("failed-checks", "owl", failed),
+            ("mixed", "barn", overlap),
+            ("mixed", "owl", overlap),
+            ("mixed", "owl", failed),
+            ("asked", "barn", overlap),
+        ]
+        .into_iter()
+        .zip(1_i64..)
+        .map(|(row, revision)| (revision, row))
+        {
+            sqlx::query(
+                "INSERT INTO item_progress (item, revision, plume, logged_at, done) \
+                 VALUES (?, ?, ?, 1, ?)",
+            )
+            .bind(item)
+            .bind(revision)
+            .bind(plume)
+            .bind(done)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+        let rows: Vec<(String, i64)> =
+            sqlx::query_as("SELECT name, needs_person FROM items ORDER BY name")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("asked".to_owned(), 1),
+                ("failed-checks".to_owned(), 1),
+                ("mixed".to_owned(), 1),
+                ("overlap-only".to_owned(), 0),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn items_stored_before_levels_read_as_standard() {
         let dir = tempfile::tempdir().unwrap();
         let url = format!("sqlite://{}", dir.path().join("board.db").display());

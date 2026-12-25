@@ -245,7 +245,7 @@ impl Item {
     }
 
     pub fn is_allowed(&self) -> bool {
-        !self.needs_person && self.given_up_by.is_empty()
+        !self.needs_person && self.given_up_by.is_empty() && self.held_back_by.is_empty()
     }
 
     pub fn claim(
@@ -884,6 +884,8 @@ mod tests {
             ]
             .into()
         );
+        assert!(!item.is_allowed());
         assert!(item.allowed().held_back_by.is_empty());
+        assert!(item.allowed().is_allowed());
     }
 }
