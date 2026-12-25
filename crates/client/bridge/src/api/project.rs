@@ -1,5 +1,6 @@
 use plumage_client_app::{
     Archival, OpenWork, ProjectApi, ProjectApiError, ProjectList, ProjectOpen, ProjectView,
+    chat_notice,
 };
 use plumage_kernel::{
     ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
@@ -104,6 +105,7 @@ pub struct ProjectDto {
     pub title: String,
     pub open: Vec<WorkDto>,
     pub messages: Vec<ChatMessageDto>,
+    pub notice: Option<String>,
 }
 
 pub struct ProjectSummaryDto {
@@ -202,7 +204,7 @@ fn message_dto(index: usize, message: &ChatMessage, view: &ProjectView) -> ChatM
     }
 }
 
-fn project_dto(view: &ProjectView) -> ProjectDto {
+fn project_dto(view: &ProjectView, notice: Option<&str>) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
@@ -217,6 +219,7 @@ fn project_dto(view: &ProjectView) -> ProjectDto {
             .enumerate()
             .map(|(index, message)| message_dto(index, message, view))
             .collect(),
+        notice: notice.map(str::to_owned),
     }
 }
 
@@ -284,7 +287,8 @@ impl BoardClient {
         let view = runtime
             .block_on(self.api.read_project(&project, only.as_ref(), archived))
             .map_err(|error| api_failure(&error))?;
-        Ok(project_dto(&view))
+        let notice = runtime.block_on(chat_notice(self.roost.as_ref()));
+        Ok(project_dto(&view, notice))
     }
 
     pub fn say_in_project(
