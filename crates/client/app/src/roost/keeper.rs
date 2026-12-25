@@ -927,6 +927,7 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds,
             identity: self.identity()?,
+            command: None,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });

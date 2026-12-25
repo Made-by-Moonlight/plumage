@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use plumage_client_app::{GitIdentity, HarnessDefinition, InstructionChannel, Pace, RoostPorts};
+use plumage_client_app::{
+    GitIdentity, HarnessDefinition, InstructionChannel, Pace, PlumageCommand, RoostPorts,
+};
 
 use crate::{
     FakeBoardApi, FakeChecks, FakeClock, FakeDoor, FakeForge, FakeHarnesses, FakeProjectApi,
@@ -22,6 +24,7 @@ pub struct FakeRoostPorts {
     pub records: FakeRecords,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
+    pub command: Option<PlumageCommand>,
 }
 
 impl Default for FakeRoostPorts {
@@ -44,6 +47,7 @@ impl Default for FakeRoostPorts {
                 .map(harness_named)
                 .to_vec(),
             pace: Pace::default(),
+            command: None,
             clock,
             workspaces,
             door,
@@ -121,5 +125,9 @@ impl RoostPorts for FakeRoostPorts {
 
     fn pace(&self) -> &Pace {
         &self.pace
+    }
+
+    fn command(&self) -> Option<&PlumageCommand> {
+        self.command.as_ref()
     }
 }

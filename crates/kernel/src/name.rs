@@ -358,6 +358,18 @@ impl PlumeName {
             .collect();
         Self::parse(name.trim_end_matches('-')).unwrap_or_else(|_unusable| Self("person".into()))
     }
+
+    /// What a plume that acts on a person's request goes by, such as `kite-for-tawny`: its own name
+    /// first, so the change is never taken for the person's own. The person's name is cut short
+    /// to fit.
+    #[must_use]
+    pub fn acting_for(&self, person: &Self) -> Self {
+        let own = format!("{}-for-", self.0);
+        let room = MAX_NAME_LEN.saturating_sub(own.len());
+        let person: String = person.0.chars().take(room).collect();
+        let joined = format!("{own}{}", person.trim_end_matches('-'));
+        Self::parse(joined.trim_end_matches('-')).unwrap_or_else(|_too_long| self.clone())
+    }
 }
 
 #[cfg(test)]
@@ -447,6 +459,18 @@ mod tests {
         let first = QuestionId::of(&ItemName::parse("token-rotation").unwrap(), 1);
         assert_eq!(first.to_string(), "token-rotation-q1");
         assert_eq!(QuestionId::parse(""), Err(NameError::Empty));
+    }
+
+    #[test]
+    fn a_plume_acting_for_a_person_goes_by_both_names_with_its_own_first() {
+        let kite = PlumeName::parse("kite").unwrap();
+        let tawny = PlumeName::parse("tawny").unwrap();
+        assert_eq!(kite.acting_for(&tawny).as_str(), "kite-for-tawny");
+        let long = PlumeName::parse(&"a".repeat(64)).unwrap();
+        let acting = kite.acting_for(&long);
+        assert!(acting.as_str().starts_with("kite-for-a"));
+        assert_eq!(acting.as_str().len(), 64);
+        assert_eq!(long.acting_for(&tawny), long);
     }
 
     #[test]
