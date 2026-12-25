@@ -45,10 +45,23 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
-    #[arg(long, env = DESIGNER_VARIABLE, global = true, hide = true)]
-    designer: Option<PlumeName>,
-    #[arg(long, env = ASKED_BY_VARIABLE, global = true, hide = true, requires = "designer")]
-    asked_by: Option<PlumeName>,
+    #[arg(
+        long = "acting-designer",
+        id = "acting_designer",
+        env = DESIGNER_VARIABLE,
+        global = true,
+        hide = true
+    )]
+    acting_designer: Option<PlumeName>,
+    #[arg(
+        long = "acting-for",
+        id = "acting_for",
+        env = ASKED_BY_VARIABLE,
+        global = true,
+        hide = true,
+        requires = "acting_designer"
+    )]
+    acting_for: Option<PlumeName>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -690,10 +703,10 @@ fn main() -> ExitCode {
 }
 
 fn start(mut args: Args) -> Result<ExitCode, StartError> {
-    if let (Some(plume), Some(command)) = (args.designer.take(), args.command.as_mut()) {
+    if let (Some(plume), Some(command)) = (args.acting_designer.take(), args.command.as_mut()) {
         let designer = Designer {
             plume,
-            asked_by: args.asked_by.take(),
+            asked_by: args.acting_for.take(),
         };
         if let Err(refusal) = designer.prepare(command) {
             eprintln!("plumage: {refusal}");
