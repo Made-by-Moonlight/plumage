@@ -47,12 +47,11 @@ pub struct ChatMessage {
     pub text: Prose,
 }
 
-/// Where the designer files a message that a person wrote without naming work.
+/// What the designer does with a thread a person started in the project's main chat: it gives it
+/// a title. It never moves a message to another thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatFiling {
-    /// Under open work of the project that it is about.
-    Into(WorkId),
-    /// Under new work with this label, named from it.
+    /// The thread is titled with this label.
     New(Title),
 }
 

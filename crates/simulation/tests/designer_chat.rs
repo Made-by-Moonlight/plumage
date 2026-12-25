@@ -311,54 +311,55 @@ mod designer_chat {
     }
 
     #[tokio::test]
-    async fn a_message_naming_no_work_is_filed_under_the_open_work_it_is_about() {
+    async fn each_message_naming_no_work_starts_its_own_thread_that_the_designer_only_titles() {
         let api = served().await;
-        let said = api
+        let first = api
             .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"))
             .await
             .unwrap();
+        let second = api
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"))
+            .await
+            .unwrap();
+        assert_ne!(first.work, second.work);
         let brief = api
             .take_chat_reply(&designer("kite"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(brief.work.id, said.work);
-        assert!(matches!(
-            api.answer_chat_reply(
-                &project(),
-                &said.work,
-                &plume("kite"),
-                &prose("x"),
-                Some(&ChatFiling::Into(work("nowhere"))),
-                &Proposing::default(),
-            )
-            .await,
-            Err(ProjectApiError::UnknownWork)
-        ));
+        assert_eq!(brief.work.id, first.work);
         let answered = api
             .answer_chat_reply(
                 &project(),
-                &said.work,
+                &first.work,
                 &plume("kite"),
                 &prose("Soon."),
-                Some(&ChatFiling::Into(work("tui"))),
+                Some(&ChatFiling::New(Title::parse("Tui talk").unwrap())),
                 &Proposing::default(),
             )
             .await
             .unwrap();
-        assert_eq!(answered.work, work("tui"));
-        let tui = api
-            .read_project(&project(), Some(&work("tui")), false)
+        assert_eq!(answered.work, work("tui-talk"));
+        let thread = api
+            .read_project(&project(), Some(&work("tui-talk")), false)
             .await
             .unwrap();
-        let texts: Vec<&str> = tui
+        let texts: Vec<&str> = thread
             .messages
             .iter()
             .map(|message| message.text.as_str())
             .collect();
         assert_eq!(texts, ["And the tui?", "Soon."]);
-        let ids: Vec<&str> = tui.open.iter().map(|open| open.work.id.as_str()).collect();
-        assert_eq!(ids, ["store", "tui"]);
+        let other = api
+            .read_project(&project(), Some(&second.work), false)
+            .await
+            .unwrap();
+        let texts: Vec<&str> = other
+            .messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect();
+        assert_eq!(texts, ["And the gui?"]);
     }
 
     fn proposing(repo: Option<&str>) -> Proposing {

@@ -48,26 +48,17 @@ impl State {
         filing: &ChatFiling,
     ) -> Result<WorkId, ProjectApiError> {
         let moved = self.work_mut(project, unfiled)?.awaited.clone();
-        let into = match filing {
-            ChatFiling::Into(id) => {
-                let target = self.work_mut(project, id)?;
-                target.awaited.clone_from(&moved);
-                id.clone()
-            }
-            ChatFiling::New(label) => {
-                let id = WorkId::from_title(label.as_str(), 1);
-                self.work.push(Work {
-                    id: id.clone(),
-                    project: project.clone(),
-                    label: label.clone(),
-                    state: WorkState::Open,
-                    waiting: None,
-                    archived: false,
-                    awaited: moved,
-                });
-                id
-            }
-        };
+        let ChatFiling::New(label) = filing;
+        let into = WorkId::from_title(label.as_str(), 1);
+        self.work.push(Work {
+            id: into.clone(),
+            project: project.clone(),
+            label: label.clone(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: moved,
+        });
         for (owner, message) in &mut self.messages {
             if owner == project && &message.work == unfiled {
                 message.work = into.clone();
