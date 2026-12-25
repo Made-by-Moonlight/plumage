@@ -1,6 +1,8 @@
 use std::future::Future;
 
-use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
+use plumage_kernel::{
+    CheckCommand, Fault, ItemName, PlumeName, ProjectId, RepoName, UnixMillis, WorkId,
+};
 
 use crate::{
     ChosenIdentity, GitIdentity, HarnessMissing, PlumeSetup, RepoSource, Toolchain, Transcript,
@@ -23,7 +25,10 @@ pub enum Doing {
     },
     /// A designer plume answers in the chat of one piece of work.
     Answering {
+        project: ProjectId,
         work: WorkId,
+        /// Why the remote could not be reached, when what the designer reads is not the latest.
+        cut_off: Option<String>,
     },
     /// Its work is submitted, and is made ready to be checked or reported on.
     AwaitingCheck {
@@ -64,7 +69,37 @@ pub enum Doing {
     Stopped,
 }
 
+/// What the chat of a project says while its designer cannot reach the remote.
+pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so the designer answers from the last \
+     copy it has; unlocking your SSH keys may be needed.";
+
 impl Doing {
+    /// The line for a project's chat, while this is a designer answering there without the
+    /// remote.
+    pub fn chat_notice(&self, project: &ProjectId) -> Option<&'static str> {
+        match self {
+            Self::Answering {
+                project: answering,
+                cut_off: Some(_),
+                ..
+            } if answering == project => Some(REMOTE_CUT_OFF),
+            Self::Answering { .. }
+            | Self::ClearingUp
+            | Self::LookingForWork
+            | Self::Idle
+            | Self::Starting { .. }
+            | Self::Working { .. }
+            | Self::AwaitingCheck { .. }
+            | Self::Checking { .. }
+            | Self::Paused { .. }
+            | Self::WaitingForUpdate
+            | Self::Held { .. }
+            | Self::Faulty { .. }
+            | Self::Removing { .. }
+            | Self::Stopped => None,
+        }
+    }
+
     /// For a person, in one line.
     pub fn words(&self, now: UnixMillis) -> String {
         match self {
@@ -73,7 +108,16 @@ impl Doing {
             Self::Idle => "idle, nothing on the board is for it".to_owned(),
             Self::Starting { item } => format!("starting on {item}"),
             Self::Working { item } => format!("working on {item}"),
-            Self::Answering { work } => format!("answering in the chat of {work}"),
+            Self::Answering {
+                work,
+                cut_off: None,
+                ..
+            } => format!("answering in the chat of {work}"),
+            Self::Answering {
+                work,
+                cut_off: Some(why),
+                ..
+            } => format!("answering in the chat of {work} without the latest repos: {why}"),
             Self::AwaitingCheck { item } => format!("waiting for {item} to be checked"),
             Self::Checking {
                 item,
@@ -183,6 +227,29 @@ pub struct PlumeStatus {
     pub identity: Option<ChosenIdentity>,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
+}
+
+impl RoostStatus {
+    /// The line for a project's chat, while one of this machine's designers answers there without
+    /// the remote.
+    pub fn chat_notice(&self, project: &ProjectId) -> Option<&'static str> {
+        self.plumes
+            .iter()
+            .find_map(|plume| plume.doing.chat_notice(project))
+    }
+}
+
+/// The line for a project's chat from this machine's roost, if there is one to ask. A roost that
+/// does not answer has no line: the chat does not depend on it.
+pub async fn chat_notice<R: RoostControl>(
+    roost: Option<&R>,
+    project: &ProjectId,
+) -> Option<&'static str> {
+    let roost = roost?;
+    match roost.status().await {
+        Ok(status) => status.chat_notice(project),
+        Err(_unreachable) => None,
+    }
 }
 
 /// This machine's roost, for a person to look at.

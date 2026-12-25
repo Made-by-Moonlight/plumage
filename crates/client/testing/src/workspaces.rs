@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
+    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
+    Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -29,6 +29,7 @@ struct Commit {
 struct Repo {
     remote: BTreeMap<String, CommitId>,
     fetched: HashSet<CommitId>,
+    copied_tip: Option<CommitId>,
     saved: BTreeMap<BranchName, CommitId>,
     submitted: HashSet<CommitId>,
 }
@@ -163,11 +164,16 @@ impl World {
             .flat_map(|repo| repo.remote.values().cloned())
             .collect();
         let all: Vec<CommitId> = tips.iter().flat_map(|tip| self.history(tip)).collect();
-        self.repos
-            .entry(repo.clone())
-            .or_default()
-            .fetched
-            .extend(all);
+        let copied_tip = self
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let known = self.repos.entry(repo.clone()).or_default();
+        known.fetched.extend(all);
+        if copied_tip.is_some() {
+            known.copied_tip = copied_tip;
+        }
     }
 
     fn knows(&self, repo: &RepoName, commit: &CommitId) -> bool {
@@ -580,6 +586,10 @@ impl FakeWorkspaces {
 
     pub fn fail_next_review(&self, error: ReviewError) {
         self.world().review_failures.push_back(error);
+    }
+
+    pub fn take_copy_of(&self, repo: &RepoName) {
+        self.world().fetch(repo);
     }
 
     pub fn fail_next_checkout(&self, error: CheckoutError) {
@@ -1167,23 +1177,41 @@ impl FakeWorkspaces {
         Ok(path)
     }
 
-    fn open_reading_now(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    fn open_reading_now(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_reading");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = checks_of(&order.plume, repo);
+        let freshness = match world.checkout_failures.pop_front() {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
-        let path = checks_of(&order.plume, repo);
         world.checkouts.insert(path.clone(), files);
-        Ok(path)
+        Ok(Reading { path, freshness })
     }
 
     fn open_read_now(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
@@ -1475,7 +1503,7 @@ impl Workspaces for FakeWorkspaces {
     fn open_reading(
         &self,
         order: &ReadingOrder,
-    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
         ready(self.open_reading_now(order))
     }
 

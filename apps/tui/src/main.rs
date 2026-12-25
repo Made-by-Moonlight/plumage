@@ -719,7 +719,11 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
         Some(Command::Board(command)) => Some(command),
         Some(Command::Project(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(project::run(&api, command)));
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(project::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

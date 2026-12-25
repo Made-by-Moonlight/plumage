@@ -270,7 +270,9 @@ mod top_bar {
             why: "its agent never called `whoami`".to_owned(),
         };
         let answering = Doing::Answering {
+            project: "plumage".parse().unwrap(),
             work: "the-tray-menu".parse().unwrap(),
+            cut_off: None,
         };
         let starting = Doing::Starting { item: item() };
         let awaiting = Doing::AwaitingCheck { item: item() };

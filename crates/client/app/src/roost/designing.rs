@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
@@ -9,8 +8,9 @@ use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
-    HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
-    RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief, Workspaces as _, full_reason,
+    Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
+    ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
+    Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -56,7 +56,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let opened = self.ports.workspaces().open_reading(&order).await;
         let replied = match opened {
-            Ok(folder) => self.write_reply(&brief, folder, repo).await,
+            Ok(reading) => self.write_reply(&brief, reading, repo).await,
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
@@ -101,9 +101,13 @@ impl<P: RoostPorts> Keeper<P> {
     async fn write_reply(
         &mut self,
         brief: &WorkBrief,
-        folder: PathBuf,
+        reading: Reading,
         repo: RepoSource,
     ) -> Result<Rest, Trouble> {
+        let Reading {
+            path: folder,
+            freshness,
+        } = reading;
         let setup = self.ledger.record().setup;
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
@@ -124,7 +128,8 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =
-            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone());
+            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
+                .reading(freshness.clone());
         let admitted = self.ports.door().admit(session)?;
         let launch = SessionLaunch {
             harness: harness.clone(),
@@ -146,7 +151,12 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Answering {
+            project: brief.project.id.clone(),
             work: brief.work.id.clone(),
+            cut_off: match freshness {
+                Freshness::Latest => None,
+                Freshness::Behind { why } | Freshness::Missing { why } => Some(why),
+            },
         });
         let started_at = self.ports.clock().now();
         let running = match self.launch(&launch).await {

@@ -49,7 +49,14 @@ mod socket {
             Doing::Starting { item: item() },
             Doing::Working { item: item() },
             Doing::Answering {
+                project: "plumage".parse().unwrap(),
                 work: "tokens".parse().unwrap(),
+                cut_off: None,
+            },
+            Doing::Answering {
+                project: "plumage".parse().unwrap(),
+                work: "tokens".parse().unwrap(),
+                cut_off: Some("locked".to_owned()),
             },
             Doing::AwaitingCheck { item: item() },
             Doing::Checking {
@@ -465,6 +472,6 @@ mod socket {
             assert!(answer.contains("makes no sense"), "{answer}");
         }
         drop(UnixStream::connect(&path).await.unwrap());
-        assert_eq!(socket.status().await.unwrap().plumes.len(), 16);
+        assert_eq!(socket.status().await.unwrap().plumes.len(), 17);
     }
 }

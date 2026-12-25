@@ -8,9 +8,10 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, Clock as _, CommandAccess,
-        Keeper, PlumageCommand, PlumeSetup, ProjectApi as _, ReadRepoError, RemoteAddress, Reply,
-        RepoSource, Role, Roost, Seat, Standing, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
+        CommandAccess, Doing, Freshness, Keeper, PlumageCommand, PlumeSetup, ProjectApi as _,
+        REMOTE_CUT_OFF, ReadRepoError, RemoteAddress, Reply, RepoSource, Role, Roost, Seat,
+        Standing, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
@@ -606,5 +607,108 @@ mod designer {
             filed.answer_in_chat(&filed_reply("Sure.", tui)),
             Err(WriteReplyError::Filed)
         ));
+    }
+
+    fn refused_login() -> CheckoutError {
+        CheckoutError::RemoteUnreachable("Permission denied (publickey).".to_owned())
+    }
+
+    fn last_words(ports: &FakeRoostPorts) -> String {
+        let brief = block_on(
+            ports
+                .projects
+                .read_work_brief(&project(), &WorkId::parse("store").unwrap()),
+        )
+        .unwrap();
+        brief.messages.last().unwrap().text.as_str().to_owned()
+    }
+
+    #[test]
+    fn a_designer_answers_from_the_last_copy_when_the_remote_refuses_the_login() {
+        let ports = chat_ports();
+        ports.workspaces.take_copy_of(&repo());
+        ports.workspaces.fail_next_checkout(refused_login());
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("From what I had."))),
+        ]));
+
+        run_roost(&ports);
+
+        assert_eq!(ports.harnesses.launches().len(), 1);
+        assert_eq!(last_words(&ports), "From what I had.");
+    }
+
+    #[test]
+    fn a_designer_with_no_copy_at_all_still_answers_from_the_board() {
+        let ports = chat_ports();
+        ports.workspaces.fail_next_checkout(refused_login());
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("From the board."))),
+        ]));
+
+        run_roost(&ports);
+
+        assert_eq!(ports.harnesses.launches().len(), 1);
+        assert_eq!(last_words(&ports), "From the board.");
+    }
+
+    #[test]
+    fn a_designer_is_told_when_what_it_reads_may_be_behind_or_missing() {
+        let ports = chat_ports();
+        for (freshness, told) in [
+            (
+                Freshness::Latest,
+                "a fresh checkout of the latest default branch",
+            ),
+            (
+                Freshness::Behind {
+                    why: "locked".to_owned(),
+                },
+                "may be behind",
+            ),
+            (
+                Freshness::Missing {
+                    why: "locked".to_owned(),
+                },
+                "has no copy of the repo",
+            ),
+        ] {
+            said(&ports, "store");
+            let brief = block_on(ports.projects.take_chat_reply(&designer()))
+                .unwrap()
+                .unwrap();
+            let mut session = AgentSession::chatting(
+                ports.board.clone(),
+                FakeWorkspaces::new(),
+                seat(),
+                "/checks/owl/plumage".into(),
+                brief,
+            )
+            .reading(freshness);
+            let AgentAnswer { text, .. } = block_on(session.answer(AgentCall::Whoami));
+            assert!(text.contains(told), "{told}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_project_chat_says_so_only_while_its_designer_answers_cut_off_from_the_remote() {
+        let answering = |project: &str, cut_off: Option<&str>| Doing::Answering {
+            project: ProjectId::parse(project).unwrap(),
+            work: WorkId::parse("store").unwrap(),
+            cut_off: cut_off.map(str::to_owned),
+        };
+        let ours = project();
+        assert_eq!(
+            answering(ours.as_str(), Some("locked")).chat_notice(&ours),
+            Some(REMOTE_CUT_OFF)
+        );
+        assert_eq!(answering(ours.as_str(), None).chat_notice(&ours), None);
+        assert_eq!(answering("other", Some("locked")).chat_notice(&ours), None);
+        assert_eq!(Doing::Idle.chat_notice(&ours), None);
+        assert!(!REMOTE_CUT_OFF.contains('\n') && REMOTE_CUT_OFF.contains("SSH keys"));
     }
 }
