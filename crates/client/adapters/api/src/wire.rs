@@ -13,12 +13,12 @@ use plumage_client_domain::{
 };
 use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
-    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, IssueRef, IssueRefError,
-    ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros, NameError, Opening,
-    Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, QuestionText,
-    Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost, Stage, Statement, StatusSource,
-    Step, Tag, TextError, Title, TitleError, TokenUsage, Turn, UnixMillis, Verdict,
-    VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, ImageError, IssueRef,
+    IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, Micros,
+    NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question,
+    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost,
+    Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn,
+    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
@@ -42,6 +42,8 @@ pub enum WireError {
         #[source]
         source: TextError,
     },
+    #[error("a message holds an invalid picture")]
+    Image(#[source] ImageError),
     #[error("`{field}` holds an invalid commit id")]
     BadCommit {
         field: &'static str,

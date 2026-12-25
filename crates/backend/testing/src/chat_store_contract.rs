@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite};
 use plumage_kernel::{
-    Awaited, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line, Outcome,
-    PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName, Ruling,
-    SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line,
+    Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName,
+    Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
@@ -48,6 +48,7 @@ fn said(work: &str, at: i64, text: &str) -> Result<ChatMessage, Breach> {
         by: valid(PlumeName::parse("heron"))?,
         at: UnixMillis::new(at),
         text: valid(Prose::parse(text))?,
+        images: Vec::new(),
     })
 }
 
@@ -173,6 +174,62 @@ async fn files_messages_under_work<S: ChatStore>(store: &S) -> Result<(), Breach
         check,
         &lost,
     )
+}
+
+async fn keeps_pictures_with_their_message<S: ChatStore>(store: &S) -> Result<(), Breach> {
+    let check = "keeps the pictures of a message in order and drops them with it";
+    let plumage = project_id("pictures")?;
+    must(store.add_project(&project("pictures", 1)?).await, check)?;
+    must(store.add_work(&work("pictures", "shots")?).await, check)?;
+    must(store.add_work(&work("pictures", "other")?).await, check)?;
+    let png = b"\x89PNG\r\n\x1a\n one".to_vec();
+    let gif = b"GIF89a two".to_vec();
+    let pictures = vec![
+        valid(ChatImage::parse("first.png", png))?,
+        valid(ChatImage::parse("second.gif", gif))?,
+    ];
+    let with = ChatMessage {
+        images: pictures,
+        ..said("shots", 2, "look")?
+    };
+    must(
+        store
+            .file_message(&plumage, &said("other", 1, "plain")?)
+            .await,
+        check,
+    )?;
+    must(store.file_message(&plumage, &with).await, check)?;
+
+    let whole = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(
+        whole.first().is_some_and(|plain| plain.images.is_empty()) && whole.get(1) == Some(&with),
+        check,
+        &whole,
+    )?;
+    let only = must(
+        store
+            .chat_messages(&plumage, Some(&work_id("shots")?))
+            .await,
+        check,
+    )?;
+    ensure(only == vec![with.clone()], check, &only)?;
+    let elsewhere = must(
+        store
+            .chat_messages(&plumage, Some(&work_id("other")?))
+            .await,
+        check,
+    )?;
+    ensure(
+        elsewhere.iter().all(|m| m.images.is_empty()),
+        check,
+        &elsewhere,
+    )?;
+
+    must(store.remove_work(&plumage, &work_id("shots")?).await, check)?;
+    must(store.add_work(&work("pictures", "shots")?).await, check)?;
+    let gone = must(store.chat_messages(&plumage, None).await, check)?;
+    ensure(gone.iter().all(|m| m.images.is_empty()), check, &gone)?;
+    must(store.remove_project(&plumage).await, check)
 }
 
 async fn archives_work_and_brings_it_back<S: ChatStore>(store: &S) -> Result<(), Breach> {
@@ -617,6 +674,7 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     keeps_projects_apart(store).await?;
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
+    keeps_pictures_with_their_message(store).await?;
     archives_work_and_brings_it_back(store).await?;
     removes_work_with_its_messages(store).await?;
     removes_a_project_with_all_of_it(store).await?;

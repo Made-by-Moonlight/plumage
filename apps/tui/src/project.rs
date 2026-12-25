@@ -268,7 +268,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, Some(&work), &named(person), &text)
+                .say_in_project(&project, Some(&work), &named(person), &text, &[])
                 .await;
             say(said.map(|_| format!("said in {project} under {work}")))
         }
@@ -278,7 +278,7 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             person,
         } => {
             let said = api
-                .say_in_project(&project, None, &named(person), &text)
+                .say_in_project(&project, None, &named(person), &text, &[])
                 .await;
             say(said
                 .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
@@ -373,6 +373,7 @@ mod tests {
             by: by.parse().unwrap(),
             at: UnixMillis::new(90_000),
             text: text.parse().unwrap(),
+            images: Vec::new(),
         }
     }
 

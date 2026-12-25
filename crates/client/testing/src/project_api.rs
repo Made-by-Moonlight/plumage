@@ -8,9 +8,9 @@ use plumage_client_app::{
     ProjectList, ProjectOpen, ProjectView, Proposing, WorkBrief,
 };
 use plumage_kernel::{
-    Awaited, ChatFiling, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled, PlumeName,
-    Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work, WorkId,
-    WorkIdeas, WorkState,
+    Awaited, ChatFiling, ChatImage, ChatMessage, ChatProposal, Decision, DraftItem, Fault, Handled,
+    PlumeName, Project, ProjectId, ProposalId, Prose, Recorded, ReplyHold, SentItem, Title, Work,
+    WorkId, WorkIdeas, WorkState,
 };
 
 use crate::FakeClock;
@@ -281,6 +281,7 @@ impl FakeProjectApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> Result<ChatMessage, ProjectApiError> {
         let mut state = self.state();
         let at = state.clock.now();
@@ -316,6 +317,7 @@ impl FakeProjectApi {
             by: by.clone(),
             at,
             text: text.clone(),
+            images: images.to_vec(),
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
@@ -535,6 +537,7 @@ impl FakeProjectApi {
             by: plume.clone(),
             at,
             text: text.clone(),
+            images: Vec::new(),
         };
         state.messages.push((project.clone(), message.clone()));
         Ok(message)
@@ -663,8 +666,9 @@ impl ProjectApi for FakeProjectApi {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send {
-        std::future::ready(self.say_in_project_now(project, work, by, text))
+        std::future::ready(self.say_in_project_now(project, work, by, text, images))
     }
 
     fn list_projects(

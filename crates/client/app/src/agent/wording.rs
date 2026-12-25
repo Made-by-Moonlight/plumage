@@ -18,8 +18,10 @@ use super::session::{
     SaveHandoffError, SayStatusError, SplitWorkError, SubmitWorkError, SuggestWorkError, Whoami,
     WhoamiError, WithdrawError,
 };
+use crate::PICTURES_FOLDER;
 use crate::check::last_of;
 use crate::full_reason;
+use crate::workspace::picture_file;
 use crate::{
     BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Freshness,
     Leftovers, Needed, ProgressNote, Reading, Reply, SavedKind, StatusSaid, Workspaces,
@@ -758,10 +760,21 @@ fn chat_brief(job: &ChatJob) -> String {
         )
     };
     let mut content = Content::default();
-    for message in &brief.messages {
+    for (index, message) in brief.messages.iter().enumerate() {
         content.line("");
         content.line(format_args!("{} wrote:", message.by));
         content.line(&message.text);
+        for (position, image) in message.images.iter().enumerate() {
+            let path = job
+                .folder
+                .join(PICTURES_FOLDER)
+                .join(picture_file(index, position, image));
+            content.line(format_args!(
+                "Attached picture {}: {}. Open it to see it.",
+                image.name,
+                path.display()
+            ));
+        }
     }
     for decision in &brief.decisions {
         let ruling = decision.ruling();

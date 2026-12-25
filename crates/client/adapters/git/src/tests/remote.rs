@@ -191,6 +191,7 @@ async fn reading(bench: &Bench) -> Reading {
         &ReadingOrder {
             plume: plume("barn"),
             repo: bench.repo(),
+            pictures: Vec::new(),
         },
     )
     .await

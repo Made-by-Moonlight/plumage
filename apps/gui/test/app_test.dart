@@ -1077,6 +1077,7 @@ void main() {
           isMe: true,
           ago: '2 d ago',
           text: 'Should the tray hide?',
+          images: [],
           proposals: [],
           sent: [],
         ),
@@ -1086,6 +1087,7 @@ void main() {
           isMe: false,
           ago: '2 d ago',
           text: 'No, it stays.',
+          images: [],
           proposals: [],
           sent: [],
         ),
@@ -1107,6 +1109,79 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('thread-pane')), findsOneWidget);
       expect(find.textContaining('No, it stays.'), findsNWidgets(2));
+    });
+
+    testWidgets(
+      'a picked picture shows as a preview and goes with the message',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        final sources = FakeImageSources(
+          picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+        );
+        await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+        await openDesign(tester);
+
+        await tester.tap(find.byKey(const Key('project-attach')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('project-send')));
+        await tester.pumpAndSettle();
+        expect(
+          desk.calls.any((call) => call.endsWith('with mockup.png')),
+          isTrue,
+        );
+        expect(find.byKey(const Key('attachment-0')), findsNothing);
+      },
+    );
+
+    testWidgets('a pasted picture can be taken off before sending', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      final sources = FakeImageSources(
+        pasted: [ImageDto(name: 'pasted.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-message')));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('attachment-remove-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+    });
+
+    testWidgets('a file that is not a picture is refused with a message', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'notes.txt', bytes: Uint8List(4))],
+      );
+      await tester.pumpWidget(app(imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+      expect(
+        find.text('Only PNG, JPEG, GIF and WebP pictures can be attached.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a proposal under the designer answer is sent in one step', (
