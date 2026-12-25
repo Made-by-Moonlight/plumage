@@ -374,7 +374,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> removeWork(ProjectDto current, String work) async {
     final failure = await removeThen(
       () => widget.desk.removeWork(current.id, work),
-      () => thread = null,
+      () {
+        thread = null;
+        asking = const [];
+      },
     );
     if (failure == null && mounted) {
       await refresh();
@@ -442,6 +445,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         projectId = null;
         thread = null;
         chat = null;
+        asking = const [];
       },
     );
     if (failure == null && mounted) {

@@ -894,6 +894,18 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('2 replies'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('thread-latest-tray-on-mac')))
+            .data,
+        contains('Menu bar it is.'),
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('thread-replies-tray-on-mac')))
+            .data,
+        '2 replies',
+      );
     });
 
     testWidgets('replies in a thread that is not open are marked new', (
@@ -914,6 +926,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('thread-new-tray-on-mac')), findsOneWidget);
       expect(find.text('1 new'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('thread-replies-tray-on-mac')))
+            .data,
+        '1 reply',
+      );
       expect(
         tester
             .widget<Text>(find.byKey(const Key('thread-latest-tray-on-mac')))
@@ -1000,6 +1018,24 @@ void main() {
       await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.byKey(const Key('archive-warning')), findsNothing);
+    });
+
+    testWidgets('removing the work clears its archive warning', (tester) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('archive-work')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('archive-warning')), findsOneWidget);
+
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsNothing);
       expect(find.byKey(const Key('archive-warning')), findsNothing);
     });
 
