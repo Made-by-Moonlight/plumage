@@ -879,15 +879,21 @@ void main() {
       expect(find.text('1 reply'), findsNWidgets(2));
 
       desk.arrives('tray-on-mac', 'Menu bar it is.');
-      await tester.enterText(
-        find.byKey(const Key('thread-message')),
-        'Thanks.',
-      );
-      await tester.tap(find.byKey(const Key('thread-send')));
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
       await tester.pumpAndSettle();
-      expect(find.text('Menu bar it is.'), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('thread-pane')),
+          matching: find.text('Menu bar it is.'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const Key('thread-new-tray-on-mac')), findsNothing);
-      expect(find.text('3 replies'), findsOneWidget);
+      expect(
+        find.byKey(const Key('thread-replies-tray-on-mac')),
+        findsOneWidget,
+      );
+      expect(find.text('2 replies'), findsOneWidget);
     });
 
     testWidgets('replies in a thread that is not open are marked new', (
@@ -901,17 +907,19 @@ void main() {
       await openDesign(tester);
       expect(find.byKey(const Key('thread-new-tray-on-mac')), findsNothing);
 
-      desk.arrives('tray-on-mac', 'Menu bar it is.');
       await tester.tap(find.byKey(const Key('reply-plume-status')));
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const Key('thread-message')),
-        'Blank, then.',
-      );
-      await tester.tap(find.byKey(const Key('thread-send')));
+      desk.arrives('tray-on-mac', 'Menu bar it is.');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('thread-new-tray-on-mac')), findsOneWidget);
       expect(find.text('1 new'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(find.byKey(const Key('thread-latest-tray-on-mac')))
+            .data,
+        contains('Menu bar it is.'),
+      );
 
       await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
       await tester.pumpAndSettle();
@@ -974,6 +982,26 @@ void main() {
         expect(find.byKey(const Key('archive-warning')), findsNothing);
       },
     );
+
+    testWidgets('an archive warning does not follow to another thread', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(app());
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('archive-work')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('archive-warning')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.byKey(const Key('archive-warning')), findsNothing);
+    });
 
     testWidgets('a thread opened from the list keeps the others marked new', (
       tester,

@@ -302,6 +302,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       thread = work;
       refused = null;
+      asking = const [];
       seen = {...?seen, work: openReplies(work)};
     });
   }
@@ -314,6 +315,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void closeThread() => setState(() {
     thread = null;
     refused = null;
+    asking = const [];
   });
 
   Future<void> send() async {

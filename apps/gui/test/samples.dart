@@ -192,9 +192,11 @@ PlumageApp app({
   String? startFailure,
   void Function()? onStart,
   bool opensOnQuestions = false,
+  int revision = 0,
 }) => PlumageApp(
   colors: colors,
   home: AppShell(
+    revision: revision,
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
