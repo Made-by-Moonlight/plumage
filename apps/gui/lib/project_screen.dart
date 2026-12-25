@@ -122,8 +122,10 @@ WorkDto? threadOf(ProjectDto chat, String id) {
 
 class _ProjectScreenState extends State<ProjectScreen> {
   final TextEditingController typed = TextEditingController();
-  final Map<String, TextEditingController> drafts = {};
-  int? threadSlot;
+  final Map<(String, String), TextEditingController> drafts = {};
+  final Map<(String, String), String> openings = {};
+  final Map<String, Set<String>> knownRoots = {};
+  String? openedAs;
   Map<String, int>? seen;
   List<ProjectSummaryDto> projects = const [];
   ProjectDto? chat;
@@ -161,28 +163,59 @@ class _ProjectScreenState extends State<ProjectScreen> {
   }
 
   TextEditingController draftFor(String work) =>
-      drafts.putIfAbsent(work, TextEditingController.new);
+      drafts.putIfAbsent((shown?.id ?? '', work), TextEditingController.new);
+
+  String? openingOf(ProjectDto read, String work) {
+    for (final message in read.messages) {
+      if (message.work == work) {
+        return message.text;
+      }
+    }
+    return null;
+  }
 
   void followThread(ProjectDto read) {
-    final id = thread;
-    if (id == null) {
-      return;
-    }
+    final project = shown?.id ?? '';
     final roots = threadRoots(read);
-    final kept = roots.contains(id) || read.open.any((work) => work.id == id);
-    final slot = threadSlot;
-    if (kept) {
-      final at = roots.indexOf(id);
-      threadSlot = at < 0 ? null : at;
-    } else if (slot != null && slot < roots.length) {
-      final renamed = roots[slot];
-      final draft = drafts.remove(id);
-      if (draft != null) {
-        drafts[renamed]?.dispose();
-        drafts[renamed] = draft;
+    final present = {...roots, for (final work in read.open) work.id};
+    final known = knownRoots[project] ?? const <String>{};
+    final claimed = <String>{};
+    for (final entry in [...openings.entries]) {
+      final (owner, id) = entry.key;
+      if (owner != project || present.contains(id)) {
+        continue;
       }
-      thread = renamed;
+      final renamed = roots
+          .where(
+            (root) =>
+                !known.contains(root) &&
+                !claimed.contains(root) &&
+                openingOf(read, root) == entry.value,
+          )
+          .firstOrNull;
+      if (renamed == null) {
+        continue;
+      }
+      claimed.add(renamed);
+      openings.remove(entry.key);
+      final draft = drafts.remove(entry.key);
+      if (draft != null) {
+        drafts[(project, renamed)]?.dispose();
+        drafts[(project, renamed)] = draft;
+      }
+      if (thread == id) {
+        thread = renamed;
+      }
     }
+    openings.removeWhere(
+      (key, _) => key.$1 == project && !present.contains(key.$2),
+    );
+    for (final root in roots) {
+      if (root.startsWith('unfiled-')) {
+        openings[(project, root)] = openingOf(read, root) ?? '';
+      }
+    }
+    knownRoots[project] = roots.toSet();
   }
 
   ProjectSummaryDto? get shown {
@@ -268,7 +301,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       projectId = project;
       thread = work;
-      threadSlot = null;
+      openedAs = work;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -337,9 +370,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> reply(String work) async {
     setState(() {
       thread = work;
-      final current = chat;
-      final at = current == null ? -1 : threadRoots(current).indexOf(work);
-      threadSlot = at < 0 ? null : at;
+      openedAs = work;
       refused = null;
       asking = const [];
       seen = {...?seen, work: openReplies(work)};
@@ -353,6 +384,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   void closeThread() => setState(() {
     thread = null;
+    openedAs = null;
     refused = null;
     asking = const [];
   });
@@ -518,33 +550,38 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return failure;
   }
 
-  Widget chatPane() => ChatPane(
-    chat: chat,
-    isStarting: isStarting,
-    openThread: thread,
-    refused: refused,
-    failure: widget.failure,
-    isBusy: isBusy,
-    typed: typed,
-    unseen: unseen,
-    showArchived: showArchived,
-    isPicking: isPicking,
-    picked: picked,
-    asking: asking,
-    onToggleArchived: () => unawaited(toggleArchived()),
-    onTogglePicking: togglePicking,
-    onArchive: (work) => unawaited(archive(chat!, work)),
-    onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
-    onKeep: () => setState(() => asking = const []),
-    onRestore: (work) => unawaited(restore(chat!, work)),
-    onReply: (work) => unawaited(reply(work)),
-    onRemoveProject: () => unawaited(removeProject(chat!)),
-    onSend: () => unawaited(send()),
+  final GlobalKey chatKey = GlobalKey();
+
+  Widget chatPane() => KeyedSubtree(
+    key: chatKey,
+    child: ChatPane(
+      chat: chat,
+      isStarting: isStarting,
+      openThread: thread,
+      refused: refused,
+      failure: widget.failure,
+      isBusy: isBusy,
+      typed: typed,
+      unseen: unseen,
+      showArchived: showArchived,
+      isPicking: isPicking,
+      picked: picked,
+      asking: asking,
+      onToggleArchived: () => unawaited(toggleArchived()),
+      onTogglePicking: togglePicking,
+      onArchive: (work) => unawaited(archive(chat!, work)),
+      onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
+      onKeep: () => setState(() => asking = const []),
+      onRestore: (work) => unawaited(restore(chat!, work)),
+      onReply: (work) => unawaited(reply(work)),
+      onRemoveProject: () => unawaited(removeProject(chat!)),
+      onSend: () => unawaited(send()),
+    ),
   );
 
   Widget threadPane(ProjectDto current, WorkDto work, {required bool alone}) =>
       ThreadPane(
-        key: ValueKey<Object>(threadSlot ?? work.id),
+        key: ValueKey<String>(openedAs ?? work.id),
         chat: current,
         work: work,
         isBusy: isBusy,
@@ -1726,12 +1763,16 @@ class _NewestInViewState extends State<NewestInView> {
       !controller.hasClients ||
       controller.position.pixels >= controller.position.maxScrollExtent - 24;
 
-  void showNewest() {
+  void showNewest({double? settledAt, int attempts = 0}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !controller.hasClients) {
         return;
       }
-      controller.jumpTo(controller.position.maxScrollExtent);
+      final end = controller.position.maxScrollExtent;
+      controller.jumpTo(end);
+      if (end != settledAt && attempts < 30) {
+        showNewest(settledAt: end, attempts: attempts + 1);
+      }
     });
   }
 
