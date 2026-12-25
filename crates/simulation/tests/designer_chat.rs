@@ -362,6 +362,139 @@ mod designer_chat {
         assert_eq!(texts, ["And the gui?"]);
     }
 
+    #[tokio::test]
+    async fn replies_and_the_designers_answer_stay_in_their_thread_and_are_counted() {
+        let api = served().await;
+        let first = api
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"))
+            .await
+            .unwrap();
+        let second = api
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"))
+            .await
+            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&second.work),
+            &plume("sam"),
+            &prose("Also dark mode."),
+        )
+        .await
+        .unwrap();
+        let brief = api
+            .take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(brief.work.id, first.work);
+        api.answer_chat_reply(
+            &project(),
+            &first.work,
+            &plume("kite"),
+            &prose("Soon."),
+            Some(&ChatFiling::New(Title::parse("Tui talk").unwrap())),
+            &Proposing::default(),
+        )
+        .await
+        .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("tui-talk")),
+            &plume("sam"),
+            &prose("Thanks."),
+        )
+        .await
+        .unwrap();
+
+        let view = api.read_project(&project(), None, false).await.unwrap();
+        let summary: Vec<(&str, u32, Option<&str>)> = view
+            .open
+            .iter()
+            .filter(|open| open.work.id != work("store") && open.work.id != work("tui"))
+            .map(|open| {
+                (
+                    open.work.id.as_str(),
+                    open.replies,
+                    open.latest_reply.as_ref().map(|reply| reply.text.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (second.work.as_str(), 1, Some("Also dark mode.")),
+                ("tui-talk", 2, Some("Thanks."))
+            ]
+        );
+        let listed = api.list_projects(false).await.unwrap();
+        let counted: Vec<u32> = listed.projects[0]
+            .open
+            .iter()
+            .filter(|open| open.work.id == work("tui-talk"))
+            .map(|open| open.replies)
+            .collect();
+        assert_eq!(counted, [2]);
+    }
+
+    #[tokio::test]
+    async fn the_designer_cannot_file_a_message_under_other_work() {
+        let api = served().await;
+        let started = api
+            .say_in_project(&project(), None, &plume("sam"), &prose("Is the tui done?"))
+            .await
+            .unwrap();
+        api.take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
+        let answered = api
+            .answer_chat_reply(
+                &project(),
+                &started.work,
+                &plume("kite"),
+                &prose("Not yet."),
+                Some(&ChatFiling::New(Title::parse("tui").unwrap())),
+                &Proposing::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(answered.work, work("tui-2"));
+        let untouched = api
+            .read_project(&project(), Some(&work("tui")), false)
+            .await
+            .unwrap();
+        assert_eq!(untouched.messages.len(), 0);
+
+        api.say_in_project(
+            &project(),
+            Some(&work("tui-2")),
+            &plume("sam"),
+            &prose("Why not?"),
+        )
+        .await
+        .unwrap();
+        api.take_chat_reply(&designer("kite"))
+            .await
+            .unwrap()
+            .unwrap();
+        let moved = api
+            .answer_chat_reply(
+                &project(),
+                &work("tui-2"),
+                &plume("kite"),
+                &prose("Soon."),
+                Some(&ChatFiling::New(Title::parse("Store").unwrap())),
+                &Proposing::default(),
+            )
+            .await;
+        assert!(matches!(moved, Err(ProjectApiError::InvalidFields(_))));
+        let thread = api
+            .read_project(&project(), Some(&work("tui-2")), false)
+            .await
+            .unwrap();
+        assert_eq!(thread.messages.len(), 3);
+    }
+
     fn proposing(repo: Option<&str>) -> Proposing {
         let decision = "tomatoes-d1".parse().unwrap();
         Proposing {

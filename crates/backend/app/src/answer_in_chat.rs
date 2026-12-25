@@ -156,15 +156,7 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             let into = filed_under(&all, current, filing).map_err(|error| match error {
                 FilingError::AlreadyFiled => AnswerInChatError::AlreadyFiled,
             })?;
-            let expected = all
-                .iter()
-                .find(|found| found.id == into.id)
-                .and_then(|found| found.awaited.as_ref());
-            match self
-                .store
-                .refile_work(project, unfiled, &into, expected)
-                .await
-            {
+            match self.store.refile_work(project, unfiled, &into).await {
                 Ok(()) => return Ok(into.id),
                 Err(ChatWriteError::Changed) => {}
                 Err(error) => return Err(written(error)),

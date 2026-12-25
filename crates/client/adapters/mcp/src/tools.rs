@@ -1262,6 +1262,13 @@ mod tests {
             parse("reply", object(json!({"text": "x", "file_under": {}}))),
             Err(CallProblem::FileUnder)
         ));
+        assert!(matches!(
+            parse(
+                "reply",
+                object(json!({"text": "x", "file_under": {"work": "store"}}))
+            ),
+            Err(CallProblem::Arguments(_))
+        ));
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),

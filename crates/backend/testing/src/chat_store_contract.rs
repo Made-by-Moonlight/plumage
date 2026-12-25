@@ -383,10 +383,7 @@ async fn refiles_unfiled_work_under_its_work<S: ChatStore>(store: &S) -> Result<
 
     let mut named = work("plumage", "new-idea")?;
     named.awaited = Some(asked.clone());
-    must(
-        store.refile_work(&plumage, &loose.id, &named, None).await,
-        check,
-    )?;
+    must(store.refile_work(&plumage, &loose.id, &named).await, check)?;
     let found = must(store.project_work(&plumage).await, check)?;
     let ids: Vec<&str> = found.iter().map(|stored| stored.id.as_str()).collect();
     ensure(ids == ["store", "new-idea"], check, &ids)?;
@@ -405,43 +402,17 @@ async fn refiles_unfiled_work_under_its_work<S: ChatStore>(store: &S) -> Result<
     )?;
     let mut store_work = work("plumage", "store")?;
     store_work.awaited = Some(asked.clone());
-    let stale = store
-        .refile_work(&plumage, &again.id, &store_work, Some(&asked))
-        .await;
-    ensure(matches!(stale, Err(ChatWriteError::Changed)), check, &stale)?;
+    let taken = store.refile_work(&plumage, &again.id, &store_work).await;
+    ensure(matches!(taken, Err(ChatWriteError::Changed)), check, &taken)?;
     let kept = must(store.chat_messages(&plumage, Some(&again.id)).await, check)?;
     ensure(texts(&kept) == ["about the store"], check, &kept)?;
-    must(
-        store
-            .refile_work(&plumage, &again.id, &store_work, None)
-            .await,
-        check,
-    )?;
-    let found = must(store.project_work(&plumage).await, check)?;
-    ensure(
-        found.first() == Some(&store_work) && found.len() == 2,
-        check,
-        &found,
-    )?;
-    let all = must(store.chat_messages(&plumage, None).await, check)?;
-    ensure(
-        texts(&all) == ["before", "new idea", "about the store"],
-        check,
-        &all,
-    )?;
-    let filed = must(
+    let untouched = must(
         store.chat_messages(&plumage, Some(&store_work.id)).await,
         check,
     )?;
-    ensure(
-        texts(&filed) == ["before", "about the store"],
-        check,
-        &filed,
-    )?;
+    ensure(texts(&untouched) == ["before"], check, &untouched)?;
 
-    let gone = store
-        .refile_work(&plumage, &again.id, &store_work, None)
-        .await;
+    let gone = store.refile_work(&plumage, &loose.id, &named).await;
     ensure(
         matches!(gone, Err(ChatWriteError::UnknownWork)),
         check,

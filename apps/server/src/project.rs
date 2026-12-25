@@ -81,6 +81,8 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
         asked: open.asked.as_ref().map(wire::asked),
+        replies: open.replies,
+        latest_reply: open.latest_reply.as_ref().map(message),
     }
 }
 
