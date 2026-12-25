@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
 
@@ -42,11 +41,6 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let Some(brief) = taken? else {
             ledger.show(Doing::Idle);
-            if self.known().cut_off.contains(&first.remote) {
-                return self.probe(&setup.plume, first).await;
-            }
-            self.probe_after = None;
-            self.probing.reset();
             self.retry.reset();
             return Ok(Rest::For(self.ask.step()));
         };
@@ -71,47 +65,6 @@ impl<P: RoostPorts> Keeper<P> {
         closed?;
         unread?;
         replied
-    }
-
-    /// Tries the remote the roost is cut off from when it is due, so that the notice goes once it
-    /// answers, with nobody writing anything. Waits as long between tries as a builder does.
-    async fn probe(&mut self, plume: &PlumeName, repo: RepoSource) -> Result<Rest, Trouble> {
-        let now = self.ports.clock().now();
-        let due = *self.probe_after.get_or_insert(now);
-        if now < due {
-            let left = u64::try_from(due.get() - now.get()).unwrap_or_default();
-            return Ok(Rest::For(Duration::from_millis(left)));
-        }
-        let order = ReadingOrder {
-            plume: plume.clone(),
-            repo: repo.clone(),
-        };
-        let place = Place {
-            plume: plume.clone(),
-            repo: repo.name.clone(),
-        };
-        let opened = self.ports.workspaces().open_reading(&order).await;
-        let closed = self.ports.workspaces().close_checkout(&place).await;
-        let unread = self.ports.workspaces().close_reads(&place).await;
-        let wait = if matches!(
-            opened,
-            Ok(Reading {
-                freshness: Freshness::Latest,
-                ..
-            })
-        ) {
-            self.reached(&repo.remote);
-            self.probe_after = None;
-            self.probing.reset();
-            self.ask.step()
-        } else {
-            let wait = self.probing.step();
-            self.probe_after = Some(now.plus(wait));
-            wait
-        };
-        closed?;
-        unread?;
-        Ok(Rest::For(wait))
     }
 
     /// The chat work that waits longest, whose answer the plume writes now. `None` if the roost
@@ -197,9 +150,7 @@ impl<P: RoostPorts> Keeper<P> {
             }),
         };
         let ledger = Arc::clone(&self.ledger);
-        if freshness == Freshness::Latest {
-            self.reached(&repo.remote);
-        } else {
+        if freshness != Freshness::Latest {
             self.known().cut_off_from(repo.remote.clone());
         }
         ledger.show(Doing::Answering {

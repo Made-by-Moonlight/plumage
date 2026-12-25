@@ -18,6 +18,7 @@ mod sweeping;
 mod toolchain;
 mod transcript;
 mod trouble;
+mod watching;
 
 pub use control::{
     Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError, RoostStatus,
@@ -37,3 +38,4 @@ pub use toolchain::{
     shim_folders,
 };
 pub use transcript::{Heard, Moment, Transcript};
+pub use watching::Watcher;

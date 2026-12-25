@@ -110,10 +110,6 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
     next_trial: Option<UnixMillis>,
-    /// When a designer next tries the remote the roost is cut off from, and how long it waits
-    /// after that.
-    pub(super) probe_after: Option<UnixMillis>,
-    pub(super) probing: Backoff,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -150,8 +146,6 @@ impl<P: RoostPorts> Keeper<P> {
             refused_since: None,
             pull_news: None,
             next_trial: None,
-            probe_after: None,
-            probing: Backoff::new(retry),
         }
     }
 
@@ -163,10 +157,6 @@ impl<P: RoostPorts> Keeper<P> {
 
     pub(super) fn known(&self) -> MutexGuard<'_, Known<P>> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub(super) fn reached(&self, remote: &RemoteAddress) {
-        self.known().reached(remote);
     }
 
     /// The remote this plume was last in trouble with: the one it failed to open, else that of the
@@ -384,9 +374,7 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let found = found?;
-        if let Some(failed) = self.remote_failed.take() {
-            self.reached(&failed.remote);
-        }
+        self.remote_failed = None;
         match found {
             Found::Nothing => {
                 self.retry.reset();

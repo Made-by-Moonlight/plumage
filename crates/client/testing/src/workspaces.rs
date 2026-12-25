@@ -90,6 +90,7 @@ struct World {
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
     checkout_failures: VecDeque<CheckoutError>,
+    refused_repos: BTreeSet<RepoName>,
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
@@ -590,6 +591,14 @@ impl FakeWorkspaces {
 
     pub fn take_copy_of(&self, repo: &RepoName) {
         self.world().fetch(repo);
+    }
+
+    pub fn refuse_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.insert(repo.clone());
+    }
+
+    pub fn accept_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.remove(repo);
     }
 
     pub fn fail_next_checkout(&self, error: CheckoutError) {
@@ -1186,7 +1195,11 @@ impl FakeWorkspaces {
         world.calls.push("open_reading");
         let repo = &order.repo.name;
         let path = checks_of(&order.plume, repo);
-        let freshness = match world.checkout_failures.pop_front() {
+        let refused = world
+            .refused_repos
+            .contains(repo)
+            .then(|| CheckoutError::RemoteUnreachable("Permission denied (publickey)".to_owned()));
+        let freshness = match refused.or_else(|| world.checkout_failures.pop_front()) {
             None => {
                 world.fetch(repo);
                 Freshness::Latest

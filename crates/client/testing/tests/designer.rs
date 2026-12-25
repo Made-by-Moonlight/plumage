@@ -201,7 +201,7 @@ mod designer {
                 clock.sleep(HOUR).await;
                 roost.stop();
             };
-            both(keep(keepers), person).await;
+            both(both(keep(keepers), roost.watcher().run()), person).await;
         });
     }
 
@@ -708,7 +708,7 @@ mod designer {
                 }
                 roost.stop();
             };
-            both(keep(keepers), person).await;
+            both(both(keep(keepers), roost.watcher().run()), person).await;
         });
         seen.into_inner()
     }
@@ -755,9 +755,67 @@ mod designer {
                 seen.borrow_mut().push(roost.status().chat_notice());
                 roost.stop();
             };
-            both(keep(keepers), person).await;
+            both(both(keep(keepers), roost.watcher().run()), person).await;
         });
         assert_eq!(seen.into_inner(), vec![Some(REMOTE_CUT_OFF), None]);
+    }
+
+    #[test]
+    fn of_two_cut_off_remotes_the_one_that_answers_clears_and_the_other_stays() {
+        let ports = chat_ports();
+        let (store, elsewhere) = (source(), notes());
+        ports.workspaces.refuse_the_login_of(&store.name);
+        ports.workspaces.refuse_the_login_of(&elsewhere.name);
+        let clock = ports.clock.clone();
+        let seen = std::cell::RefCell::new(Vec::new());
+        clock.run(async {
+            let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
+            roost.add_repo(&elsewhere).unwrap();
+            roost.refused_by(&store.remote);
+            roost.refused_by(&elsewhere.remote);
+            let person = async {
+                clock.sleep(HOUR).await;
+                seen.borrow_mut().push(roost.status().chat_notice());
+                ports.workspaces.accept_the_login_of(&elsewhere.name);
+                clock.sleep(HOUR).await;
+                seen.borrow_mut().push(roost.status().chat_notice());
+                ports.workspaces.accept_the_login_of(&store.name);
+                clock.sleep(HOUR).await;
+                seen.borrow_mut().push(roost.status().chat_notice());
+                roost.stop();
+            };
+            both(both(keep(keepers), roost.watcher().run()), person).await;
+        });
+        assert_eq!(
+            seen.into_inner(),
+            vec![Some(REMOTE_CUT_OFF), Some(REMOTE_CUT_OFF), None]
+        );
+    }
+
+    #[test]
+    fn a_new_chat_message_is_answered_within_the_usual_step_while_a_remote_is_cut_off() {
+        let ports = chat_ports();
+        ports.workspaces.refuse_the_login_of(&repo());
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Still here."))),
+        ]));
+        let clock = ports.clock.clone();
+        let launched = std::cell::Cell::new(0);
+        clock.run(async {
+            let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
+            roost.refused_by(&source().remote);
+            let person = async {
+                clock.sleep(Duration::from_mins(20)).await;
+                said(&ports, "store");
+                clock.sleep(Duration::from_secs(40)).await;
+                launched.set(ports.harnesses.launches().len());
+                roost.stop();
+            };
+            both(both(keep(keepers), roost.watcher().run()), person).await;
+        });
+        assert_eq!(launched.get(), 1);
+        assert_eq!(last_words(&ports), "Still here.");
     }
 
     #[test]

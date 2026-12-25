@@ -305,7 +305,9 @@ mod roost {
                     roost.stop();
                     seen
                 };
-                both(keep(keepers), person).await.1
+                both(both(keep(keepers), roost.watcher().run()), person)
+                    .await
+                    .1
             });
             seen.unwrap()
         }
@@ -1055,7 +1057,7 @@ mod roost {
                 .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
         }
         assert_eq!(
-            world.chat_notices_after(&[MINUTE / 2, HOUR]),
+            world.chat_notices_after(&[Duration::from_secs(2), HOUR]),
             vec![Some(REMOTE_CUT_OFF), None]
         );
     }

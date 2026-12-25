@@ -68,9 +68,7 @@ impl<P: RoostPorts> Keeper<P> {
             }
             Err(error) => return Err(opened(error)),
         };
-        let landing = self.land(&source, &commit, &pull).await?;
-        self.reached(&source.remote);
-        match landing {
+        match self.land(&source, &commit, &pull).await? {
             Landing::Merged(_) => {
                 self.finished()?;
                 Ok(Rest::No)
