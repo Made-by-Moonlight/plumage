@@ -21,10 +21,9 @@ pub enum SayInProjectError {
     Unavailable(#[source] Fault),
 }
 
-/// A person says something in a project's chat, filed under one of its pieces of work, which
-/// then waits for the designer to answer it unless the work is done. Said without naming work,
-/// it is kept at once under new unfiled work, which waits for the designer to file it under the
-/// work it is about and answer there.
+/// A person says something in a thread of a project's chat, which then waits for the designer to
+/// answer it unless the work is done. Said without naming a thread, it starts a new one, kept at
+/// once under new untitled work, which waits for the designer to answer there and give it a title.
 pub struct SayInProject<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,

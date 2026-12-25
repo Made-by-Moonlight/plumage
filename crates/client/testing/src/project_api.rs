@@ -48,26 +48,24 @@ impl State {
         filing: &ChatFiling,
     ) -> Result<WorkId, ProjectApiError> {
         let moved = self.work_mut(project, unfiled)?.awaited.clone();
-        let into = match filing {
-            ChatFiling::Into(id) => {
-                let target = self.work_mut(project, id)?;
-                target.awaited.clone_from(&moved);
-                id.clone()
-            }
-            ChatFiling::New(label) => {
-                let id = WorkId::from_title(label.as_str(), 1);
-                self.work.push(Work {
-                    id: id.clone(),
-                    project: project.clone(),
-                    label: label.clone(),
-                    state: WorkState::Open,
-                    waiting: None,
-                    archived: false,
-                    awaited: moved,
-                });
-                id
-            }
-        };
+        let ChatFiling::New(label) = filing;
+        let into = (1..=u32::MAX)
+            .map(|number| WorkId::from_title(label.as_str(), number))
+            .find(|id| {
+                self.work
+                    .iter()
+                    .all(|found| &found.project != project || &found.id != id)
+            })
+            .ok_or_else(|| ProjectApiError::InvalidFields(vec!["file_under".to_owned()]))?;
+        self.work.push(Work {
+            id: into.clone(),
+            project: project.clone(),
+            label: label.clone(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: moved,
+        });
         for (owner, message) in &mut self.messages {
             if owner == project && &message.work == unfiled {
                 message.work = into.clone();
@@ -126,9 +124,20 @@ impl State {
                     && work.state == WorkState::Open
                     && (archived || !work.archived)
             })
-            .map(|work| OpenWork {
-                work: work.clone(),
-                asked: None,
+            .map(|work| {
+                let thread: Vec<&ChatMessage> = self
+                    .messages
+                    .iter()
+                    .filter(|(owner, message)| owner == project && message.work == work.id)
+                    .map(|(_, message)| message)
+                    .collect();
+                let replies = thread.len().saturating_sub(1);
+                OpenWork {
+                    work: work.clone(),
+                    asked: None,
+                    replies: u32::try_from(replies).unwrap_or(u32::MAX),
+                    latest_reply: thread.last().filter(|_| replies > 0).copied().cloned(),
+                }
             })
             .collect()
     }

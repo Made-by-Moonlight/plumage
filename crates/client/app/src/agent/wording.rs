@@ -656,11 +656,10 @@ fn reply_refused(error: &WriteReplyError) -> String {
              person in a few plain sentences, answer first, then call `reply` again."
             .to_owned(),
         WriteReplyError::Unfiled => "Your answer was not written: the person wrote this without \
-             naming work, so say where it goes. Set `file_under` to `work`, the id of the open work \
-             from `Other open work` it is about, or to `title`, a short label for new work if it is \
-             about none of them. Then call `reply` again."
+             naming work, so it starts a thread. Set `file_under` to `title`, a short label for the \
+             thread. Then call `reply` again."
             .to_owned(),
-        WriteReplyError::Filed => "Your answer was not written: this work's messages are filed \
+        WriteReplyError::Filed => "Your answer was not written: this thread has its title \
              already, so leave out `file_under` and call `reply` again."
             .to_owned(),
     }
@@ -788,13 +787,12 @@ fn unfiled_brief(job: &ChatJob) -> String {
         "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
          the work it is about, and waits for your answer.\n\nYour folder, {}, holds a fresh \
          checkout of the latest default branch to read. Do not commit or push: nothing you change \
-         there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nFirst decide where \
-         the message goes. If it is about one piece of `Other open work`, file it there with \
-         `file_under` set to `{{\"work\": \"<its id>\"}}`. If it is about none of them, it starts \
-         new work: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
-         person knows it by. Then answer it as that work's designer. {CHAT_OFFER}\n\nWrite `text`: \
+         there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nThe message \
+         starts a new thread, and you answer in it; never move it elsewhere. Give the thread a \
+         title: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
+         person knows it by. Then answer it as that thread's designer. {CHAT_OFFER}\n\nWrite `text`: \
          {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with \
-         your answer in `text`, where it goes in `file_under`, and what you propose in `decision` and \
+         your answer in `text`, the thread title in `file_under`, and what you propose in `decision` and \
          `drafts` if anything. Then end your turn.\n\n{CHAT_CONTENT}\n\n",
         job.plume,
         job.brief.project.title.as_str(),
