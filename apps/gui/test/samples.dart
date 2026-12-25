@@ -230,6 +230,7 @@ const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
   archived: false,
+  replies: 0,
   waiting: WaitingDto(
     questionId: 'plume-status-q1',
     statement: StatementDto(
@@ -245,6 +246,7 @@ const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
   archived: false,
+  replies: 0,
 );
 
 const summarySample = ProjectSummaryDto(
@@ -258,6 +260,15 @@ const chatSample = ProjectDto(
   title: 'Plumage',
   open: [workSample, quietWork],
   messages: [
+    ChatMessageDto(
+      work: 'plume-status',
+      by: 'ana',
+      isMe: true,
+      ago: '3 h ago',
+      text: 'What should a plume with no status show?',
+      proposals: [],
+      sent: [],
+    ),
     ChatMessageDto(
       work: 'tray-on-mac',
       by: 'ana',
@@ -312,12 +323,56 @@ class FakeProjectDesk implements ProjectDesk {
   final List<String> calls = [];
   final Set<String> archivedWork = {};
 
-  WorkDto marked(WorkDto work) => WorkDto(
-    id: work.id,
-    label: work.label,
-    archived: archivedWork.contains(work.id),
-    waiting: work.waiting,
-  );
+  WorkDto marked(WorkDto work) {
+    final thread = [
+      for (final message in chat.messages)
+        if (message.work == work.id) message,
+    ];
+    final latest = thread.length > 1 ? thread.last : null;
+    return WorkDto(
+      id: work.id,
+      label: work.label,
+      archived: archivedWork.contains(work.id),
+      waiting: work.waiting,
+      replies: thread.isEmpty ? 0 : thread.length - 1,
+      latestReply: latest == null
+          ? null
+          : LatestReplyDto(
+              by: latest.by,
+              isMe: latest.isMe,
+              ago: latest.ago,
+              text: latest.text,
+            ),
+    );
+  }
+
+  void arrives(String work, String text, {bool proposing = false}) {
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: chat.open,
+      messages: [
+        ...chat.messages,
+        ChatMessageDto(
+          work: work,
+          by: 'heron',
+          isMe: false,
+          ago: 'just now',
+          text: text,
+          proposals: [
+            if (proposing)
+              const ChatProposalDto(
+                id: 'late-proposal',
+                considered: [],
+                drafts: [],
+                decided: 'Keep it as it is',
+              ),
+          ],
+          sent: [],
+        ),
+      ],
+    );
+  }
 
   List<WorkDto> shown(List<WorkDto> all, bool archived) => [
     for (final work in all)
@@ -388,8 +443,29 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) =>
-      did('say $project ${work ?? 'unnamed'} $text');
+  Future<ProjectFailure?> say(String project, String? work, String text) async {
+    final refused = await did('say $project ${work ?? 'unnamed'} $text');
+    if (refused == null && work != null) {
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: chat.open,
+        messages: [
+          ...chat.messages,
+          ChatMessageDto(
+            work: work,
+            by: 'ana',
+            isMe: true,
+            ago: 'just now',
+            text: text,
+            proposals: const [],
+            sent: const [],
+          ),
+        ],
+      );
+    }
+    return refused;
+  }
 
   @override
   Future<ProjectArchived> archive(
