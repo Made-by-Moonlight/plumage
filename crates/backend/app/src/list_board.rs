@@ -11,7 +11,8 @@ use crate::{Clock, ItemStore, ItemStoreError};
 pub struct Board {
     pub now: UnixMillis,
     pub items: Vec<Item>,
-    /// For each item that needs withdrawn items, those. Such an item waits for good.
+    /// For each item that needs work that was withdrawn, or whose rework was, those withdrawn items.
+    /// Such an item waits until a person decides what to do.
     pub waits_on_withdrawn: BTreeMap<ItemName, Vec<ItemName>>,
     /// Every work item with a passing verification.
     pub verified: BTreeSet<ItemName>,
@@ -45,19 +46,18 @@ impl<S: ItemStore, C: Clock> ListBoard<'_, S, C> {
                 }
             })
             .collect::<Vec<Item>>();
-        let withdrawn: BTreeSet<&ItemName> = items
-            .iter()
-            .filter(|item| item.withdrawn.is_some())
-            .map(|item| &item.name)
-            .collect();
         let waits_on_withdrawn = items
             .iter()
             .filter_map(|item| {
-                let needs = item.links.needs.iter();
-                let gone: Vec<ItemName> = needs
-                    .filter(|need| withdrawn.contains(need))
+                let mut gone: Vec<ItemName> = item
+                    .links
+                    .needs
+                    .iter()
+                    .flat_map(|need| backlog.withdrawn_behind(need))
                     .cloned()
                     .collect();
+                gone.sort();
+                gone.dedup();
                 (!gone.is_empty()).then(|| (item.name.clone(), gone))
             })
             .collect();
