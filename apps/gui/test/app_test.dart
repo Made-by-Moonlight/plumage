@@ -941,6 +941,110 @@ void main() {
       },
     );
 
+    testWidgets(
+      'a waiting question and the archive warning show in the open thread',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+        await tester.tap(find.byKey(const Key('reply-plume-status')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('project-message')), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('thread-pane')),
+            matching: find.byKey(const Key('ask-plume-status')),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('archive-work')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('thread-pane')),
+            matching: find.byKey(const Key('archive-warning')),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('keep-work')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('archive-warning')), findsNothing);
+      },
+    );
+
+    testWidgets('a thread opened from the list keeps the others marked new', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      desk.arrives('tray-on-mac', 'Menu bar it is.');
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'Blank, then.',
+      );
+      await tester.tap(find.byKey(const Key('thread-send')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-new-tray-on-mac')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('work-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-new-tray-on-mac')), findsOneWidget);
+    });
+
+    testWidgets('a thread missing from the open work still opens whole', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const closed = [
+        ChatMessageDto(
+          work: 'old-design',
+          by: 'ana',
+          isMe: true,
+          ago: '2 d ago',
+          text: 'Should the tray hide?',
+          proposals: [],
+          sent: [],
+        ),
+        ChatMessageDto(
+          work: 'old-design',
+          by: 'heron',
+          isMe: false,
+          ago: '2 d ago',
+          text: 'No, it stays.',
+          proposals: [],
+          sent: [],
+        ),
+      ];
+      final desk = FakeProjectDesk(
+        chat: const ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: [quietWork],
+          messages: closed,
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.byKey(const Key('thread-replies-old-design')), findsOne);
+      expect(find.text('1 reply'), findsOneWidget);
+      expect(find.textContaining('No, it stays.'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('reply-old-design')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.textContaining('No, it stays.'), findsNWidgets(2));
+    });
+
     testWidgets('a proposal under the designer answer is sent in one step', (
       tester,
     ) async {
