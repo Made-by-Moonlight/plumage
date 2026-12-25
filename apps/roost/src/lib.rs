@@ -8,7 +8,9 @@ use std::sync::Arc;
 
 use plumage_client_acp::{AcpHarnesses, Programs, ShellChecks};
 use plumage_client_api::{BadServerUrl, GrpcBoardApi};
-use plumage_client_app::{Forge, HarnessDefinition, LoadRecordError, Pace, Roost, full_reason};
+use plumage_client_app::{
+    Forge, HarnessDefinition, LoadRecordError, Pace, PlumageCommand, Roost, full_reason,
+};
 use plumage_client_control::{SOCKET, run_folder, serve};
 use plumage_client_git::{GitWorkspaces, Identity, Limits};
 use plumage_client_mcp::{Door, OpenDoorError, PrivateFolder};
@@ -23,6 +25,7 @@ pub struct Options {
     pub server: String,
     pub home: PathBuf,
     pub relay: PathBuf,
+    pub plumage: Option<PathBuf>,
     pub packages: Option<PathBuf>,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
@@ -64,10 +67,23 @@ pub async fn run<F: Forge + 'static>(
         server,
         home,
         relay,
+        plumage,
         packages,
         definitions,
         pace,
     } = options;
+    let command = plumage
+        .as_deref()
+        .filter(|program| program.is_file())
+        .and_then(Path::parent)
+        .map(|folder| PlumageCommand {
+            folder: folder.to_owned(),
+            server: server.clone(),
+            home: home.clone(),
+        });
+    if command.is_none() {
+        eprintln!("plumage-roost: designers cannot run plumage: it is not beside this program");
+    }
     let board = GrpcBoardApi::new(&server).map_err(RunError::Server)?;
     let Some(program) = relay.to_str().filter(|_| relay.is_file()) else {
         return Err(RunError::NoRelay(relay));
@@ -110,6 +126,7 @@ pub async fn run<F: Forge + 'static>(
         clock: SystemClock,
         definitions,
         pace,
+        command,
     };
     let (roost, keepers) = Roost::open(outside).await.map_err(RunError::Records)?;
     let (_socket, listener) = folder.listen(SOCKET).map_err(no_folder)?;

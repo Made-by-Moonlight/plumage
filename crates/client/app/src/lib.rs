@@ -50,9 +50,10 @@ pub use forge::{
     ReadCiError,
 };
 pub use harness::{
-    EnvVar, HarnessDefinition, HarnessEvent, HarnessMissing, HarnessSession, Harnesses,
-    InstructionChannel, KnownProcess, LoginNeeded, McpServer, McpToolMark, PermissionPolicy,
-    PromptError, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
+    ASKED_BY_VARIABLE, CommandAccess, DESIGNER_VARIABLE, EnvVar, HOME_VARIABLE, HarnessDefinition,
+    HarnessEvent, HarnessMissing, HarnessSession, Harnesses, InstructionChannel, KnownProcess,
+    LoginNeeded, McpServer, McpToolMark, PermissionPolicy, PlumageCommand, PromptError,
+    SERVER_VARIABLE, SessionId, SessionLaunch, SessionMarker, SessionTrace, SessionWitness,
     StartSessionError, StopSessionError, ToolCall, ToolKind, ToolStatus, TurnEnd,
 };
 pub use machine::{

@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Line, ProjectId, RepoName, WorkId};
+use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
 
 use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
-    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, Doing,
+    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
     HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
     RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief, Workspaces as _, full_reason,
 };
@@ -116,7 +116,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let seat = Seat {
             craft: setup.craft(),
-            plume: setup.plume,
+            plume: setup.plume.clone(),
             tags: setup.tags,
             repo,
             repos: self.repos(),
@@ -138,6 +138,11 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds: false,
             identity: self.identity()?,
+            command: self.ports.command().map(|command| CommandAccess {
+                command: command.clone(),
+                designer: setup.plume.clone(),
+                asked_by: asker(brief, &setup.plume),
+            }),
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Answering {
@@ -263,6 +268,11 @@ impl<P: RoostPorts> Keeper<P> {
         self.ledger.change(|record| record.tally.unfinished = 0)?;
         Ok(Rest::No)
     }
+}
+
+fn asker(brief: &WorkBrief, designer: &PlumeName) -> Option<PlumeName> {
+    let last = brief.messages.last()?;
+    (last.by != *designer).then(|| last.by.clone())
 }
 
 fn unwritten_because(ending: &Ending) -> String {
