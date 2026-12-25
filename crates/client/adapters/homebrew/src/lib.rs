@@ -1,7 +1,7 @@
 mod board;
 mod outdated;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::future::{Future, ready};
 use std::io;
@@ -41,6 +41,8 @@ const QUIET: [(&str, &str); 5] = [
 pub struct Homebrew {
     prefix: PathBuf,
     brew: PathBuf,
+    home: Option<PathBuf>,
+    config_home: Option<OsString>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +87,31 @@ impl Homebrew {
             .find(|folder| folder.ends_with("Cellar"))?;
         let prefix = cellar.parent()?.to_owned();
         let brew = prefix.join("bin/brew");
-        brew.is_file().then_some(Self { prefix, brew })
+        brew.is_file().then(|| Self {
+            prefix,
+            brew,
+            home: std::env::var_os("HOME").map(PathBuf::from),
+            config_home: std::env::var_os("XDG_CONFIG_HOME"),
+        })
+    }
+
+    #[must_use]
+    pub fn in_environment(self, home: Option<PathBuf>, config_home: Option<OsString>) -> Self {
+        Self {
+            home,
+            config_home,
+            ..self
+        }
+    }
+
+    fn config_folder(&self) -> Option<OsString> {
+        if self.config_home.is_some() {
+            return self.config_home.clone();
+        }
+        let home = self.home.as_ref()?;
+        let trusted_here = home.join(".config/homebrew/trust.json").is_file();
+        let read_instead = home.join(".homebrew/trust.json").is_file();
+        (trusted_here && !read_instead).then(|| home.join(".config").into_os_string())
     }
 
     pub fn command(&self, package: &str, program: &str) -> PathBuf {
@@ -119,7 +145,12 @@ impl Homebrew {
         I: IntoIterator<Item = S>,
         S: AsRef<OsStr>,
     {
-        Command::new(&self.brew)
+        let mut command = Command::new(&self.brew);
+        match self.config_folder() {
+            Some(folder) => command.env("XDG_CONFIG_HOME", folder),
+            None => command.env_remove("XDG_CONFIG_HOME"),
+        };
+        command
             .args(arguments)
             .envs(QUIET)
             .kill_on_drop(true)

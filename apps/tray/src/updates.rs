@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::{Clock, LocalServices, Machine, RoostControl, Updater, full_reason};
+use plumage_client_app::{
+    Clock, LocalServices, Machine, RoostControl, UpdateWatch, Updater, full_reason,
+};
 use plumage_client_control::RoostSocket;
 use plumage_client_homebrew::{BoardFolder, Homebrew};
 use plumage_client_records::UpdateFile;
@@ -18,6 +20,7 @@ pub struct Updates {
     pub services: LocalServices<SystemdUnits>,
     pub homebrew: Homebrew,
     pub notes: UpdateFile,
+    pub watch: UpdateWatch,
 }
 
 async fn tell(title: &str, words: &str) {
@@ -47,14 +50,18 @@ impl Updates {
         loop {
             match updater.look().await {
                 Ok(Some(release)) => {
+                    self.watch.looked(true);
                     eprintln!(
                         "plumage-tray: Plumage {} is out; it is installed once no session or check runs",
                         release.version
                     );
                     self.install(&updater, &release).await;
                 }
-                Ok(None) => {}
-                Err(error) => eprintln!("plumage-tray: {}", full_reason(&error)),
+                Ok(None) => self.watch.looked(true),
+                Err(error) => {
+                    self.watch.looked(false);
+                    eprintln!("plumage-tray: {}", full_reason(&error));
+                }
             }
             clock.sleep(BETWEEN_LOOKS).await;
         }

@@ -6,8 +6,8 @@ use plumage_kernel::{ItemName, Title, UnixMillis};
 
 use crate::{
     BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
-    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, age_label,
-    full_reason,
+    QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, UpdateWatch,
+    age_label, full_reason,
 };
 
 const LONGEST_LINE: usize = 72;
@@ -157,6 +157,7 @@ pub struct TopBar<R, B, C, S> {
     server: String,
     services: Option<LocalServices<S>>,
     version: String,
+    updates: UpdateWatch,
     seen: Mutex<Seen>,
 }
 
@@ -179,8 +180,14 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
             server,
             services,
             version: version.to_owned(),
+            updates: UpdateWatch::default(),
             seen: Mutex::default(),
         }
+    }
+
+    /// Where whatever looks for updates says how its looks went, so that the menu can tell.
+    pub fn update_watch(&self) -> UpdateWatch {
+        self.updates.clone()
     }
 
     fn seen(&self) -> MutexGuard<'_, Seen> {
@@ -393,6 +400,7 @@ impl<R: RoostControl, B: BoardApi, C: Clock, S: ServiceManager> TopBar<R, B, C, 
         {
             menu.push(text(&format!("That did not work: {why}")));
         }
+        menu.extend(self.updates.line().map(|line| text(&line)));
         let did_not_quit = seen
             .did_not_quit
             .iter()

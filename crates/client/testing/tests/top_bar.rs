@@ -682,4 +682,31 @@ mod top_bar {
         assert!(bar.accept(Choice::Open));
         assert_eq!(block_on(bar.carry_out(Choice::Open)), Next::Open);
     }
+
+    #[test]
+    fn says_in_one_line_that_updates_keep_failing_until_a_look_succeeds() {
+        let roost = FakeRoostControl::default();
+        let bar = without_services(&roost);
+        let watch = bar.update_watch();
+        let line = "Updates keep failing: run `brew update` in a terminal to see why";
+        let says = |bar: &Bar| {
+            let menu = bar.panel().menu;
+            let said = menu
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Text(words) if words == line));
+            said.count()
+        };
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(false);
+        assert_eq!(says(&bar), 1);
+        watch.looked(true);
+        assert_eq!(says(&bar), 0);
+        watch.looked(false);
+        watch.looked(false);
+        assert_eq!(says(&bar), 0);
+    }
 }
