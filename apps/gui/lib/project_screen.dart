@@ -68,6 +68,8 @@ String projectFailureMessage(ProjectFailure failure) =>
         'The server answered in a way this app does not understand.',
     };
 
+const double threadBesideChat = 900;
+
 class ProjectScreen extends StatefulWidget {
   const ProjectScreen({
     super.key,
@@ -84,12 +86,44 @@ class ProjectScreen extends StatefulWidget {
   State<ProjectScreen> createState() => _ProjectScreenState();
 }
 
+WorkDto? threadOf(ProjectDto chat, String id) {
+  for (final open in chat.open) {
+    if (open.id == id) {
+      return open;
+    }
+  }
+  final said = [
+    for (final message in chat.messages)
+      if (message.work == id) message,
+  ];
+  if (said.isEmpty) {
+    return null;
+  }
+  final last = said.last;
+  return WorkDto(
+    id: id,
+    label: id,
+    archived: false,
+    replies: said.length - 1,
+    latestReply: said.length > 1
+        ? LatestReplyDto(
+            by: last.by,
+            isMe: last.isMe,
+            ago: last.ago,
+            text: last.text,
+          )
+        : null,
+  );
+}
+
 class _ProjectScreenState extends State<ProjectScreen> {
   final TextEditingController typed = TextEditingController();
+  final TextEditingController threadTyped = TextEditingController();
+  Map<String, int>? seen;
   List<ProjectSummaryDto> projects = const [];
   ProjectDto? chat;
   String? projectId;
-  String? only;
+  String? thread;
   bool showArchived = false;
   bool isPicking = false;
   Set<String> picked = {};
@@ -115,6 +149,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   @override
   void dispose() {
     typed.dispose();
+    threadTyped.dispose();
     super.dispose();
   }
 
@@ -146,23 +181,59 @@ class _ProjectScreenState extends State<ProjectScreen> {
       setState(() => chat = null);
       return;
     }
-    final read = await widget.desk.read(
-      current.id,
-      only: only,
-      archived: showArchived,
-    );
+    final read = await widget.desk.read(current.id, archived: showArchived);
     if (mounted && current.id == shown?.id) {
       setState(() {
         chat = read.project;
         refused = read.failure;
+        noteSeen(read.project);
       });
     }
   }
 
+  void noteSeen(ProjectDto? read) {
+    if (read == null) {
+      return;
+    }
+    final known = seen;
+    final next = <String, int>{
+      for (final work in read.open)
+        work.id: work.id == thread
+            ? work.replies
+            : known?[work.id] ??
+                  (known == null || work.archived ? work.replies : 0),
+    };
+    seen = next;
+  }
+
+  Map<String, int> get unseen {
+    final known = seen;
+    final current = chat;
+    if (known == null || current == null) {
+      return const {};
+    }
+    return {
+      for (final work in current.open)
+        if (work.replies > (known[work.id] ?? work.replies))
+          work.id: work.replies - (known[work.id] ?? work.replies),
+    };
+  }
+
+  WorkDto? get openWork {
+    final current = chat;
+    if (current == null) {
+      return null;
+    }
+    final id = thread;
+    return id == null ? null : threadOf(current, id);
+  }
+
   Future<void> choose(String project, {String? work}) async {
+    final sameProject = project == shown?.id && !isStarting;
     setState(() {
       projectId = project;
-      only = work;
+      thread = work;
+      seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
       refused = null;
@@ -176,7 +247,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> toggleArchived() async {
     setState(() {
       showArchived = !showArchived;
-      only = null;
+      thread = null;
       asking = const [];
       picked = {};
       isPicking = false;
@@ -200,7 +271,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void beginNew() => setState(() {
     isStarting = true;
     projectId = null;
-    only = null;
+    thread = null;
+    seen = null;
     chat = null;
     refused = null;
     asking = const [];
@@ -226,17 +298,23 @@ class _ProjectScreenState extends State<ProjectScreen> {
     }
   }
 
-  String? targetWork(ProjectDto current) {
-    final filtered = only;
-    if (filtered == null) {
-      return null;
-    }
-    final work = current.open.where((work) => work.id == filtered);
-    return work.any((work) => work.archived) ? null : filtered;
+  Future<void> reply(String work) async {
+    setState(() {
+      thread = work;
+      refused = null;
+      seen = {...?seen, work: openReplies(work)};
+    });
   }
 
-  bool canWrite(ProjectDto current) =>
-      only == null || targetWork(current) != null;
+  int openReplies(String work) {
+    final current = chat;
+    return current == null ? 0 : threadOf(current, work)?.replies ?? 0;
+  }
+
+  void closeThread() => setState(() {
+    thread = null;
+    refused = null;
+  });
 
   Future<void> send() async {
     final text = typed.text.trim();
@@ -263,13 +341,25 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     final current = chat;
-    if (current == null || !canWrite(current)) {
+    if (current == null) {
       return;
     }
-    final work = targetWork(current);
-    await run(() => widget.desk.say(current.id, work, text));
+    await run(() => widget.desk.say(current.id, null, text));
     if (refused == null && mounted) {
       typed.clear();
+    }
+  }
+
+  Future<void> sendInThread() async {
+    final text = threadTyped.text.trim();
+    final current = chat;
+    final work = openWork;
+    if (text.isEmpty || isBusy || current == null || work == null) {
+      return;
+    }
+    await run(() => widget.desk.say(current.id, work.id, text));
+    if (refused == null && mounted) {
+      threadTyped.clear();
     }
   }
 
@@ -282,7 +372,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> removeWork(ProjectDto current, String work) async {
     final failure = await removeThen(
       () => widget.desk.removeWork(current.id, work),
-      () => only = null,
+      () => thread = null,
     );
     if (failure == null && mounted) {
       await refresh();
@@ -311,7 +401,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       refused = archived.failure;
       asking = archived.waiting;
       if (archived.failure == null && archived.waiting.isEmpty) {
-        only = null;
+        thread = null;
         isPicking = false;
         picked = {};
       }
@@ -348,7 +438,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
       () => widget.desk.removeProject(current.id),
       () {
         projectId = null;
-        only = null;
+        thread = null;
         chat = null;
       },
     );
@@ -379,6 +469,53 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return failure;
   }
 
+  Widget chatPane() => ChatPane(
+    chat: chat,
+    isStarting: isStarting,
+    openThread: thread,
+    refused: refused,
+    failure: widget.failure,
+    isBusy: isBusy,
+    typed: typed,
+    unseen: unseen,
+    showArchived: showArchived,
+    isPicking: isPicking,
+    picked: picked,
+    asking: asking,
+    onToggleArchived: () => unawaited(toggleArchived()),
+    onTogglePicking: togglePicking,
+    onArchive: (work) => unawaited(archive(chat!, work)),
+    onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
+    onKeep: () => setState(() => asking = const []),
+    onRestore: (work) => unawaited(restore(chat!, work)),
+    onReply: (work) => unawaited(reply(work)),
+    onRemoveProject: () => unawaited(removeProject(chat!)),
+    onSend: () => unawaited(send()),
+  );
+
+  Widget threadPane(ProjectDto current, WorkDto work, {required bool alone}) =>
+      ThreadPane(
+        chat: current,
+        work: work,
+        isBusy: isBusy,
+        typed: threadTyped,
+        refused: alone ? refused : null,
+        asking: isPicking ? const [] : asking,
+        onKeep: () => setState(() => asking = const []),
+        onArchiveAnyway: () =>
+            unawaited(archive(current, [work.id], anyway: true)),
+        onBack: closeThread,
+        onArchive: () => unawaited(archive(current, [work.id])),
+        onRestore: () => unawaited(restore(current, [work.id])),
+        onRemove: () => unawaited(removeWork(current, work.id)),
+        onSend: () => unawaited(sendInThread()),
+        onAcceptProposal: (proposal) =>
+            unawaited(acceptProposal(current, proposal)),
+        onDiscardProposal: (proposal) =>
+            unawaited(discardProposal(current, proposal)),
+        onWork: (work) => unawaited(reply(work)),
+      );
+
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
@@ -388,7 +525,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         ProjectsList(
           projects: projects,
           selected: isStarting ? null : shown?.id,
-          only: only,
+          only: thread,
           isStarting: isStarting,
           isPicking: isPicking,
           picked: picked,
@@ -398,36 +535,28 @@ class _ProjectScreenState extends State<ProjectScreen> {
         ),
         VerticalDivider(width: 1, color: colors.line),
         Expanded(
-          child: ChatPane(
-            chat: chat,
-            isStarting: isStarting,
-            only: only,
-            refused: refused,
-            failure: widget.failure,
-            isBusy: isBusy,
-            typed: typed,
-            target: chat == null ? null : targetWork(chat!),
-            canWrite: chat != null && canWrite(chat!),
-            onWholeChat: () => unawaited(choose(chat!.id)),
-            onWork: (work) => unawaited(choose(chat!.id, work: work)),
-            showArchived: showArchived,
-            isPicking: isPicking,
-            picked: picked,
-            asking: asking,
-            onToggleArchived: () => unawaited(toggleArchived()),
-            onTogglePicking: togglePicking,
-            onArchive: (work) => unawaited(archive(chat!, work)),
-            onArchiveAnyway: (work) =>
-                unawaited(archive(chat!, work, anyway: true)),
-            onKeep: () => setState(() => asking = const []),
-            onRestore: (work) => unawaited(restore(chat!, work)),
-            onRemoveWork: (work) => unawaited(removeWork(chat!, work)),
-            onRemoveProject: () => unawaited(removeProject(chat!)),
-            onSend: () => unawaited(send()),
-            onAcceptProposal: (proposal) =>
-                unawaited(acceptProposal(chat!, proposal)),
-            onDiscardProposal: (proposal) =>
-                unawaited(discardProposal(chat!, proposal)),
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final current = chat;
+              final work = openWork;
+              if (current == null || work == null) {
+                return chatPane();
+              }
+              if (box.maxWidth < threadBesideChat) {
+                return threadPane(current, work, alone: true);
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: chatPane()),
+                  VerticalDivider(width: 1, color: colors.line),
+                  SizedBox(
+                    width: 420,
+                    child: threadPane(current, work, alone: false),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ],
@@ -583,13 +712,12 @@ class ChatPane extends StatelessWidget {
     super.key,
     required this.chat,
     required this.isStarting,
-    required this.only,
+    required this.openThread,
     required this.refused,
     required this.failure,
     required this.isBusy,
     required this.typed,
-    required this.target,
-    required this.canWrite,
+    required this.unseen,
     required this.showArchived,
     required this.isPicking,
     required this.picked,
@@ -600,24 +728,19 @@ class ChatPane extends StatelessWidget {
     required this.onArchiveAnyway,
     required this.onKeep,
     required this.onRestore,
-    required this.onWholeChat,
-    required this.onWork,
-    required this.onRemoveWork,
+    required this.onReply,
     required this.onRemoveProject,
     required this.onSend,
-    required this.onAcceptProposal,
-    required this.onDiscardProposal,
   });
 
   final ProjectDto? chat;
   final bool isStarting;
-  final String? only;
+  final String? openThread;
   final ProjectFailure? refused;
   final BoardFailure? failure;
   final bool isBusy;
   final TextEditingController typed;
-  final String? target;
-  final bool canWrite;
+  final Map<String, int> unseen;
   final bool showArchived;
   final bool isPicking;
   final Set<String> picked;
@@ -628,22 +751,9 @@ class ChatPane extends StatelessWidget {
   final void Function(List<String> work) onArchiveAnyway;
   final VoidCallback onKeep;
   final void Function(List<String> work) onRestore;
-  final VoidCallback onWholeChat;
-  final void Function(String work) onWork;
-  final void Function(String work) onRemoveWork;
+  final void Function(String work) onReply;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
-  final void Function(String proposal) onAcceptProposal;
-  final void Function(String proposal) onDiscardProposal;
-
-  String? labelOf(ProjectDto current, String work) {
-    for (final open in current.open) {
-      if (open.id == work) {
-        return open.label;
-      }
-    }
-    return null;
-  }
 
   bool isArchived(ProjectDto current, String work) =>
       current.open.any((open) => open.id == work && open.archived);
@@ -668,27 +778,6 @@ class ChatPane extends StatelessWidget {
           onPressed: onTogglePicking,
           child: const Text('Cancel'),
         ),
-      ];
-    }
-    if (only case final work?) {
-      return [
-        if (isArchived(current, work))
-          TextButton(
-            key: const Key('restore-work'),
-            onPressed: () => onRestore([work]),
-            child: const Text('Bring back'),
-          )
-        else
-          TextButton(
-            key: const Key('archive-work'),
-            onPressed: () => onArchive([work]),
-            child: const Text('Archive'),
-          ),
-        TextButton(
-          onPressed: () => onRemoveWork(work),
-          child: const Text('Remove'),
-        ),
-        TextButton(onPressed: onWholeChat, child: const Text('Whole chat ×')),
       ];
     }
     return [
@@ -728,9 +817,7 @@ class ChatPane extends StatelessWidget {
               alignment: WrapAlignment.spaceBetween,
               children: [
                 Text(
-                  only == null
-                      ? current.title
-                      : 'Showing ${labelOf(current, only!) ?? only} only',
+                  current.title,
                   style: TextStyle(color: colors.text, fontSize: 14),
                 ),
                 Wrap(
@@ -760,48 +847,27 @@ class ChatPane extends StatelessWidget {
                 )
               : current == null
               ? const SizedBox.shrink()
-              : Messages(
+              : Threads(
                   chat: current,
-                  onWork: onWork,
-                  isBusy: isBusy,
-                  onAcceptProposal: onAcceptProposal,
-                  onDiscardProposal: onDiscardProposal,
+                  openThread: openThread,
+                  unseen: unseen,
+                  onReply: onReply,
                 ),
         ),
-        if (current != null && asking.isNotEmpty)
-          Container(
-            key: const Key('archive-warning'),
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                Text(
-                  'A plume waits on you for '
-                  '${asking.map((work) => labelOf(current, work) ?? work).join(', ')}. '
-                  'Archive it anyway?',
-                  style: TextStyle(color: colors.attention, fontSize: 13),
-                ),
-                TextButton(
-                  key: const Key('archive-anyway'),
-                  onPressed: () => onArchiveAnyway(
-                    isPicking ? picked.toList() : [only ?? asking.first],
-                  ),
-                  child: const Text('Archive anyway'),
-                ),
-                TextButton(
-                  key: const Key('keep-work'),
-                  onPressed: onKeep,
-                  child: const Text('Keep it'),
-                ),
-              ],
+        if (current != null &&
+            asking.isNotEmpty &&
+            (openThread == null || isPicking))
+          ArchiveWarning(
+            asking: asking,
+            labels: {for (final open in current.open) open.id: open.label},
+            onArchiveAnyway: () => onArchiveAnyway(
+              isPicking ? picked.toList() : [openThread ?? asking.first],
             ),
+            onKeep: onKeep,
           ),
         if (current != null)
           for (final work in current.open)
-            if (work.waiting != null &&
-                !work.archived &&
-                (only == null || only == work.id))
+            if (work.waiting != null && !work.archived && work.id != openThread)
               AskLine(work: work),
         if (refused case final problem?)
           Padding(
@@ -814,14 +880,313 @@ class ChatPane extends StatelessWidget {
         Composer(
           typed: typed,
           isBusy: isBusy,
-          enabled: isStarting || canWrite,
+          enabled: true,
           hint: isStarting
               ? 'Say what the work is'
-              : !canWrite
+              : 'New thread: what you write here starts a new thread',
+          onSend: onSend,
+        ),
+      ],
+    );
+  }
+}
+
+class Threads extends StatelessWidget {
+  const Threads({
+    super.key,
+    required this.chat,
+    required this.openThread,
+    required this.unseen,
+    required this.onReply,
+  });
+
+  final ProjectDto chat;
+  final String? openThread;
+  final Map<String, int> unseen;
+  final void Function(String work) onReply;
+
+  WorkDto? workOf(String id) => threadOf(chat, id);
+
+  bool needsYou(WorkDto? work, String id) =>
+      work?.waiting != null ||
+      chat.messages.any(
+        (message) => message.work == id && message.proposals.isNotEmpty,
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final started = <String>{};
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        for (final message in chat.messages)
+          if (started.add(message.work))
+            ThreadCard(
+              message: message,
+              work: workOf(message.work),
+              isOpen: openThread == message.work,
+              isNew: unseen[message.work] ?? 0,
+              needsYou: needsYou(workOf(message.work), message.work),
+              colors: colors,
+              onReply: () => onReply(message.work),
+            ),
+      ],
+    );
+  }
+}
+
+class ThreadCard extends StatelessWidget {
+  const ThreadCard({
+    super.key,
+    required this.message,
+    required this.work,
+    required this.isOpen,
+    required this.isNew,
+    required this.needsYou,
+    required this.colors,
+    required this.onReply,
+  });
+
+  final ChatMessageDto message;
+  final WorkDto? work;
+  final bool isOpen;
+  final int isNew;
+  final bool needsYou;
+  final PlumageColors colors;
+  final VoidCallback onReply;
+
+  @override
+  Widget build(BuildContext context) {
+    final id = message.work;
+    final replies = work?.replies ?? 0;
+    final latest = work?.latestReply;
+    final caption = TextStyle(
+      color: colors.textMuted,
+      fontSize: 12,
+      fontWeight: FontWeight.w600,
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Container(
+        key: Key('thread-$id'),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isOpen ? colors.raised : null,
+          border: Border.all(
+            color: needsYou ? colors.attention : colors.line,
+            width: needsYou ? 2 : 1,
+          ),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  work?.label ?? id,
+                  key: Key('thread-title-$id'),
+                  style: TextStyle(
+                    color: colors.accent,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  ' · ${message.isMe ? '' : '${message.by} · '}${message.ago}',
+                  style: caption,
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            MarkdownText(
+              message.text,
+              style: TextStyle(color: colors.text2, fontSize: 15, height: 1.5),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                Text(
+                  replies == 1 ? '1 reply' : '$replies replies',
+                  key: Key('thread-replies-$id'),
+                  style: caption,
+                ),
+                if (isNew > 0)
+                  Text(
+                    '$isNew new',
+                    key: Key('thread-new-$id'),
+                    style: TextStyle(
+                      color: colors.accent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                if (needsYou)
+                  Text(
+                    work?.waiting != null
+                        ? 'Question waits for you'
+                        : 'Proposal waits for you',
+                    key: Key('thread-attention-$id'),
+                    style: TextStyle(
+                      color: colors.attention,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                TextButton(
+                  key: Key('reply-$id'),
+                  onPressed: onReply,
+                  child: const Text('Reply'),
+                ),
+              ],
+            ),
+            if (latest != null)
+              Text(
+                'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
+                '${latest.text.replaceAll('\n', ' ')}',
+                key: Key('thread-latest-$id'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.text2, fontSize: 13),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ThreadPane extends StatelessWidget {
+  const ThreadPane({
+    super.key,
+    required this.chat,
+    required this.work,
+    required this.isBusy,
+    required this.typed,
+    required this.refused,
+    required this.asking,
+    required this.onKeep,
+    required this.onArchiveAnyway,
+    required this.onBack,
+    required this.onArchive,
+    required this.onRestore,
+    required this.onRemove,
+    required this.onSend,
+    required this.onAcceptProposal,
+    required this.onDiscardProposal,
+    required this.onWork,
+  });
+
+  final ProjectDto chat;
+  final WorkDto work;
+  final bool isBusy;
+  final TextEditingController typed;
+  final ProjectFailure? refused;
+  final List<String> asking;
+  final VoidCallback onKeep;
+  final VoidCallback onArchiveAnyway;
+  final VoidCallback onBack;
+  final VoidCallback onArchive;
+  final VoidCallback onRestore;
+  final VoidCallback onRemove;
+  final VoidCallback onSend;
+  final void Function(String proposal) onAcceptProposal;
+  final void Function(String proposal) onDiscardProposal;
+  final void Function(String work) onWork;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final thread = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: chat.open,
+      messages: [
+        for (final message in chat.messages)
+          if (message.work == work.id) message,
+      ],
+    );
+    return Column(
+      key: const Key('thread-pane'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: colors.line)),
+          ),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              TextButton(
+                key: const Key('thread-back'),
+                onPressed: onBack,
+                child: const Text('← Back to chat'),
+              ),
+              Text(
+                work.label,
+                style: TextStyle(color: colors.text, fontSize: 14),
+              ),
+              Wrap(
+                children: [
+                  if (work.archived)
+                    TextButton(
+                      key: const Key('restore-work'),
+                      onPressed: onRestore,
+                      child: const Text('Bring back'),
+                    )
+                  else
+                    TextButton(
+                      key: const Key('archive-work'),
+                      onPressed: onArchive,
+                      child: const Text('Archive'),
+                    ),
+                  TextButton(onPressed: onRemove, child: const Text('Remove')),
+                ],
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Messages(
+            chat: thread,
+            onWork: onWork,
+            isBusy: isBusy,
+            onAcceptProposal: onAcceptProposal,
+            onDiscardProposal: onDiscardProposal,
+          ),
+        ),
+        if (asking.isNotEmpty)
+          ArchiveWarning(
+            asking: asking,
+            labels: {work.id: work.label},
+            onArchiveAnyway: onArchiveAnyway,
+            onKeep: onKeep,
+          ),
+        if (work.waiting != null && !work.archived) AskLine(work: work),
+        if (refused case final problem?)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            child: Text(
+              projectFailureMessage(problem),
+              key: const Key('thread-refused'),
+              style: TextStyle(color: colors.attention, fontSize: 13),
+            ),
+          ),
+        Composer(
+          fieldKey: const Key('thread-message'),
+          sendKey: const Key('thread-send'),
+          typed: typed,
+          isBusy: isBusy,
+          enabled: !work.archived,
+          hint: work.archived
               ? 'Archived work: bring it back to write in it'
-              : target == null
-              ? 'Message: a new idea or about any work; the designer files it'
-              : 'Message, filed under ${labelOf(current!, target!) ?? target}',
+              : 'Reply in ${work.label}',
           onSend: onSend,
         ),
       ],
@@ -1080,6 +1445,52 @@ class SentLine extends StatelessWidget {
   }
 }
 
+class ArchiveWarning extends StatelessWidget {
+  const ArchiveWarning({
+    super.key,
+    required this.asking,
+    required this.labels,
+    required this.onArchiveAnyway,
+    required this.onKeep,
+  });
+
+  final List<String> asking;
+  final Map<String, String> labels;
+  final VoidCallback onArchiveAnyway;
+  final VoidCallback onKeep;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Container(
+      key: const Key('archive-warning'),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        alignment: WrapAlignment.spaceBetween,
+        children: [
+          Text(
+            'A plume waits on you for '
+            '${asking.map((work) => labels[work] ?? work).join(', ')}. '
+            'Archive it anyway?',
+            style: TextStyle(color: colors.attention, fontSize: 13),
+          ),
+          TextButton(
+            key: const Key('archive-anyway'),
+            onPressed: onArchiveAnyway,
+            child: const Text('Archive anyway'),
+          ),
+          TextButton(
+            key: const Key('keep-work'),
+            onPressed: onKeep,
+            child: const Text('Keep it'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class AskLine extends StatefulWidget {
   const AskLine({super.key, required this.work});
 
@@ -1166,8 +1577,12 @@ class Composer extends StatelessWidget {
     required this.enabled,
     required this.hint,
     required this.onSend,
+    this.fieldKey = const Key('project-message'),
+    this.sendKey = const Key('project-send'),
   });
 
+  final Key fieldKey;
+  final Key sendKey;
   final TextEditingController typed;
   final bool isBusy;
   final bool enabled;
@@ -1187,7 +1602,7 @@ class Composer extends StatelessWidget {
         children: [
           Expanded(
             child: TextField(
-              key: const Key('project-message'),
+              key: fieldKey,
               controller: typed,
               enabled: enabled,
               onSubmitted: (_) => onSend(),
@@ -1203,7 +1618,7 @@ class Composer extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           FilledButton(
-            key: const Key('project-send'),
+            key: sendKey,
             onPressed: enabled && !isBusy ? onSend : null,
             child: const Text('Send'),
           ),
