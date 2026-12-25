@@ -1,5 +1,5 @@
-use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
 
@@ -9,8 +9,9 @@ use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
-    HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
-    RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief, Workspaces as _, full_reason,
+    Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
+    ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
+    Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -40,8 +41,13 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let Some(brief) = taken? else {
-            self.retry.reset();
             ledger.show(Doing::Idle);
+            if self.known().cut_off.contains(&first.remote) {
+                return self.probe(&setup.plume, first).await;
+            }
+            self.probe_after = None;
+            self.probing.reset();
+            self.retry.reset();
             return Ok(Rest::For(self.ask.step()));
         };
         self.ask.reset();
@@ -56,7 +62,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let opened = self.ports.workspaces().open_reading(&order).await;
         let replied = match opened {
-            Ok(folder) => self.write_reply(&brief, folder, repo).await,
+            Ok(reading) => self.write_reply(&brief, reading, repo).await,
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
@@ -65,6 +71,47 @@ impl<P: RoostPorts> Keeper<P> {
         closed?;
         unread?;
         replied
+    }
+
+    /// Tries the remote the roost is cut off from when it is due, so that the notice goes once it
+    /// answers, with nobody writing anything. Waits as long between tries as a builder does.
+    async fn probe(&mut self, plume: &PlumeName, repo: RepoSource) -> Result<Rest, Trouble> {
+        let now = self.ports.clock().now();
+        let due = *self.probe_after.get_or_insert(now);
+        if now < due {
+            let left = u64::try_from(due.get() - now.get()).unwrap_or_default();
+            return Ok(Rest::For(Duration::from_millis(left)));
+        }
+        let order = ReadingOrder {
+            plume: plume.clone(),
+            repo: repo.clone(),
+        };
+        let place = Place {
+            plume: plume.clone(),
+            repo: repo.name.clone(),
+        };
+        let opened = self.ports.workspaces().open_reading(&order).await;
+        let closed = self.ports.workspaces().close_checkout(&place).await;
+        let unread = self.ports.workspaces().close_reads(&place).await;
+        let wait = if matches!(
+            opened,
+            Ok(Reading {
+                freshness: Freshness::Latest,
+                ..
+            })
+        ) {
+            self.reached(&repo.remote);
+            self.probe_after = None;
+            self.probing.reset();
+            self.ask.step()
+        } else {
+            let wait = self.probing.step();
+            self.probe_after = Some(now.plus(wait));
+            wait
+        };
+        closed?;
+        unread?;
+        Ok(Rest::For(wait))
     }
 
     /// The chat work that waits longest, whose answer the plume writes now. `None` if the roost
@@ -101,9 +148,13 @@ impl<P: RoostPorts> Keeper<P> {
     async fn write_reply(
         &mut self,
         brief: &WorkBrief,
-        folder: PathBuf,
+        reading: Reading,
         repo: RepoSource,
     ) -> Result<Rest, Trouble> {
+        let Reading {
+            path: folder,
+            freshness,
+        } = reading;
         let setup = self.ledger.record().setup;
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
@@ -118,13 +169,14 @@ impl<P: RoostPorts> Keeper<P> {
             craft: setup.craft(),
             plume: setup.plume.clone(),
             tags: setup.tags,
-            repo,
+            repo: repo.clone(),
             repos: self.repos(),
             model,
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =
-            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone());
+            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
+                .reading(freshness.clone());
         let admitted = self.ports.door().admit(session)?;
         let launch = SessionLaunch {
             harness: harness.clone(),
@@ -145,6 +197,11 @@ impl<P: RoostPorts> Keeper<P> {
             }),
         };
         let ledger = Arc::clone(&self.ledger);
+        if freshness == Freshness::Latest {
+            self.reached(&repo.remote);
+        } else {
+            self.known().cut_off_from(repo.remote.clone());
+        }
         ledger.show(Doing::Answering {
             work: brief.work.id.clone(),
         });

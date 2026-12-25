@@ -24,7 +24,7 @@ mod roost {
     use plumage_client_app::{
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
-        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
+        PrepareError, REMOTE_CUT_OFF, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
         RoostControlError, RoostPorts, SaveError, SaveRecordError, StartSessionError,
         StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, Toolchain, TurnEnd,
         UnsavedWork,
@@ -290,6 +290,24 @@ mod roost {
             self.0.board.claim(&item, &barn).await.unwrap();
             let pause = ClaimAction::Pause;
             self.0.board.act(&item, &barn, pause).await.unwrap();
+        }
+
+        fn chat_notices_after(&self, waits: &[Duration]) -> Vec<Option<&'static str>> {
+            let clock = self.0.clock.clone();
+            let seen = clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                let person = async {
+                    let mut seen = Vec::new();
+                    for wait in waits {
+                        clock.sleep(*wait).await;
+                        seen.push(roost.status().chat_notice());
+                    }
+                    roost.stop();
+                    seen
+                };
+                both(keep(keepers), person).await.1
+            });
+            seen.unwrap()
         }
 
         fn doing_after(&self, duration: Duration) -> PlumeStatus {
@@ -1024,6 +1042,22 @@ mod roost {
         world.has_finished("a", &status.doing);
         assert_eq!((world.sessions(), world.count("release")), (1, 0));
         assert_eq!(world.item("a").progress, []);
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_shows_in_the_chats_until_it_can_be_reached_again() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..4 {
+            world
+                .0
+                .workspaces
+                .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
+        }
+        assert_eq!(
+            world.chat_notices_after(&[MINUTE / 2, HOUR]),
+            vec![Some(REMOTE_CUT_OFF), None]
+        );
     }
 
     #[test]
