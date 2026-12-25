@@ -2604,6 +2604,7 @@ impl SseDecode for crate::api::ColumnId {
             1 => crate::api::ColumnId::InProgress,
             2 => crate::api::ColumnId::Open,
             3 => crate::api::ColumnId::DoneRecently,
+            4 => crate::api::ColumnId::Withdrawn,
             _ => unreachable!("Invalid variant for ColumnId: {}", inner),
         };
     }
@@ -4648,6 +4649,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ColumnId {
             Self::InProgress => 1.into_dart(),
             Self::Open => 2.into_dart(),
             Self::DoneRecently => 3.into_dart(),
+            Self::Withdrawn => 4.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -6024,6 +6026,7 @@ impl SseEncode for crate::api::ColumnId {
                 crate::api::ColumnId::InProgress => 1,
                 crate::api::ColumnId::Open => 2,
                 crate::api::ColumnId::DoneRecently => 3,
+                crate::api::ColumnId::Withdrawn => 4,
                 _ => {
                     unimplemented!("");
                 }

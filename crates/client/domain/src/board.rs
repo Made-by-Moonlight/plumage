@@ -122,7 +122,10 @@ impl Card {
                 .iter()
                 .map(ItemName::as_str)
                 .collect();
-            return format!("Waits on withdrawn {}", names.join(", "));
+            return format!(
+                "Waits on withdrawn {}; a person decides what to do",
+                names.join(", ")
+            );
         }
         if let Some(question) = self.question() {
             return format!("Paused on: {}", in_one_line(question));
@@ -154,6 +157,9 @@ impl Card {
             );
         }
         match &self.state {
+            CardState::Open if !self.waits_on_withdrawn.is_empty() => {
+                "waits for a person to decide".to_owned()
+            }
             CardState::Open if self.needs_person => "waits for a person to allow it".to_owned(),
             CardState::Open => format!("added {} ago", age_label(now, self.added_at)),
             CardState::Waiting(question) => format!(
@@ -203,6 +209,7 @@ pub enum ColumnKind {
     InProgress,
     Open,
     DoneRecently,
+    Withdrawn,
 }
 
 impl ColumnKind {
@@ -212,6 +219,7 @@ impl ColumnKind {
             ColumnKind::InProgress => "In progress",
             ColumnKind::Open => "Open",
             ColumnKind::DoneRecently => "Done in the last day",
+            ColumnKind::Withdrawn => "Withdrawn",
         }
     }
 }
@@ -227,6 +235,7 @@ pub struct BoardView {
     pub now: UnixMillis,
     pub waiting: Column,
     pub columns: [Column; 3],
+    pub withdrawn: Column,
     pub links: BTreeMap<ItemName, CardLinks>,
     pub decisions: Vec<DecisionGroup>,
 }
@@ -258,8 +267,10 @@ impl BoardView {
         let mut in_progress = Vec::new();
         let mut open = Vec::new();
         let mut done = Vec::new();
+        let mut withdrawn = Vec::new();
         for card in cards {
             match &card.state {
+                CardState::Open if card.withdrawn.is_some() => withdrawn.push(card),
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
@@ -285,7 +296,10 @@ impl BoardView {
                 .then_with(|| a.name.cmp(&b.name))
         });
         done.sort_by_key(|card| std::cmp::Reverse(done_at(card)));
-        let shown: Vec<&Card> = [&waiting, &in_progress, &open, &done]
+        withdrawn.sort_by_key(|card| {
+            std::cmp::Reverse(card.withdrawn.as_ref().map(|withdrawal| withdrawal.at))
+        });
+        let shown: Vec<&Card> = [&waiting, &in_progress, &open, &done, &withdrawn]
             .into_iter()
             .flatten()
             .collect();
@@ -310,20 +324,28 @@ impl BoardView {
                     cards: done,
                 },
             ],
+            withdrawn: Column {
+                kind: ColumnKind::Withdrawn,
+                cards: withdrawn,
+            },
             links,
             decisions,
         }
     }
 
     pub fn card(&self, name: &ItemName) -> Option<&Card> {
-        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        let columns = std::iter::once(&self.waiting)
+            .chain(&self.columns)
+            .chain(std::iter::once(&self.withdrawn));
         columns
             .flat_map(|column| &column.cards)
             .find(|card| &card.name == name)
     }
 
     pub fn card_count(&self) -> usize {
-        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        let columns = std::iter::once(&self.waiting)
+            .chain(&self.columns)
+            .chain(std::iter::once(&self.withdrawn));
         columns.map(|column| column.cards.len()).sum()
     }
 }
@@ -445,7 +467,14 @@ mod tests {
             claimed_before: true,
             ..card("second", 0, CardState::Open)
         };
-        assert_eq!(waiting.subtitle(), "Waits on withdrawn first");
+        assert_eq!(
+            waiting.subtitle(),
+            "Waits on withdrawn first; a person decides what to do"
+        );
+        assert_eq!(
+            waiting.when(UnixMillis::new(HOUR)),
+            "waits for a person to decide"
+        );
         assert!(waiting.can_change());
         assert!(!waiting.can_delete());
     }
@@ -582,6 +611,28 @@ mod tests {
         assert_eq!(waiting[0].when(now), "waits for your answer, asked 2 h ago");
         assert_eq!(waiting[0].holder(), None);
         assert_eq!(waiting[0].hands(), "waiting");
+    }
+
+    #[test]
+    fn withdrawn_cards_leave_the_open_column_but_can_still_be_found() {
+        let gone = Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(HOUR),
+                reason: Remark::parse("Not needed.").unwrap(),
+            }),
+            ..card("gone", 0, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(2 * HOUR),
+            vec![gone.clone(), card("kept", 0, CardState::Open)],
+        );
+        assert_eq!(view.columns[1].cards.len(), 1);
+        assert_eq!(view.columns[1].cards[0].name.as_str(), "kept");
+        assert_eq!(view.withdrawn.kind, ColumnKind::Withdrawn);
+        assert_eq!(view.withdrawn.cards, [gone]);
+        assert_eq!(view.card_count(), 2);
+        assert!(view.card(&ItemName::parse("gone").unwrap()).is_some());
     }
 
     #[test]

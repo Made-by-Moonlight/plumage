@@ -475,7 +475,10 @@ struct PriceArgs {
 #[derive(Debug, Subcommand)]
 enum BoardCommand {
     #[command(about = "Print the board once and exit.")]
-    Board,
+    Board {
+        #[arg(long, help = "Also list the withdrawn items")]
+        withdrawn: bool,
+    },
     #[command(about = "Put a new item on the board.")]
     Add(Box<AddArgs>),
     #[command(about = "Print everything known about one item.")]

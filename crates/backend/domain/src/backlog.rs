@@ -298,6 +298,21 @@ impl<'a> Backlog<'a> {
         found
     }
 
+    pub fn withdrawn_behind(&self, need: &ItemName) -> Vec<&'a ItemName> {
+        if self.is_finished(need) {
+            return Vec::new();
+        }
+        let family = self.with_what_followed(need);
+        family
+            .into_iter()
+            .filter(|name| {
+                self.items
+                    .get(*name)
+                    .is_some_and(|item| item.withdrawn.is_some())
+            })
+            .collect()
+    }
+
     pub fn has_passed_verification(&self, work: &ItemName) -> bool {
         self.items.get_key_value(work).is_some_and(|(name, _)| {
             self.verifications_of(name)
@@ -558,8 +573,8 @@ mod tests {
     use std::time::Duration;
 
     use plumage_kernel::{
-        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, RepoName, Settled, Stage,
-        Title, UnixMillis, Verdict,
+        CommitId, ItemName, Outcome, PlumeName, Prose, ReleaseReason, Remark, RepoName, Settled,
+        Stage, Title, UnixMillis, Verdict, Withdrawal,
     };
 
     use super::{Assignee, Backlog, GIVING_UP_LASTS, REWORKS_WITHOUT_NEWS};
@@ -940,6 +955,39 @@ mod tests {
         ];
 
         assert_eq!(offered(&items, &assignee(&[])), ["ready"]);
+    }
+
+    fn withdrawn(item: &Item) -> Item {
+        Item {
+            withdrawn: Some(Withdrawal {
+                by: plume("kit"),
+                at: NOW,
+                reason: Remark::parse("Not worth redoing.").unwrap(),
+            }),
+            ..item.clone()
+        }
+    }
+
+    #[test]
+    fn what_needs_work_whose_rework_was_withdrawn_says_which() {
+        let items = vec![
+            done(&work("x", 0), "snowy"),
+            judged("verify-x", "x", Verdict::Fail),
+            withdrawn(&rework("x-rework-1", "x")),
+            needing("on-x", &["x"]),
+        ];
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(backlog.withdrawn_behind(&name("x")), [&name("x-rework-1")]);
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+
+        let finished = vec![
+            done(&work("x", 0), "snowy"),
+            judged("verify-x", "x", Verdict::Pass),
+        ];
+        assert_eq!(
+            Backlog::new(&finished, NOW).withdrawn_behind(&name("x")),
+            Vec::<&ItemName>::new()
+        );
     }
 
     #[test]

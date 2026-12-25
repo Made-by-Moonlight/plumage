@@ -2656,8 +2656,18 @@ mod board {
         );
         assert_eq!(edit.changes[0].was, ["just check", "just test"]);
         let board = actions.load().await.unwrap();
-        let open = &board.columns[1].cards;
-        let first = open.iter().find(|card| card.name == item("first")).unwrap();
+        assert!(
+            board.columns[1]
+                .cards
+                .iter()
+                .all(|card| card.name != item("first"))
+        );
+        let first = board
+            .withdrawn
+            .cards
+            .iter()
+            .find(|card| card.name == item("first"))
+            .unwrap();
         assert!(first.subtitle().starts_with("Withdrawn"));
 
         assert!(matches!(
