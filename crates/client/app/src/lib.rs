@@ -94,9 +94,9 @@ pub use roost::{
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
 pub use update::{
-    Backup, BoardBackup, BoardBackupError, COMING_UP, InstallUpdateError, LookForUpdateError,
-    Packages, PackagesError, Release, UpdateNotes, UpdateNotesError, UpdateOutcome, Updater,
-    UpdatesView,
+    Backup, BoardBackup, BoardBackupError, COMING_UP, FAILED_LOOKS_BEFORE_SAYING,
+    InstallUpdateError, LookForUpdateError, Packages, PackagesError, Release, UpdateNotes,
+    UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers,

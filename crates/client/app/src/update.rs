@@ -1,5 +1,7 @@
 use std::future::Future;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use plumage_kernel::{Fault, UnixMillis};
@@ -66,6 +68,33 @@ pub trait Packages: Send + Sync {
         &self,
         before: &Self::Before,
     ) -> impl Future<Output = Result<(), PackagesError>> + Send;
+}
+
+/// How many looks for a release in a row may fail before the menu says so.
+pub const FAILED_LOOKS_BEFORE_SAYING: u32 = 3;
+
+/// Counts the looks for a release that failed in a row, for the menu to show. Clones share one
+/// count.
+#[derive(Debug, Clone, Default)]
+pub struct UpdateWatch {
+    failed: Arc<AtomicU32>,
+}
+
+impl UpdateWatch {
+    /// Records how a look went; a look that succeeded forgets the failures before it.
+    pub fn looked(&self, succeeded: bool) {
+        if succeeded {
+            self.failed.store(0, Ordering::Relaxed);
+        } else {
+            self.failed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// One plain line once looks keep failing, with what to do.
+    pub fn line(&self) -> Option<String> {
+        (self.failed.load(Ordering::Relaxed) >= FAILED_LOOKS_BEFORE_SAYING)
+            .then(|| "Updates keep failing: run `brew update` in a terminal to see why".to_owned())
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
