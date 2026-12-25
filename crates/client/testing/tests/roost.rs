@@ -292,6 +292,24 @@ mod roost {
             self.0.board.act(&item, &barn, pause).await.unwrap();
         }
 
+        fn chat_notices_after(&self, waits: &[Duration]) -> Vec<Option<&'static str>> {
+            let clock = self.0.clock.clone();
+            let seen = clock.run(async {
+                let (roost, keepers) = Roost::open(self.0.clone()).await.unwrap();
+                let person = async {
+                    let mut seen = Vec::new();
+                    for wait in waits {
+                        clock.sleep(*wait).await;
+                        seen.push(roost.status().chat_notice());
+                    }
+                    roost.stop();
+                    seen
+                };
+                both(keep(keepers), person).await.1
+            });
+            seen.unwrap()
+        }
+
         fn doing_after(&self, duration: Duration) -> PlumeStatus {
             self.during(duration, |_| {})
         }
@@ -1036,14 +1054,10 @@ mod roost {
                 .workspaces
                 .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
         }
-        let held = world.doing_after(MINUTE / 2);
-        assert!(
-            held.notices.contains(&REMOTE_CUT_OFF.to_owned()),
-            "{held:?}"
+        assert_eq!(
+            world.chat_notices_after(&[MINUTE / 2, HOUR]),
+            vec![Some(REMOTE_CUT_OFF), None]
         );
-
-        let recovered = world.doing_after(HOUR);
-        assert!(!recovered.notices.contains(&REMOTE_CUT_OFF.to_owned()));
     }
 
     #[test]

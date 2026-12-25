@@ -74,8 +74,10 @@ class ProjectScreen extends StatefulWidget {
     required this.desk,
     required this.revision,
     required this.failure,
+    this.refresh,
   });
 
+  final Duration? refresh;
   final ProjectDesk desk;
   final int revision;
   final BoardFailure? failure;
@@ -97,11 +99,16 @@ class _ProjectScreenState extends State<ProjectScreen> {
   bool isStarting = false;
   bool isBusy = false;
   ProjectFailure? refused;
+  Timer? polling;
 
   @override
   void initState() {
     super.initState();
     unawaited(refresh());
+    final every = widget.refresh;
+    if (every != null) {
+      polling = Timer.periodic(every, (_) => unawaited(refresh()));
+    }
   }
 
   @override
@@ -114,6 +121,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   @override
   void dispose() {
+    polling?.cancel();
     typed.dispose();
     super.dispose();
   }

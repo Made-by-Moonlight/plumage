@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
@@ -20,8 +20,8 @@ use crate::{
     BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
     Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
     Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
-    RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing,
-    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch,
+    Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -110,6 +110,10 @@ pub struct Keeper<P: RoostPorts> {
     pub(super) pull_news: Option<String>,
     /// When a plume that gave back too many items tries another. A restart starts the wait anew.
     next_trial: Option<UnixMillis>,
+    /// When a designer next tries the remote the roost is cut off from, and how long it waits
+    /// after that.
+    pub(super) probe_after: Option<UnixMillis>,
+    pub(super) probing: Backoff,
 }
 
 impl<P: RoostPorts> Drop for Keeper<P> {
@@ -146,6 +150,8 @@ impl<P: RoostPorts> Keeper<P> {
             refused_since: None,
             pull_news: None,
             next_trial: None,
+            probe_after: None,
+            probing: Backoff::new(retry),
         }
     }
 
@@ -153,6 +159,31 @@ impl<P: RoostPorts> Keeper<P> {
     pub(super) fn repos(&self) -> Vec<RepoSource> {
         let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         known.repos.clone()
+    }
+
+    pub(super) fn known(&self) -> MutexGuard<'_, Known<P>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn reached(&self, remote: &RemoteAddress) {
+        self.known().reached(remote);
+    }
+
+    /// The remote this plume was last in trouble with: the one it failed to open, else that of the
+    /// repo it holds, else the roost's first.
+    fn remote_in_trouble(&self) -> Option<RemoteAddress> {
+        if let Some(failed) = &self.remote_failed {
+            return Some(failed.remote.clone());
+        }
+        let repos = self.repos();
+        let holding = self
+            .ledger
+            .record()
+            .duty
+            .holding()
+            .map(|(_, repo)| repo.clone());
+        let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
+        found.or(repos.first()).map(|one| one.remote.clone())
     }
 
     /// Where the roost reaches the repo, if it has it.
@@ -267,9 +298,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(unrecorded) => self.hold_off(&unrecorded),
             };
         }
-        let remote = matches!(trouble, Trouble::Remote(_));
-        self.ledger.cut_off(remote);
-        if !remote {
+        if matches!(trouble, Trouble::Remote(_)) {
+            if let Some(remote) = self.remote_in_trouble() {
+                self.known().cut_off_from(remote);
+            }
+        } else {
             self.remote_failed = None;
         }
         let stepped = self.retry.step();
@@ -351,8 +384,9 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let found = found?;
-        self.remote_failed = None;
-        ledger.cut_off(false);
+        if let Some(failed) = self.remote_failed.take() {
+            self.reached(&failed.remote);
+        }
         match found {
             Found::Nothing => {
                 self.retry.reset();

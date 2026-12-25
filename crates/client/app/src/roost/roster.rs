@@ -9,8 +9,9 @@ use super::trouble::Trouble;
 use crate::{ChosenIdentity, GitIdentity};
 use crate::{
     Clock as _, Doing, Harnesses as _, Keeper, LoadRecordError, PlumeRecord, PlumeRecords as _,
-    PlumeSetup, PlumeStatus, Removal, Removed, RepoSource, Role, RoostControlError, RoostPorts,
-    RoostStatus, Tally, Toolchain, Transcript, UnsavedWork, Workspaces as _, full_reason,
+    PlumeSetup, PlumeStatus, REMOTE_CUT_OFF, RemoteAddress, Removal, Removed, RepoSource, Role,
+    RoostControlError, RoostPorts, RoostStatus, Tally, Toolchain, Transcript, UnsavedWork,
+    Workspaces as _, full_reason,
 };
 
 const DESIGNER: &str = "designer";
@@ -38,6 +39,9 @@ pub struct Known<P> {
     pub machine: Option<GitIdentity>,
     /// Where plumes here may take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// The remotes that could not be reached or refused the login when last tried, whichever
+    /// plume tried. Any plume reaching one takes it off.
+    pub cut_off: Vec<RemoteAddress>,
     /// Harnesses at their account's usage limit, with when each is tried again and what it said.
     pub limited: BTreeMap<String, (UnixMillis, String)>,
     /// Harnesses that did not work when last tried.
@@ -52,6 +56,16 @@ pub struct Roost<P: RoostPorts> {
 
 impl<P> Known<P> {
     /// What a plume with this identity of its own commits with, if anything gives it one.
+    pub fn cut_off_from(&mut self, remote: RemoteAddress) {
+        if !self.cut_off.contains(&remote) {
+            self.cut_off.push(remote);
+        }
+    }
+
+    pub fn reached(&mut self, remote: &RemoteAddress) {
+        self.cut_off.retain(|one| one != remote);
+    }
+
     pub fn identity_for(&self, own: Option<&GitIdentity>) -> Option<ChosenIdentity> {
         ChosenIdentity::choose(own, self.identity.as_ref(), self.machine.as_ref())
     }
@@ -95,6 +109,7 @@ impl<P: RoostPorts> Roost<P> {
             identity,
             machine,
             repos,
+            cut_off: Vec::new(),
             limited: BTreeMap::new(),
             set_aside: BTreeMap::new(),
         }));
@@ -241,7 +256,11 @@ impl<P: RoostPorts> Roost<P> {
                     ..one.status()
                 })
                 .collect(),
-            advice: Vec::new(),
+            advice: if known.cut_off.is_empty() {
+                Vec::new()
+            } else {
+                vec![REMOTE_CUT_OFF.to_owned()]
+            },
             toolchain: known.toolchain.clone(),
             identity: known.identity.clone(),
             repos: known.repos.clone(),

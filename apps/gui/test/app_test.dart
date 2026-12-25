@@ -874,6 +874,29 @@ void main() {
       expect(find.text(notice), findsOneWidget);
     });
 
+    testWidgets('the line goes away by itself in an open chat', (tester) async {
+      const notice =
+          "GitHub can't be reached; unlocking your SSH keys may help.";
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: chatSample.id,
+          title: chatSample.title,
+          open: chatSample.open,
+          messages: chatSample.messages,
+          notice: notice,
+        ),
+      );
+      await tester.pumpWidget(
+        app(projectDesk: desk, projectRefresh: const Duration(seconds: 10)),
+      );
+      await openDesign(tester);
+      expect(find.byKey(const Key('chat-notice')), findsOneWidget);
+      desk.chat = chatSample;
+      await tester.pump(const Duration(seconds: 11));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-notice')), findsNothing);
+    });
+
     testWidgets('a chat with no notice shows none', (tester) async {
       await tester.pumpWidget(app(projectDesk: FakeProjectDesk()));
       await openDesign(tester);

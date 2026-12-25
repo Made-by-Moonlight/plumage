@@ -194,9 +194,9 @@ pub struct PlumeStatus {
 impl RoostStatus {
     /// The line for the chat of a project, while a plume here is held up by the remote.
     pub fn chat_notice(&self) -> Option<&'static str> {
-        self.plumes
+        self.advice
             .iter()
-            .any(|plume| plume.notices.iter().any(|notice| notice == REMOTE_CUT_OFF))
+            .any(|line| line == REMOTE_CUT_OFF)
             .then_some(REMOTE_CUT_OFF)
     }
 }

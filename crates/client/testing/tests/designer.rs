@@ -716,7 +716,9 @@ mod designer {
     #[test]
     fn the_chat_keeps_saying_so_after_the_answer_while_the_remote_stays_out_of_reach() {
         let ports = chat_ports();
-        ports.workspaces.fail_next_checkout(refused_login());
+        for _ in 0..100 {
+            ports.workspaces.fail_next_checkout(refused_login());
+        }
         said(&ports, "store");
         ports.harnesses.every_agent(agent([
             WHOAMI,
@@ -732,9 +734,11 @@ mod designer {
     }
 
     #[test]
-    fn the_chat_stops_saying_so_once_the_remote_answers_again() {
+    fn the_chat_stops_saying_so_once_the_remote_answers_again_with_nobody_writing() {
         let ports = chat_ports();
-        ports.workspaces.fail_next_checkout(refused_login());
+        for _ in 0..9 {
+            ports.workspaces.fail_next_checkout(refused_login());
+        }
         said(&ports, "store");
         ports.harnesses.every_agent(agent([
             WHOAMI,
@@ -745,9 +749,8 @@ mod designer {
         clock.run(async {
             let (roost, keepers) = Roost::open(ports.clone()).await.unwrap();
             let person = async {
-                clock.sleep(HOUR).await;
+                clock.sleep(Duration::from_secs(10)).await;
                 seen.borrow_mut().push(roost.status().chat_notice());
-                said(&ports, "tui");
                 clock.sleep(HOUR).await;
                 seen.borrow_mut().push(roost.status().chat_notice());
                 roost.stop();

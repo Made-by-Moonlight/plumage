@@ -192,6 +192,7 @@ PlumageApp app({
   String? startFailure,
   void Function()? onStart,
   bool opensOnQuestions = false,
+  Duration? projectRefresh,
 }) => PlumageApp(
   colors: colors,
   home: AppShell(
@@ -217,6 +218,7 @@ PlumageApp app({
       onStart: onStart ?? () {},
     ),
     opensOnQuestions: opensOnQuestions,
+    projectRefresh: projectRefresh,
   ),
 );
 
