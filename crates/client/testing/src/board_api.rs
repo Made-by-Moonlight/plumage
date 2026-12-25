@@ -862,7 +862,8 @@ impl FakeBoardApi {
             ClaimAction::Pause => paused(now, state),
             ClaimAction::Release(_) => CardState::Open,
         })?;
-        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up()) {
+        if matches!(action, ClaimAction::Release(reason) if reason.is_giving_up() || reason.is_holding_back())
+        {
             self.state().given_up.push((name.clone(), plume.clone()));
         }
         Ok(card)

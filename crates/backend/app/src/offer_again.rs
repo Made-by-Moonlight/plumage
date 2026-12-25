@@ -26,10 +26,14 @@ impl<S: ItemStore> OfferAgain<'_, S> {
             let listed = self.store.list().await.map_err(unavailable)?;
             let changes: Vec<Change> = listed
                 .into_iter()
-                .filter(|stored| stored.item.given_up_by.contains_key(plume))
+                .filter(|stored| {
+                    stored.item.given_up_by.contains_key(plume)
+                        || stored.item.held_back_by.contains_key(plume)
+                })
                 .map(|stored| {
                     let mut item: Item = stored.item;
                     item.given_up_by.remove(plume);
+                    item.held_back_by.remove(plume);
                     Change::to(item, Some(stored.revision))
                 })
                 .collect();

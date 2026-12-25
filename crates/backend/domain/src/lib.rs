@@ -20,7 +20,8 @@ mod question;
 mod taking;
 
 pub use backlog::{
-    Assignee, Backlog, GIVING_UP_LASTS, MOST_VERIFICATIONS, Offer, REWORKS_WITHOUT_NEWS, Rank,
+    Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, MOST_VERIFICATIONS, Offer,
+    REWORKS_WITHOUT_NEWS, Rank,
 };
 pub use brain::{
     ENTRY_LIMIT, Entry, EntryDraft, EntryError, EntryKind, Merge, mark_stale, paths_overlap,

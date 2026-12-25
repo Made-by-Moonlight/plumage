@@ -15,15 +15,29 @@ pub enum ReleaseReason {
     PlumeRemoved,
     /// The item has to wait: work in progress on other plumes' items changes most of the files it
     /// is about, or a verification finds no usable harness besides the one that built the work.
-    /// Like giving up, it keeps the item from the plume for a while.
+    /// It keeps the item from the plume for a while, but is not giving up: it never flags the item
+    /// for a person.
     Overlapping,
 }
 
 impl ReleaseReason {
     pub fn is_giving_up(self) -> bool {
         match self {
-            ReleaseReason::GaveUp | ReleaseReason::Overlapping => true,
-            ReleaseReason::WorkspaceFailed
+            ReleaseReason::GaveUp => true,
+            ReleaseReason::Overlapping
+            | ReleaseReason::WorkspaceFailed
+            | ReleaseReason::Split
+            | ReleaseReason::AskedQuestion
+            | ReleaseReason::PausedTooLong
+            | ReleaseReason::PlumeRemoved => false,
+        }
+    }
+
+    pub fn is_holding_back(self) -> bool {
+        match self {
+            ReleaseReason::Overlapping => true,
+            ReleaseReason::GaveUp
+            | ReleaseReason::WorkspaceFailed
             | ReleaseReason::Split
             | ReleaseReason::AskedQuestion
             | ReleaseReason::PausedTooLong
