@@ -4,7 +4,7 @@ use plumage_kernel::{PlumeName, Prose, WorkId};
 
 use super::reply::{WriteReplyError, reply_fits};
 use super::session::{AgentSession, Stage, Standing, Whoami};
-use crate::{BoardApi, Proposing, Reply, RepoSource, WorkBrief, Workspaces};
+use crate::{BoardApi, Freshness, Proposing, Reply, RepoSource, WorkBrief, Workspaces};
 
 /// Everything a designer's agent is told about the one piece of work it answers in.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +15,8 @@ pub struct ChatJob {
     pub brief: WorkBrief,
     /// Every repo the plume's roost holds.
     pub repos: Vec<RepoSource>,
+    /// How current the folder is.
+    pub freshness: Freshness,
 }
 
 impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
@@ -34,6 +36,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             folder: self.folder().to_owned(),
             brief,
             repos: self.seat.repos.clone(),
+            freshness: self.freshness.clone(),
         }))
     }
 

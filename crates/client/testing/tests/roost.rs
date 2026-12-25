@@ -24,7 +24,7 @@ mod roost {
     use plumage_client_app::{
         AdmitError, AgentCall, BoardApi, BoardApiError, ClaimAction, Clock, Doing, Draft, Duty,
         Handoff, HarnessEvent, Keeper, LoadRecordError, PlumeRecord, PlumeSetup, PlumeStatus,
-        PrepareError, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
+        PrepareError, REMOTE_CUT_OFF, RemoteAddress, Removed, RepoSource, ResumeError, Role, Roost,
         RoostControlError, RoostPorts, SaveError, SaveRecordError, StartSessionError,
         StopSessionError, Submission, ToolCall, ToolKind, ToolStatus, Toolchain, TurnEnd,
         UnsavedWork,
@@ -1024,6 +1024,26 @@ mod roost {
         world.has_finished("a", &status.doing);
         assert_eq!((world.sessions(), world.count("release")), (1, 0));
         assert_eq!(world.item("a").progress, []);
+    }
+
+    #[test]
+    fn a_remote_out_of_reach_shows_in_the_chats_until_it_can_be_reached_again() {
+        let world = World::with_item("a");
+        world.0.harnesses.every_agent(builder());
+        for _ in 0..4 {
+            world
+                .0
+                .workspaces
+                .fail_next_open(PrepareError::RemoteUnreachable("locked".to_owned()));
+        }
+        let held = world.doing_after(MINUTE / 2);
+        assert!(
+            held.notices.contains(&REMOTE_CUT_OFF.to_owned()),
+            "{held:?}"
+        );
+
+        let recovered = world.doing_after(HOUR);
+        assert!(!recovered.notices.contains(&REMOTE_CUT_OFF.to_owned()));
     }
 
     #[test]

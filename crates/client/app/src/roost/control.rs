@@ -64,6 +64,12 @@ pub enum Doing {
     Stopped,
 }
 
+/// What the chat of every project says while work on this machine is held up because the remote
+/// cannot be reached or refuses the login.
+pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and the designer \
+     answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
+     needed.";
+
 impl Doing {
     /// For a person, in one line.
     pub fn words(&self, now: UnixMillis) -> String {
@@ -183,6 +189,26 @@ pub struct PlumeStatus {
     pub identity: Option<ChosenIdentity>,
     /// What a person should know, oldest first.
     pub notices: Vec<String>,
+}
+
+impl RoostStatus {
+    /// The line for the chat of a project, while a plume here is held up by the remote.
+    pub fn chat_notice(&self) -> Option<&'static str> {
+        self.plumes
+            .iter()
+            .any(|plume| plume.notices.iter().any(|notice| notice == REMOTE_CUT_OFF))
+            .then_some(REMOTE_CUT_OFF)
+    }
+}
+
+/// The line for a project's chat from this machine's roost, if there is one to ask. A roost that
+/// does not answer has no line: the chat does not depend on it.
+pub async fn chat_notice<R: RoostControl>(roost: Option<&R>) -> Option<&'static str> {
+    let roost = roost?;
+    match roost.status().await {
+        Ok(status) => status.chat_notice(),
+        Err(_unreachable) => None,
+    }
 }
 
 /// This machine's roost, for a person to look at.

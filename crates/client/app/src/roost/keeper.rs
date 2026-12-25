@@ -267,7 +267,9 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(unrecorded) => self.hold_off(&unrecorded),
             };
         }
-        if !matches!(trouble, Trouble::Remote(_)) {
+        let remote = matches!(trouble, Trouble::Remote(_));
+        self.ledger.cut_off(remote);
+        if !remote {
             self.remote_failed = None;
         }
         let stepped = self.retry.step();
@@ -350,6 +352,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let found = found?;
         self.remote_failed = None;
+        ledger.cut_off(false);
         match found {
             Found::Nothing => {
                 self.retry.reset();
