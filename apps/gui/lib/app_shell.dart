@@ -1,3 +1,5 @@
+import 'image_sources.dart';
+
 import 'dart:async';
 
 import 'package:core_bridge/core_bridge.dart';
@@ -40,6 +42,7 @@ class AppShell extends StatefulWidget {
     this.brainRefresh,
     this.updatesDesk,
     this.updatesRefresh = const Duration(minutes: 5),
+    this.imageSources = const SystemImageSources(),
   });
 
   final String server;
@@ -62,6 +65,7 @@ class AppShell extends StatefulWidget {
   final Duration? brainRefresh;
   final UpdatesDesk? updatesDesk;
   final Duration updatesRefresh;
+  final ImageSources imageSources;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -220,6 +224,7 @@ class _AppShellState extends State<AppShell> {
                     ),
                     Section.design => ProjectScreen(
                       desk: widget.projectDesk,
+                      imageSources: widget.imageSources,
                       revision: widget.revision,
                       failure: widget.designFailure,
                     ),

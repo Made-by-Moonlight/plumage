@@ -78,11 +78,22 @@ message Work {
   bool archived = 6;
 }
 
+// A picture attached to a chat message. Only PNG, JPEG, GIF and WebP are kept, found from the
+// bytes and not from the name.
+message ChatImage {
+  // What people see it called, such as `screenshot.png`.
+  string name = 1;
+  // Set by the server when it answers; ignored in a request.
+  string media_type = 2;
+  bytes data = 3;
+}
+
 message ChatMessage {
   string work = 1;
   string by = 2;
   int64 at_ms = 3;
   string text = 4;
+  repeated ChatImage images = 5;
 }
 
 message OpenWork {
@@ -177,7 +188,10 @@ message SayInProjectRequest {
   // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
+  // May be blank when the message holds pictures.
   string text = 4;
+  // At most four, each at most 5 MiB.
+  repeated ChatImage images = 5;
 }
 
 message SayInProjectResponse {

@@ -3,7 +3,8 @@ use std::future::Future;
 use std::path::PathBuf;
 
 use plumage_kernel::{
-    BranchName, CheckCommand, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName,
+    BranchName, ChatImage, ChatMessage, CheckCommand, CommitId, Craft, Fault, ItemName, Line,
+    PlumeName, RepoName,
 };
 
 use crate::GitIdentity;
@@ -502,6 +503,56 @@ pub struct CheckoutOrder {
 pub struct ReadingOrder {
     pub plume: PlumeName,
     pub repo: RepoSource,
+    /// Put in [`PICTURES_FOLDER`] of the checkout, for the session to look at.
+    pub pictures: Vec<Picture>,
+}
+
+/// The folder of a reading checkout that holds the pictures people attached to the chat. Nothing
+/// there is kept.
+pub const PICTURES_FOLDER: &str = ".plumage-pictures";
+
+/// The pictures the messages of a brief carry, as the files the designer's agent opens. The same
+/// file name is found again by [`picture_file`].
+pub(crate) fn pictures_of(messages: &[ChatMessage]) -> Vec<Picture> {
+    messages
+        .iter()
+        .enumerate()
+        .flat_map(|(message, said)| {
+            said.images
+                .iter()
+                .enumerate()
+                .map(move |(position, image)| Picture {
+                    file: picture_file(message, position, image),
+                    bytes: image.bytes.clone(),
+                })
+        })
+        .collect()
+}
+
+/// The name of the file that holds the `position`th picture of the `message`th message.
+pub(crate) fn picture_file(message: usize, position: usize, image: &ChatImage) -> String {
+    let stem: String = image
+        .name
+        .as_str()
+        .chars()
+        .take_while(|c| *c != '.')
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!(
+        "{}-{}-{}.{}",
+        message + 1,
+        position + 1,
+        stem,
+        image.kind.extension()
+    )
+}
+
+/// A picture of the chat, as a file the designer's agent can open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// The file's name in [`PICTURES_FOLDER`]; one that holds no folder separator.
+    pub file: String,
+    pub bytes: Vec<u8>,
 }
 
 /// Another repo for a session to read beside its workspace.

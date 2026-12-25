@@ -82,6 +82,7 @@ mod designer_chat {
                 Some(&work_id(work)),
                 &plume("sam"),
                 &prose(text),
+                Vec::new(),
             ),
         )
         .unwrap();
@@ -288,7 +289,7 @@ mod designer_chat {
                 store,
                 clock: &FixedClock::at(UnixMillis::new(at)),
             }
-            .run(&project(), None, &plume("sam"), &prose(text)),
+            .run(&project(), None, &plume("sam"), &prose(text), Vec::new()),
         )
         .unwrap()
         .work

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Picture, Place, PrepareError,
     Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
     ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
     ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
@@ -88,6 +88,7 @@ struct World {
     replay_failures: VecDeque<ReplayError>,
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
+    pictures: HashMap<PathBuf, Vec<Picture>>,
     checkout_failures: VecDeque<CheckoutError>,
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
@@ -643,6 +644,14 @@ impl FakeWorkspaces {
         world.files(tip).get(file).cloned()
     }
 
+    pub fn pictures(&self, place: &Place) -> Vec<Picture> {
+        self.world()
+            .pictures
+            .get(&checks_of(&place.plume, &place.repo))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn checkouts(&self) -> usize {
         self.world().checkouts.len()
     }
@@ -1183,6 +1192,7 @@ impl FakeWorkspaces {
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         let path = checks_of(&order.plume, repo);
         world.checkouts.insert(path.clone(), files);
+        world.pictures.insert(path.clone(), order.pictures.clone());
         Ok(path)
     }
 

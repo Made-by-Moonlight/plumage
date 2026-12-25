@@ -97,6 +97,7 @@ mod designer_chat {
             Some(&work("store")),
             &plume("sam"),
             &prose("hello"),
+            &[],
         )
         .await
         .unwrap();
@@ -155,6 +156,7 @@ mod designer_chat {
             Some(&work("tui")),
             &plume("sam"),
             &prose("hello"),
+            &[],
         )
         .await
         .unwrap();
@@ -181,6 +183,7 @@ mod designer_chat {
             Some(&work("store")),
             &plume("sam"),
             &prose("hello"),
+            &[],
         )
         .await
         .unwrap();
@@ -230,7 +233,13 @@ mod designer_chat {
         assert!(empty.open.is_empty() && empty.messages.is_empty());
 
         let said = api
-            .say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
+            .say_in_project(
+                &started.id,
+                None,
+                &plume("sam"),
+                &prose("Plant tomatoes?"),
+                &[],
+            )
             .await
             .unwrap();
         let kept = api.read_project(&started.id, None, false).await.unwrap();
@@ -314,11 +323,11 @@ mod designer_chat {
     async fn each_message_naming_no_work_starts_its_own_thread_that_the_designer_only_titles() {
         let api = served().await;
         let first = api
-            .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"))
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"), &[])
             .await
             .unwrap();
         let second = api
-            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"))
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"), &[])
             .await
             .unwrap();
         assert_ne!(first.work, second.work);
@@ -366,11 +375,11 @@ mod designer_chat {
     async fn replies_and_the_designers_answer_stay_in_their_thread_and_are_counted() {
         let api = served().await;
         let first = api
-            .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"))
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the tui?"), &[])
             .await
             .unwrap();
         let second = api
-            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"))
+            .say_in_project(&project(), None, &plume("sam"), &prose("And the gui?"), &[])
             .await
             .unwrap();
         api.say_in_project(
@@ -378,6 +387,7 @@ mod designer_chat {
             Some(&second.work),
             &plume("sam"),
             &prose("Also dark mode."),
+            &[],
         )
         .await
         .unwrap();
@@ -402,6 +412,7 @@ mod designer_chat {
             Some(&work("tui-talk")),
             &plume("sam"),
             &prose("Thanks."),
+            &[],
         )
         .await
         .unwrap();
@@ -440,7 +451,13 @@ mod designer_chat {
     async fn the_designer_cannot_file_a_message_under_other_work() {
         let api = served().await;
         let started = api
-            .say_in_project(&project(), None, &plume("sam"), &prose("Is the tui done?"))
+            .say_in_project(
+                &project(),
+                None,
+                &plume("sam"),
+                &prose("Is the tui done?"),
+                &[],
+            )
             .await
             .unwrap();
         api.take_chat_reply(&designer("kite"))
@@ -470,6 +487,7 @@ mod designer_chat {
             Some(&work("tui-2")),
             &plume("sam"),
             &prose("Why not?"),
+            &[],
         )
         .await
         .unwrap();
@@ -530,9 +548,15 @@ mod designer_chat {
             .start_project(&Title::parse("Garden").unwrap())
             .await
             .unwrap();
-        api.say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &started.id,
+            None,
+            &plume("sam"),
+            &prose("Plant tomatoes?"),
+            &[],
+        )
+        .await
+        .unwrap();
         let brief = api
             .take_chat_reply(&designer("kite"))
             .await
@@ -666,7 +690,13 @@ mod designer_chat {
             .await
             .unwrap();
         let said = api
-            .say_in_project(&started.id, None, &plume("sam"), &prose("Plant tomatoes?"))
+            .say_in_project(
+                &started.id,
+                None,
+                &plume("sam"),
+                &prose("Plant tomatoes?"),
+                &[],
+            )
             .await
             .unwrap();
         api.take_chat_reply(&designer("kite"))

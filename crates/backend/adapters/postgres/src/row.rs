@@ -7,9 +7,9 @@ use plumage_backend_domain::{
     Brief, CheckRunsError, Claim, Completion, Item, ItemState, Links, Stage, Task, Term,
 };
 use plumage_kernel::{
-    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, IssueRef, IssueRefError,
-    ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag,
-    TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
+    CheckCommand, ChoicesError, CommitId, CommitIdError, DecisionId, ImageError, IssueRef,
+    IssueRefError, ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark,
+    RepoName, Tag, TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
 use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
 
@@ -85,6 +85,12 @@ pub enum CorruptRow {
         column: &'static str,
         #[source]
         source: TextError,
+    },
+    #[error("stored picture of message {row:?} is not valid")]
+    Image {
+        row: String,
+        #[source]
+        source: ImageError,
     },
     #[error("stored item {row:?} has an invalid commit id in `{column}`")]
     Commit {
@@ -393,6 +399,13 @@ pub fn bad_text(row: &str, column: &'static str) -> impl Fn(TextError) -> Corrup
     move |source| CorruptRow::Text {
         row: row.to_owned(),
         column,
+        source,
+    }
+}
+
+pub fn bad_image(row: &str) -> impl Fn(ImageError) -> CorruptRow {
+    move |source| CorruptRow::Image {
+        row: row.to_owned(),
         source,
     }
 }

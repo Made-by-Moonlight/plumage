@@ -8,7 +8,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `api_failure`, `draft_dto`, `failed`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
+// These functions are ignored because they are not marked as `pub`: `api_failure`, `chat_images`, `draft_dto`, `failed`, `image_failure`, `message_dto`, `project_dto`, `project_id`, `proposal_dto`, `proposal_id`, `sent_dto`, `summaries`, `summary_dto`, `work_dto`, `work_id`
 
 class ChatDraftDto {
   final String name;
@@ -40,6 +40,7 @@ class ChatMessageDto {
   final bool isMe;
   final String ago;
   final String text;
+  final List<ImageDto> images;
   final List<ChatProposalDto> proposals;
   final List<ChatSentDto> sent;
 
@@ -49,6 +50,7 @@ class ChatMessageDto {
     required this.isMe,
     required this.ago,
     required this.text,
+    required this.images,
     required this.proposals,
     required this.sent,
   });
@@ -60,6 +62,7 @@ class ChatMessageDto {
       isMe.hashCode ^
       ago.hashCode ^
       text.hashCode ^
+      images.hashCode ^
       proposals.hashCode ^
       sent.hashCode;
 
@@ -73,6 +76,7 @@ class ChatMessageDto {
           isMe == other.isMe &&
           ago == other.ago &&
           text == other.text &&
+          images == other.images &&
           proposals == other.proposals &&
           sent == other.sent;
 }
@@ -136,6 +140,24 @@ class ChatSentDto {
           work == other.work;
 }
 
+class ImageDto {
+  final String name;
+  final Uint8List bytes;
+
+  const ImageDto({required this.name, required this.bytes});
+
+  @override
+  int get hashCode => name.hashCode ^ bytes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ImageDto &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          bytes == other.bytes;
+}
+
 class ProjectDto {
   final String id;
   final String title;
@@ -183,6 +205,10 @@ class ProjectFailure implements FrbException {
 enum ProjectProblem {
   runtimeUnavailable,
   badInput,
+  notAnImage,
+  emptyImage,
+  imageTooLarge,
+  tooManyImages,
   unknownProject,
   unknownWork,
   brainRefused,

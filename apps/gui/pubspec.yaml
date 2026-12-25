@@ -15,6 +15,8 @@ dependencies:
     path: ../../packages/core_bridge
   design_system:
     path: ../../packages/design_system
+  file_selector: ^1.1.0
+  pasteboard: ^0.6.2
 
 dev_dependencies:
   flutter_test:

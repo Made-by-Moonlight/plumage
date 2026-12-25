@@ -1024,7 +1024,7 @@ mod roost {
         let asked = Prose::parse("Have the draft read aloud too.").unwrap();
         world
             .api
-            .say_in_project(&started.id, None, &wren, &asked)
+            .say_in_project(&started.id, None, &wren, &asked, &[])
             .await
             .unwrap();
 

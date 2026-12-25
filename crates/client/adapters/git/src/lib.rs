@@ -21,11 +21,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, PICTURES_FOLDER, Place,
+    PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder,
+    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -1050,7 +1050,16 @@ impl GitWorkspaces {
             commit,
             keep_ignored: false,
         };
-        self.open_checkout(&checkout).await
+        let tree = self.open_checkout(&checkout).await?;
+        if !order.pictures.is_empty() {
+            let folder = tree.join(PICTURES_FOLDER);
+            at(&folder, std::fs::create_dir_all(&folder))?;
+            for picture in &order.pictures {
+                let file = folder.join(&picture.file);
+                at(&file, std::fs::write(&file, &picture.bytes))?;
+            }
+        }
+        Ok(tree)
     }
 
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {

@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:core_bridge/core_bridge.dart';
 import 'package:design_system/design_system.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'failures.dart';
+import 'image_sources.dart';
 import 'markdown_text.dart';
 
 typedef ProjectList = ({
@@ -33,7 +35,13 @@ abstract interface class ProjectDesk {
   });
   Future<ProjectFailure?> restore(String project, List<String> work);
   Future<ProjectStarted> start(String title);
-  Future<ProjectFailure?> say(String project, String? work, String text);
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images,
+  );
+  Future<ProjectFailure?> checkImage(ImageDto image);
   Future<ProjectFailure?> removeWork(String project, String work);
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
@@ -47,6 +55,12 @@ String projectFailureMessage(ProjectFailure failure) =>
       ProjectProblem.badInput =>
         'Not sent: the text is empty, too long or holds characters that '
             'cannot be kept.',
+      ProjectProblem.notAnImage =>
+        'Only PNG, JPEG, GIF and WebP pictures can be attached.',
+      ProjectProblem.emptyImage => 'That picture file is empty.',
+      ProjectProblem.imageTooLarge =>
+        'That picture is too large: attach one of at most 5 MB.',
+      ProjectProblem.tooManyImages => 'A message holds at most 4 pictures.',
       ProjectProblem.unknownProject => 'The server does not know this project.',
       ProjectProblem.unknownWork =>
         'The server does not know this piece of work.',
@@ -68,14 +82,19 @@ String projectFailureMessage(ProjectFailure failure) =>
         'The server answered in a way this app does not understand.',
     };
 
+const maxPictures = 4;
+const picturesOnly = '(attached pictures)';
+
 class ProjectScreen extends StatefulWidget {
   const ProjectScreen({
     super.key,
     required this.desk,
     required this.revision,
     required this.failure,
+    this.imageSources = const SystemImageSources(),
   });
 
+  final ImageSources imageSources;
   final ProjectDesk desk;
   final int revision;
   final BoardFailure? failure;
@@ -95,6 +114,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Set<String> picked = {};
   List<String> asking = const [];
   bool isStarting = false;
+  List<ImageDto> attached = const [];
   bool isBusy = false;
   ProjectFailure? refused;
 
@@ -240,7 +260,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   Future<void> send() async {
     final text = typed.text.trim();
-    if (text.isEmpty || isBusy) {
+    final pictures = isStarting ? const <ImageDto>[] : attached;
+    if ((text.isEmpty && pictures.isEmpty) || isBusy) {
       return;
     }
     if (isStarting) {
@@ -267,11 +288,47 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     final work = targetWork(current);
-    await run(() => widget.desk.say(current.id, work, text));
+    await run(() => widget.desk.say(current.id, work, text, pictures));
     if (refused == null && mounted) {
       typed.clear();
+      setState(() => attached = const []);
     }
   }
+
+  Future<void> attach(Future<List<ImageDto>> Function() find) async {
+    final found = await find();
+    if (!mounted || found.isEmpty) {
+      return;
+    }
+    ProjectFailure? failure;
+    final kept = [...attached];
+    for (final image in found) {
+      failure = await widget.desk.checkImage(image);
+      if (failure != null) {
+        break;
+      }
+      if (kept.length >= maxPictures) {
+        failure = const ProjectFailure(problem: ProjectProblem.tooManyImages);
+        break;
+      }
+      kept.add(image);
+    }
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      attached = kept;
+      refused = failure;
+    });
+  }
+
+  void detach(int index) => setState(() {
+    attached = [
+      for (var i = 0; i < attached.length; i++)
+        if (i != index) attached[i],
+    ];
+    refused = null;
+  });
 
   Future<void> acceptProposal(ProjectDto current, String proposal) =>
       run(() => widget.desk.acceptProposal(current.id, proposal));
@@ -406,6 +463,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
             failure: widget.failure,
             isBusy: isBusy,
             typed: typed,
+            attached: attached,
+            onAttach: () => unawaited(attach(widget.imageSources.pick)),
+            onPaste: () => unawaited(attach(widget.imageSources.paste)),
+            onDetach: detach,
             target: chat == null ? null : targetWork(chat!),
             canWrite: chat != null && canWrite(chat!),
             onWholeChat: () => unawaited(choose(chat!.id)),
@@ -588,6 +649,10 @@ class ChatPane extends StatelessWidget {
     required this.failure,
     required this.isBusy,
     required this.typed,
+    required this.attached,
+    required this.onAttach,
+    required this.onPaste,
+    required this.onDetach,
     required this.target,
     required this.canWrite,
     required this.showArchived,
@@ -616,6 +681,10 @@ class ChatPane extends StatelessWidget {
   final BoardFailure? failure;
   final bool isBusy;
   final TextEditingController typed;
+  final List<ImageDto> attached;
+  final VoidCallback onAttach;
+  final VoidCallback onPaste;
+  final void Function(int index) onDetach;
   final String? target;
   final bool canWrite;
   final bool showArchived;
@@ -813,6 +882,11 @@ class ChatPane extends StatelessWidget {
           ),
         Composer(
           typed: typed,
+          attached: isStarting ? const [] : attached,
+          canAttach: !isStarting,
+          onAttach: onAttach,
+          onPaste: onPaste,
+          onDetach: onDetach,
           isBusy: isBusy,
           enabled: isStarting || canWrite,
           hint: isStarting
@@ -908,14 +982,31 @@ class Messages extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 2),
-                      MarkdownText(
-                        message.text,
-                        style: TextStyle(
-                          color: colors.text2,
-                          fontSize: 15,
-                          height: 1.5,
+                      if (message.images.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (var i = 0; i < message.images.length; i++)
+                                PictureView(
+                                  key: Key('message-picture-$i'),
+                                  image: message.images[i],
+                                  size: 200,
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
+                      if (message.text != picturesOnly)
+                        MarkdownText(
+                          message.text,
+                          style: TextStyle(
+                            color: colors.text2,
+                            fontSize: 15,
+                            height: 1.5,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1162,6 +1253,11 @@ class Composer extends StatelessWidget {
   const Composer({
     super.key,
     required this.typed,
+    required this.attached,
+    required this.canAttach,
+    required this.onAttach,
+    required this.onPaste,
+    required this.onDetach,
     required this.isBusy,
     required this.enabled,
     required this.hint,
@@ -1169,10 +1265,27 @@ class Composer extends StatelessWidget {
   });
 
   final TextEditingController typed;
+  final List<ImageDto> attached;
+  final bool canAttach;
+  final VoidCallback onAttach;
+  final VoidCallback onPaste;
+  final void Function(int index) onDetach;
   final bool isBusy;
   final bool enabled;
   final String hint;
   final VoidCallback onSend;
+
+  KeyEventResult watchForPaste(FocusNode node, KeyEvent event) {
+    final pasting =
+        event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.keyV &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed);
+    if (pasting && canAttach) {
+      onPaste();
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1183,31 +1296,111 @@ class Composer extends StatelessWidget {
         color: colors.panel,
         border: Border(top: BorderSide(color: colors.line)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: TextField(
-              key: const Key('project-message'),
-              controller: typed,
-              enabled: enabled,
-              onSubmitted: (_) => onSend(),
-              style: TextStyle(color: colors.text, fontSize: 14),
-              decoration: InputDecoration(
-                hintText: hint,
-                hintStyle: TextStyle(color: colors.textMuted),
-                filled: true,
-                fillColor: colors.raised,
-                border: const OutlineInputBorder(),
+          if (attached.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (var i = 0; i < attached.length; i++)
+                    Stack(
+                      key: Key('attachment-$i'),
+                      children: [
+                        PictureView(image: attached[i], size: 72),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: InkWell(
+                            key: Key('attachment-remove-$i'),
+                            onTap: () => onDetach(i),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: colors.panel,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                Icons.close,
+                                size: 16,
+                                color: colors.text,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          FilledButton(
-            key: const Key('project-send'),
-            onPressed: enabled && !isBusy ? onSend : null,
-            child: const Text('Send'),
+          Row(
+            children: [
+              IconButton(
+                key: const Key('project-attach'),
+                tooltip: 'Attach pictures',
+                onPressed: enabled && canAttach && !isBusy ? onAttach : null,
+                icon: const Icon(Icons.attach_file),
+              ),
+              Expanded(
+                child: Focus(
+                  canRequestFocus: false,
+                  onKeyEvent: watchForPaste,
+                  child: TextField(
+                    key: const Key('project-message'),
+                    controller: typed,
+                    enabled: enabled,
+                    onSubmitted: (_) => onSend(),
+                    style: TextStyle(color: colors.text, fontSize: 14),
+                    decoration: InputDecoration(
+                      hintText: hint,
+                      hintStyle: TextStyle(color: colors.textMuted),
+                      filled: true,
+                      fillColor: colors.raised,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                key: const Key('project-send'),
+                onPressed: enabled && !isBusy ? onSend : null,
+                child: const Text('Send'),
+              ),
+            ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class PictureView extends StatelessWidget {
+  const PictureView({super.key, required this.image, required this.size});
+
+  final ImageDto image;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Image.memory(
+        Uint8List.fromList(image.bytes),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        semanticLabel: image.name,
+        errorBuilder: (context, error, stack) => Container(
+          width: size,
+          height: size,
+          color: colors.raised,
+          alignment: Alignment.center,
+          child: Text(image.name, style: const TextStyle(fontSize: 11)),
+        ),
       ),
     );
   }

@@ -7,6 +7,7 @@ use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
+use crate::workspace::pictures_of;
 use crate::{
     Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
     HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
@@ -49,6 +50,7 @@ impl<P: RoostPorts> Keeper<P> {
         let order = ReadingOrder {
             plume: setup.plume.clone(),
             repo: repo.clone(),
+            pictures: pictures_of(&brief.messages),
         };
         let place = Place {
             plume: setup.plume.clone(),
