@@ -30,6 +30,7 @@ mod updates {
     const BREW: &str = r#"#!/bin/sh
 here=$(cd "$(dirname "$0")/.." && pwd)
 echo "$*" >> "$here/asked"
+echo "$1 ${XDG_CONFIG_HOME-unset}" >> "$here/config"
 case $1 in
   update) exit 0 ;;
   outdated)
@@ -228,5 +229,61 @@ esac
         let elsewhere = tempfile::tempdir().unwrap();
         let nowhere = BoardFolder::new(elsewhere.path().join("none"));
         assert_eq!(nowhere.back_up("0.8.2").await.unwrap(), None);
+    }
+
+    async fn config_seen(
+        trust_in: &[&str],
+        set_to: Option<&str>,
+    ) -> (Vec<String>, PathBuf, Prefix) {
+        let mut prefix = prefix();
+        let home = tempfile::tempdir().unwrap().keep();
+        for folder in trust_in {
+            fs::create_dir_all(home.join(folder)).unwrap();
+            fs::write(home.join(folder).join("trust.json"), "{}").unwrap();
+        }
+        fs::write(prefix.at("breaks-plumage-server"), "").unwrap();
+        prefix.homebrew = prefix
+            .homebrew
+            .clone()
+            .in_environment(Some(home.clone()), set_to.map(Into::into));
+        let (installed, _) = prefix.update().await;
+        assert!(installed.is_err());
+        let seen = fs::read_to_string(prefix.at("config")).unwrap();
+        (seen.lines().map(ToOwned::to_owned).collect(), home, prefix)
+    }
+
+    #[tokio::test]
+    async fn brew_reads_the_config_folder_where_the_person_trusted_the_tap() {
+        let (seen, home, _prefix) = config_seen(&[".config/homebrew"], None).await;
+        let config = format!("{}", home.join(".config").display());
+        let commands: Vec<_> = seen
+            .iter()
+            .map(|line| line.split_once(' ').unwrap())
+            .collect();
+        for command in ["update", "outdated", "upgrade", "unlink", "link"] {
+            assert!(commands.contains(&(command, config.as_str())), "{command}");
+        }
+        assert!(commands.iter().all(|(_, folder)| *folder == config));
+    }
+
+    #[tokio::test]
+    async fn brew_is_left_alone_when_the_config_folder_is_already_known() {
+        let cases = [
+            (vec![".config/homebrew", ".homebrew"], None),
+            (vec![], None),
+            (vec![".homebrew"], None),
+            (vec![".config/homebrew"], Some("/elsewhere")),
+        ];
+        for (trust_in, set_to) in cases {
+            let (seen, _home, prefix) = config_seen(&trust_in, set_to).await;
+            let expected = set_to.unwrap_or("unset");
+            assert!(
+                seen.iter()
+                    .all(|line| line.ends_with(&format!(" {expected}"))),
+                "{trust_in:?} {set_to:?} {seen:?}"
+            );
+            let asked = fs::read_to_string(prefix.at("asked")).unwrap();
+            assert!(!asked.contains("trust"));
+        }
     }
 }
