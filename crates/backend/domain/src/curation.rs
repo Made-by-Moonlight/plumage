@@ -266,6 +266,7 @@ impl Item {
         self.claimed_before
             || !self.built_by.is_empty()
             || !self.given_up_by.is_empty()
+            || !self.held_back_by.is_empty()
             || self.to_explain.is_some()
             || !matches!(self.state, ItemState::Open)
     }

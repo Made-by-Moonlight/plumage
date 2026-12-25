@@ -17,6 +17,8 @@ pub const MOST_VERIFICATIONS: usize = 3;
 
 pub const GIVING_UP_LASTS: Duration = Duration::from_hours(1);
 
+pub const HELD_BACK_LASTS: Duration = Duration::from_mins(5);
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignee {
     pub plume: PlumeName,
@@ -166,6 +168,12 @@ impl<'a> Backlog<'a> {
     }
 
     pub fn skips_until(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
+        let gave_up = self.skip_after_giving_up(item, plume);
+        let held_back = self.skip_after_holding_back(item, plume);
+        gave_up.into_iter().chain(held_back).max()
+    }
+
+    fn skip_after_giving_up(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
         let gave_up_at = *item.given_up_by.get(plume)?;
         let until = gave_up_at.plus(GIVING_UP_LASTS);
         let needs_moved = item
@@ -176,10 +184,20 @@ impl<'a> Backlog<'a> {
         (self.now < until && !needs_moved).then_some(until)
     }
 
+    fn skip_after_holding_back(&self, item: &Item, plume: &PlumeName) -> Option<UnixMillis> {
+        let held_at = *item.held_back_by.get(plume)?;
+        let until = held_at.plus(HELD_BACK_LASTS);
+        let work_ended = self
+            .items
+            .values()
+            .any(|other| matches!(&other.state, ItemState::Done(done) if done.at > held_at));
+        (self.now < until && !work_ended).then_some(until)
+    }
+
     #[must_use]
     pub fn as_skipping(&self, item: &Item) -> Item {
         let mut given_up_by = item.given_up_by.clone();
-        given_up_by.retain(|plume, _| self.skips_until(item, plume).is_some());
+        given_up_by.retain(|plume, _| self.skip_after_giving_up(item, plume).is_some());
         Item {
             given_up_by,
             ..item.clone()
@@ -353,6 +371,7 @@ impl<'a> Backlog<'a> {
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -441,6 +460,7 @@ impl<'a> Backlog<'a> {
             added_at: self.now,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -562,7 +582,7 @@ mod tests {
         Title, UnixMillis, Verdict,
     };
 
-    use super::{Assignee, Backlog, GIVING_UP_LASTS, REWORKS_WITHOUT_NEWS};
+    use super::{Assignee, Backlog, GIVING_UP_LASTS, HELD_BACK_LASTS, REWORKS_WITHOUT_NEWS};
     use crate::{
         Brief, Completion, FailedVerdict, Item, ItemState, Lease, Links, ProgressEntry, Task,
         WorkResult,
@@ -1195,6 +1215,42 @@ mod tests {
         assert!(later.as_skipping(&items[0]).given_up_by.is_empty());
         let assignee = assignee(&[]);
         assert!(later.offer(&items[0], &assignee, LEASE).is_some());
+    }
+
+    #[test]
+    fn holding_an_item_back_lapses_after_a_while_or_when_other_work_ends() {
+        let held_at = UnixMillis::new(NOW.get() - 1_000);
+        let held_back = held(&work("a", 0), "tawny", held_at.get())
+            .release(&plume("tawny"), held_at, ReleaseReason::Overlapping)
+            .unwrap();
+        let items = [held_back.clone()];
+        let until = held_at.plus(HELD_BACK_LASTS);
+        let backlog = Backlog::new(&items, NOW);
+        assert_eq!(
+            backlog.skips_until(&held_back, &plume("tawny")),
+            Some(until)
+        );
+        assert_eq!(backlog.skips_until(&held_back, &plume("snowy")), None);
+        assert_eq!(offered(&items, &assignee(&[])), Vec::<String>::new());
+        assert_eq!(
+            Backlog::new(&items, until).skips_until(&held_back, &plume("tawny")),
+            None
+        );
+
+        let ended = Item {
+            state: ItemState::Done(Completion {
+                craft: None,
+                by: plume("snowy"),
+                at: UnixMillis::new(held_at.get() + 1),
+                verdict: None,
+            }),
+            ..work("other", 0)
+        };
+        let after = [held_back.clone(), ended];
+        assert_eq!(
+            Backlog::new(&after, NOW).skips_until(&held_back, &plume("tawny")),
+            None
+        );
     }
 
     #[test]
