@@ -1,3 +1,4 @@
+mod folds;
 mod stored;
 mod updates;
 
@@ -16,6 +17,7 @@ use serde::Serialize;
 
 use stored::{Loaded, Stored, StoredPause, StoredRepos, StoredRoostIdentity, StoredToolchain};
 
+pub use folds::{FOLDS, FoldFile};
 pub use updates::{UPDATES, UpdateFile};
 
 pub const PAUSED: &str = "_paused.json";

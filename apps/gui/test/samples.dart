@@ -326,6 +326,24 @@ class FakeProjectDesk implements ProjectDesk {
   ProjectFailure? failure;
   final List<String> calls = [];
   final Set<String> archivedWork = {};
+  final Map<String, Set<String>> kept = {};
+
+  @override
+  Future<Set<String>> folded(String project) async => {...?kept[project]};
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    final now = kept.putIfAbsent(project, () => {});
+    if (isFolded) {
+      now.add(work);
+    } else {
+      now.remove(work);
+    }
+  }
 
   WorkDto marked(WorkDto work) {
     final thread = [
