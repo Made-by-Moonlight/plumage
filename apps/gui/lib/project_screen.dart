@@ -934,6 +934,15 @@ class Threads extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (chat.notice case final notice?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 14),
+            child: Text(
+              notice,
+              key: const Key('chat-notice'),
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
+            ),
+          ),
         for (final message in chat.messages)
           if (started.add(message.work))
             ThreadCard(
