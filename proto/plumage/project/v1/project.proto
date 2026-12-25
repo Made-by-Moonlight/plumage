@@ -292,11 +292,11 @@ message AnswerChatReplyRequest {
   string work = 2;
   string plume = 3;
   string text = 4;
-  // Only for unfiled work: where its messages go before the answer is written there.
+  reserved 5;
+  reserved "into";
+  // Only for a thread a person started in the main chat: the title it is given before the answer
+  // is written in it.
   oneof file_under {
-    // Open work of the project that they are about.
-    string into = 5;
-    // The label of new work for them, which is named from it.
     string new_work = 6;
   }
   // A decision to propose. Not set if it proposes none.

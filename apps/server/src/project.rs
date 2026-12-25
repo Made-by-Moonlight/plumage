@@ -481,9 +481,6 @@ where
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
         let text = reader.one("text", Prose::parse(&request.text));
         let filing = match &request.file_under {
-            Some(pb::answer_chat_reply_request::FileUnder::Into(into)) => reader
-                .one("into", WorkId::parse(into))
-                .map(ChatFiling::Into),
             Some(pb::answer_chat_reply_request::FileUnder::NewWork(label)) => reader
                 .one("new_work", Title::parse(label))
                 .map(ChatFiling::New),

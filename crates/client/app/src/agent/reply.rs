@@ -15,11 +15,11 @@ pub enum WriteReplyError {
     /// A person reads it at a glance, so it has to be said shorter, with the detail offered.
     #[error("the answer is over {max} characters")]
     TooLong { max: usize },
-    /// A message written without naming work has to be filed under the work it is about.
-    #[error("say which work the message goes under")]
+    /// A thread started in the main chat has to be given its title.
+    #[error("give the thread a title")]
     Unfiled,
-    /// Only a message written without naming work is filed by the designer.
-    #[error("this work's messages are filed already")]
+    /// Only a thread without a title is given one.
+    #[error("this thread has its title already")]
     Filed,
     /// An answer that says nothing is no answer.
     #[error("the answer says nothing")]

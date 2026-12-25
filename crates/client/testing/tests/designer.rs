@@ -507,7 +507,7 @@ mod designer {
     }
 
     #[test]
-    fn an_unfiled_message_is_answered_only_once_filed_and_filed_work_is_not_filed_again() {
+    fn a_new_thread_is_answered_only_once_titled_and_a_titled_thread_is_not_titled_again() {
         let ports = chat_ports();
         block_on(ports.projects.say_in_project(
             &project(),
@@ -536,7 +536,7 @@ mod designer {
             session.answer_in_chat(&chat_reply("Sure.")),
             Err(WriteReplyError::Unfiled)
         ));
-        let tui = ChatFiling::Into(WorkId::parse("tui").unwrap());
+        let tui = ChatFiling::New(Title::parse("The tui").unwrap());
         session
             .answer_in_chat(&filed_reply("Sure.", tui.clone()))
             .unwrap();
