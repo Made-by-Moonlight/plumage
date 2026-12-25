@@ -38,6 +38,8 @@ abstract interface class ProjectDesk {
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);
+  Future<Set<String>> folded(String project);
+  Future<void> fold(String project, String work, {required bool isFolded});
 }
 
 String projectFailureMessage(ProjectFailure failure) =>
@@ -127,6 +129,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   final Map<(String, String), TextEditingController> drafts = {};
   final Map<(String, String), String> openings = {};
   final Map<String, Set<String>> knownRoots = {};
+  final Map<String, Set<String>> foldedThreads = {};
   String? openedAs;
   Map<String, int>? seen;
   List<ProjectSummaryDto> projects = const [];
@@ -255,6 +258,10 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     final read = await widget.desk.read(current.id, archived: showArchived);
+    if (!foldedThreads.containsKey(current.id)) {
+      final kept = await widget.desk.folded(current.id);
+      foldedThreads.putIfAbsent(current.id, () => kept);
+    }
     if (mounted && current.id == shown?.id) {
       setState(() {
         chat = read.project;
@@ -265,6 +272,26 @@ class _ProjectScreenState extends State<ProjectScreen> {
         noteSeen(read.project);
       });
     }
+  }
+
+  Set<String> get folded => foldedThreads[shown?.id] ?? const {};
+
+  void foldThread(String work) {
+    final project = shown?.id;
+    if (project == null) {
+      return;
+    }
+    final isFolded = !folded.contains(work);
+    setState(() {
+      final now = {...folded};
+      if (isFolded) {
+        now.add(work);
+      } else {
+        now.remove(work);
+      }
+      foldedThreads[project] = now;
+    });
+    unawaited(widget.desk.fold(project, work, isFolded: isFolded));
   }
 
   void noteSeen(ProjectDto? read) {
@@ -582,6 +609,8 @@ class _ProjectScreenState extends State<ProjectScreen> {
       onKeep: () => setState(() => asking = const []),
       onRestore: (work) => unawaited(restore(chat!, work)),
       onReply: (work) => unawaited(reply(work)),
+      folded: folded,
+      onFold: foldThread,
       onRemoveProject: () => unawaited(removeProject(chat!)),
       onSend: () => unawaited(send()),
     ),
@@ -824,6 +853,8 @@ class ChatPane extends StatelessWidget {
     required this.onKeep,
     required this.onRestore,
     required this.onReply,
+    required this.folded,
+    required this.onFold,
     required this.onRemoveProject,
     required this.onSend,
   });
@@ -847,6 +878,8 @@ class ChatPane extends StatelessWidget {
   final VoidCallback onKeep;
   final void Function(List<String> work) onRestore;
   final void Function(String work) onReply;
+  final Set<String> folded;
+  final void Function(String work) onFold;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
 
@@ -946,6 +979,8 @@ class ChatPane extends StatelessWidget {
                   chat: current,
                   openThread: openThread,
                   unseen: unseen,
+                  folded: folded,
+                  onFold: onFold,
                   onReply: onReply,
                 ),
         ),
@@ -992,12 +1027,16 @@ class Threads extends StatelessWidget {
     required this.chat,
     required this.openThread,
     required this.unseen,
+    required this.folded,
+    required this.onFold,
     required this.onReply,
   });
 
   final ProjectDto chat;
   final String? openThread;
   final Map<String, int> unseen;
+  final Set<String> folded;
+  final void Function(String work) onFold;
   final void Function(String work) onReply;
 
   WorkDto? workOf(String id) => threadOf(chat, id);
@@ -1026,6 +1065,11 @@ class Threads extends StatelessWidget {
                   message: message,
                   work: workOf(message.work),
                   isOpen: openThread == message.work,
+                  isFolded: folded.contains(message.work),
+                  count: chat.messages
+                      .where((other) => other.work == message.work)
+                      .length,
+                  onFold: () => onFold(message.work),
                   isNew: unseen[message.work] ?? 0,
                   needsYou: needsYou(workOf(message.work), message.work),
                   colors: colors,
@@ -1044,6 +1088,9 @@ class ThreadCard extends StatelessWidget {
     required this.message,
     required this.work,
     required this.isOpen,
+    required this.isFolded,
+    required this.count,
+    required this.onFold,
     required this.isNew,
     required this.needsYou,
     required this.colors,
@@ -1053,6 +1100,9 @@ class ThreadCard extends StatelessWidget {
   final ChatMessageDto message;
   final WorkDto? work;
   final bool isOpen;
+  final bool isFolded;
+  final int count;
+  final VoidCallback onFold;
   final int isNew;
   final bool needsYou;
   final PlumageColors colors;
@@ -1084,77 +1134,103 @@ class ThreadCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Row(
               children: [
-                Text(
-                  work?.label ?? id,
-                  key: Key('thread-title-$id'),
-                  style: TextStyle(
-                    color: colors.accent,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                IconButton(
+                  key: Key('thread-fold-$id'),
+                  tooltip: isFolded ? 'Expand thread' : 'Collapse thread',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    isFolded ? Icons.chevron_right : Icons.expand_more,
+                    size: 20,
                   ),
+                  onPressed: onFold,
                 ),
-                Text(
-                  ' · ${message.isMe ? '' : '${message.by} · '}${message.ago}',
-                  style: caption,
+                Expanded(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        work?.label ?? id,
+                        key: Key('thread-title-$id'),
+                        style: TextStyle(
+                          color: colors.accent,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        isFolded
+                            ? ' · ${count == 1 ? '1 message' : '$count messages'}'
+                            : ' · ${message.isMe ? '' : '${message.by} · '}'
+                                  '${message.ago}',
+                        key: Key('thread-count-$id'),
+                        style: caption,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
-            const SizedBox(height: 4),
-            MarkdownText(
-              message.text,
-              style: TextStyle(color: colors.text2, fontSize: 15, height: 1.5),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Text(
-                  replies == 1 ? '1 reply' : '$replies replies',
-                  key: Key('thread-replies-$id'),
-                  style: caption,
+            if (!isFolded) ...[
+              const SizedBox(height: 4),
+              MarkdownText(
+                message.text,
+                style: TextStyle(
+                  color: colors.text2,
+                  fontSize: 15,
+                  height: 1.5,
                 ),
-                if (isNew > 0)
-                  Text(
-                    '$isNew new',
-                    key: Key('thread-new-$id'),
-                    style: TextStyle(
-                      color: colors.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                if (needsYou)
-                  Text(
-                    work?.waiting != null
-                        ? 'Question waits for you'
-                        : 'Proposal waits for you',
-                    key: Key('thread-attention-$id'),
-                    style: TextStyle(
-                      color: colors.attention,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                TextButton(
-                  key: Key('reply-$id'),
-                  onPressed: onReply,
-                  child: const Text('Reply'),
-                ),
-              ],
-            ),
-            if (latest != null)
-              Text(
-                'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
-                '${latest.text.replaceAll('\n', ' ')}',
-                key: Key('thread-latest-$id'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.text2, fontSize: 13),
               ),
+              const SizedBox(height: 8),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text(
+                    replies == 1 ? '1 reply' : '$replies replies',
+                    key: Key('thread-replies-$id'),
+                    style: caption,
+                  ),
+                  if (isNew > 0)
+                    Text(
+                      '$isNew new',
+                      key: Key('thread-new-$id'),
+                      style: TextStyle(
+                        color: colors.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  if (needsYou)
+                    Text(
+                      work?.waiting != null
+                          ? 'Question waits for you'
+                          : 'Proposal waits for you',
+                      key: Key('thread-attention-$id'),
+                      style: TextStyle(
+                        color: colors.attention,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  TextButton(
+                    key: Key('reply-$id'),
+                    onPressed: onReply,
+                    child: const Text('Reply'),
+                  ),
+                ],
+              ),
+              if (latest != null)
+                Text(
+                  'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
+                  '${latest.text.replaceAll('\n', ' ')}',
+                  key: Key('thread-latest-$id'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: colors.text2, fontSize: 13),
+                ),
+            ],
           ],
         ),
       ),

@@ -8,6 +8,7 @@
 
 import 'api.dart';
 import 'api/brain.dart';
+import 'api/folds.dart';
 import 'api/project.dart';
 import 'api/updates.dart';
 
@@ -200,6 +201,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FocusDto dco_decode_focus_dto(dynamic raw);
+
+  @protected
+  FoldsFailure dco_decode_folds_failure(dynamic raw);
 
   @protected
   GraphClusterBy dco_decode_graph_cluster_by(dynamic raw);
@@ -668,6 +672,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FocusDto sse_decode_focus_dto(SseDeserializer deserializer);
+
+  @protected
+  FoldsFailure sse_decode_folds_failure(SseDeserializer deserializer);
 
   @protected
   GraphClusterBy sse_decode_graph_cluster_by(SseDeserializer deserializer);
@@ -1221,6 +1228,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_focus_dto(FocusDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_folds_failure(FoldsFailure self, SseSerializer serializer);
 
   @protected
   void sse_encode_graph_cluster_by(

@@ -847,6 +847,52 @@ void main() {
       );
     });
 
+    testWidgets(
+      'a thread folds to its header and stays folded after a reload',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+        expect(find.text('The tray needs to work on a Mac.'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('thread-fold-tray-on-mac')));
+        await tester.pumpAndSettle();
+        expect(find.text('The tray needs to work on a Mac.'), findsNothing);
+        expect(find.byKey(const Key('reply-tray-on-mac')), findsNothing);
+        expect(
+          find.byKey(const Key('thread-title-tray-on-mac')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('thread-count-tray-on-mac')))
+              .data,
+          ' · 1 message',
+        );
+        expect(
+          find.text('What should a plume with no status show?'),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+        expect(find.text('The tray needs to work on a Mac.'), findsNothing);
+        expect(
+          find.byKey(const Key('thread-count-tray-on-mac')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('thread-fold-tray-on-mac')));
+        await tester.pumpAndSettle();
+        expect(find.text('The tray needs to work on a Mac.'), findsOneWidget);
+        expect(desk.kept['plumage'], isEmpty);
+      },
+    );
+
     testWidgets('a reply opens the thread, the answer arrives and counts', (
       tester,
     ) async {
