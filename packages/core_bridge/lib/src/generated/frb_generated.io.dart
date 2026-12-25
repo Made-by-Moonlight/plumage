@@ -92,6 +92,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput dco_decode_box_autoadd_edit_input(dynamic raw);
 
   @protected
+  LatestReplyDto dco_decode_box_autoadd_latest_reply_dto(dynamic raw);
+
+  @protected
   LineageRulingDto dco_decode_box_autoadd_lineage_ruling_dto(dynamic raw);
 
   @protected
@@ -219,6 +222,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ItemDto dco_decode_item_dto(dynamic raw);
+
+  @protected
+  LatestReplyDto dco_decode_latest_reply_dto(dynamic raw);
 
   @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw);
@@ -351,6 +357,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? dco_decode_opt_box_autoadd_card_level(dynamic raw);
+
+  @protected
+  LatestReplyDto? dco_decode_opt_box_autoadd_latest_reply_dto(dynamic raw);
 
   @protected
   LineageRulingDto? dco_decode_opt_box_autoadd_lineage_ruling_dto(dynamic raw);
@@ -541,6 +550,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EditInput sse_decode_box_autoadd_edit_input(SseDeserializer deserializer);
 
   @protected
+  LatestReplyDto sse_decode_box_autoadd_latest_reply_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   LineageRulingDto sse_decode_box_autoadd_lineage_ruling_dto(
     SseDeserializer deserializer,
   );
@@ -676,6 +690,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ItemDto sse_decode_item_dto(SseDeserializer deserializer);
+
+  @protected
+  LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer);
 
   @protected
   LineageDecisionDto sse_decode_lineage_decision_dto(
@@ -844,6 +861,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   CardLevel? sse_decode_opt_box_autoadd_card_level(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  LatestReplyDto? sse_decode_opt_box_autoadd_latest_reply_dto(
     SseDeserializer deserializer,
   );
 
@@ -1061,6 +1083,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_latest_reply_dto(
+    LatestReplyDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_lineage_ruling_dto(
     LineageRulingDto self,
     SseSerializer serializer,
@@ -1218,6 +1246,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_item_dto(ItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_latest_reply_dto(
+    LatestReplyDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_lineage_decision_dto(
@@ -1447,6 +1481,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_card_level(
     CardLevel? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_latest_reply_dto(
+    LatestReplyDto? self,
     SseSerializer serializer,
   );
 

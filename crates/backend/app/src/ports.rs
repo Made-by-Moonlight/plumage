@@ -332,16 +332,14 @@ pub trait ChatStore: Send + Sync {
         message: &ChatMessage,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
-    /// Files every message of the work `from` under `into` and deletes `from`, in one
-    /// transaction. Work `into` is added as given if the project lacks it; else only what it
-    /// waits for the designer is set, to that of `into`, and only if it is `expected` now: else
-    /// fails with `Changed` and stores nothing.
+    /// Files every message of the work `from` under the new work `into` and deletes `from`, in
+    /// one transaction. Fails with `Changed` and stores nothing if the project already has work
+    /// `into`: messages are never moved into existing work.
     fn refile_work(
         &self,
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
-        expected: Option<&Awaited>,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
     /// Makes one step in the work's decisions and proposals, and every change to items with it, or

@@ -268,9 +268,8 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             let said = api
                 .say_in_project(&project, None, &named(person), &text)
                 .await;
-            say(said.map(|_| {
-                format!("said in {project}; the designer files it under the work it is about")
-            }))
+            say(said
+                .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
         }
         ProjectCommand::AcceptProposal {
             project,
@@ -351,6 +350,8 @@ mod tests {
                 awaited: None,
             },
             asked,
+            replies: 0,
+            latest_reply: None,
         }
     }
 

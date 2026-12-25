@@ -43,7 +43,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ListProjects<'_, S, C> {
                 .project_work(&project.id)
                 .await
                 .map_err(unavailable)?;
-            let open = open_work(self.store, all_work, now, archived)
+            let open = open_work(self.store, &project.id, all_work, now, archived)
                 .await
                 .map_err(|error| match error {
                     ReadProjectError::Unavailable(fault) => ListProjectsError::Unavailable(fault),
