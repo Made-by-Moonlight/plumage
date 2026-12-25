@@ -128,6 +128,7 @@ pub struct Item {
     pub added_at: UnixMillis,
     pub state: ItemState,
     pub given_up_by: BTreeMap<PlumeName, UnixMillis>,
+    pub held_back_by: BTreeMap<PlumeName, UnixMillis>,
     pub built_by: BTreeSet<PlumeName>,
     pub needs_person: bool,
     pub to_explain: Option<Box<Question>>,
@@ -195,6 +196,7 @@ impl Item {
             added_at,
             state: ItemState::Open,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             built_by: BTreeSet::new(),
             needs_person: false,
             to_explain: None,
@@ -237,12 +239,13 @@ impl Item {
         Item {
             needs_person: false,
             given_up_by: BTreeMap::new(),
+            held_back_by: BTreeMap::new(),
             ..self.clone()
         }
     }
 
     pub fn is_allowed(&self) -> bool {
-        !self.needs_person && self.given_up_by.is_empty()
+        !self.needs_person && self.given_up_by.is_empty() && self.held_back_by.is_empty()
     }
 
     pub fn claim(
@@ -351,6 +354,9 @@ impl Item {
         if reason.is_giving_up() {
             released.given_up_by.insert(plume.clone(), now);
             released.needs_person |= released.given_up_by.len() >= GIVE_UPS_THAT_NEED_A_PERSON;
+        }
+        if reason.is_holding_back() {
+            released.held_back_by.insert(plume.clone(), now);
         }
         Ok(released)
     }
@@ -839,17 +845,15 @@ mod tests {
     #[test]
     fn giving_up_is_remembered_for_each_plume() {
         let mut item = work();
-        for (who, reason) in [
-            ("tawny", ReleaseReason::GaveUp),
-            ("snowy", ReleaseReason::Overlapping),
-            ("tawny", ReleaseReason::GaveUp),
-        ] {
+        for who in ["tawny", "snowy", "tawny"] {
             let unflagged = Item {
                 needs_person: false,
                 ..item
             };
             let claimed = unflagged.claim(&plume(who), at(10), LEASE).unwrap();
-            item = claimed.release(&plume(who), at(20), reason).unwrap();
+            item = claimed
+                .release(&plume(who), at(20), ReleaseReason::GaveUp)
+                .unwrap();
         }
 
         assert_eq!(item.state, ItemState::Open);
@@ -857,5 +861,31 @@ mod tests {
             item.given_up_by,
             [(plume("snowy"), at(20)), (plume("tawny"), at(20))].into()
         );
+    }
+
+    #[test]
+    fn holding_back_is_remembered_but_never_flags_the_item_for_a_person() {
+        let mut item = work();
+        for who in ["tawny", "snowy", "barn"] {
+            let claimed = item.claim(&plume(who), at(10), LEASE).unwrap();
+            item = claimed
+                .release(&plume(who), at(20), ReleaseReason::Overlapping)
+                .unwrap();
+        }
+
+        assert!(!item.needs_person);
+        assert!(item.given_up_by.is_empty());
+        assert_eq!(
+            item.held_back_by,
+            [
+                (plume("barn"), at(20)),
+                (plume("snowy"), at(20)),
+                (plume("tawny"), at(20)),
+            ]
+            .into()
+        );
+        assert!(!item.is_allowed());
+        assert!(item.allowed().held_back_by.is_empty());
+        assert!(item.allowed().is_allowed());
     }
 }
