@@ -378,6 +378,32 @@ class FakeProjectDesk implements ProjectDesk {
     );
   }
 
+  void titles(String from, String to, String label, String answer) {
+    arrives(from, answer);
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: [
+        ...chat.open,
+        WorkDto(id: to, label: label, archived: false, replies: 0),
+      ],
+      messages: [
+        for (final message in chat.messages)
+          message.work == from
+              ? ChatMessageDto(
+                  work: to,
+                  by: message.by,
+                  isMe: message.isMe,
+                  ago: message.ago,
+                  text: message.text,
+                  proposals: message.proposals,
+                  sent: message.sent,
+                )
+              : message,
+      ],
+    );
+  }
+
   List<WorkDto> shown(List<WorkDto> all, bool archived) => [
     for (final work in all)
       if (archived || !archivedWork.contains(work.id)) marked(work),

@@ -88,6 +88,10 @@ class ProjectScreen extends StatefulWidget {
   State<ProjectScreen> createState() => _ProjectScreenState();
 }
 
+List<String> threadRoots(ProjectDto chat) => [
+  ...{for (final message in chat.messages) message.work},
+];
+
 WorkDto? threadOf(ProjectDto chat, String id) {
   for (final open in chat.open) {
     if (open.id == id) {
@@ -120,7 +124,10 @@ WorkDto? threadOf(ProjectDto chat, String id) {
 
 class _ProjectScreenState extends State<ProjectScreen> {
   final TextEditingController typed = TextEditingController();
-  final TextEditingController threadTyped = TextEditingController();
+  final Map<(String, String), TextEditingController> drafts = {};
+  final Map<(String, String), String> openings = {};
+  final Map<String, Set<String>> knownRoots = {};
+  String? openedAs;
   Map<String, int>? seen;
   List<ProjectSummaryDto> projects = const [];
   ProjectDto? chat;
@@ -157,8 +164,66 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void dispose() {
     polling?.cancel();
     typed.dispose();
-    threadTyped.dispose();
+    for (final draft in drafts.values) {
+      draft.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController draftFor(String work) =>
+      drafts.putIfAbsent((shown?.id ?? '', work), TextEditingController.new);
+
+  String? openingOf(ProjectDto read, String work) {
+    for (final message in read.messages) {
+      if (message.work == work) {
+        return message.text;
+      }
+    }
+    return null;
+  }
+
+  void followThread(ProjectDto read) {
+    final project = shown?.id ?? '';
+    final roots = threadRoots(read);
+    final present = {...roots, for (final work in read.open) work.id};
+    final known = knownRoots[project] ?? const <String>{};
+    final claimed = <String>{};
+    for (final entry in [...openings.entries]) {
+      final (owner, id) = entry.key;
+      if (owner != project || present.contains(id)) {
+        continue;
+      }
+      final renamed = roots
+          .where(
+            (root) =>
+                !known.contains(root) &&
+                !claimed.contains(root) &&
+                openingOf(read, root) == entry.value,
+          )
+          .firstOrNull;
+      if (renamed == null) {
+        continue;
+      }
+      claimed.add(renamed);
+      openings.remove(entry.key);
+      final draft = drafts.remove(entry.key);
+      if (draft != null) {
+        drafts[(project, renamed)]?.dispose();
+        drafts[(project, renamed)] = draft;
+      }
+      if (thread == id) {
+        thread = renamed;
+      }
+    }
+    openings.removeWhere(
+      (key, _) => key.$1 == project && !present.contains(key.$2),
+    );
+    for (final root in roots) {
+      if (root.startsWith('unfiled-')) {
+        openings[(project, root)] = openingOf(read, root) ?? '';
+      }
+    }
+    knownRoots[project] = roots.toSet();
   }
 
   ProjectSummaryDto? get shown {
@@ -194,6 +259,9 @@ class _ProjectScreenState extends State<ProjectScreen> {
       setState(() {
         chat = read.project;
         refused = read.failure;
+        if (read.project != null) {
+          followThread(read.project!);
+        }
         noteSeen(read.project);
       });
     }
@@ -241,6 +309,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       projectId = project;
       thread = work;
+      openedAs = work;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -309,6 +378,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> reply(String work) async {
     setState(() {
       thread = work;
+      openedAs = work;
       refused = null;
       asking = const [];
       seen = {...?seen, work: openReplies(work)};
@@ -322,6 +392,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   void closeThread() => setState(() {
     thread = null;
+    openedAs = null;
     refused = null;
     asking = const [];
   });
@@ -361,15 +432,19 @@ class _ProjectScreenState extends State<ProjectScreen> {
   }
 
   Future<void> sendInThread() async {
-    final text = threadTyped.text.trim();
     final current = chat;
     final work = openWork;
-    if (text.isEmpty || isBusy || current == null || work == null) {
+    if (current == null || work == null) {
+      return;
+    }
+    final draft = draftFor(work.id);
+    final text = draft.text.trim();
+    if (text.isEmpty || isBusy) {
       return;
     }
     await run(() => widget.desk.say(current.id, work.id, text));
     if (refused == null && mounted) {
-      threadTyped.clear();
+      draft.clear();
     }
   }
 
@@ -483,36 +558,42 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return failure;
   }
 
-  Widget chatPane() => ChatPane(
-    chat: chat,
-    isStarting: isStarting,
-    openThread: thread,
-    refused: refused,
-    failure: widget.failure,
-    isBusy: isBusy,
-    typed: typed,
-    unseen: unseen,
-    showArchived: showArchived,
-    isPicking: isPicking,
-    picked: picked,
-    asking: asking,
-    onToggleArchived: () => unawaited(toggleArchived()),
-    onTogglePicking: togglePicking,
-    onArchive: (work) => unawaited(archive(chat!, work)),
-    onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
-    onKeep: () => setState(() => asking = const []),
-    onRestore: (work) => unawaited(restore(chat!, work)),
-    onReply: (work) => unawaited(reply(work)),
-    onRemoveProject: () => unawaited(removeProject(chat!)),
-    onSend: () => unawaited(send()),
+  final GlobalKey chatKey = GlobalKey();
+
+  Widget chatPane() => KeyedSubtree(
+    key: chatKey,
+    child: ChatPane(
+      chat: chat,
+      isStarting: isStarting,
+      openThread: thread,
+      refused: refused,
+      failure: widget.failure,
+      isBusy: isBusy,
+      typed: typed,
+      unseen: unseen,
+      showArchived: showArchived,
+      isPicking: isPicking,
+      picked: picked,
+      asking: asking,
+      onToggleArchived: () => unawaited(toggleArchived()),
+      onTogglePicking: togglePicking,
+      onArchive: (work) => unawaited(archive(chat!, work)),
+      onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
+      onKeep: () => setState(() => asking = const []),
+      onRestore: (work) => unawaited(restore(chat!, work)),
+      onReply: (work) => unawaited(reply(work)),
+      onRemoveProject: () => unawaited(removeProject(chat!)),
+      onSend: () => unawaited(send()),
+    ),
   );
 
   Widget threadPane(ProjectDto current, WorkDto work, {required bool alone}) =>
       ThreadPane(
+        key: ValueKey<String>(openedAs ?? work.id),
         chat: current,
         work: work,
         isBusy: isBusy,
-        typed: threadTyped,
+        typed: draftFor(work.id),
         refused: alone ? refused : null,
         asking: isPicking ? const [] : asking,
         onKeep: () => setState(() => asking = const []),
@@ -931,30 +1012,28 @@ class Threads extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final started = <String>{};
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (chat.notice case final notice?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(
-              notice,
-              key: const Key('chat-notice'),
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-          ),
-        for (final message in chat.messages)
-          if (started.add(message.work))
-            ThreadCard(
-              message: message,
-              work: workOf(message.work),
-              isOpen: openThread == message.work,
-              isNew: unseen[message.work] ?? 0,
-              needsYou: needsYou(workOf(message.work), message.work),
-              colors: colors,
-              onReply: () => onReply(message.work),
-            ),
-      ],
+    return NoticeAbove(
+      notice: chat.notice,
+      child: NewestInView(
+        count: chat.messages.length,
+        builder: (controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(20),
+          children: [
+            for (final message in chat.messages)
+              if (started.add(message.work))
+                ThreadCard(
+                  message: message,
+                  work: workOf(message.work),
+                  isOpen: openThread == message.work,
+                  isNew: unseen[message.work] ?? 0,
+                  needsYou: needsYou(workOf(message.work), message.work),
+                  colors: colors,
+                  onReply: () => onReply(message.work),
+                ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1251,85 +1330,86 @@ class Messages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (chat.notice case final notice?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(
-              notice,
-              key: const Key('chat-notice'),
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-          ),
-        for (final message in chat.messages) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Align(
-              alignment: message.isMe
-                  ? Alignment.centerRight
-                  : Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Container(
-                  key: Key('message-${message.isMe ? 'me' : 'other'}'),
-                  padding: message.isMe
-                      ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-                      : EdgeInsets.zero,
-                  decoration: BoxDecoration(
-                    color: message.isMe ? colors.raised : null,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: message.isMe
-                        ? CrossAxisAlignment.end
-                        : CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
+    return NoticeAbove(
+      notice: chat.notice,
+      child: NewestInView(
+        count: chat.messages.length,
+        builder: (controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(20),
+          children: [
+            for (final message in chat.messages) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Align(
+                  alignment: message.isMe
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Container(
+                      key: Key('message-${message.isMe ? 'me' : 'other'}'),
+                      padding: message.isMe
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            )
+                          : EdgeInsets.zero,
+                      decoration: BoxDecoration(
+                        color: message.isMe ? colors.raised : null,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: message.isMe
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            message.isMe ? '' : '${message.by} · ',
-                            style: caption(colors),
+                          Wrap(
+                            children: [
+                              Text(
+                                message.isMe ? '' : '${message.by} · ',
+                                style: caption(colors),
+                              ),
+                              InkWell(
+                                key: Key('message-work-${message.work}'),
+                                onTap: () => onWork(message.work),
+                                child: Text(
+                                  labelOf(message.work),
+                                  style: caption(colors)
+                                      .copyWith(color: colors.accent),
+                                ),
+                              ),
+                              Text(' · ${message.ago}', style: caption(colors)),
+                            ],
                           ),
-                          InkWell(
-                            key: Key('message-work-${message.work}'),
-                            onTap: () => onWork(message.work),
-                            child: Text(
-                              labelOf(message.work),
-                              style: caption(colors)
-                                  .copyWith(color: colors.accent),
+                          const SizedBox(height: 2),
+                          MarkdownText(
+                            message.text,
+                            style: TextStyle(
+                              color: colors.text2,
+                              fontSize: 15,
+                              height: 1.5,
                             ),
                           ),
-                          Text(' · ${message.ago}', style: caption(colors)),
                         ],
                       ),
-                      const SizedBox(height: 2),
-                      MarkdownText(
-                        message.text,
-                        style: TextStyle(
-                          color: colors.text2,
-                          fontSize: 15,
-                          height: 1.5,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          for (final proposal in message.proposals)
-            ProposalCard(
-              proposal: proposal,
-              isBusy: isBusy,
-              onAccept: () => onAcceptProposal(proposal.id),
-              onDiscard: () => onDiscardProposal(proposal.id),
-            ),
-          for (final sent in message.sent)
-            SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
-        ],
-      ],
+              for (final proposal in message.proposals)
+                ProposalCard(
+                  proposal: proposal,
+                  isBusy: isBusy,
+                  onAccept: () => onAcceptProposal(proposal.id),
+                  onDiscard: () => onDiscardProposal(proposal.id),
+                ),
+              for (final sent in message.sent)
+                SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1656,6 +1736,88 @@ class Composer extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class NewestInView extends StatefulWidget {
+  const NewestInView({super.key, required this.count, required this.builder});
+
+  final int count;
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<NewestInView> createState() => _NewestInViewState();
+}
+
+class _NewestInViewState extends State<NewestInView> {
+  final ScrollController controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    showNewest();
+  }
+
+  @override
+  void didUpdateWidget(NewestInView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.count != widget.count && isAtNewest) {
+      showNewest();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  bool get isAtNewest =>
+      !controller.hasClients ||
+      controller.position.pixels >= controller.position.maxScrollExtent - 24;
+
+  void showNewest({double? settledAt, int attempts = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !controller.hasClients) {
+        return;
+      }
+      final end = controller.position.maxScrollExtent;
+      controller.jumpTo(end);
+      if (end != settledAt && attempts < 30) {
+        showNewest(settledAt: end, attempts: attempts + 1);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(controller);
+}
+
+class NoticeAbove extends StatelessWidget {
+  const NoticeAbove({super.key, required this.notice, required this.child});
+
+  final String? notice;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final line = notice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (line != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: Text(
+              line,
+              key: const Key('chat-notice'),
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
+            ),
+          ),
+        Expanded(child: child),
+      ],
     );
   }
 }
