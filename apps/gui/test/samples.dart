@@ -192,6 +192,7 @@ PlumageApp app({
   String? startFailure,
   void Function()? onStart,
   bool opensOnQuestions = false,
+  Duration? projectRefresh,
   int revision = 0,
 }) => PlumageApp(
   colors: colors,
@@ -219,6 +220,7 @@ PlumageApp app({
       onStart: onStart ?? () {},
     ),
     opensOnQuestions: opensOnQuestions,
+    projectRefresh: projectRefresh,
   ),
 );
 
@@ -454,6 +456,7 @@ class FakeProjectDesk implements ProjectDesk {
         title: chat.title,
         open: shown(chat.open, archived || only != null),
         messages: kept,
+        notice: chat.notice,
       ),
       failure: null,
     );

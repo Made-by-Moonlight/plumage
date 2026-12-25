@@ -3604,11 +3604,13 @@ impl SseDecode for crate::api::project::ProjectDto {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_open = <Vec<crate::api::project::WorkDto>>::sse_decode(deserializer);
         let mut var_messages = <Vec<crate::api::project::ChatMessageDto>>::sse_decode(deserializer);
+        let mut var_notice = <Option<String>>::sse_decode(deserializer);
         return crate::api::project::ProjectDto {
             id: var_id,
             title: var_title,
             open: var_open,
             messages: var_messages,
+            notice: var_notice,
         };
     }
 }
@@ -5214,6 +5216,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ProjectDto {
             self.title.into_into_dart().into_dart(),
             self.open.into_into_dart().into_dart(),
             self.messages.into_into_dart().into_dart(),
+            self.notice.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6864,6 +6867,7 @@ impl SseEncode for crate::api::project::ProjectDto {
         <String>::sse_encode(self.title, serializer);
         <Vec<crate::api::project::WorkDto>>::sse_encode(self.open, serializer);
         <Vec<crate::api::project::ChatMessageDto>>::sse_encode(self.messages, serializer);
+        <Option<String>>::sse_encode(self.notice, serializer);
     }
 }
 

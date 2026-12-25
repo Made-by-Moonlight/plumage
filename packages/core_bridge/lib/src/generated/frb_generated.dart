@@ -2850,13 +2850,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectDto dco_decode_project_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ProjectDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       open: dco_decode_list_work_dto(arr[2]),
       messages: dco_decode_list_chat_message_dto(arr[3]),
+      notice: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -4591,11 +4592,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_open = sse_decode_list_work_dto(deserializer);
     var var_messages = sse_decode_list_chat_message_dto(deserializer);
+    var var_notice = sse_decode_opt_String(deserializer);
     return ProjectDto(
       id: var_id,
       title: var_title,
       open: var_open,
       messages: var_messages,
+      notice: var_notice,
     );
   }
 
@@ -6098,6 +6101,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_list_work_dto(self.open, serializer);
     sse_encode_list_chat_message_dto(self.messages, serializer);
+    sse_encode_opt_String(self.notice, serializer);
   }
 
   @protected
