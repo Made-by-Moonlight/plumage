@@ -218,6 +218,7 @@ class _HomePageState extends State<HomePage> {
       pricesDesk: ClientPricesDesk(client: () => client),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
+      projectRefresh: brainRefresh,
       updatesDesk: const ClientUpdatesDesk(),
       offer: StartOffer(
         server: serverHere,

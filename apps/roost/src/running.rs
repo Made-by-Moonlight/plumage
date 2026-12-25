@@ -28,6 +28,7 @@ impl<F: Forge + 'static> Running<F> {
         for keeper in keepers {
             running.spawn(keeper.run());
         }
+        running.spawn(roost.watcher().run());
         Self {
             roost,
             keepers: Mutex::new(Some(running)),

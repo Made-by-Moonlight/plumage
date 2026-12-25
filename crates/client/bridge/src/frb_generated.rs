@@ -2885,6 +2885,22 @@ impl SseDecode for crate::api::ItemDto {
     }
 }
 
+impl SseDecode for crate::api::project::LatestReplyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_isMe = <bool>::sse_decode(deserializer);
+        let mut var_ago = <String>::sse_decode(deserializer);
+        let mut var_text = <String>::sse_decode(deserializer);
+        return crate::api::project::LatestReplyDto {
+            by: var_by,
+            is_me: var_isMe,
+            ago: var_ago,
+            text: var_text,
+        };
+    }
+}
+
 impl SseDecode for crate::api::LineageDecisionDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3457,6 +3473,19 @@ impl SseDecode for Option<crate::api::CardLevel> {
     }
 }
 
+impl SseDecode for Option<crate::api::project::LatestReplyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::project::LatestReplyDto>::sse_decode(
+                deserializer,
+            ));
+        } else {
+            return None;
+        }
+    }
+}
+
 impl SseDecode for Option<crate::api::LineageRulingDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3654,11 +3683,13 @@ impl SseDecode for crate::api::project::ProjectDto {
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_open = <Vec<crate::api::project::WorkDto>>::sse_decode(deserializer);
         let mut var_messages = <Vec<crate::api::project::ChatMessageDto>>::sse_decode(deserializer);
+        let mut var_notice = <Option<String>>::sse_decode(deserializer);
         return crate::api::project::ProjectDto {
             id: var_id,
             title: var_title,
             open: var_open,
             messages: var_messages,
+            notice: var_notice,
         };
     }
 }
@@ -3976,11 +4007,16 @@ impl SseDecode for crate::api::project::WorkDto {
         let mut var_label = <String>::sse_decode(deserializer);
         let mut var_archived = <bool>::sse_decode(deserializer);
         let mut var_waiting = <Option<crate::api::project::WaitingDto>>::sse_decode(deserializer);
+        let mut var_replies = <u32>::sse_decode(deserializer);
+        let mut var_latestReply =
+            <Option<crate::api::project::LatestReplyDto>>::sse_decode(deserializer);
         return crate::api::project::WorkDto {
             id: var_id,
             label: var_label,
             archived: var_archived,
             waiting: var_waiting,
+            replies: var_replies,
+            latest_reply: var_latestReply,
         };
     }
 }
@@ -4998,6 +5034,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::ItemDto> for crate::api::Item
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::project::LatestReplyDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.by.into_into_dart().into_dart(),
+            self.is_me.into_into_dart().into_dart(),
+            self.ago.into_into_dart().into_dart(),
+            self.text.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::project::LatestReplyDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::project::LatestReplyDto>
+    for crate::api::project::LatestReplyDto
+{
+    fn into_into_dart(self) -> crate::api::project::LatestReplyDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::LineageDecisionDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5262,6 +5321,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ProjectDto {
             self.title.into_into_dart().into_dart(),
             self.open.into_into_dart().into_dart(),
             self.messages.into_into_dart().into_dart(),
+            self.notice.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5657,6 +5717,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WorkDto {
             self.label.into_into_dart().into_dart(),
             self.archived.into_into_dart().into_dart(),
             self.waiting.into_into_dart().into_dart(),
+            self.replies.into_into_dart().into_dart(),
+            self.latest_reply.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6301,6 +6363,16 @@ impl SseEncode for crate::api::ItemDto {
     }
 }
 
+impl SseEncode for crate::api::project::LatestReplyDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.by, serializer);
+        <bool>::sse_encode(self.is_me, serializer);
+        <String>::sse_encode(self.ago, serializer);
+        <String>::sse_encode(self.text, serializer);
+    }
+}
+
 impl SseEncode for crate::api::LineageDecisionDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6751,6 +6823,16 @@ impl SseEncode for Option<crate::api::CardLevel> {
     }
 }
 
+impl SseEncode for Option<crate::api::project::LatestReplyDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::project::LatestReplyDto>::sse_encode(value, serializer);
+        }
+    }
+}
+
 impl SseEncode for Option<crate::api::LineageRulingDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6913,6 +6995,7 @@ impl SseEncode for crate::api::project::ProjectDto {
         <String>::sse_encode(self.title, serializer);
         <Vec<crate::api::project::WorkDto>>::sse_encode(self.open, serializer);
         <Vec<crate::api::project::ChatMessageDto>>::sse_encode(self.messages, serializer);
+        <Option<String>>::sse_encode(self.notice, serializer);
     }
 }
 
@@ -7183,6 +7266,8 @@ impl SseEncode for crate::api::project::WorkDto {
         <String>::sse_encode(self.label, serializer);
         <bool>::sse_encode(self.archived, serializer);
         <Option<crate::api::project::WaitingDto>>::sse_encode(self.waiting, serializer);
+        <u32>::sse_encode(self.replies, serializer);
+        <Option<crate::api::project::LatestReplyDto>>::sse_encode(self.latest_reply, serializer);
     }
 }
 

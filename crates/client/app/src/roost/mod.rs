@@ -18,8 +18,12 @@ mod sweeping;
 mod toolchain;
 mod transcript;
 mod trouble;
+mod watching;
 
-pub use control::{Doing, PlumeStatus, Removed, RoostControl, RoostControlError, RoostStatus};
+pub use control::{
+    Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError, RoostStatus,
+    chat_notice,
+};
 pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;
 pub use pace::{DiskPlan, Pace};
@@ -34,3 +38,4 @@ pub use toolchain::{
     shim_folders,
 };
 pub use transcript::{Heard, Moment, Transcript};
+pub use watching::Watcher;

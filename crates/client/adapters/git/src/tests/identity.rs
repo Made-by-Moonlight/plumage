@@ -153,7 +153,8 @@ async fn every_workspace_created_holds_the_configured_identity_in_local_config()
         },
     )
     .await
-    .unwrap();
+    .unwrap()
+    .path;
     assert_local_identity(&reading, "Finch", "finch@example.com");
 
     let read = Workspaces::open_read(

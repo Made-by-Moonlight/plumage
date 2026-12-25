@@ -23,8 +23,8 @@ use crate::check::last_of;
 use crate::full_reason;
 use crate::workspace::picture_file;
 use crate::{
-    BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Leftovers,
-    Needed, ProgressNote, Reply, SavedKind, StatusSaid, Workspaces,
+    BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Freshness,
+    Leftovers, Needed, ProgressNote, Reading, Reply, SavedKind, StatusSaid, Workspaces,
 };
 
 const MOST_NOTES: usize = 20;
@@ -201,7 +201,7 @@ impl<B: BoardApi + BrainApi, W: Workspaces> AgentSession<B, W> {
         match call {
             AgentCall::Whoami => AgentAnswer::done(introduce(&self.chat_whoami())),
             AgentCall::ReadRepo(repo) => match self.read_repo(&repo).await {
-                Ok(folder) => AgentAnswer::done(repo_read(&repo, &folder)),
+                Ok(reading) => AgentAnswer::done(repo_read(&repo, &reading)),
                 Err(error) => AgentAnswer::failed(repo_unread(&error)),
             },
             AgentCall::Reply(reply) => match self.answer_in_chat(&reply) {
@@ -618,12 +618,25 @@ fn introduce(whoami: &Whoami) -> String {
     }
 }
 
-fn repo_read(repo: &RepoName, folder: &std::path::Path) -> String {
-    format!(
-        "{repo} is checked out at {}, at its latest default branch. Read it there; nothing you \
-         change in it is kept.",
-        folder.display()
-    )
+fn repo_read(repo: &RepoName, reading: &Reading) -> String {
+    let folder = reading.path.display();
+    match &reading.freshness {
+        Freshness::Latest => format!(
+            "{repo} is checked out at {folder}, at its latest default branch. Read it there; \
+             nothing you change in it is kept."
+        ),
+        Freshness::Behind { why } => format!(
+            "{repo} is at {folder}, as the last copy this machine has of its default branch, which \
+             may be behind: the remote could not be reached ({why}). Read it there, and say so in \
+             your answer when what you read may have changed since; nothing you change in it is \
+             kept."
+        ),
+        Freshness::Missing { why } => format!(
+            "{repo} could not be read: the remote could not be reached ({why}) and this machine \
+             has no copy of it, so {folder} is empty. Say in your answer that you could not read \
+             the code."
+        ),
+    }
 }
 
 fn repo_unread(error: &ReadRepoError) -> String {
@@ -710,6 +723,22 @@ const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, d
      Propose nothing while the matter is still open. Name no command in your answer unless the \
      person asks how.";
 
+fn reading_words(freshness: &Freshness) -> String {
+    match freshness {
+        Freshness::Latest => "a fresh checkout of the latest default branch to read".to_owned(),
+        Freshness::Behind { why } => format!(
+            "the last copy this machine has of the default branch to read, which may be behind: \
+             the remote could not be reached ({why}). Say so in your answer when what you read \
+             may have changed since"
+        ),
+        Freshness::Missing { why } => format!(
+            "nothing: the remote could not be reached ({why}) and this machine has no copy of \
+             the repo. Answer from the board and the chat, and say that you could not read the \
+             code"
+        ),
+    }
+}
+
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
     let mut text = if brief.work.id.is_unfiled() {
@@ -717,8 +746,7 @@ fn chat_brief(job: &ChatJob) -> String {
     } else {
         format!(
             "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
-             waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
-             checkout of the latest default branch to read. Do not commit or push: nothing you \
+             waits for your answer to what was written last.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you \
              change there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
              in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
@@ -728,6 +756,7 @@ fn chat_brief(job: &ChatJob) -> String {
             brief.work.id,
             brief.project.title.as_str(),
             job.folder.display(),
+            reading_words(&job.freshness),
         )
     };
     let mut content = Content::default();
@@ -798,8 +827,7 @@ fn chat_brief(job: &ChatJob) -> String {
 fn unfiled_brief(job: &ChatJob) -> String {
     format!(
         "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
-         the work it is about, and waits for your answer.\n\nYour folder, {}, holds a fresh \
-         checkout of the latest default branch to read. Do not commit or push: nothing you change \
+         the work it is about, and waits for your answer.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you change \
          there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nThe message \
          starts a new thread, and you answer in it; never move it elsewhere. Give the thread a \
          title: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
@@ -810,6 +838,7 @@ fn unfiled_brief(job: &ChatJob) -> String {
         job.plume,
         job.brief.project.title.as_str(),
         job.folder.display(),
+        reading_words(&job.freshness),
     )
 }
 

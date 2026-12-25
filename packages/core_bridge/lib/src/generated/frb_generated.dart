@@ -1941,6 +1941,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LatestReplyDto dco_decode_box_autoadd_latest_reply_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_latest_reply_dto(raw);
+  }
+
+  @protected
   LineageRulingDto dco_decode_box_autoadd_lineage_ruling_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_lineage_ruling_dto(raw);
@@ -2435,6 +2441,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LatestReplyDto dco_decode_latest_reply_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return LatestReplyDto(
+      by: dco_decode_String(arr[0]),
+      isMe: dco_decode_bool(arr[1]),
+      ago: dco_decode_String(arr[2]),
+      text: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
   LineageDecisionDto dco_decode_lineage_decision_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -2759,6 +2779,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LatestReplyDto? dco_decode_opt_box_autoadd_latest_reply_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_latest_reply_dto(raw);
+  }
+
+  @protected
   LineageRulingDto? dco_decode_opt_box_autoadd_lineage_ruling_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_lineage_ruling_dto(raw);
@@ -2895,13 +2921,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProjectDto dco_decode_project_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return ProjectDto(
       id: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
       open: dco_decode_list_work_dto(arr[2]),
       messages: dco_decode_list_chat_message_dto(arr[3]),
+      notice: dco_decode_opt_String(arr[4]),
     );
   }
 
@@ -3150,13 +3177,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WorkDto dco_decode_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return WorkDto(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
       archived: dco_decode_bool(arr[2]),
       waiting: dco_decode_opt_box_autoadd_waiting_dto(arr[3]),
+      replies: dco_decode_u_32(arr[4]),
+      latestReply: dco_decode_opt_box_autoadd_latest_reply_dto(arr[5]),
     );
   }
 
@@ -3328,6 +3357,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ImageDto sse_decode_box_autoadd_image_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_image_dto(deserializer));
+  }
+
+  @protected
+  LatestReplyDto sse_decode_box_autoadd_latest_reply_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_latest_reply_dto(deserializer));
   }
 
   @protected
@@ -3843,6 +3880,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       repo: var_repo,
       reads: var_reads,
       tags: var_tags,
+    );
+  }
+
+  @protected
+  LatestReplyDto sse_decode_latest_reply_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_by = sse_decode_String(deserializer);
+    var var_isMe = sse_decode_bool(deserializer);
+    var var_ago = sse_decode_String(deserializer);
+    var var_text = sse_decode_String(deserializer);
+    return LatestReplyDto(
+      by: var_by,
+      isMe: var_isMe,
+      ago: var_ago,
+      text: var_text,
     );
   }
 
@@ -4439,6 +4491,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  LatestReplyDto? sse_decode_opt_box_autoadd_latest_reply_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_latest_reply_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   LineageRulingDto? sse_decode_opt_box_autoadd_lineage_ruling_dto(
     SseDeserializer deserializer,
   ) {
@@ -4626,11 +4691,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_title = sse_decode_String(deserializer);
     var var_open = sse_decode_list_work_dto(deserializer);
     var var_messages = sse_decode_list_chat_message_dto(deserializer);
+    var var_notice = sse_decode_opt_String(deserializer);
     return ProjectDto(
       id: var_id,
       title: var_title,
       open: var_open,
       messages: var_messages,
+      notice: var_notice,
     );
   }
 
@@ -4859,11 +4926,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_label = sse_decode_String(deserializer);
     var var_archived = sse_decode_bool(deserializer);
     var var_waiting = sse_decode_opt_box_autoadd_waiting_dto(deserializer);
+    var var_replies = sse_decode_u_32(deserializer);
+    var var_latestReply = sse_decode_opt_box_autoadd_latest_reply_dto(
+      deserializer,
+    );
     return WorkDto(
       id: var_id,
       label: var_label,
       archived: var_archived,
       waiting: var_waiting,
+      replies: var_replies,
+      latestReply: var_latestReply,
     );
   }
 
@@ -5033,6 +5106,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_image_dto(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_latest_reply_dto(
+    LatestReplyDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_latest_reply_dto(self, serializer);
   }
 
   @protected
@@ -5441,6 +5523,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.repo, serializer);
     sse_encode_list_String(self.reads, serializer);
     sse_encode_list_String(self.tags, serializer);
+  }
+
+  @protected
+  void sse_encode_latest_reply_dto(
+    LatestReplyDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.by, serializer);
+    sse_encode_bool(self.isMe, serializer);
+    sse_encode_String(self.ago, serializer);
+    sse_encode_String(self.text, serializer);
   }
 
   @protected
@@ -5952,6 +6046,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_latest_reply_dto(
+    LatestReplyDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_latest_reply_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_lineage_ruling_dto(
     LineageRulingDto? self,
     SseSerializer serializer,
@@ -6122,6 +6229,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.title, serializer);
     sse_encode_list_work_dto(self.open, serializer);
     sse_encode_list_chat_message_dto(self.messages, serializer);
+    sse_encode_opt_String(self.notice, serializer);
   }
 
   @protected
@@ -6314,6 +6422,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.label, serializer);
     sse_encode_bool(self.archived, serializer);
     sse_encode_opt_box_autoadd_waiting_dto(self.waiting, serializer);
+    sse_encode_u_32(self.replies, serializer);
+    sse_encode_opt_box_autoadd_latest_reply_dto(self.latestReply, serializer);
   }
 }
 

@@ -4,12 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Picture, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
+    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
+    Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, Fault, ItemName, Line, PlumeName, RepoName};
 
@@ -29,6 +29,7 @@ struct Commit {
 struct Repo {
     remote: BTreeMap<String, CommitId>,
     fetched: HashSet<CommitId>,
+    copied_tip: Option<CommitId>,
     saved: BTreeMap<BranchName, CommitId>,
     submitted: HashSet<CommitId>,
 }
@@ -90,6 +91,7 @@ struct World {
     checkouts: HashMap<PathBuf, Files>,
     pictures: HashMap<PathBuf, Vec<Picture>>,
     checkout_failures: VecDeque<CheckoutError>,
+    refused_repos: BTreeSet<RepoName>,
     pack_failures: VecDeque<SaveError>,
     discard_failures: VecDeque<DiscardError>,
     copy_failures: VecDeque<DiscardError>,
@@ -164,11 +166,16 @@ impl World {
             .flat_map(|repo| repo.remote.values().cloned())
             .collect();
         let all: Vec<CommitId> = tips.iter().flat_map(|tip| self.history(tip)).collect();
-        self.repos
-            .entry(repo.clone())
-            .or_default()
-            .fetched
-            .extend(all);
+        let copied_tip = self
+            .repos
+            .get(repo)
+            .and_then(|known| known.remote.get(DEFAULT_BRANCH))
+            .cloned();
+        let known = self.repos.entry(repo.clone()).or_default();
+        known.fetched.extend(all);
+        if copied_tip.is_some() {
+            known.copied_tip = copied_tip;
+        }
     }
 
     fn knows(&self, repo: &RepoName, commit: &CommitId) -> bool {
@@ -583,6 +590,18 @@ impl FakeWorkspaces {
         self.world().review_failures.push_back(error);
     }
 
+    pub fn take_copy_of(&self, repo: &RepoName) {
+        self.world().fetch(repo);
+    }
+
+    pub fn refuse_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.insert(repo.clone());
+    }
+
+    pub fn accept_the_login_of(&self, repo: &RepoName) {
+        self.world().refused_repos.remove(repo);
+    }
+
     pub fn fail_next_checkout(&self, error: CheckoutError) {
         self.world().checkout_failures.push_back(error);
     }
@@ -650,6 +669,10 @@ impl FakeWorkspaces {
             .get(&checks_of(&place.plume, &place.repo))
             .cloned()
             .unwrap_or_default()
+    }
+
+    pub fn file_in(&self, folder: &Path, file: &str) -> Option<String> {
+        self.world().checkouts.get(folder)?.get(file).cloned()
     }
 
     pub fn checkouts(&self) -> usize {
@@ -1176,43 +1199,93 @@ impl FakeWorkspaces {
         Ok(path)
     }
 
-    fn open_reading_now(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    fn open_reading_now(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_reading");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = checks_of(&order.plume, repo);
+        let refused = world
+            .refused_repos
+            .contains(repo)
+            .then(|| CheckoutError::RemoteUnreachable("Permission denied (publickey)".to_owned()));
+        let freshness = match refused.or_else(|| world.checkout_failures.pop_front()) {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                world.pictures.insert(path.clone(), order.pictures.clone());
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
-        let path = checks_of(&order.plume, repo);
         world.checkouts.insert(path.clone(), files);
         world.pictures.insert(path.clone(), order.pictures.clone());
-        Ok(path)
+        Ok(Reading { path, freshness })
     }
 
     fn open_read_now(&self, order: &ReadOrder) -> Result<PathBuf, CheckoutError> {
+        self.read_beside_now(order, false)
+            .map(|reading| reading.path)
+    }
+
+    fn read_beside_now(
+        &self,
+        order: &ReadOrder,
+        from_copy: bool,
+    ) -> Result<Reading, CheckoutError> {
         let mut world = self.world();
         world.calls.push("open_read");
-        if let Some(error) = world.checkout_failures.pop_front() {
-            return Err(error);
-        }
         let repo = &order.repo.name;
-        world.fetch(repo);
+        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
+        let freshness = match world.checkout_failures.pop_front() {
+            None => {
+                world.fetch(repo);
+                Freshness::Latest
+            }
+            Some(CheckoutError::RemoteUnreachable(why)) if from_copy => {
+                let copy = world
+                    .repos
+                    .get(repo)
+                    .and_then(|known| known.copied_tip.clone());
+                let files = copy
+                    .as_ref()
+                    .map_or_else(Default::default, |tip| world.files(tip));
+                world.checkouts.insert(path.clone(), files);
+                let freshness = match copy {
+                    Some(_) => Freshness::Behind { why },
+                    None => Freshness::Missing { why },
+                };
+                return Ok(Reading { path, freshness });
+            }
+            Some(error) => return Err(error),
+        };
         let tip = world
             .repos
             .get(repo)
             .and_then(|known| known.remote.get(DEFAULT_BRANCH))
             .cloned();
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
-        let path = reads_of(&order.plume, &order.beside).join(repo.as_str());
         world.checkouts.insert(path.clone(), files);
-        Ok(path)
+        Ok(Reading { path, freshness })
     }
 
     fn close_reads_now(&self, place: &Place) -> Result<(), CheckoutError> {
@@ -1485,7 +1558,7 @@ impl Workspaces for FakeWorkspaces {
     fn open_reading(
         &self,
         order: &ReadingOrder,
-    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
         ready(self.open_reading_now(order))
     }
 
@@ -1494,6 +1567,13 @@ impl Workspaces for FakeWorkspaces {
         order: &ReadOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send {
         ready(self.open_read_now(order))
+    }
+
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send {
+        ready(self.read_beside_now(order, true))
     }
 
     fn close_reads(&self, place: &Place) -> impl Future<Output = Result<(), CheckoutError>> + Send {

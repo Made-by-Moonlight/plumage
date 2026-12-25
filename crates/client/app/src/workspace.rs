@@ -555,6 +555,24 @@ pub struct Picture {
     pub bytes: Vec<u8>,
 }
 
+/// How current what a designer reads is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Freshness {
+    /// The latest default branch, fetched just now.
+    Latest,
+    /// The last copy this machine has of it, because the remote could not be reached.
+    Behind { why: String },
+    /// An empty folder, because the remote could not be reached and no copy was ever made.
+    Missing { why: String },
+}
+
+/// The folder a designer reads, and how current it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reading {
+    pub path: PathBuf,
+    pub freshness: Freshness,
+}
+
 /// Another repo for a session to read beside its workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadOrder {
@@ -729,10 +747,12 @@ pub trait Workspaces: Send + Sync {
     /// Makes the same folder as [`open_checkout`](Self::open_checkout) hold the latest default
     /// branch, fresh, for a designer's agent to read. Nothing written there is kept: the next
     /// checkout or [`close_checkout`](Self::close_checkout) throws it away, commits included.
+    /// When the remote cannot be reached it holds the last copy of the default branch, or is empty
+    /// if there never was one, and says so in [`Reading::freshness`].
     fn open_reading(
         &self,
         order: &ReadingOrder,
-    ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
 
     /// Makes a folder beside the workspace of `beside` hold the latest default branch of another
     /// repo, fresh, for the agent to read, and returns its path, which is the same every time.
@@ -743,6 +763,14 @@ pub trait Workspaces: Send + Sync {
         &self,
         order: &ReadOrder,
     ) -> impl Future<Output = Result<PathBuf, CheckoutError>> + Send;
+
+    /// Makes the same folder as [`open_read`](Self::open_read) for a designer's agent. When the
+    /// remote cannot be reached it holds the last copy of the default branch, or is empty if
+    /// there never was one, and says so in [`Reading::freshness`].
+    fn open_reading_beside(
+        &self,
+        order: &ReadOrder,
+    ) -> impl Future<Output = Result<Reading, CheckoutError>> + Send;
 
     /// Deletes every folder [`open_read`](Self::open_read) made beside this workspace, with what
     /// was written there. It is fine if there are none.

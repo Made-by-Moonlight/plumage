@@ -1,0 +1,125 @@
+use std::sync::{Arc, Mutex, PoisonError};
+
+use plumage_kernel::{PlumeName, UnixMillis};
+
+use super::pace::Backoff;
+use super::roster::Known;
+use super::signal::{Asks, Order, race};
+use crate::{
+    Clock as _, Freshness, Place, Reading, ReadingOrder, RemoteAddress, RoostPorts, Workspaces as _,
+};
+
+const WATCHER: &str = "remote-watch";
+
+struct Try {
+    remote: RemoteAddress,
+    due: UnixMillis,
+    waits: Backoff,
+}
+
+/// Looks after the remotes plumes were refused by, whether or not any plume is idle: each one is
+/// tried again after a growing wait, and taken off the roost's list of cut-off remotes once it
+/// answers. Nothing else takes one off. Run it beside the keepers.
+pub struct Watcher<P: RoostPorts> {
+    ports: Arc<P>,
+    known: Arc<Mutex<Known<P>>>,
+    asks: Arc<Asks>,
+    tries: Vec<Try>,
+}
+
+impl<P: RoostPorts> Watcher<P> {
+    pub(super) fn new(ports: Arc<P>, known: Arc<Mutex<Known<P>>>, asks: Arc<Asks>) -> Self {
+        Self {
+            ports,
+            known,
+            asks,
+            tries: Vec::new(),
+        }
+    }
+
+    /// Returns when the roost is stopped.
+    pub async fn run(mut self) {
+        let look = self.ports.pace().ask.0;
+        while self.asks.order() != Order::Stop {
+            self.try_the_due().await;
+            let asked = self.asks.anything_asked(Order::Run);
+            race(self.ports.clock().sleep(look), asked).await;
+        }
+    }
+
+    async fn try_the_due(&mut self) {
+        let now = self.ports.clock().now();
+        self.follow_the_roost(now);
+        let due: Vec<RemoteAddress> = self
+            .tries
+            .iter()
+            .filter(|one| one.due <= now)
+            .map(|one| one.remote.clone())
+            .collect();
+        for remote in due {
+            let answered = self.answers(&remote).await;
+            let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            if answered {
+                known.reached(&remote);
+                self.tries.retain(|one| one.remote != remote);
+            } else if let Some(one) = self.tries.iter_mut().find(|one| one.remote == remote) {
+                one.due = now.plus(one.waits.step());
+            }
+        }
+    }
+
+    fn follow_the_roost(&mut self, now: UnixMillis) {
+        let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        self.tries.retain(|one| known.cut_off.contains(&one.remote));
+        for remote in &known.cut_off {
+            if !self.tries.iter().any(|one| one.remote == *remote) {
+                let mut waits = Backoff::new(self.ports.pace().retry);
+                let due = now.plus(waits.step());
+                self.tries.push(Try {
+                    remote: remote.clone(),
+                    due,
+                    waits,
+                });
+            }
+        }
+    }
+
+    async fn answers(&self, remote: &RemoteAddress) -> bool {
+        let source = {
+            let known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+            known
+                .repos
+                .iter()
+                .find(|one| one.remote == *remote)
+                .cloned()
+        };
+        let Some(repo) = source else {
+            return true;
+        };
+        let Ok(plume) = PlumeName::parse(WATCHER) else {
+            return false;
+        };
+        let place = Place {
+            plume: plume.clone(),
+            repo: repo.name.clone(),
+        };
+        let opened = self
+            .ports
+            .workspaces()
+            .open_reading(&ReadingOrder {
+                plume,
+                repo,
+                pictures: Vec::new(),
+            })
+            .await;
+        drop(self.ports.workspaces().close_checkout(&place).await);
+        drop(self.ports.workspaces().close_reads(&place).await);
+        matches!(
+            opened,
+            Ok(Reading {
+                freshness: Freshness::Latest,
+                ..
+            })
+        )
+    }
+}

@@ -19,8 +19,8 @@ use crate::crossing;
 use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
-    ClaimAction, Clock, Draft, JudgeItemError, Judgement, Leftovers, LoadBoardError, Needed,
-    Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
+    ClaimAction, Clock, Draft, Freshness, JudgeItemError, Judgement, Leftovers, LoadBoardError,
+    Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
     RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
     SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
     StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
@@ -491,6 +491,8 @@ pub struct AgentSession<B, W> {
     unrecorded: Vec<Leftovers>,
     /// Set for a designer's session that answers in the chat of one piece of work.
     pub(super) chatting: Option<Box<WorkBrief>>,
+    /// How current the folder a designer reads is.
+    pub(super) freshness: Freshness,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -529,6 +531,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             chatting: None,
+            freshness: Freshness::Latest,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
@@ -551,9 +554,17 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             stage: Stage::Waiting(Standing::NothingAsked),
             unrecorded: Vec::new(),
             chatting: Some(Box::new(brief)),
+            freshness: Freshness::Latest,
             watch: None,
             seen_entries: BTreeMap::new(),
         }
+    }
+
+    /// Tells a designer's session that its folder is not the latest default branch.
+    #[must_use]
+    pub fn reading(mut self, freshness: Freshness) -> Self {
+        self.freshness = freshness;
+        self
     }
 
     /// Has answers carry a reminder to call `status` once the last one is older than `limit`.
