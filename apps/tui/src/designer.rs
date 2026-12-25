@@ -118,6 +118,24 @@ mod tests {
     }
 
     #[test]
+    fn every_command_parses_beside_the_designers_own_options() {
+        use clap::CommandFactory;
+        Args::command().debug_assert();
+        let spawn = Args::try_parse_from([
+            "plumage",
+            "spawn",
+            "owl",
+            "--harness",
+            "claude",
+            "--designer",
+        ]);
+        assert!(matches!(
+            spawn.unwrap().command,
+            Some(Command::Plume(crate::PlumeCommand::Spawn(_)))
+        ));
+    }
+
+    #[test]
     fn a_designers_edit_is_recorded_under_its_name_for_the_person_who_asked() {
         let mut edit = command(&["edit", "draft", "--outcome", "It reads well."]);
         kite().prepare(&mut edit).unwrap();
