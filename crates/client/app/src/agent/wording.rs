@@ -21,8 +21,8 @@ use super::session::{
 use crate::check::last_of;
 use crate::full_reason;
 use crate::{
-    BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Leftovers,
-    Needed, ProgressNote, Reply, SavedKind, StatusSaid, Workspaces,
+    BoardApi, BrainApi, BrainSearch, BrainWriteOutcome, BriefBrain, Crossing, Draft, Freshness,
+    Leftovers, Needed, ProgressNote, Reply, SavedKind, StatusSaid, Workspaces,
 };
 
 const MOST_NOTES: usize = 20;
@@ -708,6 +708,22 @@ const CHAT_PROPOSE: &str = "When the person and you have agreed on a decision, d
      Propose nothing while the matter is still open. Name no command in your answer unless the \
      person asks how.";
 
+fn reading_words(freshness: &Freshness) -> String {
+    match freshness {
+        Freshness::Latest => "a fresh checkout of the latest default branch to read".to_owned(),
+        Freshness::Behind { why } => format!(
+            "the last copy this machine has of the default branch to read, which may be behind: \
+             the remote could not be reached ({why}). Say so in your answer when what you read \
+             may have changed since"
+        ),
+        Freshness::Missing { why } => format!(
+            "nothing: the remote could not be reached ({why}) and this machine has no copy of \
+             the repo. Answer from the board and the chat, and say that you could not read the \
+             code"
+        ),
+    }
+}
+
 fn chat_brief(job: &ChatJob) -> String {
     let brief = &job.brief;
     let mut text = if brief.work.id.is_unfiled() {
@@ -715,8 +731,7 @@ fn chat_brief(job: &ChatJob) -> String {
     } else {
         format!(
             "You are {}, the designer of the work \"{}\" ({}) in the project \"{}\". A person \
-             waits for your answer to what was written last.\n\nYour folder, {}, holds a fresh \
-             checkout of the latest default branch to read. Do not commit or push: nothing you \
+             waits for your answer to what was written last.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you \
              change there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nAnswer only \
              about this work; the other open work is listed so you know it exists, not to answer \
              in. {CHAT_OFFER}\n\nWrite `text`: {SHORT_SHAPE} {CHAT_PROPOSE}\n\nCall `reply` once, with your answer in `text`, and \
@@ -726,6 +741,7 @@ fn chat_brief(job: &ChatJob) -> String {
             brief.work.id,
             brief.project.title.as_str(),
             job.folder.display(),
+            reading_words(&job.freshness),
         )
     };
     let mut content = Content::default();
@@ -785,8 +801,7 @@ fn chat_brief(job: &ChatJob) -> String {
 fn unfiled_brief(job: &ChatJob) -> String {
     format!(
         "You are {}, the designer of the project \"{}\". A person wrote in its chat without naming \
-         the work it is about, and waits for your answer.\n\nYour folder, {}, holds a fresh \
-         checkout of the latest default branch to read. Do not commit or push: nothing you change \
+         the work it is about, and waits for your answer.\n\nYour folder, {}, holds {}. Do not commit or push: nothing you change \
          there is kept. Read any repo this roost holds with `read_repo`.\n\n{CHAT_COMMAND}\n\nThe message \
          starts a new thread, and you answer in it; never move it elsewhere. Give the thread a \
          title: set `file_under` to `{{\"title\": \"<a short label>\"}}`, a few plain words a \
@@ -797,6 +812,7 @@ fn unfiled_brief(job: &ChatJob) -> String {
         job.plume,
         job.brief.project.title.as_str(),
         job.folder.display(),
+        reading_words(&job.freshness),
     )
 }
 

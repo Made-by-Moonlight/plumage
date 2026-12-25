@@ -20,12 +20,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_app::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
     GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
-    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork,
-    WorkOrder, Workspaces,
+    Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
+    RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
+    ReviewError, ReviewOrder, SaveError, Saved, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };
 use plumage_kernel::{BranchName, CommitId, Craft, ItemName, Line, PlumeName, RepoName};
 
@@ -1037,12 +1037,21 @@ impl GitWorkspaces {
         Ok(desk.tree)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, Trouble> {
         let mirror = self.mirror(&order.repo.name).await?;
-        let commit = mirror
-            .refresh(&order.repo.remote)
-            .await?
-            .ok_or(Trouble::NoDefaultBranch)?;
+        let (commit, freshness) = match mirror.refresh(&order.repo.remote).await {
+            Ok(commit) => (commit.ok_or(Trouble::NoDefaultBranch)?, Freshness::Latest),
+            Err(Trouble::Remote(why)) => {
+                let Some(copy) = mirror.default_tip().await? else {
+                    drop(mirror);
+                    let path = self.open_empty_reading(order).await?;
+                    let freshness = Freshness::Missing { why };
+                    return Ok(Reading { path, freshness });
+                };
+                (copy, Freshness::Behind { why })
+            }
+            Err(other) => return Err(other),
+        };
         drop(mirror);
         let checkout = CheckoutOrder {
             plume: order.plume.clone(),
@@ -1050,7 +1059,16 @@ impl GitWorkspaces {
             commit,
             keep_ignored: false,
         };
-        self.open_checkout(&checkout).await
+        let path = self.open_checkout(&checkout).await?;
+        Ok(Reading { path, freshness })
+    }
+
+    async fn open_empty_reading(&self, order: &ReadingOrder) -> Result<PathBuf, Trouble> {
+        let desk = self.checks_desk(&order.plume, &order.repo.name).await?;
+        self.remove_tree(&desk).await?;
+        at(&desk.tree, std::fs::create_dir_all(&desk.tree))?;
+        self.tidy(&desk).await?;
+        Ok(desk.tree)
     }
 
     async fn close_checkout(&self, place: &Place) -> Result<(), Trouble> {
@@ -1286,7 +1304,7 @@ impl Workspaces for GitWorkspaces {
             .map_err(trouble::checking_out)
     }
 
-    async fn open_reading(&self, order: &ReadingOrder) -> Result<PathBuf, CheckoutError> {
+    async fn open_reading(&self, order: &ReadingOrder) -> Result<Reading, CheckoutError> {
         self.open_reading(order)
             .await
             .map_err(trouble::checking_out)

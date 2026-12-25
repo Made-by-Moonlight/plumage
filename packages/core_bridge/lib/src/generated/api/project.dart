@@ -141,17 +141,23 @@ class ProjectDto {
   final String title;
   final List<WorkDto> open;
   final List<ChatMessageDto> messages;
+  final String? notice;
 
   const ProjectDto({
     required this.id,
     required this.title,
     required this.open,
     required this.messages,
+    this.notice,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ title.hashCode ^ open.hashCode ^ messages.hashCode;
+      id.hashCode ^
+      title.hashCode ^
+      open.hashCode ^
+      messages.hashCode ^
+      notice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -161,7 +167,8 @@ class ProjectDto {
           id == other.id &&
           title == other.title &&
           open == other.open &&
-          messages == other.messages;
+          messages == other.messages &&
+          notice == other.notice;
 }
 
 class ProjectFailure implements FrbException {

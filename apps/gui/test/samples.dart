@@ -371,6 +371,7 @@ class FakeProjectDesk implements ProjectDesk {
         title: chat.title,
         open: shown(chat.open, archived || only != null),
         messages: kept,
+        notice: chat.notice,
       ),
       failure: null,
     );

@@ -856,6 +856,30 @@ void main() {
       expect(desk.calls, contains('discard plumage plume-status-p1'));
     });
 
+    testWidgets('the chat says when GitHub cannot be reached', (tester) async {
+      const notice =
+          "GitHub can't be reached; unlocking your SSH keys may help.";
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: chatSample.id,
+          title: chatSample.title,
+          open: chatSample.open,
+          messages: chatSample.messages,
+          notice: notice,
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.byKey(const Key('chat-notice')), findsOneWidget);
+      expect(find.text(notice), findsOneWidget);
+    });
+
+    testWidgets('a chat with no notice shows none', (tester) async {
+      await tester.pumpWidget(app(projectDesk: FakeProjectDesk()));
+      await openDesign(tester);
+      expect(find.byKey(const Key('chat-notice')), findsNothing);
+    });
+
     testWidgets('a work label on a message filters the chat', (tester) async {
       await tester.pumpWidget(app());
       await openDesign(tester);
