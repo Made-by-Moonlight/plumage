@@ -732,7 +732,9 @@ Not built. Decided after plume registration and usage-limit handling, whose shap
 ### Built in the design chat slice
 
 - Each project has one chat, and every message in it is filed under a piece of the project's work.
-  A message sent without work is kept at once under new unfiled work, and the designer files it.
+  A message sent in the main chat, without work, starts its own thread, kept at once under new
+  unfiled work; the designer answers in that thread and only gives it a title, and never moves a
+  message to other work. A message sent in a thread stays in it.
 - A decision says what was decided, why, and what else was considered, with an id from its work
   such as `plume-identity-d1`. Wording it again appends; the latest holds and the earlier ones are
   shown. Each item it puts on the board keeps `Links.decided_in`, and `whoami` puts the decision,

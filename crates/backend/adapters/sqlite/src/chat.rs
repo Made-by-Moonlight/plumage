@@ -397,7 +397,6 @@ impl ChatStore for SqliteItemStore {
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
-        expected: Option<&Awaited>,
     ) -> Result<(), ChatWriteError> {
         let mut transaction = self
             .pool
@@ -407,19 +406,10 @@ impl ChatStore for SqliteItemStore {
         if into.project != *project || !has_work(&mut transaction, project, from).await? {
             return Err(ChatWriteError::UnknownWork);
         }
-        if !has_work(&mut transaction, project, &into.id).await? {
-            insert_work(&mut transaction, into).await?;
-        } else if !swap_awaited_on(
-            &mut transaction,
-            project,
-            &into.id,
-            expected,
-            into.awaited.as_ref(),
-        )
-        .await?
-        {
+        if has_work(&mut transaction, project, &into.id).await? {
             return Err(ChatWriteError::Changed);
         }
+        insert_work(&mut transaction, into).await?;
         sqlx::query("UPDATE chat_messages SET work = ?3 WHERE project = ?1 AND work = ?2")
             .bind(project.as_str())
             .bind(from.as_str())

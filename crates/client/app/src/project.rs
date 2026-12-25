@@ -13,6 +13,10 @@ use plumage_kernel::{
 pub struct OpenWork {
     pub work: Work,
     pub asked: Option<AskedQuestion>,
+    /// The messages of the thread after the one that started it.
+    pub replies: u32,
+    /// The last of the replies; not set while there are none.
+    pub latest_reply: Option<ChatMessage>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -142,8 +146,8 @@ pub trait ProjectApi: Send + Sync {
         archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
-    /// Says something in the project's chat, filed under `work`. Without work, it is kept at once
-    /// under new unfiled work, and the designer files it under the work it is about.
+    /// Says something in the project's chat, filed under `work`. Without work, it starts a new
+    /// thread, and the designer answers there and gives it a title.
     fn say_in_project(
         &self,
         project: &ProjectId,
@@ -213,8 +217,8 @@ pub trait ProjectApi: Send + Sync {
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// The designer that holds the work answers in its chat, which clears the mark that the work
-    /// waits for the designer. Unfiled work is first filed as `filing` says, and the answer goes
-    /// there. What it proposes is kept for a person to accept.
+    /// waits for the designer. A thread without a title is first given the title `filing` names, and the
+    /// answer goes there. What it proposes is kept for a person to accept.
     fn answer_chat_reply(
         &self,
         project: &ProjectId,

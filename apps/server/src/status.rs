@@ -783,7 +783,7 @@ pub fn answer_chat_reply(error: &AnswerInChatError) -> Status {
     let message = error.to_string();
     match error {
         AnswerInChatError::UnknownProject => no_project(message),
-        AnswerInChatError::UnknownWork | AnswerInChatError::NotOpen { .. } => no_work(message),
+        AnswerInChatError::UnknownWork => no_work(message),
         AnswerInChatError::AlreadyFiled => invalid(&[FieldViolation {
             field: "file_under",
             problem: message,

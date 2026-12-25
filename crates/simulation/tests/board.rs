@@ -186,9 +186,8 @@ mod board {
             project: &ProjectId,
             from: &WorkId,
             into: &Work,
-            expected: Option<&plumage_kernel::Awaited>,
         ) -> Result<(), ChatWriteError> {
-            self.store.refile_work(project, from, into, expected).await
+            self.store.refile_work(project, from, into).await
         }
         async fn set_archived(
             &self,

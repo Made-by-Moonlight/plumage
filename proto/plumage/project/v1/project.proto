@@ -15,9 +15,9 @@ service ProjectService {
   // A project's open work, each with the question of a plume that waits on a person for it, and its
   // chat, whole or of one piece of work.
   rpc ReadProject(ReadProjectRequest) returns (ReadProjectResponse);
-  // Says something in a project's chat, filed under one of its pieces of work. Said without naming
-  // work, it is kept at once under new unfiled work that waits for the designer, who files it under
-  // the work it is about and answers there.
+  // Says something in a project's chat. Said in a thread, it stays there. Said without naming a
+  // thread, it starts a new one that waits for the designer, who answers there and only gives it a
+  // title.
   rpc SayInProject(SayInProjectRequest) returns (SayInProjectResponse);
   // Puts pieces of work away, all or none, keeping their messages and decisions. Nothing is put
   // away, and the pieces a plume waits on a person for are named, unless the caller says to archive
@@ -40,7 +40,8 @@ service ProjectService {
   // may take it.
   rpc KeepChatReply(KeepChatReplyRequest) returns (KeepChatReplyResponse);
   // The designer that holds a piece of work answers in its chat, which clears the mark that the
-  // work waits for the designer. Unfiled work is first filed, in one step, under the work named.
+  // work waits for the designer. A thread without a title is first given the title named, in one
+  // step; a titled one is never moved.
   // The answer may propose a decision and drafts, which count once a person accepts them.
   rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
   // What a designer needs to answer in one piece of work, without taking it.
@@ -88,6 +89,10 @@ message OpenWork {
   Work work = 1;
   // Not set unless a plume waits on a person for this work.
   plumage.board.v1.AskedQuestion asked = 2;
+  // Messages of the thread after the one that started it.
+  uint32 replies = 3;
+  // The last of the replies. Not set while there are none.
+  ChatMessage latest_reply = 4;
 }
 
 message ReadProjectRequest {
@@ -169,7 +174,7 @@ message WorkIdeas {
 
 message SayInProjectRequest {
   string project = 1;
-  // Empty: the designer files the message under the work it is about.
+  // Empty: the message starts a new thread.
   string work = 2;
   string by = 3;
   string text = 4;
@@ -292,11 +297,11 @@ message AnswerChatReplyRequest {
   string work = 2;
   string plume = 3;
   string text = 4;
-  // Only for unfiled work: where its messages go before the answer is written there.
+  reserved 5;
+  reserved "into";
+  // Only for a thread a person started in the main chat: the title it is given before the answer
+  // is written in it.
   oneof file_under {
-    // Open work of the project that they are about.
-    string into = 5;
-    // The label of new work for them, which is named from it.
     string new_work = 6;
   }
   // A decision to propose. Not set if it proposes none.

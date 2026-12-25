@@ -375,9 +375,8 @@ enum ProjectCommand {
         archived: bool,
     },
     #[command(
-        about = "Say something in a project's chat without naming work, as a new idea or about \
-                 open work. It is kept at once, and the designer files it under the work it is \
-                 about, or under new work it names, and answers there."
+        about = "Say something in a project's chat without naming a thread. It starts a new \
+                 thread, and the designer answers there and gives it a title."
     )]
     Say {
         project: ProjectId,
@@ -385,7 +384,7 @@ enum ProjectCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
-    #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
+    #[command(about = "Say something in a thread of a project's chat.")]
     SayInProject {
         project: ProjectId,
         work: WorkId,

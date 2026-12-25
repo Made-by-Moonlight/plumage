@@ -115,6 +115,8 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     Ok(OpenWork {
         work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
         asked: sent.asked.as_ref().map(wire::asked).transpose()?,
+        replies: sent.replies,
+        latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
     })
 }
 
@@ -456,9 +458,6 @@ impl ProjectApi for GrpcBoardApi {
     ) -> Result<ChatMessage, ProjectApiError> {
         let carries_ruling = proposing.ruling.is_some();
         let file_under = filing.map(|filing| match filing {
-            ChatFiling::Into(work) => {
-                pb::answer_chat_reply_request::FileUnder::Into(work.to_string())
-            }
             ChatFiling::New(label) => {
                 pb::answer_chat_reply_request::FileUnder::NewWork(label.as_str().to_owned())
             }

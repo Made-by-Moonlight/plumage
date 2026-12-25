@@ -548,25 +548,15 @@ impl ChatStore for InMemoryItemStore {
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
-        expected: Option<&Awaited>,
     ) -> impl Future<Output = Result<(), ChatWriteError>> {
         ready(self.chat_write(|chats| {
             if !chats.has_work(project, from) || into.project != *project {
                 return Err(ChatWriteError::UnknownWork);
             }
-            match chats
-                .work
-                .iter_mut()
-                .find(|stored| &stored.project == project && stored.id == into.id)
-            {
-                Some(stored) => {
-                    if self.take_stale() || stored.awaited.as_ref() != expected {
-                        return Err(ChatWriteError::Changed);
-                    }
-                    stored.awaited.clone_from(&into.awaited);
-                }
-                None => chats.work.push(into.clone()),
+            if chats.has_work(project, &into.id) {
+                return Err(ChatWriteError::Changed);
             }
+            chats.work.push(into.clone());
             for (of, message) in &mut chats.messages {
                 if of == project && &message.work == from {
                     message.work = into.id.clone();
