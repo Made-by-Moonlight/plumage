@@ -3,7 +3,8 @@ use plumage_client_app::{
     chat_notice,
 };
 use plumage_kernel::{
-    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title, WorkId,
+    ChatMessage, ChatProposal, DraftItem, ProjectId, ProposalId, Prose, SentItem, Title,
+    UnixMillis, WorkId,
 };
 
 use super::{BoardClient, StatementDto, ago, person, runtime, statement_dto};
@@ -53,6 +54,15 @@ pub struct WorkDto {
     pub label: String,
     pub archived: bool,
     pub waiting: Option<WaitingDto>,
+    pub replies: u32,
+    pub latest_reply: Option<LatestReplyDto>,
+}
+
+pub struct LatestReplyDto {
+    pub by: String,
+    pub is_me: bool,
+    pub ago: String,
+    pub text: String,
 }
 
 pub struct WaitingDto {
@@ -104,7 +114,7 @@ pub struct ProjectSummaryDto {
     pub open: Vec<WorkDto>,
 }
 
-fn work_dto(open: &OpenWork) -> WorkDto {
+fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
     WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
@@ -112,6 +122,13 @@ fn work_dto(open: &OpenWork) -> WorkDto {
         waiting: open.asked.as_ref().map(|asked| WaitingDto {
             question_id: asked.question.id.to_string(),
             statement: statement_dto(asked.question.statement()),
+        }),
+        replies: open.replies,
+        latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
+            by: reply.by.to_string(),
+            is_me: reply.by == person(),
+            ago: ago(now, reply.at),
+            text: reply.text.to_string(),
         }),
     }
 }
@@ -191,7 +208,11 @@ fn project_dto(view: &ProjectView, notice: Option<&str>) -> ProjectDto {
     ProjectDto {
         id: view.project.id.to_string(),
         title: view.project.title.as_str().to_owned(),
-        open: view.open.iter().map(work_dto).collect(),
+        open: view
+            .open
+            .iter()
+            .map(|open| work_dto(open, view.now))
+            .collect(),
         messages: view
             .messages
             .iter()
@@ -214,16 +235,19 @@ fn work_id(raw: &str) -> Result<WorkId, ProjectFailure> {
     WorkId::parse(raw).map_err(|_bad| failed(ProjectProblem::BadInput))
 }
 
-fn summary_dto(listed: &ProjectOpen) -> ProjectSummaryDto {
+fn summary_dto(listed: &ProjectOpen, now: UnixMillis) -> ProjectSummaryDto {
     ProjectSummaryDto {
         id: listed.project.id.to_string(),
         title: listed.project.title.as_str().to_owned(),
-        open: listed.open.iter().map(work_dto).collect(),
+        open: listed.open.iter().map(|open| work_dto(open, now)).collect(),
     }
 }
 
 fn summaries(list: &ProjectList) -> Vec<ProjectSummaryDto> {
-    list.projects.iter().map(summary_dto).collect()
+    list.projects
+        .iter()
+        .map(|listed| summary_dto(listed, list.now))
+        .collect()
 }
 
 impl BoardClient {
