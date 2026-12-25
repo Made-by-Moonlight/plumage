@@ -67,6 +67,7 @@ mod sessions {
                 name: "Test".to_owned(),
                 email: "test@localhost".to_owned(),
             },
+            command: None,
         }
     }
 

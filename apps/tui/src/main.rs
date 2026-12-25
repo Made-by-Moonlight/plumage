@@ -1,4 +1,5 @@
 mod commands;
+mod designer;
 mod detail;
 mod interactive;
 mod markdown;
@@ -13,8 +14,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
+use designer::Designer;
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::parse_dollars;
+use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, ItemLevel, ItemName, Line, Micros, Outcome, PlumeName,
@@ -43,6 +45,23 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
+    #[arg(
+        long = "acting-designer",
+        id = "acting_designer",
+        env = DESIGNER_VARIABLE,
+        global = true,
+        hide = true
+    )]
+    acting_designer: Option<PlumeName>,
+    #[arg(
+        long = "acting-for",
+        id = "acting_for",
+        env = ASKED_BY_VARIABLE,
+        global = true,
+        hide = true,
+        requires = "acting_designer"
+    )]
+    acting_for: Option<PlumeName>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -683,7 +702,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(args: Args) -> Result<ExitCode, StartError> {
+fn start(mut args: Args) -> Result<ExitCode, StartError> {
+    if let (Some(plume), Some(command)) = (args.acting_designer.take(), args.command.as_mut()) {
+        let designer = Designer {
+            plume,
+            asked_by: args.acting_for.take(),
+        };
+        if let Err(refusal) = designer.prepare(command) {
+            eprintln!("plumage: {refusal}");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = match args.command {

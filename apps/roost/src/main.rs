@@ -31,6 +31,11 @@ struct Args {
     relay: Option<PathBuf>,
     #[arg(
         long,
+        help = "The plumage program that designers run; the one beside this if left out"
+    )]
+    plumage: Option<PathBuf>,
+    #[arg(
+        long,
         help = "The folder with Homebrew's packages; a harness that Plumage packages is taken \
                 from there before the PATH is searched"
     )]
@@ -74,10 +79,17 @@ fn start(args: Args) -> Result<(), StartError> {
             .map_err(StartError::Path)?
             .with_file_name("plumage-relay"),
     };
+    let plumage = match args.plumage {
+        Some(plumage) => plumage,
+        None => std::env::current_exe()
+            .map_err(StartError::Path)?
+            .with_file_name("plumage"),
+    };
     let options = Options {
         server: args.server,
         home: std::path::absolute(home).map_err(StartError::Path)?,
         relay: std::path::absolute(relay).map_err(StartError::Path)?,
+        plumage: Some(std::path::absolute(plumage).map_err(StartError::Path)?),
         packages: args
             .packages
             .map(std::path::absolute)

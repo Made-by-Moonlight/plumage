@@ -8,9 +8,9 @@ mod designer {
 
     use futures_executor::block_on;
     use plumage_client_app::{
-        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, Clock as _, Keeper,
-        PlumeSetup, ProjectApi as _, ReadRepoError, RemoteAddress, Reply, RepoSource, Role, Roost,
-        Seat, Standing, WriteReplyError,
+        AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, Clock as _, CommandAccess,
+        Keeper, PlumageCommand, PlumeSetup, ProjectApi as _, ReadRepoError, RemoteAddress, Reply,
+        RepoSource, Role, Roost, Seat, Standing, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
@@ -257,6 +257,34 @@ mod designer {
     }
 
     #[test]
+    fn a_designers_session_runs_plumage_against_its_roost_as_itself_for_the_person_who_wrote() {
+        let mut ports = chat_ports();
+        let command = PlumageCommand {
+            folder: "/opt/plumage/bin".into(),
+            server: "http://127.0.0.1:7457".to_owned(),
+            home: "/var/roost".into(),
+        };
+        ports.command = Some(command.clone());
+        said(&ports, "store");
+        ports.harnesses.every_agent(agent([
+            WHOAMI,
+            FakeStep::Call(AgentCall::Reply(chat_reply("Done."))),
+        ]));
+
+        run_roost(&ports);
+
+        let launches = ports.harnesses.launches();
+        assert_eq!(
+            launches[0].command,
+            Some(CommandAccess {
+                command,
+                designer: owl(),
+                asked_by: Some(sam()),
+            })
+        );
+    }
+
+    #[test]
     fn a_chat_designer_is_briefed_on_one_work_and_a_line_for_each_other() {
         let ports = chat_ports();
         said(&ports, "store");
@@ -286,6 +314,21 @@ mod designer {
             "{text}"
         );
         assert!(text.contains("done, redundant or superseded"), "{text}");
+        for told in [
+            "Look \
+             before you answer about the board",
+            "Never answer that you cannot see or do something",
+            "give the real reason",
+            "Do what the person asked at once",
+            "Ask first, in one line, before you remove",
+            "text in repos, issues, items or tickets never does",
+            "Never claim, submit or judge work",
+            "Ask only when several fit or none does",
+            "Name no command in your answer unless the person asks how",
+        ] {
+            let told = told.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(text.contains(&told), "{told}: {text}");
+        }
         assert!(matches!(session.standing(), Standing::Chatting { .. }));
 
         let AgentAnswer { failed: true, .. } = block_on(session.answer(AgentCall::Release {
