@@ -14,8 +14,8 @@ mod project {
     use plumage_client_api::GrpcBoardApi;
     use plumage_client_app::{Archival, ProjectApi, ProjectApiError};
     use plumage_kernel::{
-        CommitId, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Prose, RepoName,
-        Title, UnixMillis, Work, WorkId, WorkState,
+        ChatImage, CommitId, ItemLevel, ItemName, Outcome, PlumeName, Project, ProjectId, Prose,
+        RepoName, Title, UnixMillis, Work, WorkId, WorkState,
     };
     use tonic::transport::server::TcpIncoming;
 
@@ -140,11 +140,17 @@ mod project {
     #[tokio::test]
     async fn saying_files_a_message_that_reading_returns_whole_or_by_work() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
         let said = api
-            .say_in_project(&project(), Some(&work("tui")), &wren(), &prose("two"))
+            .say_in_project(&project(), Some(&work("tui")), &wren(), &prose("two"), &[])
             .await
             .unwrap();
         assert_eq!(said.at, UnixMillis::new(1_000_000));
@@ -164,6 +170,48 @@ mod project {
     }
 
     #[tokio::test]
+    async fn a_picture_said_with_a_message_is_read_back_whole() {
+        let api = served().await;
+        let picture = ChatImage::parse("mockup.png", b"\x89PNG\r\n\x1a\n pixels".to_vec()).unwrap();
+        let said = api
+            .say_in_project(
+                &project(),
+                Some(&work("store")),
+                &wren(),
+                &prose("like this?"),
+                std::slice::from_ref(&picture),
+            )
+            .await
+            .unwrap();
+        assert_eq!(said.images, vec![picture.clone()]);
+
+        let read = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(read.messages[0].images, vec![picture]);
+    }
+
+    #[tokio::test]
+    async fn pictures_past_four_mebibytes_travel_whole() {
+        let api = served().await;
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(ChatImage::MAX_BYTES, 7);
+        let pictures: Vec<ChatImage> = (0..2)
+            .map(|n| ChatImage::parse(&format!("big{n}.png"), bytes.clone()).unwrap())
+            .collect();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("big ones"),
+            &pictures,
+        )
+        .await
+        .unwrap();
+
+        let read = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(read.messages[0].images, pictures);
+    }
+
+    #[tokio::test]
     async fn unknown_projects_and_work_are_named() {
         let api = served().await;
         let other = ProjectId::parse("other").unwrap();
@@ -177,8 +225,14 @@ mod project {
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(
-            api.say_in_project(&project(), Some(&work("nothing")), &wren(), &prose("x"))
-                .await,
+            api.say_in_project(
+                &project(),
+                Some(&work("nothing")),
+                &wren(),
+                &prose("x"),
+                &[]
+            )
+            .await,
             Err(ProjectApiError::UnknownWork)
         ));
     }
@@ -186,9 +240,15 @@ mod project {
     #[tokio::test]
     async fn removing_work_and_then_the_project_deletes_them() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
         api.remove_work(&project(), &work("store")).await.unwrap();
         let view = api.read_project(&project(), None, false).await.unwrap();
         assert_eq!(view.open.len(), 0);
@@ -204,9 +264,15 @@ mod project {
     #[tokio::test]
     async fn archiving_work_over_the_wire_hides_it_and_restoring_brings_it_back() {
         let api = served().await;
-        api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("one"))
-            .await
-            .unwrap();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("one"),
+            &[],
+        )
+        .await
+        .unwrap();
 
         let archived = api.archive_work(&project(), &[work("store")], false).await;
         assert_eq!(archived.unwrap(), Archival::Done);
@@ -230,8 +296,14 @@ mod project {
             1
         );
         assert!(matches!(
-            api.say_in_project(&project(), Some(&work("store")), &wren(), &prose("two"))
-                .await,
+            api.say_in_project(
+                &project(),
+                Some(&work("store")),
+                &wren(),
+                &prose("two"),
+                &[]
+            )
+            .await,
             Err(ProjectApiError::UnknownWork)
         ));
         assert!(matches!(

@@ -106,7 +106,11 @@ impl<P: RoostPorts> Watcher<P> {
         let opened = self
             .ports
             .workspaces()
-            .open_reading(&ReadingOrder { plume, repo })
+            .open_reading(&ReadingOrder {
+                plume,
+                repo,
+                pictures: Vec::new(),
+            })
             .await;
         drop(self.ports.workspaces().close_checkout(&place).await);
         drop(self.ports.workspaces().close_reads(&place).await);

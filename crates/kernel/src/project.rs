@@ -1,6 +1,6 @@
 use crate::{
-    Awaited, Decision, DecisionId, DraftItem, Handled, PlumeName, ProjectId, ProposalId, Prose,
-    QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
+    Awaited, Decision, DecisionId, DraftItem, Handled, Line, PlumeName, ProjectId, ProposalId,
+    Prose, QuestionId, Ruling, SentItem, Title, UnixMillis, WorkId,
 };
 
 /// What a person is building, with one chat for all of it. It does not fix which repos the work
@@ -45,7 +45,113 @@ pub struct ChatMessage {
     pub by: PlumeName,
     pub at: UnixMillis,
     pub text: Prose,
+    /// Pictures attached to the message, in the order they were attached.
+    pub images: Vec<ChatImage>,
 }
+
+/// What a picture is, found from its first bytes and never from its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageKind {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl ImageKind {
+    /// The media type a browser or a harness knows the picture by.
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+            Self::Gif => "image/gif",
+            Self::Webp => "image/webp",
+        }
+    }
+
+    /// The ending of a file name that holds such a picture.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+        }
+    }
+
+    fn of(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(Self::Gif)
+        } else if bytes.get(..4) == Some(b"RIFF".as_slice())
+            && bytes.get(8..12) == Some(b"WEBP".as_slice())
+        {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+}
+
+/// Why a file cannot be attached to a message as a picture.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ImageError {
+    #[error("it is not a PNG, JPEG, GIF or WebP picture")]
+    NotAnImage,
+    #[error("it is empty")]
+    Empty,
+    #[error("it is larger than {max} bytes")]
+    TooLarge { max: usize },
+    #[error("a message can hold at most {max} pictures")]
+    TooMany { max: usize },
+}
+
+/// A picture attached to a chat message, kept whole.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatImage {
+    pub name: Line,
+    pub kind: ImageKind,
+    pub bytes: Vec<u8>,
+}
+
+impl ChatImage {
+    pub const MAX_BYTES: usize = 5 * 1024 * 1024;
+    pub const MAX_PER_MESSAGE: usize = 4;
+
+    /// Keeps the bytes as a picture, if they are one of a size that can be sent. `name` is only
+    /// what people see; a blank or unusable one becomes `image`.
+    pub fn parse(name: &str, bytes: Vec<u8>) -> Result<Self, ImageError> {
+        if bytes.is_empty() {
+            return Err(ImageError::Empty);
+        }
+        if bytes.len() > Self::MAX_BYTES {
+            return Err(ImageError::TooLarge {
+                max: Self::MAX_BYTES,
+            });
+        }
+        let kind = ImageKind::of(&bytes).ok_or(ImageError::NotAnImage)?;
+        let name = Line::parse(name)
+            .or_else(|_unusable| Line::parse("image"))
+            .map_err(|_unusable| ImageError::NotAnImage)?;
+        Ok(Self { name, kind, bytes })
+    }
+
+    /// The pictures of one message, or why they cannot all be sent.
+    pub fn all(images: Vec<Self>) -> Result<Vec<Self>, ImageError> {
+        if images.len() > Self::MAX_PER_MESSAGE {
+            return Err(ImageError::TooMany {
+                max: Self::MAX_PER_MESSAGE,
+            });
+        }
+        Ok(images)
+    }
+}
+
+/// What a message that holds only pictures says.
+pub const PICTURES_ONLY: &str = "(attached pictures)";
 
 /// What the designer does with a thread a person started in the project's main chat: it gives it
 /// a title. It never moves a message to another thread.
@@ -170,6 +276,7 @@ mod tests {
             by: by.parse().unwrap(),
             at: UnixMillis::new(at),
             text: "hello".parse().unwrap(),
+            images: Vec::new(),
         }
     }
 
@@ -227,5 +334,61 @@ mod tests {
             Some(1)
         );
         assert_eq!(ideas().answer_index(&proposal("heron", 15), &[]), None);
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n rest";
+
+    #[test]
+    fn a_picture_is_known_by_its_first_bytes() {
+        let image = ChatImage::parse("shot.txt", PNG.to_vec()).unwrap();
+        assert_eq!(image.kind, ImageKind::Png);
+        assert_eq!(image.kind.media_type(), "image/png");
+        assert_eq!(image.name.as_str(), "shot.txt");
+    }
+
+    #[test]
+    fn a_blank_name_becomes_image() {
+        let image = ChatImage::parse(" ", PNG.to_vec()).unwrap();
+        assert_eq!(image.name.as_str(), "image");
+    }
+
+    #[test]
+    fn other_files_are_not_pictures() {
+        assert_eq!(
+            ChatImage::parse("notes.png", b"hello".to_vec()),
+            Err(ImageError::NotAnImage)
+        );
+    }
+
+    #[test]
+    fn an_empty_file_is_not_a_picture() {
+        assert_eq!(
+            ChatImage::parse("a.png", Vec::new()),
+            Err(ImageError::Empty)
+        );
+    }
+
+    #[test]
+    fn a_picture_that_is_too_large_is_refused() {
+        let mut bytes = PNG.to_vec();
+        bytes.resize(ChatImage::MAX_BYTES + 1, 0);
+        assert_eq!(
+            ChatImage::parse("a.png", bytes),
+            Err(ImageError::TooLarge {
+                max: ChatImage::MAX_BYTES
+            })
+        );
+    }
+
+    #[test]
+    fn a_message_holds_a_few_pictures() {
+        let image = ChatImage::parse("a.png", PNG.to_vec()).unwrap();
+        let many = vec![image; ChatImage::MAX_PER_MESSAGE + 1];
+        assert_eq!(
+            ChatImage::all(many),
+            Err(ImageError::TooMany {
+                max: ChatImage::MAX_PER_MESSAGE
+            })
+        );
     }
 }

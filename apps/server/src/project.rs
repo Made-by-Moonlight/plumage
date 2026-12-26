@@ -8,9 +8,9 @@ use plumage_backend_app::{
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
-    ChatFiling, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem, IssueRef, ItemName,
-    Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, RepoName, SentItem, Tag,
-    Title, Work, WorkId, WorkIdeas, WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem,
+    IssueRef, ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Project, ProjectId, ProposalId,
+    Prose, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -74,6 +74,22 @@ fn message(message: &ChatMessage) -> pb::ChatMessage {
         by: message.by.to_string(),
         at_ms: message.at.get(),
         text: message.text.to_string(),
+        images: message.images.iter().map(image).collect(),
+    }
+}
+
+fn image(image: &ChatImage) -> pb::ChatImage {
+    pb::ChatImage {
+        name: image.name.as_str().to_owned(),
+        media_type: image.kind.media_type().to_owned(),
+        data: image.bytes.clone(),
+    }
+}
+
+fn say(text: &str, pictures: usize) -> Result<Prose, TextError> {
+    match Prose::parse(text) {
+        Err(TextError::Blank) if pictures > 0 => Prose::parse(PICTURES_ONLY),
+        said => said,
     }
 }
 
@@ -299,8 +315,19 @@ where
         let id = reader.one("project", ProjectId::parse(&request.project));
         let on = reader.optional("work", &request.work, WorkId::parse);
         let by = reader.one("by", PlumeName::parse(&request.by));
-        let said = reader.one("text", Prose::parse(&request.text));
-        let (Some(id), Some(by), Some(said)) = (id, by, said) else {
+        let images: Vec<ChatImage> = request
+            .images
+            .iter()
+            .filter_map(|picture| {
+                reader.one(
+                    "images",
+                    ChatImage::parse(&picture.name, picture.data.clone()),
+                )
+            })
+            .collect();
+        let images = reader.one("images", ChatImage::all(images));
+        let said = reader.one("text", say(&request.text, request.images.len()));
+        let (Some(id), Some(by), Some(said), Some(images)) = (id, by, said, images) else {
             return Err(invalid(&reader));
         };
         if !reader.violations.is_empty() {
@@ -310,7 +337,7 @@ where
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&id, on.as_ref(), &by, &said)
+        .run(&id, on.as_ref(), &by, &said, images)
         .await
         .map_err(|error| status::say_in_project(&error))?;
         Ok(Response::new(pb::SayInProjectResponse {

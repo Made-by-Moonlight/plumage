@@ -121,6 +121,7 @@ mod chat_ideas {
                 Some(&work()),
                 &ethan(),
                 &Prose::parse("Rotate daily?").unwrap(),
+                Vec::new(),
             ),
         )
         .unwrap();
@@ -260,6 +261,7 @@ mod chat_ideas {
                 None,
                 &ethan(),
                 &Prose::parse("Rotate daily?").unwrap(),
+                Vec::new(),
             ),
         )
         .unwrap()

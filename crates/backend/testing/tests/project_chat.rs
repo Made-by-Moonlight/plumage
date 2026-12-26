@@ -15,9 +15,9 @@ mod project_chat {
     use plumage_backend_domain::{Brief, CheckRuns, DefaultChecks, EntryKind, Lease, Links, Task};
     use plumage_backend_testing::{FixedClock, InMemoryBrainStore, InMemoryItemStore};
     use plumage_kernel::{
-        ChatMessage, ChatProposal, CommitId, Decision, DecisionId, EntryName, Handled, ItemLevel,
-        ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId,
-        Recorded, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
+        ChatImage, ChatMessage, ChatProposal, CommitId, Decision, DecisionId, EntryName, Handled,
+        ItemLevel, ItemName, Line, Outcome, PlumeName, Project, ProjectId, ProposalId, Prose,
+        QuestionId, Recorded, RepoName, Ruling, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     fn clock() -> FixedClock {
@@ -145,7 +145,13 @@ mod project_chat {
                 store,
                 clock: &clock(),
             }
-            .run(project, Some(&work_id(work)), &plume(), &prose(text)),
+            .run(
+                project,
+                Some(&work_id(work)),
+                &plume(),
+                &prose(text),
+                Vec::new(),
+            ),
         )
         .unwrap();
     }
@@ -164,6 +170,33 @@ mod project_chat {
     }
 
     #[test]
+    fn saying_files_the_pictures_with_the_message() {
+        let store = stocked("plumage");
+        let id = project("plumage");
+        let picture = ChatImage::parse("a.png", b"\x89PNG\r\n\x1a\n x".to_vec()).unwrap();
+        let said = block_on(
+            SayInProject {
+                store: &store,
+                clock: &clock(),
+            }
+            .run(
+                &id,
+                Some(&work_id("store")),
+                &plume(),
+                &prose("look"),
+                vec![picture.clone()],
+            ),
+        )
+        .unwrap();
+
+        assert_eq!(said.images, vec![picture]);
+        assert_eq!(
+            block_on(store.chat_messages(&id, None)).unwrap(),
+            vec![said]
+        );
+    }
+
+    #[test]
     fn saying_files_the_message_under_work_the_project_has() {
         let store = stocked("plumage");
         let id = project("plumage");
@@ -172,8 +205,14 @@ mod project_chat {
             clock: &clock(),
         };
 
-        let said =
-            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("hello"))).unwrap();
+        let said = block_on(say_in.run(
+            &id,
+            Some(&work_id("store")),
+            &plume(),
+            &prose("hello"),
+            Vec::new(),
+        ))
+        .unwrap();
 
         assert_eq!(said.at, UnixMillis::new(10));
         assert_eq!(
@@ -181,7 +220,13 @@ mod project_chat {
             vec![said]
         );
         assert!(matches!(
-            block_on(say_in.run(&id, Some(&work_id("gui")), &plume(), &prose("x"))),
+            block_on(say_in.run(
+                &id,
+                Some(&work_id("gui")),
+                &plume(),
+                &prose("x"),
+                Vec::new()
+            )),
             Err(SayInProjectError::UnknownWork)
         ));
         assert!(matches!(
@@ -189,13 +234,20 @@ mod project_chat {
                 &project("other"),
                 Some(&work_id("store")),
                 &plume(),
-                &prose("x")
+                &prose("x"),
+                Vec::new()
             )),
             Err(SayInProjectError::UnknownProject)
         ));
         store.set_unavailable(true);
         assert!(matches!(
-            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
+            block_on(say_in.run(
+                &id,
+                Some(&work_id("store")),
+                &plume(),
+                &prose("x"),
+                Vec::new()
+            )),
             Err(SayInProjectError::Unavailable(_))
         ));
     }
@@ -379,11 +431,24 @@ mod project_chat {
         };
 
         assert!(matches!(
-            block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))),
+            block_on(say_in.run(
+                &id,
+                Some(&work_id("store")),
+                &plume(),
+                &prose("x"),
+                Vec::new()
+            )),
             Err(SayInProjectError::Archived)
         ));
         block_on(RestoreWork { store: &store }.run(&id, &[work_id("store")])).unwrap();
-        block_on(say_in.run(&id, Some(&work_id("store")), &plume(), &prose("x"))).unwrap();
+        block_on(say_in.run(
+            &id,
+            Some(&work_id("store")),
+            &plume(),
+            &prose("x"),
+            Vec::new(),
+        ))
+        .unwrap();
     }
 
     fn decide(store: &InMemoryItemStore, work: &str, why: &str) {

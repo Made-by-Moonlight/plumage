@@ -4,8 +4,9 @@ use plumage_client_domain::AskedQuestion;
 
 use crate::Assignee;
 use plumage_kernel::{
-    ChatFiling, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName, PlumeName, Project,
-    ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work, WorkId, WorkIdeas,
+    ChatFiling, ChatImage, ChatMessage, Decision, DraftItem, Fault, FeatureItem, ItemName,
+    PlumeName, Project, ProjectId, ProposalId, Prose, Question, Ruling, Title, UnixMillis, Work,
+    WorkId, WorkIdeas,
 };
 
 /// A piece of work that is not done, with the question of a plume that waits on a person for it.
@@ -148,7 +149,7 @@ pub trait ProjectApi: Send + Sync {
         archived: bool,
     ) -> impl Future<Output = Result<ProjectView, ProjectApiError>> + Send;
 
-    /// Says something in the project's chat, filed under `work`. Without work, it starts a new
+    /// Says something in the project's chat, filed under `work`, with the pictures attached. Without work, it starts a new
     /// thread, and the designer answers there and gives it a title.
     fn say_in_project(
         &self,
@@ -156,6 +157,7 @@ pub trait ProjectApi: Send + Sync {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: &[ChatImage],
     ) -> impl Future<Output = Result<ChatMessage, ProjectApiError>> + Send;
 
     /// Every project with its open work and the questions waiting on a person for it. Archived work

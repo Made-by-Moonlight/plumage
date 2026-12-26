@@ -102,9 +102,9 @@ pub use update::{
 };
 pub use workspace::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    Leftovers, Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared,
-    PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress,
-    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
-    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
-    UnsavedWork, WorkOrder, Workspaces,
+    Leftovers, Mergeability, MergeabilityError, Needed, Opening, PICTURES_FOLDER, Picture, Place,
+    PrepareError, Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading,
+    ReadingOrder, RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError,
+    Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy,
+    StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder, Workspaces,
 };

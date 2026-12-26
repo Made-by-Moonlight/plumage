@@ -63,6 +63,8 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String query,
   });
 
+  Future<void> checkChatImage({required ImageDto image});
+
   static Future<BoardClient> connect({required String server}) =>
       RustLib.instance.api.crateApiBoardClientConnect(server: server);
 
@@ -111,6 +113,7 @@ abstract class BoardClient implements RustOpaqueInterface {
     required String project,
     String? work,
     required String text,
+    required List<ImageDto> images,
   });
 
   Future<ServerHere> serverHere();

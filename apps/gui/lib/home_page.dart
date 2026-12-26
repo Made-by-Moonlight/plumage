@@ -333,11 +333,33 @@ class ClientProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) =>
-      call(
-        (client) =>
-            client.sayInProject(project: project, work: work, text: text),
-      );
+  Future<ProjectFailure?> say(
+    String project,
+    String? work,
+    String text,
+    List<ImageDto> images,
+  ) => call(
+    (client) => client.sayInProject(
+      project: project,
+      work: work,
+      text: text,
+      images: images,
+    ),
+  );
+
+  @override
+  Future<ProjectFailure?> checkImage(ImageDto image) async {
+    final current = client();
+    if (current == null) {
+      return away;
+    }
+    try {
+      await current.checkChatImage(image: image);
+    } on ProjectFailure catch (failure) {
+      return failure;
+    }
+    return null;
+  }
 
   @override
   Future<ProjectArchived> archive(
