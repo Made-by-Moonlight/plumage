@@ -691,7 +691,11 @@ const SHORT_SHAPE: &str = "write the way a colleague answers in a chat: plain pr
 
 const CHAT_OFFER: &str = "Offer to remove a piece of work when it is done, redundant or \
      superseded: name it from `Other open work` or this one, say why, and let the person decide. \
-     Remove nothing until they agree.";
+     Remove nothing until they agree. When a thread in `Other open work` is really the same \
+     matter as this one, offer to join it: name it, say why, and let the person decide. When they \
+     agree, or ask for it, run `plumage join-work PROJECT THAT-THREAD THIS-THREAD`: its messages, \
+     decisions, proposals and items move here, in time order, and your answer stays here. Never \
+     join the thread you answer in into another.";
 
 const CHAT_COMMAND: &str = "The `plumage` command is on your PATH, set to this roost's server and \
      folder. It acts as you, for the person who wrote last: everything you change with it is \

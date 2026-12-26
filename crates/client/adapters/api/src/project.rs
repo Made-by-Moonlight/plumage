@@ -131,6 +131,7 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
         asked: sent.asked.as_ref().map(wire::asked).transpose()?,
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
+        designer: given(&sent.designer, |raw| plume("designer", raw))?,
     })
 }
 
@@ -378,6 +379,24 @@ impl ProjectApi for GrpcBoardApi {
             .collect::<Result<_, _>>()
             .map(Archival::Waiting)
             .map_err(unreadable)
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .join_work(pb::JoinWorkRequest {
+                project: project.to_string(),
+                from: from.to_string(),
+                into: into.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
     }
 
     async fn restore_work(

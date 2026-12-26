@@ -332,6 +332,24 @@ class FakeProjectDesk implements ProjectDesk {
   ProjectFailure? failure;
   final List<String> calls = [];
   final Set<String> archivedWork = {};
+  final Map<String, Set<String>> kept = {};
+
+  @override
+  Future<Set<String>> folded(String project) async => {...?kept[project]};
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    final now = kept.putIfAbsent(project, () => {});
+    if (isFolded) {
+      now.add(work);
+    } else {
+      now.remove(work);
+    }
+  }
 
   WorkDto marked(WorkDto work) {
     final thread = [
@@ -344,6 +362,7 @@ class FakeProjectDesk implements ProjectDesk {
       label: work.label,
       archived: archivedWork.contains(work.id),
       waiting: work.waiting,
+      designer: work.designer,
       replies: thread.isEmpty ? 0 : thread.length - 1,
       latestReply: latest == null
           ? null
@@ -381,6 +400,33 @@ class FakeProjectDesk implements ProjectDesk {
           ],
           sent: [],
         ),
+      ],
+    );
+  }
+
+  void titles(String from, String to, String label, String answer) {
+    arrives(from, answer);
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: [
+        ...chat.open,
+        WorkDto(id: to, label: label, archived: false, replies: 0),
+      ],
+      messages: [
+        for (final message in chat.messages)
+          message.work == from
+              ? ChatMessageDto(
+                  work: to,
+                  by: message.by,
+                  isMe: message.isMe,
+                  ago: message.ago,
+                  text: message.text,
+                  images: message.images,
+                  proposals: message.proposals,
+                  sent: message.sent,
+                )
+              : message,
       ],
     );
   }

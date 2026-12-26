@@ -453,3 +453,39 @@ mod update_file {
         assert!(matches!(refused, UpdateNotesError::NotWritten(_)));
     }
 }
+
+#[cfg(test)]
+mod fold_file {
+    use futures_executor::block_on;
+    use plumage_client_app::{ThreadFolds, ThreadFoldsError};
+    use plumage_client_records::{FOLDS, FoldFile};
+
+    #[test]
+    fn keeps_which_threads_are_folded_per_project() {
+        let home = tempfile::tempdir().unwrap();
+        let file = FoldFile::in_home(home.path());
+        assert_eq!(
+            block_on(file.folded("plumage")).unwrap(),
+            Vec::<String>::new()
+        );
+        block_on(file.fold("plumage", "fix-login", true)).unwrap();
+        block_on(file.fold("plumage", "add-search", true)).unwrap();
+        block_on(file.fold("other", "fix-login", true)).unwrap();
+        block_on(file.fold("plumage", "add-search", false)).unwrap();
+        let again = FoldFile::in_home(home.path());
+        assert_eq!(block_on(again.folded("plumage")).unwrap(), ["fix-login"]);
+        assert_eq!(block_on(again.folded("other")).unwrap(), ["fix-login"]);
+
+        std::fs::write(home.path().join(FOLDS), "{").unwrap();
+        let damaged = block_on(file.folded("plumage")).unwrap_err();
+        assert!(matches!(damaged, ThreadFoldsError::Unreadable(_)));
+        block_on(file.fold("plumage", "fix-login", true)).unwrap();
+        assert_eq!(block_on(file.folded("plumage")).unwrap(), ["fix-login"]);
+
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::write(blocked.path().join("file"), "").unwrap();
+        let nowhere = FoldFile::in_home(&blocked.path().join("file"));
+        let refused = block_on(nowhere.fold("plumage", "fix-login", true)).unwrap_err();
+        assert!(matches!(refused, ThreadFoldsError::NotWritten(_)));
+    }
+}

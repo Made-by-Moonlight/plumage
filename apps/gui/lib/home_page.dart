@@ -256,6 +256,28 @@ class ClientProjectDesk implements ProjectDesk {
   }
 
   @override
+  Future<Set<String>> folded(String project) async {
+    try {
+      return (await foldedThreads(project: project)).toSet();
+    } on FoldsFailure {
+      return {};
+    }
+  }
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    try {
+      await foldThread(project: project, work: work, folded: isFolded);
+    } on FoldsFailure {
+      return;
+    }
+  }
+
+  @override
   Future<ProjectList> list({bool archived = false}) async {
     final current = client();
     if (current == null) {

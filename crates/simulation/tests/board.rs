@@ -189,6 +189,14 @@ mod board {
         ) -> Result<(), ChatWriteError> {
             self.store.refile_work(project, from, into).await
         }
+        async fn join_work(
+            &self,
+            project: &ProjectId,
+            from: &WorkId,
+            into: &WorkId,
+        ) -> Result<(), ChatWriteError> {
+            self.store.join_work(project, from, into).await
+        }
         async fn set_archived(
             &self,
             project: &ProjectId,

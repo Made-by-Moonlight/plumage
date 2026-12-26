@@ -5,6 +5,7 @@
 
 import 'api.dart';
 import 'api/brain.dart';
+import 'api/folds.dart';
 import 'api/project.dart';
 import 'api/updates.dart';
 
@@ -72,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1645133187;
+  int get rustContentHash => -725065192;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -252,6 +253,14 @@ abstract class RustLibApi extends BaseApi {
     required String name,
     required String reason,
   });
+
+  Future<void> crateApiFoldsFoldThread({
+    required String project,
+    required String work,
+    required bool folded,
+  });
+
+  Future<List<String>> crateApiFoldsFoldedThreads({required String project});
 
   Future<void> crateApiInitApp();
 
@@ -1638,6 +1647,70 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiFoldsFoldThread({
+    required String project,
+    required String work,
+    required bool folded,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(project, serializer);
+          sse_encode_String(work, serializer);
+          sse_encode_bool(folded, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 37,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_folds_failure,
+        ),
+        constMeta: kCrateApiFoldsFoldThreadConstMeta,
+        argValues: [project, work, folded],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFoldsFoldThreadConstMeta => const TaskConstMeta(
+    debugName: "fold_thread",
+    argNames: ["project", "work", "folded"],
+  );
+
+  @override
+  Future<List<String>> crateApiFoldsFoldedThreads({required String project}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(project, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 38,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_String,
+          decodeErrorData: sse_decode_folds_failure,
+        ),
+        constMeta: kCrateApiFoldsFoldedThreadsConstMeta,
+        argValues: [project],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiFoldsFoldedThreadsConstMeta =>
+      const TaskConstMeta(debugName: "folded_threads", argNames: ["project"]);
+
+  @override
   Future<void> crateApiInitApp() {
     return handler.executeNormal(
       NormalTask(
@@ -1646,7 +1719,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1674,7 +1747,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1701,7 +1774,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1729,7 +1802,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1756,7 +1829,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 43,
             port: port_,
           );
         },
@@ -2327,6 +2400,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       neighbours: dco_decode_list_neighbour_dto(arr[1]),
       links: dco_decode_list_area_link_dto(arr[2]),
     );
+  }
+
+  @protected
+  FoldsFailure dco_decode_folds_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return FoldsFailure(reason: dco_decode_String(arr[0]));
   }
 
   @protected
@@ -3177,8 +3259,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WorkDto dco_decode_work_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return WorkDto(
       id: dco_decode_String(arr[0]),
       label: dco_decode_String(arr[1]),
@@ -3186,6 +3268,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: dco_decode_opt_box_autoadd_waiting_dto(arr[3]),
       replies: dco_decode_u_32(arr[4]),
       latestReply: dco_decode_opt_box_autoadd_latest_reply_dto(arr[5]),
+      designer: dco_decode_opt_String(arr[6]),
     );
   }
 
@@ -3763,6 +3846,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       neighbours: var_neighbours,
       links: var_links,
     );
+  }
+
+  @protected
+  FoldsFailure sse_decode_folds_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return FoldsFailure(reason: var_reason);
   }
 
   @protected
@@ -4930,6 +5020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_latestReply = sse_decode_opt_box_autoadd_latest_reply_dto(
       deserializer,
     );
+    var var_designer = sse_decode_opt_String(deserializer);
     return WorkDto(
       id: var_id,
       label: var_label,
@@ -4937,6 +5028,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       waiting: var_waiting,
       replies: var_replies,
       latestReply: var_latestReply,
+      designer: var_designer,
     );
   }
 
@@ -5436,6 +5528,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_area_dto(self.area, serializer);
     sse_encode_list_neighbour_dto(self.neighbours, serializer);
     sse_encode_list_area_link_dto(self.links, serializer);
+  }
+
+  @protected
+  void sse_encode_folds_failure(FoldsFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
   }
 
   @protected
@@ -6424,6 +6522,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_waiting_dto(self.waiting, serializer);
     sse_encode_u_32(self.replies, serializer);
     sse_encode_opt_box_autoadd_latest_reply_dto(self.latestReply, serializer);
+    sse_encode_opt_String(self.designer, serializer);
   }
 }
 

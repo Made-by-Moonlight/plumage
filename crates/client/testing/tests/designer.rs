@@ -390,6 +390,8 @@ mod designer {
             "Never claim, submit or judge work",
             "Ask only when several fit or none does",
             "Name no command in your answer unless the person asks how",
+            "is really the same matter as this one, offer to join it",
+            "plumage join-work PROJECT THAT-THREAD THIS-THREAD",
         ] {
             let told = told.split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(text.contains(&told), "{told}: {text}");

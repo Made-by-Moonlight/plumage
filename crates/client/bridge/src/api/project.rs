@@ -78,6 +78,7 @@ pub struct WorkDto {
     pub waiting: Option<WaitingDto>,
     pub replies: u32,
     pub latest_reply: Option<LatestReplyDto>,
+    pub designer: Option<String>,
 }
 
 pub struct LatestReplyDto {
@@ -158,6 +159,7 @@ fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
             ago: ago(now, reply.at),
             text: reply.text.to_string(),
         }),
+        designer: open.designer.as_ref().map(ToString::to_string),
     }
 }
 

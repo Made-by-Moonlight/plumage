@@ -847,6 +847,52 @@ void main() {
       );
     });
 
+    testWidgets(
+      'a thread folds to its header and stays folded after a reload',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+        expect(find.text('The tray needs to work on a Mac.'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('thread-fold-tray-on-mac')));
+        await tester.pumpAndSettle();
+        expect(find.text('The tray needs to work on a Mac.'), findsNothing);
+        expect(find.byKey(const Key('reply-tray-on-mac')), findsNothing);
+        expect(
+          find.byKey(const Key('thread-title-tray-on-mac')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<Text>(find.byKey(const Key('thread-count-tray-on-mac')))
+              .data,
+          ' · 1 message',
+        );
+        expect(
+          find.text('What should a plume with no status show?'),
+          findsOneWidget,
+        );
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(app(projectDesk: desk));
+        await openDesign(tester);
+        expect(find.text('The tray needs to work on a Mac.'), findsNothing);
+        expect(
+          find.byKey(const Key('thread-count-tray-on-mac')),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const Key('thread-fold-tray-on-mac')));
+        await tester.pumpAndSettle();
+        expect(find.text('The tray needs to work on a Mac.'), findsOneWidget);
+        expect(desk.kept['plumage'], isEmpty);
+      },
+    );
+
     testWidgets('a reply opens the thread, the answer arrives and counts', (
       tester,
     ) async {
@@ -905,6 +951,234 @@ void main() {
             .widget<Text>(find.byKey(const Key('thread-replies-tray-on-mac')))
             .data,
         '2 replies',
+      );
+    });
+
+    testWidgets('a thread stays open, draft and all, when it gets its title', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      desk.arrives('unfiled-10', 'A question without a title.');
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-unfiled-10')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'Half a thought',
+      );
+
+      desk.titles('unfiled-10', 'cache-it', 'Cache it', 'Cache it is.');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+
+      final pane = find.byKey(const Key('thread-pane'));
+      expect(pane, findsOneWidget);
+      expect(
+        find.descendant(of: pane, matching: find.text('Cache it is.')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: pane, matching: find.text('Cache it')),
+        findsWidgets,
+      );
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('thread-message')))
+            .controller!
+            .text,
+        'Half a thought',
+      );
+    });
+
+    testWidgets('a thread names the designer writing in it only meanwhile', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      void designerIs(String? name) {
+        desk.chat = ProjectDto(
+          id: desk.chat.id,
+          title: desk.chat.title,
+          open: [
+            for (final work in desk.chat.open)
+              WorkDto(
+                id: work.id,
+                label: work.label,
+                archived: work.archived,
+                waiting: work.waiting,
+                replies: work.replies,
+                latestReply: work.latestReply,
+                designer: work.id == 'tray-on-mac' ? name : null,
+              ),
+          ],
+          messages: desk.chat.messages,
+        );
+      }
+
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.textContaining('is typing'), findsNothing);
+
+      designerIs('wren');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('thread-typing-tray-on-mac')),
+          matching: find.text('wren is typing…'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('is typing'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane-typing')), findsOneWidget);
+
+      designerIs(null);
+      await tester.pumpWidget(app(projectDesk: desk, revision: 2));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('is typing'), findsNothing);
+    });
+
+    testWidgets('a draft stays in the thread it was typed in', (tester) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      String typedInThread() => tester
+          .widget<TextField>(find.byKey(const Key('thread-message')))
+          .controller!
+          .text;
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'For the tray',
+      );
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      expect(typedInThread(), '');
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(typedInThread(), 'For the tray');
+    });
+
+    testWidgets('a draft survives its thread being titled while closed', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      desk.arrives('unfiled-10', 'A question without a title.');
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-unfiled-10')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('thread-message')),
+        'Half a thought',
+      );
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+
+      desk.titles('unfiled-10', 'cache-it', 'Cache it', 'Cache it is.');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('thread-message')))
+            .controller!
+            .text,
+        '',
+      );
+
+      await tester.tap(find.byKey(const Key('reply-cache-it')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('thread-message')))
+            .controller!
+            .text,
+        'Half a thought',
+      );
+    });
+
+    testWidgets('the main chat opens on its newest thread', (tester) async {
+      tester.view.physicalSize = const Size(1440, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      for (var number = 1; number <= 30; number++) {
+        desk.arrives(
+          'topic-$number',
+          number.isEven ? 'Short.' : List.filled(40, 'A long line.').join(' '),
+        );
+      }
+      desk.arrives('topic-31', 'The very last one.');
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.pumpAndSettle();
+      final newest = find.byKey(const Key('reply-topic-31'));
+      expect(newest, findsOneWidget);
+      expect(tester.getRect(newest).bottom, lessThanOrEqualTo(700));
+    });
+
+    testWidgets('the newest message shows, and a reader is not pulled down', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      for (var number = 1; number <= 30; number++) {
+        desk.arrives('tray-on-mac', 'Line $number of the answer.');
+      }
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      final pane = find.byKey(const Key('thread-pane'));
+      expect(
+        find.descendant(
+          of: pane,
+          matching: find.text('Line 30 of the answer.'),
+        ),
+        findsOneWidget,
+      );
+
+      final list = find.descendant(of: pane, matching: find.byType(ListView));
+      await tester.drag(list, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: pane,
+          matching: find.text('Line 30 of the answer.'),
+        ),
+        findsNothing,
+      );
+      desk.arrives('tray-on-mac', 'Line 31 of the answer.');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: pane,
+          matching: find.text('Line 31 of the answer.'),
+        ),
+        findsNothing,
       );
     });
 

@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
-use plumage_backend_domain::Item;
+use plumage_backend_domain::{Item, writing_designer};
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, Project, ProjectId, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkState,
+    ChatMessage, Fault, ItemName, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::list_questions::asked_about;
@@ -19,6 +19,8 @@ pub struct OpenWork {
     pub replies: u32,
     /// The last of the replies; not set while there are none.
     pub latest_reply: Option<ChatMessage>,
+    /// The designer that holds this work to write a reply now; not set when none does.
+    pub designer: Option<PlumeName>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -151,11 +153,13 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
             .map_err(unavailable)?;
         let replies = thread.len().saturating_sub(1);
         let latest_reply = thread.last().filter(|_| replies > 0).cloned();
+        let designer = writing_designer(&work, now).cloned();
         open.push(OpenWork {
             work,
             asked,
             replies: u32::try_from(replies).unwrap_or(u32::MAX),
             latest_reply,
+            designer,
         });
     }
     Ok(open)

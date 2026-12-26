@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1645133187;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -725065192;
 
 // Section: executor
 
@@ -1921,6 +1921,75 @@ fn wire__crate__api__BoardClient_withdraw_impl(
         },
     )
 }
+fn wire__crate__api__folds__fold_thread_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "fold_thread",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            let api_work = <String>::sse_decode(&mut deserializer);
+            let api_folded = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::folds::FoldsFailure>((move || {
+                    let output_ok =
+                        crate::api::folds::fold_thread(&api_project, &api_work, api_folded)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__folds__folded_threads_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "folded_threads",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_project = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::folds::FoldsFailure>((move || {
+                    let output_ok = crate::api::folds::folded_threads(&api_project)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__init_app_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2736,6 +2805,14 @@ impl SseDecode for crate::api::FocusDto {
             neighbours: var_neighbours,
             links: var_links,
         };
+    }
+}
+
+impl SseDecode for crate::api::folds::FoldsFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_reason = <String>::sse_decode(deserializer);
+        return crate::api::folds::FoldsFailure { reason: var_reason };
     }
 }
 
@@ -4010,6 +4087,7 @@ impl SseDecode for crate::api::project::WorkDto {
         let mut var_replies = <u32>::sse_decode(deserializer);
         let mut var_latestReply =
             <Option<crate::api::project::LatestReplyDto>>::sse_decode(deserializer);
+        let mut var_designer = <Option<String>>::sse_decode(deserializer);
         return crate::api::project::WorkDto {
             id: var_id,
             label: var_label,
@@ -4017,6 +4095,7 @@ impl SseDecode for crate::api::project::WorkDto {
             waiting: var_waiting,
             replies: var_replies,
             latest_reply: var_latestReply,
+            designer: var_designer,
         };
     }
 }
@@ -4087,11 +4166,13 @@ fn pde_ffi_dispatcher_primary_impl(
         34 => wire__crate__api__BoardClient_start_project_impl(port, ptr, rust_vec_len, data_len),
         35 => wire__crate__api__BoardClient_watch_impl(port, ptr, rust_vec_len, data_len),
         36 => wire__crate__api__BoardClient_withdraw_impl(port, ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__folds__fold_thread_impl(port, ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__folds__folded_threads_impl(port, ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__open_link_impl(port, ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__updates__restart_app_impl(port, ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__updates__set_updates_impl(port, ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__updates__updates_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4854,6 +4935,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::FocusDto {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FocusDto {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::FocusDto> for crate::api::FocusDto {
     fn into_into_dart(self) -> crate::api::FocusDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::folds::FoldsFailure {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.reason.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::folds::FoldsFailure
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::folds::FoldsFailure>
+    for crate::api::folds::FoldsFailure
+{
+    fn into_into_dart(self) -> crate::api::folds::FoldsFailure {
         self
     }
 }
@@ -5719,6 +5817,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::WorkDto {
             self.waiting.into_into_dart().into_dart(),
             self.replies.into_into_dart().into_dart(),
             self.latest_reply.into_into_dart().into_dart(),
+            self.designer.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6251,6 +6350,13 @@ impl SseEncode for crate::api::FocusDto {
         <crate::api::AreaDto>::sse_encode(self.area, serializer);
         <Vec<crate::api::NeighbourDto>>::sse_encode(self.neighbours, serializer);
         <Vec<crate::api::AreaLinkDto>>::sse_encode(self.links, serializer);
+    }
+}
+
+impl SseEncode for crate::api::folds::FoldsFailure {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.reason, serializer);
     }
 }
 
@@ -7268,6 +7374,7 @@ impl SseEncode for crate::api::project::WorkDto {
         <Option<crate::api::project::WaitingDto>>::sse_encode(self.waiting, serializer);
         <u32>::sse_encode(self.replies, serializer);
         <Option<crate::api::project::LatestReplyDto>>::sse_encode(self.latest_reply, serializer);
+        <Option<String>>::sse_encode(self.designer, serializer);
     }
 }
 

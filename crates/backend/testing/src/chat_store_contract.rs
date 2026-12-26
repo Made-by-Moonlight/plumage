@@ -1,14 +1,15 @@
 use std::collections::BTreeSet;
 
-use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite};
+use plumage_backend_app::{ChatStore, ChatWriteError, IdeasWrite, ItemStore};
+use plumage_backend_domain::Task;
 use plumage_kernel::{
-    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DraftItem, Handled, ItemName, Line,
-    Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold, RepoName,
-    Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, ChatProposal, Decision, DecisionId, DraftItem, Handled,
+    ItemName, Line, Outcome, PlumeName, Project, ProjectId, Prose, QuestionId, Recorded, ReplyHold,
+    RepoName, Ruling, SentItem, Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 
 pub use crate::item_store_contract::Breach;
-use crate::item_store_contract::{ensure, must};
+use crate::item_store_contract::{ensure, item, must};
 
 fn valid<T, E: std::fmt::Debug>(result: Result<T, E>) -> Result<T, Breach> {
     must(result, "fixture values are valid")
@@ -670,7 +671,217 @@ async fn takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work<S: ChatS
     must(store.remove_project(&plumage).await, check)
 }
 
-pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
+async fn settles_one_decision_and_leaves_one_proposal<S: ChatStore>(
+    store: &S,
+    project: &ProjectId,
+    work: &WorkId,
+    sent_name: &str,
+    open_name: &str,
+) -> Result<(), Breach> {
+    let check = "gives a piece of work a decision with an item and a proposal not yet handled";
+    let first = proposal_of(&WorkIdeas::none(work), true, &[sent_name])?;
+    must(
+        store
+            .write_ideas(project, work, &IdeasWrite::Propose(first.clone()), &[])
+            .await,
+        check,
+    )?;
+    let by = valid(PlumeName::parse("ethan"))?;
+    let decision = Decision {
+        id: DecisionId::of(work, 1),
+        answers: None,
+        first: Recorded {
+            by: by.clone(),
+            at: UnixMillis::new(5),
+            ruling: must(first.ruling.clone().ok_or("a ruling"), check)?,
+        },
+        edits: Vec::new(),
+    };
+    let sent: Vec<SentItem> = first
+        .drafts
+        .iter()
+        .map(|draft| SentItem {
+            draft: draft.clone(),
+            by: by.clone(),
+            at: UnixMillis::new(5),
+        })
+        .collect();
+    let accept = IdeasWrite::Accept {
+        proposal: first.id.clone(),
+        decision: Some(decision.clone()),
+        sent,
+        handled: handled(true, 5)?,
+    };
+    must(store.write_ideas(project, work, &accept, &[]).await, check)?;
+    let read = must(store.work_ideas(project).await, check)?;
+    let ideas = must(
+        read.iter()
+            .find(|ideas| &ideas.work == work)
+            .ok_or("the work has ideas"),
+        check,
+    )?;
+    let second = proposal_of(ideas, true, &[open_name])?;
+    must(
+        store
+            .write_ideas(project, work, &IdeasWrite::Propose(second), &[])
+            .await,
+        check,
+    )
+}
+
+async fn joins_work_into_the_work_that_is_kept<S: ChatStore + ItemStore>(
+    store: &S,
+) -> Result<(), Breach> {
+    let (south_decision, linked) = joins_two_stocked_works(store).await?;
+    finds_all_of_it_in_the_kept_work(store, &south_decision, &linked).await
+}
+
+async fn joins_two_stocked_works<S: ChatStore + ItemStore>(
+    store: &S,
+) -> Result<(Recorded, ItemName), Breach> {
+    let check = "joins work into other work with all it holds, in time order";
+    let plumage = project_id("plumage")?;
+    must(store.add_project(&project("plumage", 1)?).await, check)?;
+    let north = work_id("north")?;
+    let south = work_id("south")?;
+    must(store.add_work(&work("plumage", "north")?).await, check)?;
+    must(store.add_work(&work("plumage", "south")?).await, check)?;
+    for (under, at, text) in [
+        ("north", 10, "north first"),
+        ("south", 20, "south first"),
+        ("north", 30, "north second"),
+        ("south", 40, "south second"),
+    ] {
+        must(
+            store.file_message(&plumage, &said(under, at, text)?).await,
+            check,
+        )?;
+    }
+    settles_one_decision_and_leaves_one_proposal(
+        store,
+        &plumage,
+        &north,
+        "north-sent",
+        "north-open",
+    )
+    .await?;
+    settles_one_decision_and_leaves_one_proposal(
+        store,
+        &plumage,
+        &south,
+        "south-sent",
+        "south-open",
+    )
+    .await?;
+    let before = must(store.work_ideas(&plumage).await, check)?;
+    let south_decision = must(
+        before
+            .iter()
+            .find(|ideas| ideas.work == south)
+            .and_then(|ideas| ideas.decisions.first())
+            .ok_or("south has a decision"),
+        check,
+    )?
+    .first
+    .clone();
+
+    let mut carried = item("south-sent", Task::Work, UnixMillis::new(6))?;
+    carried.links.decided_in = Some(DecisionId::of(&south, 1));
+    must(store.insert(&carried).await, check)?;
+
+    let nowhere = store
+        .join_work(&plumage, &south, &work_id("nowhere")?)
+        .await;
+    ensure(
+        matches!(nowhere, Err(ChatWriteError::UnknownWork)),
+        check,
+        &nowhere,
+    )?;
+    must(store.join_work(&plumage, &south, &north).await, check)?;
+    Ok((south_decision, carried.name))
+}
+
+async fn finds_all_of_it_in_the_kept_work<S: ChatStore + ItemStore>(
+    store: &S,
+    south_decision: &Recorded,
+    linked: &ItemName,
+) -> Result<(), Breach> {
+    let check = "joins work into other work with all it holds, in time order";
+    let plumage = project_id("plumage")?;
+    let north = work_id("north")?;
+    let south = work_id("south")?;
+    let found = must(store.project_work(&plumage).await, check)?;
+    let ids: Vec<&str> = found.iter().map(|stored| stored.id.as_str()).collect();
+    ensure(ids == ["north"], check, &ids)?;
+    let moved = must(store.chat_messages(&plumage, Some(&north)).await, check)?;
+    ensure(
+        texts(&moved) == ["north first", "south first", "north second", "south second"],
+        check,
+        &moved,
+    )?;
+    let gone = must(store.chat_messages(&plumage, Some(&south)).await, check)?;
+    ensure(gone.is_empty(), check, &gone)?;
+
+    let read = must(store.work_ideas(&plumage).await, check)?;
+    ensure(read.len() == 1, check, &read)?;
+    let joined = must(read.first().ok_or("the kept work has ideas"), check)?;
+    let decisions: Vec<String> = joined
+        .decisions
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect();
+    ensure(decisions == ["north-d1", "north-d2"], check, &decisions)?;
+    let proposals: Vec<String> = joined
+        .proposals
+        .iter()
+        .map(|it| it.id.to_string())
+        .collect();
+    ensure(
+        proposals == ["north-p1", "north-p2", "north-p3", "north-p4"],
+        check,
+        &proposals,
+    )?;
+    let handled: Vec<bool> = joined
+        .proposals
+        .iter()
+        .map(|it| it.handled.is_some())
+        .collect();
+    ensure(handled == [true, false, true, false], check, &handled)?;
+    let sent: Vec<(&str, String)> = joined
+        .sent
+        .iter()
+        .map(|it| (it.draft.name.as_str(), it.draft.decision.to_string()))
+        .collect();
+    ensure(
+        sent == [
+            ("north-sent", "north-d1".to_owned()),
+            ("south-sent", "north-d2".to_owned()),
+        ],
+        check,
+        &sent,
+    )?;
+    let waiting_drafts: Vec<(&str, String)> = joined
+        .proposals
+        .iter()
+        .skip(2)
+        .filter(|it| it.handled.is_none())
+        .flat_map(|it| &it.drafts)
+        .map(|draft| (draft.name.as_str(), draft.decision.to_string()))
+        .collect();
+    ensure(
+        waiting_drafts == [("south-open", "north-d3".to_owned())],
+        check,
+        &waiting_drafts,
+    )?;
+    let kept_decision = must(joined.decisions.get(1).ok_or("a second decision"), check)?;
+    ensure(&kept_decision.first == south_decision, check, kept_decision)?;
+    let linked = must(store.get(linked).await, check)?;
+    let link = linked.and_then(|stored| stored.item.links.decided_in);
+    ensure(link == Some(DecisionId::of(&north, 2)), check, &link)?;
+    must(store.remove_project(&plumage).await, check)
+}
+
+pub async fn run<S: ChatStore + ItemStore>(store: &S) -> Result<(), Breach> {
     keeps_projects_apart(store).await?;
     keeps_work_in_the_order_it_was_added(store).await?;
     files_messages_under_work(store).await?;
@@ -680,6 +891,7 @@ pub async fn run<S: ChatStore>(store: &S) -> Result<(), Breach> {
     removes_a_project_with_all_of_it(store).await?;
     swaps_the_designer_wait_only_from_what_it_was(store).await?;
     refiles_unfiled_work_under_its_work(store).await?;
+    joins_work_into_the_work_that_is_kept(store).await?;
     let proposed = proposes_in_the_order_it_expects(store).await?;
     takes_or_puts_aside_a_proposal_once_and_drops_it_with_the_work(store, proposed).await
 }

@@ -46,6 +46,8 @@ abstract interface class ProjectDesk {
   Future<ProjectFailure?> acceptProposal(String project, String proposal);
   Future<ProjectFailure?> discardProposal(String project, String proposal);
   Future<ProjectFailure?> removeProject(String project);
+  Future<Set<String>> folded(String project);
+  Future<void> fold(String project, String work, {required bool isFolded});
 }
 
 String projectFailureMessage(ProjectFailure failure) =>
@@ -120,6 +122,10 @@ class ProjectScreen extends StatefulWidget {
   State<ProjectScreen> createState() => _ProjectScreenState();
 }
 
+List<String> threadRoots(ProjectDto chat) => [
+  ...{for (final message in chat.messages) message.work},
+];
+
 WorkDto? threadOf(ProjectDto chat, String id) {
   for (final open in chat.open) {
     if (open.id == id) {
@@ -152,7 +158,11 @@ WorkDto? threadOf(ProjectDto chat, String id) {
 
 class _ProjectScreenState extends State<ProjectScreen> {
   final TextEditingController typed = TextEditingController();
-  final TextEditingController threadTyped = TextEditingController();
+  final Map<(String, String), TextEditingController> drafts = {};
+  final Map<(String, String), String> openings = {};
+  final Map<String, Set<String>> knownRoots = {};
+  final Map<String, Set<String>> foldedThreads = {};
+  String? openedAs;
   Map<String, int>? seen;
   List<ProjectSummaryDto> projects = const [];
   ProjectDto? chat;
@@ -191,8 +201,66 @@ class _ProjectScreenState extends State<ProjectScreen> {
   void dispose() {
     polling?.cancel();
     typed.dispose();
-    threadTyped.dispose();
+    for (final draft in drafts.values) {
+      draft.dispose();
+    }
     super.dispose();
+  }
+
+  TextEditingController draftFor(String work) =>
+      drafts.putIfAbsent((shown?.id ?? '', work), TextEditingController.new);
+
+  String? openingOf(ProjectDto read, String work) {
+    for (final message in read.messages) {
+      if (message.work == work) {
+        return message.text;
+      }
+    }
+    return null;
+  }
+
+  void followThread(ProjectDto read) {
+    final project = shown?.id ?? '';
+    final roots = threadRoots(read);
+    final present = {...roots, for (final work in read.open) work.id};
+    final known = knownRoots[project] ?? const <String>{};
+    final claimed = <String>{};
+    for (final entry in [...openings.entries]) {
+      final (owner, id) = entry.key;
+      if (owner != project || present.contains(id)) {
+        continue;
+      }
+      final renamed = roots
+          .where(
+            (root) =>
+                !known.contains(root) &&
+                !claimed.contains(root) &&
+                openingOf(read, root) == entry.value,
+          )
+          .firstOrNull;
+      if (renamed == null) {
+        continue;
+      }
+      claimed.add(renamed);
+      openings.remove(entry.key);
+      final draft = drafts.remove(entry.key);
+      if (draft != null) {
+        drafts[(project, renamed)]?.dispose();
+        drafts[(project, renamed)] = draft;
+      }
+      if (thread == id) {
+        thread = renamed;
+      }
+    }
+    openings.removeWhere(
+      (key, _) => key.$1 == project && !present.contains(key.$2),
+    );
+    for (final root in roots) {
+      if (root.startsWith('unfiled-')) {
+        openings[(project, root)] = openingOf(read, root) ?? '';
+      }
+    }
+    knownRoots[project] = roots.toSet();
   }
 
   ProjectSummaryDto? get shown {
@@ -224,13 +292,40 @@ class _ProjectScreenState extends State<ProjectScreen> {
       return;
     }
     final read = await widget.desk.read(current.id, archived: showArchived);
+    if (!foldedThreads.containsKey(current.id)) {
+      final kept = await widget.desk.folded(current.id);
+      foldedThreads.putIfAbsent(current.id, () => kept);
+    }
     if (mounted && current.id == shown?.id) {
       setState(() {
         chat = read.project;
         refused = read.failure;
+        if (read.project != null) {
+          followThread(read.project!);
+        }
         noteSeen(read.project);
       });
     }
+  }
+
+  Set<String> get folded => foldedThreads[shown?.id] ?? const {};
+
+  void foldThread(String work) {
+    final project = shown?.id;
+    if (project == null) {
+      return;
+    }
+    final isFolded = !folded.contains(work);
+    setState(() {
+      final now = {...folded};
+      if (isFolded) {
+        now.add(work);
+      } else {
+        now.remove(work);
+      }
+      foldedThreads[project] = now;
+    });
+    unawaited(widget.desk.fold(project, work, isFolded: isFolded));
   }
 
   void noteSeen(ProjectDto? read) {
@@ -275,6 +370,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       projectId = project;
       thread = work;
+      openedAs = work;
       seen = sameProject ? seen : null;
       isStarting = false;
       chat = null;
@@ -343,6 +439,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
   Future<void> reply(String work) async {
     setState(() {
       thread = work;
+      openedAs = work;
       refused = null;
       asking = const [];
       seen = {...?seen, work: openReplies(work)};
@@ -356,6 +453,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
 
   void closeThread() => setState(() {
     thread = null;
+    openedAs = null;
     refused = null;
     asking = const [];
   });
@@ -454,19 +552,20 @@ class _ProjectScreenState extends State<ProjectScreen> {
   );
 
   Future<void> sendInThread() async {
-    final text = threadTyped.text.trim();
     final current = chat;
     final work = openWork;
+    if (current == null || work == null) {
+      return;
+    }
+    final draft = draftFor(work.id);
+    final text = draft.text.trim();
     final pictures = threadAttached;
-    if ((text.isEmpty && pictures.isEmpty) ||
-        isBusy ||
-        current == null ||
-        work == null) {
+    if ((text.isEmpty && pictures.isEmpty) || isBusy) {
       return;
     }
     await run(() => widget.desk.say(current.id, work.id, text, pictures));
     if (refused == null && mounted) {
-      threadTyped.clear();
+      draft.clear();
       setState(() => threadAttached = const []);
     }
   }
@@ -581,37 +680,45 @@ class _ProjectScreenState extends State<ProjectScreen> {
     return failure;
   }
 
-  Widget chatPane() => ChatPane(
-    chat: chat,
-    isStarting: isStarting,
-    openThread: thread,
-    refused: refused,
-    failure: widget.failure,
-    isBusy: isBusy,
-    typed: typed,
-    attachments: isStarting ? null : attachments(inThread: false),
-    unseen: unseen,
-    showArchived: showArchived,
-    isPicking: isPicking,
-    picked: picked,
-    asking: asking,
-    onToggleArchived: () => unawaited(toggleArchived()),
-    onTogglePicking: togglePicking,
-    onArchive: (work) => unawaited(archive(chat!, work)),
-    onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
-    onKeep: () => setState(() => asking = const []),
-    onRestore: (work) => unawaited(restore(chat!, work)),
-    onReply: (work) => unawaited(reply(work)),
-    onRemoveProject: () => unawaited(removeProject(chat!)),
-    onSend: () => unawaited(send()),
+  final GlobalKey chatKey = GlobalKey();
+
+  Widget chatPane() => KeyedSubtree(
+    key: chatKey,
+    child: ChatPane(
+      chat: chat,
+      isStarting: isStarting,
+      openThread: thread,
+      refused: refused,
+      failure: widget.failure,
+      isBusy: isBusy,
+      typed: typed,
+      attachments: isStarting ? null : attachments(inThread: false),
+      unseen: unseen,
+      showArchived: showArchived,
+      isPicking: isPicking,
+      picked: picked,
+      asking: asking,
+      onToggleArchived: () => unawaited(toggleArchived()),
+      onTogglePicking: togglePicking,
+      onArchive: (work) => unawaited(archive(chat!, work)),
+      onArchiveAnyway: (work) => unawaited(archive(chat!, work, anyway: true)),
+      onKeep: () => setState(() => asking = const []),
+      onRestore: (work) => unawaited(restore(chat!, work)),
+      onReply: (work) => unawaited(reply(work)),
+      folded: folded,
+      onFold: foldThread,
+      onRemoveProject: () => unawaited(removeProject(chat!)),
+      onSend: () => unawaited(send()),
+    ),
   );
 
   Widget threadPane(ProjectDto current, WorkDto work, {required bool alone}) =>
       ThreadPane(
+        key: ValueKey<String>(openedAs ?? work.id),
         chat: current,
         work: work,
         isBusy: isBusy,
-        typed: threadTyped,
+        typed: draftFor(work.id),
         attachments: attachments(inThread: true),
         refused: alone ? refused : null,
         asking: isPicking ? const [] : asking,
@@ -844,6 +951,8 @@ class ChatPane extends StatelessWidget {
     required this.onKeep,
     required this.onRestore,
     required this.onReply,
+    required this.folded,
+    required this.onFold,
     required this.onRemoveProject,
     required this.onSend,
   });
@@ -868,6 +977,8 @@ class ChatPane extends StatelessWidget {
   final VoidCallback onKeep;
   final void Function(List<String> work) onRestore;
   final void Function(String work) onReply;
+  final Set<String> folded;
+  final void Function(String work) onFold;
   final VoidCallback onRemoveProject;
   final VoidCallback onSend;
 
@@ -967,6 +1078,8 @@ class ChatPane extends StatelessWidget {
                   chat: current,
                   openThread: openThread,
                   unseen: unseen,
+                  folded: folded,
+                  onFold: onFold,
                   onReply: onReply,
                 ),
         ),
@@ -1014,12 +1127,16 @@ class Threads extends StatelessWidget {
     required this.chat,
     required this.openThread,
     required this.unseen,
+    required this.folded,
+    required this.onFold,
     required this.onReply,
   });
 
   final ProjectDto chat;
   final String? openThread;
   final Map<String, int> unseen;
+  final Set<String> folded;
+  final void Function(String work) onFold;
   final void Function(String work) onReply;
 
   WorkDto? workOf(String id) => threadOf(chat, id);
@@ -1034,30 +1151,33 @@ class Threads extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final started = <String>{};
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (chat.notice case final notice?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(
-              notice,
-              key: const Key('chat-notice'),
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-          ),
-        for (final message in chat.messages)
-          if (started.add(message.work))
-            ThreadCard(
-              message: message,
-              work: workOf(message.work),
-              isOpen: openThread == message.work,
-              isNew: unseen[message.work] ?? 0,
-              needsYou: needsYou(workOf(message.work), message.work),
-              colors: colors,
-              onReply: () => onReply(message.work),
-            ),
-      ],
+    return NoticeAbove(
+      notice: chat.notice,
+      child: NewestInView(
+        count: chat.messages.length,
+        builder: (controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(20),
+          children: [
+            for (final message in chat.messages)
+              if (started.add(message.work))
+                ThreadCard(
+                  message: message,
+                  work: workOf(message.work),
+                  isOpen: openThread == message.work,
+                  isFolded: folded.contains(message.work),
+                  count: chat.messages
+                      .where((other) => other.work == message.work)
+                      .length,
+                  onFold: () => onFold(message.work),
+                  isNew: unseen[message.work] ?? 0,
+                  needsYou: needsYou(workOf(message.work), message.work),
+                  colors: colors,
+                  onReply: () => onReply(message.work),
+                ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1068,6 +1188,9 @@ class ThreadCard extends StatelessWidget {
     required this.message,
     required this.work,
     required this.isOpen,
+    required this.isFolded,
+    required this.count,
+    required this.onFold,
     required this.isNew,
     required this.needsYou,
     required this.colors,
@@ -1077,6 +1200,9 @@ class ThreadCard extends StatelessWidget {
   final ChatMessageDto message;
   final WorkDto? work;
   final bool isOpen;
+  final bool isFolded;
+  final int count;
+  final VoidCallback onFold;
   final int isNew;
   final bool needsYou;
   final PlumageColors colors;
@@ -1108,100 +1234,151 @@ class ThreadCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
+            Row(
               children: [
-                Text(
-                  work?.label ?? id,
-                  key: Key('thread-title-$id'),
-                  style: TextStyle(
-                    color: colors.accent,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
+                IconButton(
+                  key: Key('thread-fold-$id'),
+                  tooltip: isFolded ? 'Expand thread' : 'Collapse thread',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(
+                    isFolded ? Icons.chevron_right : Icons.expand_more,
+                    size: 20,
                   ),
+                  onPressed: onFold,
                 ),
-                Text(
-                  ' · ${message.isMe ? '' : '${message.by} · '}${message.ago}',
-                  style: caption,
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            if (message.images.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (var i = 0; i < message.images.length; i++)
-                      PictureView(
-                        key: Key('thread-picture-$id-$i'),
-                        image: message.images[i],
-                        size: 200,
+                Expanded(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        work?.label ?? id,
+                        key: Key('thread-title-$id'),
+                        style: TextStyle(
+                          color: colors.accent,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                  ],
-                ),
-              ),
-            if (message.text != picturesOnly)
-              MarkdownText(
-                message.text,
-                style: TextStyle(
-                  color: colors.text2,
-                  fontSize: 15,
-                  height: 1.5,
-                ),
-              ),
-            const SizedBox(height: 8),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              children: [
-                Text(
-                  replies == 1 ? '1 reply' : '$replies replies',
-                  key: Key('thread-replies-$id'),
-                  style: caption,
-                ),
-                if (isNew > 0)
-                  Text(
-                    '$isNew new',
-                    key: Key('thread-new-$id'),
-                    style: TextStyle(
-                      color: colors.accent,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                      Text(
+                        isFolded
+                            ? ' · ${count == 1 ? '1 message' : '$count messages'}'
+                            : ' · ${message.isMe ? '' : '${message.by} · '}'
+                                  '${message.ago}',
+                        key: Key('thread-count-$id'),
+                        style: caption,
+                      ),
+                    ],
                   ),
-                if (needsYou)
-                  Text(
-                    work?.waiting != null
-                        ? 'Question waits for you'
-                        : 'Proposal waits for you',
-                    key: Key('thread-attention-$id'),
-                    style: TextStyle(
-                      color: colors.attention,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                TextButton(
-                  key: Key('reply-$id'),
-                  onPressed: onReply,
-                  child: const Text('Reply'),
                 ),
               ],
             ),
-            if (latest != null)
-              Text(
-                'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
-                '${latest.text.replaceAll('\n', ' ')}',
-                key: Key('thread-latest-$id'),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: colors.text2, fontSize: 13),
+            if (work?.designer case final designer?)
+              TypingIndicator(
+                key: Key('thread-typing-$id'),
+                designer: designer,
+                colors: colors,
               ),
+            if (!isFolded) ...[
+              const SizedBox(height: 4),
+              if (message.images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < message.images.length; i++)
+                        PictureView(
+                          key: Key('thread-picture-$id-$i'),
+                          image: message.images[i],
+                          size: 200,
+                        ),
+                    ],
+                  ),
+                ),
+              if (message.text != picturesOnly)
+                MarkdownText(
+                  message.text,
+                  style: TextStyle(
+                    color: colors.text2,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                children: [
+                  Text(
+                    replies == 1 ? '1 reply' : '$replies replies',
+                    key: Key('thread-replies-$id'),
+                    style: caption,
+                  ),
+                  if (isNew > 0)
+                    Text(
+                      '$isNew new',
+                      key: Key('thread-new-$id'),
+                      style: TextStyle(
+                        color: colors.accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  if (needsYou)
+                    Text(
+                      work?.waiting != null
+                          ? 'Question waits for you'
+                          : 'Proposal waits for you',
+                      key: Key('thread-attention-$id'),
+                      style: TextStyle(
+                        color: colors.attention,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  TextButton(
+                    key: Key('reply-$id'),
+                    onPressed: onReply,
+                    child: const Text('Reply'),
+                  ),
+                ],
+              ),
+              if (latest != null)
+                Text(
+                  'Latest: ${latest.isMe ? 'you' : latest.by} · ${latest.ago}: '
+                  '${latest.text.replaceAll('\n', ' ')}',
+                  key: Key('thread-latest-$id'),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: colors.text2, fontSize: 13),
+                ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class TypingIndicator extends StatelessWidget {
+  const TypingIndicator({
+    super.key,
+    required this.designer,
+    required this.colors,
+  });
+
+  final String designer;
+  final PlumageColors colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      '$designer is typing…',
+      style: TextStyle(
+        color: colors.textMuted,
+        fontSize: 12,
+        fontStyle: FontStyle.italic,
       ),
     );
   }
@@ -1317,6 +1494,15 @@ class ThreadPane extends StatelessWidget {
             onArchiveAnyway: onArchiveAnyway,
             onKeep: onKeep,
           ),
+        if (work.designer case final designer?)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+            child: TypingIndicator(
+              key: const Key('thread-pane-typing'),
+              designer: designer,
+              colors: colors,
+            ),
+          ),
         if (work.waiting != null && !work.archived) AskLine(work: work),
         if (refused case final problem?)
           Padding(
@@ -1379,102 +1565,107 @@ class Messages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
-    return ListView(
-      padding: const EdgeInsets.all(20),
-      children: [
-        if (chat.notice case final notice?)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Text(
-              notice,
-              key: const Key('chat-notice'),
-              style: TextStyle(color: colors.textMuted, fontSize: 13),
-            ),
-          ),
-        for (final message in chat.messages) ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 14),
-            child: Align(
-              alignment: message.isMe
-                  ? Alignment.centerRight
-                  : Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 560),
-                child: Container(
-                  key: Key('message-${message.isMe ? 'me' : 'other'}'),
-                  padding: message.isMe
-                      ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
-                      : EdgeInsets.zero,
-                  decoration: BoxDecoration(
-                    color: message.isMe ? colors.raised : null,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: message.isMe
-                        ? CrossAxisAlignment.end
-                        : CrossAxisAlignment.start,
-                    children: [
-                      Wrap(
-                        children: [
-                          Text(
-                            message.isMe ? '' : '${message.by} · ',
-                            style: caption(colors),
-                          ),
-                          InkWell(
-                            key: Key('message-work-${message.work}'),
-                            onTap: () => onWork(message.work),
-                            child: Text(
-                              labelOf(message.work),
-                              style: caption(colors)
-                                  .copyWith(color: colors.accent),
-                            ),
-                          ),
-                          Text(' · ${message.ago}', style: caption(colors)),
-                        ],
+    return NoticeAbove(
+      notice: chat.notice,
+      child: NewestInView(
+        count: chat.messages.length,
+        builder: (controller) => ListView(
+          controller: controller,
+          padding: const EdgeInsets.all(20),
+          children: [
+            for (final message in chat.messages) ...[
+              Padding(
+                padding: const EdgeInsets.only(bottom: 14),
+                child: Align(
+                  alignment: message.isMe
+                      ? Alignment.centerRight
+                      : Alignment.centerLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Container(
+                      key: Key('message-${message.isMe ? 'me' : 'other'}'),
+                      padding: message.isMe
+                          ? const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            )
+                          : EdgeInsets.zero,
+                      decoration: BoxDecoration(
+                        color: message.isMe ? colors.raised : null,
+                        borderRadius: BorderRadius.circular(12),
                       ),
-                      const SizedBox(height: 2),
-                      if (message.images.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
+                      child: Column(
+                        crossAxisAlignment: message.isMe
+                            ? CrossAxisAlignment.end
+                            : CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
                             children: [
-                              for (var i = 0; i < message.images.length; i++)
-                                PictureView(
-                                  key: Key('message-picture-$i'),
-                                  image: message.images[i],
-                                  size: 200,
+                              Text(
+                                message.isMe ? '' : '${message.by} · ',
+                                style: caption(colors),
+                              ),
+                              InkWell(
+                                key: Key('message-work-${message.work}'),
+                                onTap: () => onWork(message.work),
+                                child: Text(
+                                  labelOf(message.work),
+                                  style: caption(colors)
+                                      .copyWith(color: colors.accent),
                                 ),
+                              ),
+                              Text(' · ${message.ago}', style: caption(colors)),
                             ],
                           ),
-                        ),
-                      if (message.text != picturesOnly)
-                        MarkdownText(
-                          message.text,
-                          style: TextStyle(
-                            color: colors.text2,
-                            fontSize: 15,
-                            height: 1.5,
-                          ),
-                        ),
-                    ],
+                          const SizedBox(height: 2),
+                          if (message.images.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 6),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (
+                                    var i = 0;
+                                    i < message.images.length;
+                                    i++
+                                  )
+                                    PictureView(
+                                      key: Key('message-picture-$i'),
+                                      image: message.images[i],
+                                      size: 200,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          if (message.text != picturesOnly)
+                            MarkdownText(
+                              message.text,
+                              style: TextStyle(
+                                color: colors.text2,
+                                fontSize: 15,
+                                height: 1.5,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          for (final proposal in message.proposals)
-            ProposalCard(
-              proposal: proposal,
-              isBusy: isBusy,
-              onAccept: () => onAcceptProposal(proposal.id),
-              onDiscard: () => onDiscardProposal(proposal.id),
-            ),
-          for (final sent in message.sent)
-            SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
-        ],
-      ],
+              for (final proposal in message.proposals)
+                ProposalCard(
+                  proposal: proposal,
+                  isBusy: isBusy,
+                  onAccept: () => onAcceptProposal(proposal.id),
+                  onDiscard: () => onDiscardProposal(proposal.id),
+                ),
+              for (final sent in message.sent)
+                SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1899,6 +2090,88 @@ class PictureView extends StatelessWidget {
           child: Text(image.name, style: const TextStyle(fontSize: 11)),
         ),
       ),
+    );
+  }
+}
+
+class NewestInView extends StatefulWidget {
+  const NewestInView({super.key, required this.count, required this.builder});
+
+  final int count;
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<NewestInView> createState() => _NewestInViewState();
+}
+
+class _NewestInViewState extends State<NewestInView> {
+  final ScrollController controller = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    showNewest();
+  }
+
+  @override
+  void didUpdateWidget(NewestInView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.count != widget.count && isAtNewest) {
+      showNewest();
+    }
+  }
+
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  bool get isAtNewest =>
+      !controller.hasClients ||
+      controller.position.pixels >= controller.position.maxScrollExtent - 24;
+
+  void showNewest({double? settledAt, int attempts = 0}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !controller.hasClients) {
+        return;
+      }
+      final end = controller.position.maxScrollExtent;
+      controller.jumpTo(end);
+      if (end != settledAt && attempts < 30) {
+        showNewest(settledAt: end, attempts: attempts + 1);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(controller);
+}
+
+class NoticeAbove extends StatelessWidget {
+  const NoticeAbove({super.key, required this.notice, required this.child});
+
+  final String? notice;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final line = notice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (line != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: Text(
+              line,
+              key: const Key('chat-notice'),
+              style: TextStyle(color: colors.textMuted, fontSize: 13),
+            ),
+          ),
+        Expanded(child: child),
+      ],
     );
   }
 }

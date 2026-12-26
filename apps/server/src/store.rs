@@ -327,6 +327,18 @@ impl ChatStore for AnyStore {
         }
     }
 
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.join_work(project, from, into).await,
+            AnyStore::Postgres(store) => store.join_work(project, from, into).await,
+        }
+    }
+
     async fn remove_work(&self, project: &ProjectId, work: &WorkId) -> Result<(), ChatWriteError> {
         match self {
             AnyStore::Sqlite(store) => store.remove_work(project, work).await,
