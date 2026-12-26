@@ -6,8 +6,8 @@ use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsa
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, ChatMessage, ItemName, PlumeName, PlumePresence, Project, ProjectId, QuestionId,
-    UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, Design, DesignVersion, ItemName, KeptDesign, Line, PlumeName,
+    PlumePresence, Project, ProjectId, QuestionId, UnixMillis, Work, WorkId, WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -312,6 +312,39 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.set_archived(project, work, archived).await,
             AnyStore::Postgres(store) => store.set_archived(project, work, archived).await,
+        }
+    }
+
+    async fn file_designed_message(
+        &self,
+        project: &ProjectId,
+        message: &ChatMessage,
+        designs: &[Design],
+    ) -> Result<Vec<DesignVersion>, ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.file_designed_message(project, message, designs).await,
+            AnyStore::Postgres(store) => {
+                store.file_designed_message(project, message, designs).await
+            }
+        }
+    }
+
+    async fn designs(&self, project: &ProjectId) -> Result<Vec<DesignVersion>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.designs(project).await,
+            AnyStore::Postgres(store) => store.designs(project).await,
+        }
+    }
+
+    async fn design(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: Option<u32>,
+    ) -> Result<Option<KeptDesign>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.design(project, name, version).await,
+            AnyStore::Postgres(store) => store.design(project, name, version).await,
         }
     }
 

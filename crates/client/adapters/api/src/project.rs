@@ -511,6 +511,7 @@ impl ProjectApi for GrpcBoardApi {
                     .iter()
                     .map(|draft| chat_draft_request(draft, carries_ruling))
                     .collect(),
+                designs: Vec::new(),
             })
             .await
             .map_err(into_project_error)?

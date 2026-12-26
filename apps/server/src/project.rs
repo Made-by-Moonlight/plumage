@@ -2,16 +2,16 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, ListProjects, OpenWork, OtherWork,
-    PresenceStore, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
-    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
+    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, ListDesigns, ListProjects, OpenWork,
+    OtherWork, PresenceStore, ProjectOpen, ProjectView, ReadDesign, ReadProject, ReadWorkBrief,
+    RemoveProject, RemoveWork, Reply, RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
-    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, DraftItem,
-    IssueRef, ItemName, Line, Outcome, PICTURES_ONLY, PlumeName, Project, ProjectId, ProposalId,
-    Prose, QuestionId, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas,
-    WorkState,
+    ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
+    DesignError, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome, PICTURES_ONLY,
+    PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Tag,
+    TextError, Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
@@ -84,6 +84,43 @@ fn image(image: &ChatImage) -> pb::ChatImage {
         name: image.name.as_str().to_owned(),
         media_type: image.kind.media_type().to_owned(),
         data: image.bytes.clone(),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum DesignRefused {
+    #[error("design {index} has no usable name: {source}")]
+    Name { index: usize, source: TextError },
+    #[error("design {name}: {source}")]
+    Page { name: String, source: DesignError },
+    #[error("{0}")]
+    Many(DesignError),
+}
+
+fn designs(raw: &[pb::Design]) -> Result<Vec<Design>, DesignRefused> {
+    let kept = raw
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let name = Line::parse(&page.name).map_err(|source| DesignRefused::Name {
+                index: index + 1,
+                source,
+            })?;
+            Design::parse(&name, &page.html).map_err(|source| DesignRefused::Page {
+                name: name.to_string(),
+                source,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Design::all(kept).map_err(DesignRefused::Many)
+}
+
+fn design_version(version: &DesignVersion) -> pb::DesignVersion {
+    pb::DesignVersion {
+        name: version.name.as_str().to_owned(),
+        version: version.version,
+        by: version.by.to_string(),
+        at_ms: version.at.get(),
     }
 }
 
@@ -543,7 +580,10 @@ where
             .ruling
             .as_ref()
             .and_then(|raw| reader.ruling(Some(raw)));
-        let (Some(id), Some(on), Some(plume), Some(text)) = (id, on, plume, text) else {
+        let pages = reader.one("designs", designs(&request.designs));
+        let (Some(id), Some(on), Some(plume), Some(text), Some(pages)) =
+            (id, on, plume, text, pages)
+        else {
             return Err(invalid(&reader));
         };
         let has_ruling = request.ruling.is_some();
@@ -556,15 +596,66 @@ where
             return Err(invalid(&reader));
         }
         let proposed = ChatProposed { ruling, drafts };
-        let filed = AnswerInChat {
+        let reply = Reply {
+            text: &text,
+            filing: filing.as_ref(),
+            proposed: Some(&proposed),
+            designs: pages,
+        };
+        let answered = AnswerInChat {
             store: &*self.store,
             clock: &*self.clock,
         }
-        .run(&plume, &id, &on, &text, filing.as_ref(), Some(&proposed))
+        .run_reply(&plume, &id, &on, &reply)
         .await
         .map_err(|error| status::answer_chat_reply(&error))?;
         Ok(Response::new(pb::AnswerChatReplyResponse {
-            message: Some(message(&filed)),
+            message: Some(message(&answered.message)),
+            designs: answered.designs.iter().map(design_version).collect(),
+        }))
+    }
+
+    async fn list_designs(
+        &self,
+        request: Request<pb::ListDesignsRequest>,
+    ) -> Result<Response<pb::ListDesignsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListDesigns {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_designs(&error))?;
+        Ok(Response::new(pb::ListDesignsResponse {
+            designs: listed.iter().map(design_version).collect(),
+        }))
+    }
+
+    async fn read_design(
+        &self,
+        request: Request<pb::ReadDesignRequest>,
+    ) -> Result<Response<pb::ReadDesignResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let (Some(id), Some(name)) = (id, name) else {
+            return Err(invalid(&reader));
+        };
+        let version = (request.version != 0).then_some(request.version);
+        let kept = ReadDesign {
+            store: &*self.store,
+        }
+        .run(&id, &name, version)
+        .await
+        .map_err(|error| status::read_design(&error))?;
+        Ok(Response::new(pb::ReadDesignResponse {
+            design: Some(design_version(&kept.version)),
+            html: kept.html,
         }))
     }
 

@@ -48,6 +48,10 @@ service ProjectService {
   // step; a titled one is never moved.
   // The answer may propose a decision and drafts, which count once a person accepts them.
   rpc AnswerChatReply(AnswerChatReplyRequest) returns (AnswerChatReplyResponse);
+  // The versions of the project's designs, which designers attach to their replies.
+  rpc ListDesigns(ListDesignsRequest) returns (ListDesignsResponse);
+  // One version of a design as it was kept, or its latest. Earlier versions stay.
+  rpc ReadDesign(ReadDesignRequest) returns (ReadDesignResponse);
   // What a designer needs to answer in one piece of work, without taking it.
   rpc ReadWorkBrief(ReadWorkBriefRequest) returns (ReadWorkBriefResponse);
   // A person takes what a designer proposed in a piece of work, in one step: its decision is
@@ -90,6 +94,23 @@ message ChatImage {
   // Set by the server when it answers; ignored in a request.
   string media_type = 2;
   bytes data = 3;
+}
+
+// A self-contained HTML page a designer attaches to a reply. It must hold everything itself: a page
+// with a script, one that loads anything from outside the page, an empty one, or one over 1 MiB is
+// refused with the reason. At most eight to a reply.
+message Design {
+  // What the design is called. A page sent under a name that exists is its next version.
+  string name = 1;
+  string html = 2;
+}
+
+// One kept version of a design. The first is 1.
+message DesignVersion {
+  string name = 1;
+  uint32 version = 2;
+  string by = 3;
+  int64 at_ms = 4;
 }
 
 message ChatMessage {
@@ -343,10 +364,37 @@ message AnswerChatReplyRequest {
   plumage.board.v1.Ruling ruling = 7;
   // Drafts to propose. With a ruling they carry it out and their decision is ignored.
   repeated ChatDraft drafts = 8;
+  // Pages to keep with the answer, each unchanged as the next version of the design of its name.
+  // If any is refused, nothing is kept and the answer is not written.
+  repeated Design designs = 9;
 }
 
 message AnswerChatReplyResponse {
   ChatMessage message = 1;
+  // The versions the answer made, in the order of the designs sent.
+  repeated DesignVersion designs = 2;
+}
+
+message ListDesignsRequest {
+  string project = 1;
+}
+
+message ListDesignsResponse {
+  // Every version of every design, by name and then version. The pages are not included.
+  repeated DesignVersion designs = 1;
+}
+
+message ReadDesignRequest {
+  string project = 1;
+  string name = 2;
+  // 0: the latest version.
+  uint32 version = 3;
+}
+
+message ReadDesignResponse {
+  DesignVersion design = 1;
+  // The page exactly as it was kept.
+  string html = 2;
 }
 
 message ReadWorkBriefRequest {
