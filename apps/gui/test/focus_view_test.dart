@@ -49,6 +49,7 @@ CardDto _waitingCard(String name, String subtitle, List<String> tags) =>
       when: 'waits for your answer, asked 3 min ago',
       tags: tags,
       withdrawn: false,
+      canDelete: false,
       linkLines: [],
       chain: [],
     );

@@ -45,6 +45,7 @@ class _BoardScreenState extends State<BoardScreen> {
     }
     final cards = [
       ...?widget.board?.waiting.cards,
+      ...?widget.board?.withdrawn.cards,
       for (final column in widget.board?.columns ?? <ColumnDto>[])
         ...column.cards,
     ];
@@ -133,6 +134,20 @@ class _BoardScreenState extends State<BoardScreen> {
                           unawaited(showItem(context, desk, name)),
                     ),
                   ),
+                  if (shown.withdrawn.cards.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: space.maxHeight / 3,
+                      ),
+                      child: WithdrawnSection(
+                        withdrawn: shown.withdrawn,
+                        desk: desk,
+                        onOpen: (name) =>
+                            unawaited(showItem(context, desk, name)),
+                      ),
+                    ),
+                  ],
                 ],
               ],
             ],
@@ -338,6 +353,80 @@ class WaitingSection extends StatelessWidget {
                       ? null
                       : () => onOpenQuestion(question),
                 ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class WithdrawnSection extends StatefulWidget {
+  const WithdrawnSection({
+    super.key,
+    required this.withdrawn,
+    required this.desk,
+    required this.onOpen,
+  });
+
+  final ColumnDto withdrawn;
+  final BoardDesk desk;
+  final ValueChanged<String> onOpen;
+
+  @override
+  State<WithdrawnSection> createState() => _WithdrawnSectionState();
+}
+
+class _WithdrawnSectionState extends State<WithdrawnSection> {
+  String? failure;
+
+  Future<void> remove(String name) async {
+    final refused = await widget.desk.delete([name]);
+    if (!mounted) {
+      return;
+    }
+    setState(() => failure = refused == null ? null : '$name was not removed');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final problem = failure;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ColumnHeading(column: widget.withdrawn, color: colors.textMuted),
+        if (problem != null)
+          Text(problem, style: TextStyle(color: colors.attention)),
+        const SizedBox(height: 10),
+        Flexible(
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: widget.withdrawn.cards.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 8),
+            itemBuilder: (_, index) {
+              final card = widget.withdrawn.cards[index];
+              return Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => widget.onOpen(card.name),
+                      child: Text(
+                        '${card.title} — ${card.subtitle}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: colors.text2),
+                      ),
+                    ),
+                  ),
+                  if (card.canDelete)
+                    TextButton(
+                      onPressed: () => unawaited(remove(card.name)),
+                      child: const Text('Remove'),
+                    ),
+                ],
               );
             },
           ),

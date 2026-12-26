@@ -203,6 +203,7 @@ pub enum ColumnKind {
     InProgress,
     Open,
     DoneRecently,
+    Withdrawn,
 }
 
 impl ColumnKind {
@@ -212,6 +213,7 @@ impl ColumnKind {
             ColumnKind::InProgress => "In progress",
             ColumnKind::Open => "Open",
             ColumnKind::DoneRecently => "Done in the last day",
+            ColumnKind::Withdrawn => "Withdrawn",
         }
     }
 }
@@ -227,6 +229,7 @@ pub struct BoardView {
     pub now: UnixMillis,
     pub waiting: Column,
     pub columns: [Column; 3],
+    pub withdrawn: Column,
     pub links: BTreeMap<ItemName, CardLinks>,
     pub decisions: Vec<DecisionGroup>,
 }
@@ -258,7 +261,12 @@ impl BoardView {
         let mut in_progress = Vec::new();
         let mut open = Vec::new();
         let mut done = Vec::new();
+        let mut withdrawn = Vec::new();
         for card in cards {
+            if card.withdrawn.is_some() {
+                withdrawn.push(card);
+                continue;
+            }
             match &card.state {
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
@@ -285,6 +293,7 @@ impl BoardView {
                 .then_with(|| a.name.cmp(&b.name))
         });
         done.sort_by_key(|card| std::cmp::Reverse(done_at(card)));
+        withdrawn.sort_by(|a, b| a.name.cmp(&b.name));
         let shown: Vec<&Card> = [&waiting, &in_progress, &open, &done]
             .into_iter()
             .flatten()
@@ -310,20 +319,28 @@ impl BoardView {
                     cards: done,
                 },
             ],
+            withdrawn: Column {
+                kind: ColumnKind::Withdrawn,
+                cards: withdrawn,
+            },
             links,
             decisions,
         }
     }
 
     pub fn card(&self, name: &ItemName) -> Option<&Card> {
-        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        let columns = std::iter::once(&self.waiting)
+            .chain(&self.columns)
+            .chain(std::iter::once(&self.withdrawn));
         columns
             .flat_map(|column| &column.cards)
             .find(|card| &card.name == name)
     }
 
     pub fn card_count(&self) -> usize {
-        let columns = std::iter::once(&self.waiting).chain(&self.columns);
+        let columns = std::iter::once(&self.waiting)
+            .chain(&self.columns)
+            .chain(std::iter::once(&self.withdrawn));
         columns.map(|column| column.cards.len()).sum()
     }
 }
@@ -417,6 +434,34 @@ mod tests {
             },
         );
         assert_eq!(finished.hands(), "done with claude opus (high)");
+    }
+
+    #[test]
+    fn withdrawn_cards_leave_the_columns_for_their_own_section() {
+        let withdrawn = Card {
+            withdrawn: Some(Withdrawal {
+                by: PlumeName::parse("kit").unwrap(),
+                at: UnixMillis::new(HOUR),
+                reason: Remark::parse("Not needed.").unwrap(),
+            }),
+            ..card("gone", 0, CardState::Open)
+        };
+        let view = BoardView::arrange(
+            UnixMillis::new(2 * HOUR),
+            vec![withdrawn, card("live", 0, CardState::Open)],
+        );
+        assert_eq!(view.withdrawn.kind, ColumnKind::Withdrawn);
+        assert_eq!(view.withdrawn.kind.heading(), "Withdrawn");
+        assert_eq!(view.withdrawn.cards.len(), 1);
+        assert_eq!(view.withdrawn.cards[0].name.as_str(), "gone");
+        assert_eq!(view.columns[1].cards.len(), 1);
+        assert_eq!(view.columns[1].cards[0].name.as_str(), "live");
+        assert_eq!(view.card_count(), 2);
+        assert!(view.card(&withdrawn_name()).is_some());
+    }
+
+    fn withdrawn_name() -> ItemName {
+        ItemName::parse("gone").unwrap()
     }
 
     #[test]

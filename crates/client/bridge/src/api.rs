@@ -81,6 +81,7 @@ pub enum ColumnId {
     InProgress,
     Open,
     DoneRecently,
+    Withdrawn,
 }
 
 pub struct CardDto {
@@ -97,6 +98,7 @@ pub struct CardDto {
     pub tags: Vec<String>,
     pub question_id: Option<String>,
     pub withdrawn: bool,
+    pub can_delete: bool,
     pub link_lines: Vec<String>,
     pub waits_summary: Option<String>,
     pub chain: Vec<String>,
@@ -122,6 +124,7 @@ pub struct ColumnDto {
 pub struct BoardDto {
     pub waiting: ColumnDto,
     pub columns: Vec<ColumnDto>,
+    pub withdrawn: ColumnDto,
     pub decisions: Vec<DecisionGroupDto>,
 }
 
@@ -514,6 +517,7 @@ fn board_dto(view: &BoardView) -> BoardDto {
             .iter()
             .map(|column| column_dto(column, view))
             .collect(),
+        withdrawn: column_dto(&view.withdrawn, view),
         decisions: view
             .decisions
             .iter()
@@ -552,6 +556,7 @@ fn column_dto(column: &Column, view: &BoardView) -> ColumnDto {
             ColumnKind::InProgress => ColumnId::InProgress,
             ColumnKind::Open => ColumnId::Open,
             ColumnKind::DoneRecently => ColumnId::DoneRecently,
+            ColumnKind::Withdrawn => ColumnId::Withdrawn,
         },
         heading: column.kind.heading().to_owned(),
         cards: column
@@ -602,6 +607,7 @@ fn card_dto(card: &Card, view: &BoardView) -> CardDto {
         tags: card.tags.iter().map(ToString::to_string).collect(),
         question_id: card.question().map(|question| question.id.to_string()),
         withdrawn: card.withdrawn.is_some(),
+        can_delete: card.can_delete(),
         link_lines: links.map_or_else(Vec::new, CardLinks::lines),
         waits_summary: links.and_then(CardLinks::summary),
         chain: links.map_or_else(Vec::new, |links| {

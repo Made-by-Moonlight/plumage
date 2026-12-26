@@ -67,6 +67,47 @@ void main() {
     );
   });
 
+  testWidgets('withdrawn cards sit in their own section with a remove action', (
+    tester,
+  ) async {
+    const gone = CardDto(
+      name: 'gone',
+      title: 'Gone work',
+      subtitle: 'Withdrawn: Not needed.',
+      kind: CardKind.work,
+      level: CardLevel.standard,
+      priority: false,
+      status: CardStatus.open,
+      when: 'withdrawn by kit 2 h ago',
+      tags: [],
+      withdrawn: true,
+      canDelete: true,
+      linkLines: [],
+      chain: [],
+    );
+    await tester.pumpWidget(
+      app(
+        board: const BoardDto(
+          withdrawn: ColumnDto(
+            id: ColumnId.withdrawn,
+            heading: 'Withdrawn',
+            cards: [gone],
+          ),
+          decisions: [],
+          waiting: ColumnDto(
+            id: ColumnId.waiting,
+            heading: 'Waiting on a design decision',
+            cards: [],
+          ),
+          columns: [ColumnDto(id: ColumnId.open, heading: 'Open', cards: [])],
+        ),
+      ),
+    );
+
+    expect(find.text('Withdrawn'), findsOneWidget);
+    expect(find.text('Remove'), findsOneWidget);
+  });
+
   testWidgets('a priority card carries a priority marker', (tester) async {
     const urgent = CardDto(
       name: 'token-renewal-frame',
@@ -79,12 +120,18 @@ void main() {
       when: 'added 2 min ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: [],
       chain: [],
     );
     await tester.pumpWidget(
       app(
         board: const BoardDto(
+          withdrawn: ColumnDto(
+            id: ColumnId.withdrawn,
+            heading: 'Withdrawn',
+            cards: [],
+          ),
           decisions: [],
           waiting: ColumnDto(
             id: ColumnId.waiting,
@@ -115,12 +162,18 @@ void main() {
       when: 'renewed 20 s ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: [],
       chain: [],
     );
     await tester.pumpWidget(
       app(
         board: const BoardDto(
+          withdrawn: ColumnDto(
+            id: ColumnId.withdrawn,
+            heading: 'Withdrawn',
+            cards: [],
+          ),
           decisions: [],
           waiting: ColumnDto(
             id: ColumnId.waiting,
@@ -444,12 +497,18 @@ void main() {
                     when: 'withdrawn by kit 1 min ago',
                     tags: [],
                     withdrawn: true,
+                    canDelete: false,
                     linkLines: [],
                     chain: [],
                   ),
                 ],
               ),
             ],
+            withdrawn: ColumnDto(
+              id: ColumnId.withdrawn,
+              heading: 'Withdrawn',
+              cards: [],
+            ),
             decisions: const [],
           ),
         ),
@@ -465,6 +524,11 @@ void main() {
         app(
           board: BoardDto(
             waiting: boardWith(const []).waiting,
+            withdrawn: ColumnDto(
+              id: ColumnId.withdrawn,
+              heading: 'Withdrawn',
+              cards: [],
+            ),
             decisions: const [],
             columns: [
               const ColumnDto(
@@ -482,6 +546,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    canDelete: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -496,6 +561,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    canDelete: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -510,6 +576,7 @@ void main() {
                     when: 'added 1 min ago',
                     tags: [],
                     withdrawn: false,
+                    canDelete: false,
                     linkLines: [],
                     chain: [],
                   ),
@@ -538,6 +605,7 @@ void main() {
       when: 'done 1 min ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: ['holds up adapter'],
       chain: ['adapter', 'budget', 'port'],
     );
@@ -552,6 +620,7 @@ void main() {
       when: 'added 2 min ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: ['waits on port ✓', 'holds up budget'],
       chain: ['adapter', 'budget', 'port'],
     );
@@ -566,6 +635,7 @@ void main() {
       when: 'added 1 min ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: ['waits on adapter'],
       waitsSummary: 'waits on 1 item',
       chain: ['adapter', 'budget', 'port'],
@@ -581,6 +651,7 @@ void main() {
       when: 'added 3 min ago',
       tags: [],
       withdrawn: false,
+      canDelete: false,
       linkLines: [],
       chain: ['alone'],
     );
@@ -598,6 +669,11 @@ void main() {
           cards: [port],
         ),
       ],
+      withdrawn: ColumnDto(
+        id: ColumnId.withdrawn,
+        heading: 'Withdrawn',
+        cards: [],
+      ),
       decisions: const [
         DecisionGroupDto(
           heading: 'Merge verified work',

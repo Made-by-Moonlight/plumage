@@ -16,6 +16,7 @@ CardDto _card(
   when: 'now',
   tags: tags,
   withdrawn: false,
+  canDelete: false,
   priority: false,
   linkLines: const [],
   chain: const [],
@@ -57,6 +58,7 @@ final authBoard = BoardDto(
       ],
     ),
   ],
+  withdrawn: ColumnDto(id: ColumnId.withdrawn, heading: 'Withdrawn', cards: []),
   decisions: const [],
 );
 

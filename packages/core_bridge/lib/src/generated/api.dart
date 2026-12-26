@@ -249,16 +249,22 @@ enum AtlasProblem {
 class BoardDto {
   final ColumnDto waiting;
   final List<ColumnDto> columns;
+  final ColumnDto withdrawn;
   final List<DecisionGroupDto> decisions;
 
   const BoardDto({
     required this.waiting,
     required this.columns,
+    required this.withdrawn,
     required this.decisions,
   });
 
   @override
-  int get hashCode => waiting.hashCode ^ columns.hashCode ^ decisions.hashCode;
+  int get hashCode =>
+      waiting.hashCode ^
+      columns.hashCode ^
+      withdrawn.hashCode ^
+      decisions.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -267,6 +273,7 @@ class BoardDto {
           runtimeType == other.runtimeType &&
           waiting == other.waiting &&
           columns == other.columns &&
+          withdrawn == other.withdrawn &&
           decisions == other.decisions;
 }
 
@@ -294,6 +301,7 @@ class CardDto {
   final List<String> tags;
   final String? questionId;
   final bool withdrawn;
+  final bool canDelete;
   final List<String> linkLines;
   final String? waitsSummary;
   final List<String> chain;
@@ -312,6 +320,7 @@ class CardDto {
     required this.tags,
     this.questionId,
     required this.withdrawn,
+    required this.canDelete,
     required this.linkLines,
     this.waitsSummary,
     required this.chain,
@@ -332,6 +341,7 @@ class CardDto {
       tags.hashCode ^
       questionId.hashCode ^
       withdrawn.hashCode ^
+      canDelete.hashCode ^
       linkLines.hashCode ^
       waitsSummary.hashCode ^
       chain.hashCode;
@@ -354,6 +364,7 @@ class CardDto {
           tags == other.tags &&
           questionId == other.questionId &&
           withdrawn == other.withdrawn &&
+          canDelete == other.canDelete &&
           linkLines == other.linkLines &&
           waitsSummary == other.waitsSummary &&
           chain == other.chain;
@@ -425,7 +436,7 @@ class ColumnDto {
           cards == other.cards;
 }
 
-enum ColumnId { waiting, inProgress, open, doneRecently }
+enum ColumnId { waiting, inProgress, open, doneRecently, withdrawn }
 
 class CurateFailure implements FrbException {
   final String reason;
