@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::num::NonZeroU32;
 
 use plumage_kernel::{CheckCommand, Fault, ItemName, PlumeName, RepoName, UnixMillis, WorkId};
 
@@ -47,6 +48,10 @@ pub enum Doing {
     /// A new release waits to be installed. The plume finished what it held and takes nothing
     /// new until that is done.
     WaitingForUpdate,
+    /// As many plumes hold work as the roost allows, so this one takes none until a place is free.
+    WaitingForPlace {
+        limit: NonZeroU32,
+    },
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -69,6 +74,14 @@ pub enum Doing {
 pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and the designer \
      answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
      needed.";
+
+/// "1 plume" or "3 plumes".
+pub fn plumes_words(count: NonZeroU32) -> String {
+    format!(
+        "{count} {}",
+        if count.get() == 1 { "plume" } else { "plumes" }
+    )
+}
 
 impl Doing {
     /// For a person, in one line.
@@ -99,6 +112,10 @@ impl Doing {
                 )
             }
             Self::WaitingForUpdate => "waiting for an update to be installed".to_owned(),
+            Self::WaitingForPlace { limit } => format!(
+                "waiting for a free place, at most {} at work at once",
+                plumes_words(*limit)
+            ),
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -132,6 +149,7 @@ impl Doing {
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
         }
@@ -150,6 +168,7 @@ impl Doing {
             | Self::Idle
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Held { .. }
             | Self::Faulty { .. }
             | Self::Removing { .. }
@@ -171,6 +190,7 @@ impl Doing {
             | Self::Checking { .. }
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => false,
         }
@@ -225,6 +245,8 @@ pub struct RoostStatus {
     pub identity: Option<GitIdentity>,
     /// Where plumes here take work from, in the order they were added.
     pub repos: Vec<RepoSource>,
+    /// How many builder plumes may hold work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
 }
 
 /// How far the removal of a plume got while the person waited.
@@ -332,9 +354,17 @@ pub trait RoostControl: Send + Sync {
 
     fn status(&self) -> impl Future<Output = Result<RoostStatus, RoostControlError>> + Send;
 
-    /// Has every plume finish what it holds and take nothing new, so that an update can be
-    /// installed, or take work again. A pause stays as it was. It is fine to ask twice.
+    /// Has every builder finish what it holds and take nothing new, so that an update can be
+    /// installed, or take work again. Designers go on answering. A pause stays as it was. It is
+    /// fine to ask twice.
     fn set_intake_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Has every designer finish the answer it writes and start no other, or answer again, those
+    /// that came in meanwhile first. A pause stays as it was. It is fine to ask twice.
+    fn set_design_closed(
         &self,
         closed: bool,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
@@ -366,6 +396,14 @@ pub trait RoostControl: Send + Sync {
         &self,
         plume: Option<&PlumeName>,
         identity: Option<&GitIdentity>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
+
+    /// Sets how many builder plumes may hold work at once; `None` takes the limit away. Plumes
+    /// that hold work keep it, so a lower limit ends nothing. Plumes without work take none until
+    /// fewer than the limit hold some.
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
     ) -> impl Future<Output = Result<(), RoostControlError>> + Send;
 
     /// What the plume's current session has done lately: what it said, its tool calls and what they

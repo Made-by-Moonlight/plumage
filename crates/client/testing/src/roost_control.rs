@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::future::{Ready, ready};
+use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
@@ -33,6 +34,7 @@ struct State {
     presence: Presence,
     paused: Option<UnixMillis>,
     intake_closed: bool,
+    design_closed: bool,
     looks_until_idle: Option<usize>,
     cut_off: bool,
     plumes: Vec<PlumeStatus>,
@@ -40,6 +42,7 @@ struct State {
     toolchain: Toolchain,
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
+    work_limit: Option<NonZeroU32>,
     refusals: VecDeque<RoostControlError>,
     orders: Vec<&'static str>,
     transcripts: Vec<(PlumeName, Transcript)>,
@@ -101,6 +104,10 @@ impl FakeRoostControl {
         self.state().intake_closed
     }
 
+    pub fn is_design_closed(&self) -> bool {
+        self.state().design_closed
+    }
+
     pub fn orders(&self) -> Vec<&'static str> {
         self.state().orders.clone()
     }
@@ -130,6 +137,7 @@ impl FakeRoostControl {
             toolchain: state.toolchain.clone(),
             identity: state.identity.clone(),
             repos: state.repos.clone(),
+            work_limit: state.work_limit,
         })
     }
 
@@ -280,6 +288,23 @@ impl RoostControl for FakeRoostControl {
         )
     }
 
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order(
+            if closed {
+                "close_design"
+            } else {
+                "open_design"
+            },
+            |state| {
+                state.design_closed = closed;
+                Ok(())
+            },
+        )
+    }
+
     fn set_identity(
         &self,
         plume: Option<&PlumeName>,
@@ -290,6 +315,16 @@ impl RoostControl for FakeRoostControl {
                 Some(plume) => known(state, plume).map(|_| ())?,
                 None => state.identity = identity.cloned(),
             }
+            Ok(())
+        })
+    }
+
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order("work_limit", |state| {
+            state.work_limit = limit;
             Ok(())
         })
     }

@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use plumage_client_domain::age_label;
 use plumage_kernel::{ItemCost, PlumeName, PlumePresence, UnixMillis};
@@ -35,6 +36,10 @@ pub struct PlumeRow {
 pub struct PlumesView {
     pub paused_since: Option<UnixMillis>,
     pub plumes: Vec<PlumeRow>,
+    /// Whether this machine's roost answered, so that its limit can be shown and changed.
+    pub roost_here: bool,
+    /// How many plumes of this machine may be at work at once; `None` if there is no limit.
+    pub work_limit: Option<NonZeroU32>,
     pub now: UnixMillis,
 }
 
@@ -73,6 +78,8 @@ impl PlumesView {
         Self {
             paused_since: roost.and_then(|status| status.paused),
             plumes: rows.into_values().collect(),
+            roost_here: roost.is_some(),
+            work_limit: roost.and_then(|status| status.work_limit),
             now,
         }
     }
@@ -188,6 +195,7 @@ fn activity_of(doing: &Doing) -> PlumeActivity {
         Doing::LookingForWork
         | Doing::Idle
         | Doing::WaitingForUpdate
+        | Doing::WaitingForPlace { .. }
         | Doing::Removing { waiting: None }
         | Doing::Stopped => PlumeActivity::Idle,
     }

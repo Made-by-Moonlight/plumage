@@ -276,7 +276,10 @@ mod updates {
         installed.unwrap().unwrap();
         assert!(!scene.roost.was_cut_off());
         assert_eq!(scene.packages.version(), "0.9.0");
-        assert_eq!(scene.roost.orders(), ["close_intake", "open_intake"]);
+        assert_eq!(
+            scene.roost.orders(),
+            ["close_intake", "close_design", "open_design", "open_intake"]
+        );
         assert!(!scene.roost.is_intake_closed());
     }
 
