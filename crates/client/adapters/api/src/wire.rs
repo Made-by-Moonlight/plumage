@@ -15,11 +15,10 @@ use plumage_kernel::{
     AnswerText, BranchName, CheckCommand, CheckOutput, Choice, Choices, ChoicesError, CommitId,
     CommitIdError, Craft, Decision, DecisionId, EntryName, FieldChange, ImageError, IssueRef,
     IssueRefError, ItemCost, ItemEdit, ItemField, ItemKind, ItemLevel, ItemName, Line, MergeWait,
-    Micros,
-    NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose, Question,
-    QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling, SessionCost,
-    Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError, TokenUsage, Turn,
-    UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
+    Micros, NameError, Opening, Outcome, Phase, PlumeName, PlumePresence, PlumeRole, Prose,
+    Question, QuestionId, QuestionText, Recorded, ReleaseReason, Remark, RepoName, Ruling,
+    SessionCost, Stage, Statement, StatusSource, Step, Tag, TextError, Title, TitleError,
+    TokenUsage, Turn, UnixMillis, Verdict, VerifyAgainReason, VerifyWhen, Withdrawal, WorkId,
 };
 use plumage_protocol::board::v1 as pb;
 
