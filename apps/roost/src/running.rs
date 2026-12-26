@@ -1,4 +1,5 @@
 use std::future::ready;
+use std::num::NonZeroU32;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -88,6 +89,7 @@ impl<F: Forge + 'static> Running<F> {
                 toolchain,
                 identity: _,
                 repos: _,
+                work_limit: _,
             } = self.status_here();
             let harnesses_now = self.surroundings.harnesses(&toolchain);
             if harnesses != harnesses_now {
@@ -168,6 +170,14 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
         ready(Ok(()))
     }
 
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.roost.set_design_closed(closed);
+        ready(Ok(()))
+    }
+
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.resume())
     }
@@ -195,6 +205,20 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
 
     fn retry(&self, plume: &PlumeName) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.retry(plume))
+    }
+
+    fn set_work_limit(
+        &self,
+        limit: Option<NonZeroU32>,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        let set = self.roost.set_work_limit(limit);
+        if set.is_ok() {
+            match limit {
+                Some(limit) => eprintln!("plumage-roost: at most {limit} plumes at work at once"),
+                None => eprintln!("plumage-roost: no limit on plumes at work"),
+            }
+        }
+        ready(set)
     }
 
     fn set_toolchain(

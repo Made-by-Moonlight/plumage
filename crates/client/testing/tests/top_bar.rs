@@ -11,7 +11,7 @@ mod top_bar {
     use plumage_client_testing::{
         FakeBoardApi, FakeClock, FakeRoostControl, FakeServices, InjectedFault,
     };
-    use plumage_kernel::{Choices, Fault, ItemName, Statement, Title, UnixMillis};
+    use plumage_kernel::{Choices, Fault, ItemName, Line, MergeWait, Statement, Title, UnixMillis};
 
     const SERVER: &str = "plumage.test:7777";
     const VERSION: &str = "0.7.2";
@@ -194,6 +194,39 @@ mod top_bar {
                 .any(|line| line.contains("plumage.test"))
         );
         assert_eq!(lines(&panel)[..2], ["Plumage", "On this computer"]);
+    }
+
+    #[test]
+    fn counts_work_that_waits_for_a_person_to_merge_it_until_it_is_merged_or_closed() {
+        let scene = scene(vec![plume("barn", Doing::Idle, &[])]);
+        let holder = "barn".parse().unwrap();
+        let name: ItemName = "one".parse().unwrap();
+        block_on(scene.board.add(&draft(&name))).unwrap();
+        block_on(scene.board.claim(&name, &holder)).unwrap();
+        scene.board.finish(&name);
+        assert_eq!(scene.looked().questions, 0);
+
+        let wait = MergeWait {
+            why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+            pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+        };
+        block_on(scene.board.report_merge(&name, Some(&wait))).unwrap();
+        let panel = scene.looked();
+
+        assert_eq!((panel.questions, panel.face().is_asking), (1, true));
+        assert!(has(
+            &panel,
+            "Waiting for you to merge: Rotate plume tokens daily"
+        ));
+        assert!(
+            !lines(&panel)
+                .iter()
+                .any(|line| line.contains("your answer"))
+        );
+
+        block_on(scene.board.report_merge(&name, None)).unwrap();
+        let panel = scene.looked();
+        assert_eq!((panel.questions, panel.face().is_asking), (0, false));
     }
 
     #[test]

@@ -241,6 +241,8 @@ impl<P: RoostPorts> Keeper<P> {
         let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
         self.ports.records().remove(&plume)?;
         known.plumes.remove(&plume);
+        known.asking.remove(&plume);
+        known.wake_others_waiting_for_place(&plume);
         Ok(())
     }
 }

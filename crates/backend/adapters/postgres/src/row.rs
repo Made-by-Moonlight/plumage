@@ -11,7 +11,9 @@ use plumage_kernel::{
     ItemLevel, ItemName, Line, NameError, Outcome, PlumeName, Prose, Remark, RepoName, Tag,
     TextError, Title, TitleError, UnixMillis, Verdict, VerifyWhen,
 };
-use plumage_kernel::{Craft, EffortLevel, ModelName, PlumePresence, PlumeRole, Withdrawal};
+use plumage_kernel::{
+    Craft, EffortLevel, MergeWait, ModelName, PlumePresence, PlumeRole, Withdrawal,
+};
 
 use crate::question::OpenQuestions;
 
@@ -56,6 +58,8 @@ pub struct ItemRow {
     claimed_before: bool,
     first_claimed_at: Option<i64>,
     worked_ms: Option<i64>,
+    merge_why: Option<String>,
+    merge_pull: Option<String>,
     held_back_by: String,
     harness: Option<String>,
     model: Option<String>,
@@ -196,6 +200,8 @@ pub struct Columns<'a> {
     pub claimed_before: bool,
     pub first_claimed_at: Option<i64>,
     pub worked_ms: Option<i64>,
+    pub merge_why: Option<&'a str>,
+    pub merge_pull: Option<&'a str>,
     pub held_back_by: String,
     pub harness: Option<&'a str>,
     pub model: Option<&'a str>,
@@ -262,6 +268,11 @@ impl<'a> Columns<'a> {
             worked_ms: item
                 .worked
                 .map(|spent| i64::try_from(spent.as_millis()).unwrap_or(i64::MAX)),
+            merge_why: item.merge_wait.as_ref().map(|wait| wait.why.as_str()),
+            merge_pull: item
+                .merge_wait
+                .as_ref()
+                .map(|wait| wait.pull_request.as_str()),
             harness: None,
             model: None,
             effort: None,
@@ -469,6 +480,7 @@ impl ItemRow {
                 worked: self
                     .worked_ms
                     .map(|spent| Duration::from_millis(u64::try_from(spent).unwrap_or(0))),
+                merge_wait: self.merge_wait()?,
             },
             revision: Revision(revision),
         })
@@ -499,6 +511,18 @@ impl ItemRow {
                 None => VerifyWhen::BeforeMerge,
             },
         })
+    }
+
+    fn merge_wait(&self) -> Result<Option<Box<MergeWait>>, CorruptRow> {
+        let row = self.name.as_str();
+        let (Some(why), Some(pull)) = (self.merge_why.as_deref(), self.merge_pull.as_deref())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(MergeWait {
+            why: Line::parse(why).map_err(bad_text(row, "merge_why"))?,
+            pull_request: Line::parse(pull).map_err(bad_text(row, "merge_pull"))?,
+        })))
     }
 
     fn withdrawal(&self) -> Result<Option<Withdrawal>, CorruptRow> {

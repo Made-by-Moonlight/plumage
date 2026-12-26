@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -26,6 +27,7 @@ struct State {
     toolchain: Toolchain,
     identity: Option<GitIdentity>,
     repos: Vec<RepoSource>,
+    work_limit: Option<NonZeroU32>,
     damaged: Option<String>,
     failures: usize,
     writes: usize,
@@ -126,6 +128,14 @@ impl PlumeRecords for FakeRecords {
 
     fn set_toolchain(&self, toolchain: &Toolchain) -> Result<(), SaveRecordError> {
         self.write(|state| state.toolchain = toolchain.clone())
+    }
+
+    fn work_limit(&self) -> Result<Option<NonZeroU32>, LoadRecordError> {
+        Ok(self.state().work_limit)
+    }
+
+    fn set_work_limit(&self, limit: Option<NonZeroU32>) -> Result<(), SaveRecordError> {
+        self.write(|state| state.work_limit = limit)
     }
 
     fn identity(&self) -> Result<Option<GitIdentity>, LoadRecordError> {

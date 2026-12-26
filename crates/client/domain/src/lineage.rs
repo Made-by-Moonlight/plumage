@@ -350,6 +350,7 @@ mod tests {
             given_up: Vec::new(),
             held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
             name: item(name),
             title: Title::parse("Rotate tokens").unwrap(),
             kind: ItemKind::Work,

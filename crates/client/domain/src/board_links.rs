@@ -290,6 +290,7 @@ mod tests {
             given_up: Vec::new(),
             held_back: Vec::new(),
             after_merge: None,
+            merge_wait: None,
             priority: false,
         }
     }

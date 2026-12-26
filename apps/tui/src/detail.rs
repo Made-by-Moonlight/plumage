@@ -363,6 +363,7 @@ mod tests {
                 given_up: Vec::new(),
                 held_back: Vec::new(),
                 after_merge: None,
+                merge_wait: None,
                 name: ItemName::parse("token-rotation").unwrap(),
                 title: Title::parse("Rotate plume tokens daily").unwrap(),
                 kind: ItemKind::Work,
@@ -564,7 +565,7 @@ mod tests {
         }];
         insta::assert_snapshot!(item_text(&item), @r"
         Rotate plume tokens daily (token-rotation)
-        unclaimed, added 2 min ago
+        unclaimed, waits for other to end
 
         Waiting
           held back      A plume put it back because it changes the same files as other; it is not offered it until that work ends, or after 4 min more

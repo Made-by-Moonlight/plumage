@@ -391,6 +391,7 @@ impl<'a> Backlog<'a> {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         }
     }
 
@@ -480,6 +481,7 @@ impl<'a> Backlog<'a> {
             claimed_before: false,
             first_claimed_at: None,
             worked: Some(Duration::ZERO),
+            merge_wait: None,
         };
         (rework, reworks_so_far)
     }
@@ -948,7 +950,7 @@ mod tests {
 
     #[test]
     fn items_wait_until_everything_they_need_is_built_and_verified() {
-        let items = [
+        let items = vec![
             done(&work("finished", 0), "snowy"),
             judged("verify-finished", "finished", Verdict::Pass),
             done(&work("unseen", 0), "snowy"),

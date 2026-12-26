@@ -11,6 +11,7 @@ import 'brain_screen.dart';
 import 'failures.dart';
 import 'item_sheet.dart';
 import 'project_screen.dart';
+import 'plumes_screen.dart';
 import 'settings_screen.dart';
 import 'updates.dart';
 
@@ -216,6 +217,7 @@ class _HomePageState extends State<HomePage> {
       boardDesk: ClientBoardDesk(client: () => client, reload: load),
       atlasDesk: ClientAtlasDesk(client: () => client),
       pricesDesk: ClientPricesDesk(client: () => client),
+      limitDesk: ClientPlumeLimitDesk(client: () => client, reload: loadPlumes),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
       projectRefresh: brainRefresh,
@@ -524,6 +526,28 @@ class ClientPricesDesk implements PricesDesk {
     } on PriceFailure catch (failure) {
       return (price: null, failure: failure);
     }
+  }
+}
+
+class ClientPlumeLimitDesk implements PlumeLimitDesk {
+  const ClientPlumeLimitDesk({required this.client, required this.reload});
+
+  final BoardClient? Function() client;
+  final Future<void> Function(BoardClient) reload;
+
+  @override
+  Future<LimitFailure?> setLimit(int? limit) async {
+    final current = client();
+    if (current == null) {
+      return const LimitFailure(reason: 'Cannot reach the server.');
+    }
+    try {
+      await current.setPlumeLimit(limit: limit);
+    } on LimitFailure catch (failure) {
+      return failure;
+    }
+    await reload(current);
+    return null;
   }
 }
 

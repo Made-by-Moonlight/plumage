@@ -31,6 +31,7 @@ mod prices;
 mod read_project;
 mod remove_project;
 mod report_checks;
+mod report_merge;
 mod report_status;
 mod report_usage;
 mod request_context;
@@ -91,6 +92,7 @@ pub use prices::{ListPrices, ListPricesError, NewPrice, SetPrice, SetPriceError}
 pub use read_project::{OpenWork, ProjectView, ReadProject, ReadProjectError};
 pub use remove_project::{RemoveProject, RemoveProjectError, RemoveWork};
 pub use report_checks::{CheckReport, ReportChecks, ReportChecksError};
+pub use report_merge::{ReportMerge, ReportMergeError};
 pub use report_status::{ReportStatus, ReportStatusError};
 pub use report_usage::{ReportDesignUsage, ReportDesignUsageError, ReportUsage, ReportUsageError};
 pub use request_context::{RequestContext, RequestContextError};

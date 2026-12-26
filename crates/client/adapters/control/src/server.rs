@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -74,6 +75,7 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
                 toolchain: wire::StoredToolchain::of(&status.toolchain),
                 identity: status.identity.as_ref().map(wire::WireIdentity::of),
                 repos: status.repos.iter().map(wire::WireRepo::of).collect(),
+                work_limit: status.work_limit.map(NonZeroU32::get),
             });
         }
         Request::Watch { plume } => {
@@ -85,6 +87,8 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
         Request::Resume => roost.resume().await?,
         Request::CloseIntake => roost.set_intake_closed(true).await?,
         Request::OpenIntake => roost.set_intake_closed(false).await?,
+        Request::CloseDesign => roost.set_design_closed(true).await?,
+        Request::OpenDesign => roost.set_design_closed(false).await?,
         Request::Retry { plume } => {
             let plume = wire::parse("plume", &plume).map_err(misread)?;
             roost.retry(&plume).await?;
@@ -109,6 +113,10 @@ async fn act(request: Request, roost: &impl RoostControl) -> Result<Reply, Roost
             roost
                 .set_identity(plume.as_ref(), identity.as_ref())
                 .await?;
+        }
+        Request::WorkLimit { limit } => {
+            let limit = wire::work_limit(limit).map_err(misread)?;
+            roost.set_work_limit(limit).await?;
         }
         Request::Toolchain(stored) => {
             let toolchain = stored.parse().map_err(misread)?;

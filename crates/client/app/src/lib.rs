@@ -35,9 +35,9 @@ pub use board::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
     AssignItemError, BoardActions, ClaimItemError, DeleteItemsError, EditItemError, JudgeItemError,
     ListPlumesError, ListPricesError, ListQuestionsError, LoadBoardError, OfferAgainError,
-    ReportChecksError, ReportStatusError, RequestContextError, SaveProgressError, SetPriceError,
-    ShowItemError, SplitItemError, SubmitItemError, VerifyAgainError, WithdrawItemError,
-    WithdrawQuestionError,
+    ReportChecksError, ReportMergeError, ReportStatusError, RequestContextError, SaveProgressError,
+    SetPriceError, ShowItemError, SplitItemError, SubmitItemError, VerifyAgainError,
+    WithdrawItemError, WithdrawQuestionError,
 };
 pub use brain::{
     BrainActions, BrainApi, BrainApiError, BrainAuthor, BrainBriefQuery, BrainSearch,
@@ -91,7 +91,7 @@ pub use roost::{
     NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus,
     REMOTE_CUT_OFF, Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts,
     RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
-    ToolchainVariable, Transcript, Watcher, chat_notice, shim_folders,
+    ToolchainVariable, Transcript, Watcher, chat_notice, plumes_words, shim_folders,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
