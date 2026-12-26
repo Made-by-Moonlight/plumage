@@ -7,6 +7,7 @@ mod fault;
 mod issue_ref;
 mod item_kind;
 mod item_level;
+mod merge_wait;
 mod name;
 mod phase;
 mod presence;
@@ -34,6 +35,7 @@ pub use fault::Fault;
 pub use issue_ref::{IssueRef, IssueRefError, Tracker};
 pub use item_kind::ItemKind;
 pub use item_level::ItemLevel;
+pub use merge_wait::MergeWait;
 pub use name::{
     DecisionId, EntryName, ItemName, NameError, PlumeName, ProjectId, ProposalId, QuestionId, Tag,
     WorkId,

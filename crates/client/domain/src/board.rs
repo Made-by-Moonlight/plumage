@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use plumage_kernel::{
-    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, PlumeName, Question, Stage, Tag, Title,
-    UnixMillis, Verdict, Withdrawal,
+    Craft, DecisionId, ItemKind, ItemLevel, ItemName, Line, MergeWait, PlumeName, Question, Stage,
+    Tag, Title, UnixMillis, Verdict, Withdrawal,
 };
 
 use std::collections::BTreeMap;
@@ -71,6 +71,7 @@ pub struct Card {
     pub picked_up_at: Option<UnixMillis>,
     pub given_up: Vec<GaveUp>,
     pub after_merge: Option<AfterMerge>,
+    pub merge_wait: Option<MergeWait>,
 }
 
 impl Card {
@@ -93,6 +94,7 @@ impl Card {
             CardState::Open => "unclaimed".to_owned(),
             CardState::Waiting(_) => "waiting".to_owned(),
             CardState::Claimed { craft, .. } => with_craft("in progress", craft.as_ref()),
+            CardState::Done { .. } if self.merge_wait.is_some() => "waiting".to_owned(),
             CardState::Done { craft, .. } => with_craft("done", craft.as_ref()),
         }
     }
@@ -126,6 +128,13 @@ impl Card {
         }
         if let Some(question) = self.question() {
             return format!("Paused on: {}", in_one_line(question));
+        }
+        if let Some(wait) = &self.merge_wait {
+            return format!(
+                "Needs a person to merge it: {} ({})",
+                one_line(wait.why.as_str()),
+                wait.pull_request
+            );
         }
         if let Some(question) = &self.to_explain {
             return format!("To explain first: {}", in_one_line(question));
@@ -173,6 +182,12 @@ impl Card {
                 Some(started) => format!("started {} ago", age_label(now, started)),
                 None => format!("renewed {} ago", age_label(now, *renewed_at)),
             },
+            CardState::Done { at, .. } if self.merge_wait.is_some() => {
+                format!(
+                    "waits for a person to merge it, done {} ago",
+                    age_label(now, *at)
+                )
+            }
             CardState::Done { at, verdict, .. } => {
                 let how = match verdict {
                     _ if self.merged_and_verifying().is_some() => "merged",
@@ -208,7 +223,7 @@ pub enum ColumnKind {
 impl ColumnKind {
     pub fn heading(self) -> &'static str {
         match self {
-            ColumnKind::WaitingForAnswer => "Waiting on a design decision",
+            ColumnKind::WaitingForAnswer => "Waiting for a person",
             ColumnKind::InProgress => "In progress",
             ColumnKind::Open => "Open",
             ColumnKind::DoneRecently => "Done in the last day",
@@ -263,16 +278,12 @@ impl BoardView {
                 CardState::Claimed { .. } => in_progress.push(card),
                 CardState::Open => open.push(card),
                 CardState::Waiting(_) => waiting.push(card),
+                CardState::Done { .. } if card.merge_wait.is_some() => waiting.push(card),
                 CardState::Done { at, .. } if now.since(*at) < RECENT => done.push(card),
                 CardState::Done { .. } => {}
             }
         }
-        waiting.sort_by_key(|card| {
-            (
-                !card.priority,
-                card.question().map(|question| question.opening.at),
-            )
-        });
+        waiting.sort_by_key(|card| (!card.priority, waiting_since(card)));
         in_progress.sort_by(|a, b| {
             b.priority
                 .cmp(&a.priority)
@@ -328,6 +339,14 @@ impl BoardView {
     }
 }
 
+fn waiting_since(card: &Card) -> UnixMillis {
+    match &card.state {
+        CardState::Waiting(question) => question.opening.at,
+        CardState::Done { at, .. } => *at,
+        CardState::Open | CardState::Claimed { .. } => UnixMillis::new(0),
+    }
+}
+
 fn done_at(card: &Card) -> UnixMillis {
     match &card.state {
         CardState::Done { at, .. } => *at,
@@ -361,6 +380,7 @@ mod tests {
         Card {
             given_up: Vec::new(),
             after_merge: None,
+            merge_wait: None,
             name: ItemName::parse(name).unwrap(),
             title: Title::parse("Rotate plume tokens daily").unwrap(),
             kind: ItemKind::Work,
@@ -575,13 +595,49 @@ mod tests {
         let now = UnixMillis::new(3 * HOUR);
         let view = BoardView::arrange(now, vec![asked("a", 2 * HOUR), asked("b", HOUR)]);
         let waiting = &view.waiting.cards;
-        assert_eq!(view.waiting.kind.heading(), "Waiting on a design decision");
+        assert_eq!(view.waiting.kind.heading(), "Waiting for a person");
         assert_eq!(view.card_count(), 2);
         assert_eq!(waiting[0].name.as_str(), "b");
         assert_eq!(waiting[0].subtitle(), "Paused on: Hello or hi?");
         assert_eq!(waiting[0].when(now), "waits for your answer, asked 2 h ago");
         assert_eq!(waiting[0].holder(), None);
         assert_eq!(waiting[0].hands(), "waiting");
+    }
+
+    #[test]
+    fn work_that_waits_for_a_person_to_merge_it_stands_apart_with_why_and_its_link() {
+        let now = UnixMillis::new(100 * HOUR);
+        let done = CardState::Done {
+            plume: tawny(),
+            at: UnixMillis::new(HOUR),
+            verdict: Some(Verdict::Pass),
+            craft: None,
+        };
+        let unmerged = Card {
+            merge_wait: Some(plumage_kernel::MergeWait {
+                why: Line::parse("it changes guarded files: Cargo.toml").unwrap(),
+                pull_request: Line::parse("https://forge.test/pull/7").unwrap(),
+            }),
+            ..card("a", 0, done.clone())
+        };
+        let view = BoardView::arrange(
+            now,
+            vec![unmerged.clone(), card("b", 0, done), asked("c", 2 * HOUR)],
+        );
+
+        assert_eq!(view.card_count(), 2);
+        assert_eq!(view.waiting.cards[0], unmerged);
+        assert_eq!(unmerged.hands(), "waiting");
+        assert_eq!(
+            unmerged.subtitle(),
+            "Needs a person to merge it: it changes guarded files: Cargo.toml \
+             (https://forge.test/pull/7)"
+        );
+        assert_eq!(
+            unmerged.when(now),
+            "waits for a person to merge it, done 4 d ago"
+        );
+        assert_eq!(view.waiting.cards[1].name.as_str(), "c");
     }
 
     #[test]

@@ -22,7 +22,7 @@ mod watching;
 
 pub use control::{
     Doing, PlumeStatus, REMOTE_CUT_OFF, Removed, RoostControl, RoostControlError, RoostStatus,
-    chat_notice,
+    chat_notice, plumes_words,
 };
 pub use identity::{ChosenIdentity, GitIdentity, IdentityError, IdentitySource, NO_IDENTITY};
 pub use keeper::Keeper;

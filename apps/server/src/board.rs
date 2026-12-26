@@ -5,9 +5,9 @@ use plumage_backend_app::{
     ActOnClaim, AddItem, AllowItem, AnswerQuestion, AskQuestion, AssignItem, ChatStore,
     ClaimAction, ClaimItem, Clock, DeleteItems, EditItem, GetItem, ItemStore, ListBoard,
     ListPlumeCosts, ListPlumes, ListPrices, ListQuestions, NewItem, OfferAgain, OpenRework,
-    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportStatus, ReportUsage,
-    RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem, SuggestItem,
-    Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
+    PresenceStore, ReadLinkedIssues, ReportChecks, ReportDesignUsage, ReportMerge, ReportStatus,
+    ReportUsage, RequestContext, SaveProgress, SetPrice, SplitItem, Submission, SubmitItem,
+    SuggestItem, Tracker, UsageStore, VerifyAgain, WithdrawItem, WithdrawQuestion,
 };
 use plumage_backend_domain::{
     Asking, Assignee, CheckRuns, ClaimLimits, DefaultChecks, Item, ProgressNote, Task,
@@ -891,6 +891,29 @@ where
         Ok(Response::new(pb::VerifyAgainResponse {
             verification: verification.to_string(),
         }))
+    }
+
+    async fn report_merge(
+        &self,
+        request: Request<pb::ReportMergeRequest>,
+    ) -> Result<Response<pb::ReportMergeResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let item = reader.one("item", ItemName::parse(&request.item));
+        let wait = reader.merge_wait(request.wait.as_ref());
+        let Some(item) = item else {
+            return Err(status::invalid(&reader.violations));
+        };
+        if !reader.violations.is_empty() {
+            return Err(status::invalid(&reader.violations));
+        }
+        ReportMerge {
+            store: &*self.store,
+        }
+        .run(&item, wait)
+        .await
+        .map_err(|error| status::report_merge(&error))?;
+        Ok(Response::new(pb::ReportMergeResponse {}))
     }
 
     async fn report_usage(

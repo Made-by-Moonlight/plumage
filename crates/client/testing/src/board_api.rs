@@ -17,8 +17,8 @@ use plumage_client_domain::{
 use plumage_kernel::{
     AnswerText, BrainEntry, BrainField, BrainFreshness, BrainOverlap, CheckCommand, CommitId,
     Decision, EntryDraft, EntryName, Fault, FieldChange, ItemEdit, ItemField, ItemKind, ItemName,
-    Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark, RepoName,
-    Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
+    MergeWait, Opening, PlumeName, PlumePresence, PlumeRole, Prose, Question, QuestionId, Remark,
+    RepoName, Settled, Stage, Step, UnixMillis, Verdict, VerifyAgainReason, Withdrawal, WorkId,
 };
 
 use crate::{FakeClock, InjectedFault};
@@ -167,6 +167,7 @@ impl State {
                     reason,
                     verified: false,
                 }),
+            merge_wait: None,
         };
         let now = self.clock.now();
         self.items.push(ItemDetail {
@@ -1375,6 +1376,26 @@ impl BoardApi for FakeBoardApi {
         match reason {
             VerifyAgainReason::DiffChanged => self.verify_again_now(work, commit, by),
         }
+    }
+
+    async fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> Result<(), BoardApiError> {
+        self.answering().await;
+        let mut state = self.state();
+        state.called("report_merge")?;
+        let item = state
+            .items
+            .iter_mut()
+            .find(|item| &item.card.name == work)
+            .ok_or(BoardApiError::NotFound)?;
+        if wait.is_some() && !matches!(item.card.state, CardState::Done { .. }) {
+            return Err(BoardApiError::NotVerified);
+        }
+        item.card.merge_wait = wait.cloned();
+        Ok(())
     }
 
     async fn report_checks(

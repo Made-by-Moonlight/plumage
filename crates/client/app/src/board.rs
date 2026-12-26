@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use plumage_client_domain::{BoardView, Card, CheckRun, ItemDetail, QuestionsView};
 use plumage_kernel::{
-    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, PlumeName,
-    PlumePresence, Question, QuestionId, Remark, UnixMillis, VerifyAgainReason,
+    AnswerText, CheckCommand, CheckOutput, CommitId, Fault, ItemCost, ItemName, MergeWait,
+    PlumeName, PlumePresence, Question, QuestionId, Remark, UnixMillis, VerifyAgainReason,
 };
 
 use crate::{
@@ -316,6 +316,25 @@ pub enum VerifyAgainError {
     /// The work was verified as often as it may be, so a person looks at it instead.
     #[error("this work was verified again as often as it may be")]
     TooOften,
+    #[error("other plumes kept changing this item; try again")]
+    Contended,
+    #[error("the server rejected {}", .0.join(", "))]
+    InvalidFields(Vec<String>),
+    #[error("could not reach the server")]
+    ServerUnreachable(#[source] Fault),
+    #[error("the server cannot reach its board")]
+    BoardUnavailable,
+    #[error("the server answered in a way this client does not understand")]
+    ServerMisbehaved(#[source] Option<Fault>),
+}
+
+/// Saying whether work waits for a person to merge it failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReportMergeError {
+    #[error("there is no item with this name")]
+    NotFound,
+    #[error("only work that is done can wait to be merged")]
+    NotDoneWork,
     #[error("other plumes kept changing this item; try again")]
     Contended,
     #[error("the server rejected {}", .0.join(", "))]
@@ -1097,6 +1116,19 @@ impl<A: BoardApi> BoardActions<'_, A> {
             .verify_again(work, commit, reason, by)
             .await
             .map_err(not_verified_again)
+    }
+
+    /// Says that verified work waits for a person to merge it, or, with `None`, that its pull
+    /// request is merged or closed. Saying the same again is safe.
+    pub async fn report_merge(
+        &self,
+        work: &ItemName,
+        wait: Option<&MergeWait>,
+    ) -> Result<(), ReportMergeError> {
+        self.api
+            .report_merge(work, wait)
+            .await
+            .map_err(merge_not_reported)
     }
 
     pub async fn report_checks(
@@ -1917,6 +1949,50 @@ fn item_not_split(error: BoardApiError) -> SplitItemError {
         | BoardApiError::NeededBy { .. }
         | BoardApiError::TooLong { .. }
         | BoardApiError::QuestionOpen { .. } => SplitItemError::ServerMisbehaved(None),
+    }
+}
+
+fn merge_not_reported(error: BoardApiError) -> ReportMergeError {
+    match error {
+        BoardApiError::NotFound => ReportMergeError::NotFound,
+        BoardApiError::NotVerified => ReportMergeError::NotDoneWork,
+        BoardApiError::Contended => ReportMergeError::Contended,
+        BoardApiError::InvalidFields(fields) => ReportMergeError::InvalidFields(fields),
+        BoardApiError::Unreachable(fault) => ReportMergeError::ServerUnreachable(fault),
+        BoardApiError::BoardUnavailable => ReportMergeError::BoardUnavailable,
+        BoardApiError::BadResponse(fault) => ReportMergeError::ServerMisbehaved(Some(fault)),
+        BoardApiError::AlreadyExists
+        | BoardApiError::VerifiedTooOften
+        | BoardApiError::UnknownVerifiedItem
+        | BoardApiError::VerifiesAVerification
+        | BoardApiError::MissingOutcome
+        | BoardApiError::UnknownLinkedItem(_)
+        | BoardApiError::ClaimedByOther { .. }
+        | BoardApiError::ItemDone
+        | BoardApiError::NeedsPerson
+        | BoardApiError::MissingVerdict
+        | BoardApiError::VerdictOnWork
+        | BoardApiError::MissingCommit
+        | BoardApiError::WorkNotBuilt
+        | BoardApiError::OtherCommit
+        | BoardApiError::ChecksOnVerification
+        | BoardApiError::NotSubmitted
+        | BoardApiError::ChecksDiffer
+        | BoardApiError::SplitRefused(_)
+        | BoardApiError::NotClaimed
+        | BoardApiError::LeaseExpired
+        | BoardApiError::AwaitsAnswer { .. }
+        | BoardApiError::QuestionNotFound
+        | BoardApiError::AlreadyAnswered { .. }
+        | BoardApiError::QuestionWithdrawn { .. }
+        | BoardApiError::ContextAlreadyWanted { .. }
+        | BoardApiError::Withdrawn { .. }
+        | BoardApiError::NeedsItself
+        | BoardApiError::OutcomeOnVerification
+        | BoardApiError::HasHistory { .. }
+        | BoardApiError::NeededBy { .. }
+        | BoardApiError::TooLong { .. }
+        | BoardApiError::QuestionOpen { .. } => ReportMergeError::ServerMisbehaved(None),
     }
 }
 

@@ -73,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -889407921;
+  int get rustContentHash => -476745952;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -227,6 +227,11 @@ abstract class RustLibApi extends BaseApi {
   });
 
   Future<ServerHere> crateApiBoardClientServerHere({required BoardClient that});
+
+  Future<void> crateApiBoardClientSetPlumeLimit({
+    required BoardClient that,
+    int? limit,
+  });
 
   Future<PriceDto> crateApiBoardClientSetPrice({
     required BoardClient that,
@@ -1413,6 +1418,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiBoardClientSetPlumeLimit({
+    required BoardClient that,
+    int? limit,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerBoardClient(
+            that,
+            serializer,
+          );
+          sse_encode_opt_box_autoadd_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 31,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_limit_failure,
+        ),
+        constMeta: kCrateApiBoardClientSetPlumeLimitConstMeta,
+        argValues: [that, limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiBoardClientSetPlumeLimitConstMeta =>
+      const TaskConstMeta(
+        debugName: "BoardClient_set_plume_limit",
+        argNames: ["that", "limit"],
+      );
+
+  @override
   Future<PriceDto> crateApiBoardClientSetPrice({
     required BoardClient that,
     required PriceInput input,
@@ -1429,7 +1472,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1463,7 +1506,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1501,7 +1544,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1538,7 +1581,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 34,
+              funcId: 35,
               port: port_,
             );
           },
@@ -1579,7 +1622,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 35,
+            funcId: 36,
             port: port_,
           );
         },
@@ -1616,7 +1659,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 36,
+            funcId: 37,
             port: port_,
           );
         },
@@ -1646,7 +1689,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 37,
+            funcId: 38,
             port: port_,
           );
         },
@@ -1673,7 +1716,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 38,
+            funcId: 39,
             port: port_,
           );
         },
@@ -1701,7 +1744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 39,
+            funcId: 40,
             port: port_,
           );
         },
@@ -1728,7 +1771,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 40,
+            funcId: 41,
             port: port_,
           );
         },
@@ -1756,7 +1799,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 41,
+            funcId: 42,
             port: port_,
           );
         },
@@ -1783,7 +1826,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 42,
+            funcId: 43,
             port: port_,
           );
         },
@@ -2144,8 +2187,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2159,10 +2202,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       when: dco_decode_String(arr[9]),
       tags: dco_decode_list_String(arr[10]),
       questionId: dco_decode_opt_String(arr[11]),
-      withdrawn: dco_decode_bool(arr[12]),
-      linkLines: dco_decode_list_String(arr[13]),
-      waitsSummary: dco_decode_opt_String(arr[14]),
-      chain: dco_decode_list_String(arr[15]),
+      mergeWhy: dco_decode_opt_String(arr[12]),
+      mergePullRequest: dco_decode_opt_String(arr[13]),
+      withdrawn: dco_decode_bool(arr[14]),
+      linkLines: dco_decode_list_String(arr[15]),
+      waitsSummary: dco_decode_opt_String(arr[16]),
+      chain: dco_decode_list_String(arr[17]),
     );
   }
 
@@ -2470,6 +2515,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ago: dco_decode_String(arr[2]),
       text: dco_decode_String(arr[3]),
     );
+  }
+
+  @protected
+  LimitFailure dco_decode_limit_failure(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 1)
+      throw Exception('unexpected arr length: expect 1 but see ${arr.length}');
+    return LimitFailure(reason: dco_decode_String(arr[0]));
   }
 
   @protected
@@ -2881,11 +2935,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlumesDto dco_decode_plumes_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return PlumesDto(
       paused: dco_decode_opt_String(arr[0]),
       plumes: dco_decode_list_plume_row_dto(arr[1]),
+      here: dco_decode_bool(arr[2]),
+      limit: dco_decode_opt_box_autoadd_u_32(arr[3]),
     );
   }
 
@@ -3570,6 +3626,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_when = sse_decode_String(deserializer);
     var var_tags = sse_decode_list_String(deserializer);
     var var_questionId = sse_decode_opt_String(deserializer);
+    var var_mergeWhy = sse_decode_opt_String(deserializer);
+    var var_mergePullRequest = sse_decode_opt_String(deserializer);
     var var_withdrawn = sse_decode_bool(deserializer);
     var var_linkLines = sse_decode_list_String(deserializer);
     var var_waitsSummary = sse_decode_opt_String(deserializer);
@@ -3587,6 +3645,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       when: var_when,
       tags: var_tags,
       questionId: var_questionId,
+      mergeWhy: var_mergeWhy,
+      mergePullRequest: var_mergePullRequest,
       withdrawn: var_withdrawn,
       linkLines: var_linkLines,
       waitsSummary: var_waitsSummary,
@@ -3906,6 +3966,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ago: var_ago,
       text: var_text,
     );
+  }
+
+  @protected
+  LimitFailure sse_decode_limit_failure(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_reason = sse_decode_String(deserializer);
+    return LimitFailure(reason: var_reason);
   }
 
   @protected
@@ -4636,7 +4703,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_paused = sse_decode_opt_String(deserializer);
     var var_plumes = sse_decode_list_plume_row_dto(deserializer);
-    return PlumesDto(paused: var_paused, plumes: var_plumes);
+    var var_here = sse_decode_bool(deserializer);
+    var var_limit = sse_decode_opt_box_autoadd_u_32(deserializer);
+    return PlumesDto(
+      paused: var_paused,
+      plumes: var_plumes,
+      here: var_here,
+      limit: var_limit,
+    );
   }
 
   @protected
@@ -5285,6 +5359,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.when, serializer);
     sse_encode_list_String(self.tags, serializer);
     sse_encode_opt_String(self.questionId, serializer);
+    sse_encode_opt_String(self.mergeWhy, serializer);
+    sse_encode_opt_String(self.mergePullRequest, serializer);
     sse_encode_bool(self.withdrawn, serializer);
     sse_encode_list_String(self.linkLines, serializer);
     sse_encode_opt_String(self.waitsSummary, serializer);
@@ -5525,6 +5601,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.isMe, serializer);
     sse_encode_String(self.ago, serializer);
     sse_encode_String(self.text, serializer);
+  }
+
+  @protected
+  void sse_encode_limit_failure(LimitFailure self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.reason, serializer);
   }
 
   @protected
@@ -6171,6 +6253,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_opt_String(self.paused, serializer);
     sse_encode_list_plume_row_dto(self.plumes, serializer);
+    sse_encode_bool(self.here, serializer);
+    sse_encode_opt_box_autoadd_u_32(self.limit, serializer);
   }
 
   @protected
@@ -6600,6 +6684,9 @@ class BoardClientImpl extends RustOpaque implements BoardClient {
 
   Future<ServerHere> serverHere() =>
       RustLib.instance.api.crateApiBoardClientServerHere(that: this);
+
+  Future<void> setPlumeLimit({int? limit}) => RustLib.instance.api
+      .crateApiBoardClientSetPlumeLimit(that: this, limit: limit);
 
   Future<PriceDto> setPrice({required PriceInput input}) => RustLib.instance.api
       .crateApiBoardClientSetPrice(that: this, input: input);
