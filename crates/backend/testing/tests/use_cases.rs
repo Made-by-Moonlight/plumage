@@ -13,7 +13,8 @@ mod board {
         OpenReworkError, RepoWanted, ReportChecks, ReportChecksError, ReportStatus,
         ReportStatusError, RequestContext, RequestContextError, Revision, SaveProgress,
         SaveProgressError, SplitItem, Submission, SubmitItem, SubmitItemError, TakeError,
-        UpdateError, VerifyAgain, VerifyAgainError, WithdrawQuestion, WithdrawQuestionError,
+        UpdateError, VerifyAgain, VerifyAgainError, WithdrawItem, WithdrawQuestion,
+        WithdrawQuestionError,
     };
     use plumage_backend_domain::{
         Asking, Assignee, Brief, CheckRun, CheckRuns, DefaultChecks, Item, ItemChanges, ItemState,
@@ -1303,6 +1304,49 @@ mod board {
         let reasons = rework.progress[0].note.learned.as_ref().unwrap();
         assert_eq!(reasons.as_str(), "Old tokens still work.");
         assert_eq!(world.detail("verify-x").result.unwrap().summary, *reasons);
+    }
+
+    #[test]
+    fn what_needs_work_whose_rework_was_withdrawn_waits_on_it_for_a_person() {
+        let world = World::new();
+        world.add_here("x", Task::Work);
+        world.build("x", "tawny");
+        world.claim("verify-x", "snowy").unwrap();
+        let rework = world
+            .judge("verify-x", "snowy", Verdict::Fail)
+            .unwrap()
+            .unwrap();
+        world
+            .add_new(NewItem {
+                links: Links {
+                    needs: [name("x")].into(),
+                    ..Links::default()
+                },
+                ..new_item("on-x", Task::Work)
+            })
+            .unwrap();
+        let withdraw = WithdrawItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let reason = "Not worth redoing.".parse().unwrap();
+        block_on(withdraw.run(&rework, &plume("kit"), &reason)).unwrap();
+
+        let list = ListBoard {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let board = block_on(list.run()).unwrap();
+        assert_eq!(
+            board.waits_on_withdrawn.get(&name("on-x")),
+            Some(&vec![rework.clone()])
+        );
+        let get = GetItem {
+            store: &world.store,
+            clock: &world.clock,
+        };
+        let view = block_on(get.run(&name("on-x"))).unwrap();
+        assert_eq!(view.waits_on_withdrawn, [rework]);
     }
 
     #[test]

@@ -32,6 +32,7 @@ enum BoardView { columns, decisions }
 
 class _BoardScreenState extends State<BoardScreen> {
   BoardView view = BoardView.columns;
+  bool showWithdrawn = false;
   String? selected;
 
   void select(String name) => setState(() => selected = name);
@@ -94,6 +95,12 @@ class _BoardScreenState extends State<BoardScreen> {
                 BoardToolbar(
                   view: view,
                   chainOf: selected,
+                  withdrawn: shown.columns
+                      .where((column) => column.id == ColumnId.withdrawn)
+                      .fold(0, (count, column) => count + column.cards.length),
+                  showWithdrawn: showWithdrawn,
+                  onShowWithdrawn: (next) =>
+                      setState(() => showWithdrawn = next),
                   onView: (next) => setState(() => view = next),
                   onClear: clear,
                 ),
@@ -126,6 +133,7 @@ class _BoardScreenState extends State<BoardScreen> {
                   Expanded(
                     child: BoardColumns(
                       board: shown,
+                      showWithdrawn: showWithdrawn,
                       chain: marked,
                       selected: selected,
                       onSelect: select,
@@ -148,12 +156,18 @@ class BoardToolbar extends StatelessWidget {
     super.key,
     required this.view,
     required this.chainOf,
+    required this.withdrawn,
+    required this.showWithdrawn,
+    required this.onShowWithdrawn,
     required this.onView,
     required this.onClear,
   });
 
   final BoardView view;
   final String? chainOf;
+  final int withdrawn;
+  final bool showWithdrawn;
+  final ValueChanged<bool> onShowWithdrawn;
   final ValueChanged<BoardView> onView;
   final VoidCallback onClear;
 
@@ -178,6 +192,12 @@ class BoardToolbar extends StatelessWidget {
           showSelectedIcon: false,
           onSelectionChanged: (chosen) => onView(chosen.first),
         ),
+        if (view == BoardView.columns)
+          FilterChip(
+            label: Text('Withdrawn ($withdrawn)'),
+            selected: showWithdrawn,
+            onSelected: onShowWithdrawn,
+          ),
         if (name != null) ...[
           Text(
             'Chain of $name',
@@ -444,6 +464,7 @@ class BoardColumns extends StatelessWidget {
   const BoardColumns({
     super.key,
     required this.board,
+    required this.showWithdrawn,
     required this.chain,
     required this.selected,
     required this.onSelect,
@@ -451,6 +472,7 @@ class BoardColumns extends StatelessWidget {
   });
 
   final BoardDto board;
+  final bool showWithdrawn;
   final Set<String>? chain;
   final String? selected;
   final ValueChanged<String> onSelect;
@@ -458,10 +480,14 @@ class BoardColumns extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final shown = [
+      for (final column in board.columns)
+        if (showWithdrawn || column.id != ColumnId.withdrawn) column,
+    ];
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final (index, column) in board.columns.indexed) ...[
+        for (final (index, column) in shown.indexed) ...[
           if (index > 0) const SizedBox(width: 16),
           Expanded(
             child: BoardColumn(

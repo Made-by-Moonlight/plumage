@@ -425,7 +425,7 @@ class ColumnDto {
           cards == other.cards;
 }
 
-enum ColumnId { waiting, inProgress, open, doneRecently }
+enum ColumnId { waiting, inProgress, open, doneRecently, withdrawn }
 
 class CurateFailure implements FrbException {
   final String reason;

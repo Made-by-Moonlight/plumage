@@ -96,13 +96,6 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
             Some(id) => self.decision(id, name).await?,
             None => None,
         };
-        let mut waits_on_withdrawn = Vec::new();
-        for need in &detail.item.links.needs {
-            let found = self.store.get(need).await.map_err(unavailable)?;
-            if found.is_some_and(|stored| stored.item.withdrawn.is_some()) {
-                waits_on_withdrawn.push(need.clone());
-            }
-        }
         let own = match (&detail.item.brief.repo, &detail.item.task) {
             (Some(repo), _) => Some(repo.clone()),
             (None, Task::Work) => None,
@@ -131,6 +124,16 @@ impl<S: ItemStore + UsageStore + ChatStore, C: Clock> GetItem<'_, S, C> {
         let listed = self.store.list().await.map_err(unavailable)?;
         let backlog = Backlog::new(listed.iter().map(|stored| &stored.item), now);
         let verified = backlog.has_passed_verification(&detail.item.name);
+        let mut waits_on_withdrawn: Vec<ItemName> = detail
+            .item
+            .links
+            .needs
+            .iter()
+            .flat_map(|need| backlog.withdrawn_behind(need))
+            .cloned()
+            .collect();
+        waits_on_withdrawn.sort();
+        waits_on_withdrawn.dedup();
         let skipping = backlog.as_skipping(&detail.item);
         let costs = self.costs(name, &backlog, &listed).await?;
         let family = backlog.with_what_followed(name);
