@@ -53,7 +53,7 @@ fn open_text(open: &OpenWork, now: UnixMillis, more: bool) -> String {
         open.work.id.as_str(),
         open.work.label.as_str()
     );
-    if let Some(asked) = &open.asked {
+    for asked in &open.asked {
         text.push_str(&asked_text(asked, now, more));
     }
     text
@@ -362,19 +362,22 @@ mod tests {
     use crate::questions::tests::question;
 
     fn work(id: &str, label: &str, waiting: bool) -> OpenWork {
-        let asked = waiting.then(|| AskedQuestion {
-            question: question("token-rotation", 1),
-            title: Title::parse("Rotate tokens").unwrap(),
-            outcome: None,
-            explainer: None,
-        });
+        let asked: Vec<AskedQuestion> = waiting
+            .then(|| AskedQuestion {
+                question: question("token-rotation", 1),
+                title: Title::parse("Rotate tokens").unwrap(),
+                outcome: None,
+                explainer: None,
+            })
+            .into_iter()
+            .collect();
         OpenWork {
             work: Work {
                 id: id.parse().unwrap(),
                 project: "plumage".parse().unwrap(),
                 label: Title::parse(label).unwrap(),
                 state: WorkState::Open,
-                waiting: asked.as_ref().map(|asked| asked.question.id.clone()),
+                waiting: asked.first().map(|asked| asked.question.id.clone()),
                 archived: false,
                 awaited: None,
             },

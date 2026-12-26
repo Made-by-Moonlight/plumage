@@ -80,7 +80,7 @@ fn message(message: &ChatMessage) -> pb::ChatMessage {
 fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
-        asked: open.asked.as_ref().map(wire::asked),
+        questions: open.asked.iter().map(wire::asked).collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(message),
         designer: wire::text(open.designer.as_ref()),

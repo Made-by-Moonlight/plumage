@@ -215,7 +215,7 @@ mod project_chat {
         let whole = block_on(read.run(&id, None, false)).unwrap();
         assert_eq!(whole.open.len(), 1);
         assert_eq!(whole.open[0].work.id, work_id("store"));
-        assert_eq!(whole.open[0].asked, None);
+        assert_eq!(whole.open[0].asked.len(), 0);
         assert_eq!(whole.messages.len(), 3);
 
         let done = block_on(read.run(&id, Some(&work_id("tui")), false)).unwrap();

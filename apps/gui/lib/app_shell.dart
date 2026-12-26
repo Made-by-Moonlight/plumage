@@ -78,6 +78,7 @@ class _AppShellState extends State<AppShell> {
   String? focusedArea;
   Set<String>? seenQuestions;
   List<QuestionDto> arrived = [];
+  String? openedQuestion;
   String? restartWords;
   Timer? updatesTimer;
 
@@ -87,6 +88,10 @@ class _AppShellState extends State<AppShell> {
     noticeArrivals();
     if (widget.opensOnQuestions) {
       section = Section.design;
+      openedQuestion = switch (widget.questions) {
+        final questions? => awaitingPerson(questions).firstOrNull?.id,
+        null => null,
+      };
     }
     if (widget.updatesDesk != null) {
       unawaited(lookForRestart());
@@ -143,16 +148,19 @@ class _AppShellState extends State<AppShell> {
 
   void discuss(String tag) => setState(() {
     section = Section.design;
+    openedQuestion = null;
     arrived = [];
   });
 
   void openQuestion(String id) => setState(() {
     section = Section.design;
+    openedQuestion = id;
     arrived = [];
   });
 
   void openDesign(String id) => setState(() {
     section = Section.design;
+    openedQuestion = null;
     arrived = [];
   });
 
@@ -174,6 +182,10 @@ class _AppShellState extends State<AppShell> {
               section = chosen;
               showsPlumes = false;
               if (chosen == Section.design) {
+                openedQuestion = switch (widget.questions) {
+                  final questions? => awaitingPerson(questions).firstOrNull?.id,
+                  null => null,
+                };
                 arrived = [];
               }
             }),
@@ -227,6 +239,7 @@ class _AppShellState extends State<AppShell> {
                       revision: widget.revision,
                       failure: widget.designFailure,
                       refresh: widget.projectRefresh,
+                      question: openedQuestion,
                     ),
                     Section.settings =>
                       showsPlumes

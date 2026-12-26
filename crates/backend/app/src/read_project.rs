@@ -1,20 +1,20 @@
-use std::collections::BTreeMap;
-
-use plumage_backend_domain::{Item, writing_designer};
+use plumage_backend_domain::writing_designer;
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId,
-    WorkIdeas, WorkState,
+    ChatMessage, Fault, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId, WorkIdeas,
+    WorkState,
 };
 
-use crate::list_questions::asked_about;
+use crate::waiting_questions::Placed;
 use crate::{AskedQuestion, ChatStore, Clock, ItemStore, ItemStoreError};
 
-/// A piece of work that is open, or archived when archived work was asked for, with the question of a plume that waits on a person for it.
+/// A piece of work that is open, or archived when archived work was asked for, with the questions
+/// of plumes that wait on a person for it, oldest first: the ones about the items it sent, the one
+/// it waits on, and for the work for other questions those about items no other work sent.
 /// Its chat is a thread: the first message starts it and every later one is a reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenWork {
     pub work: Work,
-    pub asked: Option<AskedQuestion>,
+    pub asked: Vec<AskedQuestion>,
     /// The messages of the thread after the one that started it.
     pub replies: u32,
     /// The last of the replies; not set while there are none.
@@ -63,6 +63,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
         archived: bool,
     ) -> Result<ProjectView, ReadProjectError> {
         let now = self.clock.now();
+        let placed = Placed::find(self.store, now).await.map_err(unavailable)?;
         let projects = ChatStore::projects(self.store).await.map_err(unavailable)?;
         let Some(found) = projects.into_iter().find(|found| &found.id == project) else {
             return Err(ReadProjectError::UnknownProject);
@@ -105,7 +106,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
                 }
             })
             .collect();
-        let open = open_work(self.store, project, all_work, now, archived).await?;
+        let open = open_work(self.store, project, all_work, &placed, now, archived).await?;
         Ok(ProjectView {
             now,
             project: found,
@@ -126,31 +127,27 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
     store: &S,
     project: &ProjectId,
     all_work: Vec<Work>,
+    placed: &Placed,
     now: UnixMillis,
     archived: bool,
 ) -> Result<Vec<OpenWork>, ReadProjectError> {
-    let listed = store.list().await.map_err(unavailable)?;
-    let items: BTreeMap<&ItemName, &Item> = listed
-        .iter()
-        .map(|stored| (&stored.item.name, &stored.item))
-        .collect();
     let mut open = Vec::new();
-    for work in all_work.into_iter().filter(|work| {
-        if work.archived {
-            archived
-        } else {
-            work.state == WorkState::Open
-        }
-    }) {
-        let mut asked = None;
-        if let Some(id) = &work.waiting {
-            let question = store.question(id).await.map_err(unavailable)?;
-            asked = question.and_then(|question| asked_about(question, &items, now));
-        }
+    for work in all_work {
+        let asked = placed.in_work(project, &work.id).to_vec();
         let thread = store
             .chat_messages(project, Some(&work.id))
             .await
             .map_err(unavailable)?;
+        let shown = if work.id.is_other_questions() {
+            !asked.is_empty() || !thread.is_empty()
+        } else if work.archived {
+            archived
+        } else {
+            work.state == WorkState::Open
+        };
+        if !shown {
+            continue;
+        }
         let replies = thread.len().saturating_sub(1);
         let latest_reply = thread.last().filter(|_| replies > 0).cloned();
         let designer = writing_designer(&work, now).cloned();

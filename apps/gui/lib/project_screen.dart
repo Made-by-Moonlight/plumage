@@ -79,9 +79,11 @@ class ProjectScreen extends StatefulWidget {
     required this.revision,
     required this.failure,
     this.refresh,
+    this.question,
   });
 
   final Duration? refresh;
+  final String? question;
   final ProjectDesk desk;
   final int revision;
   final BoardFailure? failure;
@@ -112,6 +114,7 @@ WorkDto? threadOf(ProjectDto chat, String id) {
     id: id,
     label: id,
     archived: false,
+    waiting: const [],
     replies: said.length - 1,
     latestReply: said.length > 1
         ? LatestReplyDto(
@@ -144,10 +147,13 @@ class _ProjectScreenState extends State<ProjectScreen> {
   bool isBusy = false;
   ProjectFailure? refused;
   Timer? polling;
+  String? seeking;
+  String? focusedQuestion;
 
   @override
   void initState() {
     super.initState();
+    seeking = widget.question;
     unawaited(refresh());
     final every = widget.refresh;
     if (every != null) {
@@ -251,6 +257,11 @@ class _ProjectScreenState extends State<ProjectScreen> {
     setState(() {
       projects = all;
       refused = listed.failure;
+      final target = seeking;
+      seeking = null;
+      if (target != null) {
+        gotoQuestion(all, target);
+      }
     });
     final current = shown;
     if (current == null) {
@@ -271,6 +282,21 @@ class _ProjectScreenState extends State<ProjectScreen> {
         }
         noteSeen(read.project);
       });
+    }
+  }
+
+  void gotoQuestion(List<ProjectSummaryDto> all, String question) {
+    for (final project in all) {
+      for (final work in project.open) {
+        if (work.waiting.any((waiting) => waiting.questionId == question)) {
+          projectId = project.id;
+          thread = work.id;
+          openedAs = work.id;
+          focusedQuestion = question;
+          isStarting = false;
+          return;
+        }
+      }
     }
   }
 
@@ -638,6 +664,7 @@ class _ProjectScreenState extends State<ProjectScreen> {
         onDiscardProposal: (proposal) =>
             unawaited(discardProposal(current, proposal)),
         onWork: (work) => unawaited(reply(work)),
+        focused: focusedQuestion,
       );
 
   @override
@@ -807,7 +834,7 @@ class ProjectsList extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (work.waiting != null)
+                      if (work.waiting.isNotEmpty)
                         Semantics(
                           label: 'A question waits',
                           child: Container(
@@ -997,8 +1024,9 @@ class ChatPane extends StatelessWidget {
           ),
         if (current != null)
           for (final work in current.open)
-            if (work.waiting != null && !work.archived && work.id != openThread)
-              AskLine(work: work),
+            if (!work.archived && work.id != openThread)
+              for (final waiting in work.waiting)
+                AskLine(work: work, waiting: waiting),
         if (refused case final problem?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -1042,7 +1070,7 @@ class Threads extends StatelessWidget {
   WorkDto? workOf(String id) => threadOf(chat, id);
 
   bool needsYou(WorkDto? work, String id) =>
-      work?.waiting != null ||
+      (work?.waiting.isNotEmpty ?? false) ||
       chat.messages.any(
         (message) => message.work == id && message.proposals.isNotEmpty,
       );
@@ -1210,7 +1238,7 @@ class ThreadCard extends StatelessWidget {
                     ),
                   if (needsYou)
                     Text(
-                      work?.waiting != null
+                      (work?.waiting.isNotEmpty ?? false)
                           ? 'Question waits for you'
                           : 'Proposal waits for you',
                       key: Key('thread-attention-$id'),
@@ -1286,10 +1314,12 @@ class ThreadPane extends StatelessWidget {
     required this.onAcceptProposal,
     required this.onDiscardProposal,
     required this.onWork,
+    required this.focused,
   });
 
   final ProjectDto chat;
   final WorkDto work;
+  final String? focused;
   final bool isBusy;
   final TextEditingController typed;
   final ProjectFailure? refused;
@@ -1362,6 +1392,8 @@ class ThreadPane extends StatelessWidget {
         Expanded(
           child: Messages(
             chat: thread,
+            waiting: work.waiting,
+            focused: focused,
             onWork: onWork,
             isBusy: isBusy,
             onAcceptProposal: onAcceptProposal,
@@ -1384,7 +1416,6 @@ class ThreadPane extends StatelessWidget {
               colors: colors,
             ),
           ),
-        if (work.waiting != null && !work.archived) AskLine(work: work),
         if (refused case final problem?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
@@ -1402,6 +1433,8 @@ class ThreadPane extends StatelessWidget {
           enabled: !work.archived,
           hint: work.archived
               ? 'Archived work: bring it back to write in it'
+              : work.waiting.isNotEmpty
+              ? 'Reply to answer the question'
               : 'Reply in ${work.label}',
           onSend: onSend,
         ),
@@ -1414,6 +1447,8 @@ class Messages extends StatelessWidget {
   const Messages({
     super.key,
     required this.chat,
+    required this.waiting,
+    required this.focused,
     required this.onWork,
     required this.isBusy,
     required this.onAcceptProposal,
@@ -1421,6 +1456,8 @@ class Messages extends StatelessWidget {
   });
 
   final ProjectDto chat;
+  final List<WaitingDto> waiting;
+  final String? focused;
   final void Function(String work) onWork;
   final bool isBusy;
   final void Function(String proposal) onAcceptProposal;
@@ -1447,7 +1484,7 @@ class Messages extends StatelessWidget {
     return NoticeAbove(
       notice: chat.notice,
       child: NewestInView(
-        count: chat.messages.length,
+        count: chat.messages.length + waiting.length,
         builder: (controller) => ListView(
           controller: controller,
           padding: const EdgeInsets.all(20),
@@ -1521,6 +1558,11 @@ class Messages extends StatelessWidget {
               for (final sent in message.sent)
                 SentLine(sent: sent, label: labelOf(sent.work), onWork: onWork),
             ],
+            for (final question in waiting)
+              QuestionMessage(
+                question: question,
+                isFocused: question.questionId == focused,
+              ),
           ],
         ),
       ),
@@ -1718,9 +1760,10 @@ class ArchiveWarning extends StatelessWidget {
 }
 
 class AskLine extends StatefulWidget {
-  const AskLine({super.key, required this.work});
+  const AskLine({super.key, required this.work, required this.waiting});
 
   final WorkDto work;
+  final WaitingDto waiting;
 
   @override
   State<AskLine> createState() => _AskLineState();
@@ -1733,13 +1776,10 @@ class _AskLineState extends State<AskLine> {
   Widget build(BuildContext context) {
     final colors = PlumageTheme.of(context);
     final work = widget.work;
-    final waiting = work.waiting;
-    if (waiting == null) {
-      return const SizedBox.shrink();
-    }
-    final statement = waiting.statement;
+    final id = widget.waiting.questionId;
+    final statement = widget.waiting.statement;
     return Container(
-      key: Key('ask-${work.id}'),
+      key: Key('ask-$id'),
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
       padding: const EdgeInsets.only(left: 14),
       decoration: BoxDecoration(
@@ -1767,29 +1807,94 @@ class _AskLineState extends State<AskLine> {
                 ),
               ),
               TextButton(
-                key: Key('ask-more-${work.id}'),
+                key: Key('ask-more-$id'),
                 onPressed: () => setState(() => isUnfolded = !isUnfolded),
                 child: Text(isUnfolded ? 'Less' : 'More'),
               ),
             ],
           ),
-          if (isUnfolded) ...[
-            Text(
-              statement.whyItMatters,
-              style: TextStyle(color: colors.text2, fontSize: 13),
-            ),
-            if (statement.facts.isNotEmpty)
-              Text(
-                statement.facts,
-                style: TextStyle(color: colors.text2, fontSize: 13),
-              ),
-            for (final choice in statement.choices)
-              Text(
-                '${choice.text} → ${choice.leadsTo}',
-                style: TextStyle(color: colors.text2, fontSize: 13),
-              ),
-          ],
+          if (isUnfolded) StatementDetails(statement: statement),
         ],
+      ),
+    );
+  }
+}
+
+class StatementDetails extends StatelessWidget {
+  const StatementDetails({super.key, required this.statement});
+
+  final StatementDto statement;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    final style = TextStyle(color: colors.text2, fontSize: 13);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(statement.whyItMatters, style: style),
+        if (statement.facts.isNotEmpty) Text(statement.facts, style: style),
+        for (final choice in statement.choices)
+          Text('${choice.text} → ${choice.leadsTo}', style: style),
+      ],
+    );
+  }
+}
+
+class QuestionMessage extends StatelessWidget {
+  const QuestionMessage({
+    super.key,
+    required this.question,
+    required this.isFocused,
+  });
+
+  final WaitingDto question;
+  final bool isFocused;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = PlumageTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Container(
+            key: Key('question-${question.questionId}'),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: isFocused ? colors.accent : colors.attention,
+                width: isFocused ? 2 : 1,
+              ),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${question.itemTitle} · waits for your answer',
+                  style: TextStyle(
+                    color: colors.textMuted,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  question.statement.question,
+                  style: TextStyle(
+                    color: colors.text,
+                    fontSize: 15,
+                    height: 1.5,
+                  ),
+                ),
+                StatementDetails(statement: question.statement),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

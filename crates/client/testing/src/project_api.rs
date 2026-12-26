@@ -139,7 +139,7 @@ impl State {
                 let replies = thread.len().saturating_sub(1);
                 OpenWork {
                     work: work.clone(),
-                    asked: None,
+                    asked: Vec::new(),
                     replies: u32::try_from(replies).unwrap_or(u32::MAX),
                     latest_reply: thread.last().filter(|_| replies > 0).copied().cloned(),
                     designer: work

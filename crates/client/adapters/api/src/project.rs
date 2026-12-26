@@ -114,7 +114,11 @@ fn message(sent: &pb::ChatMessage) -> Result<ChatMessage, WireError> {
 fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     Ok(OpenWork {
         work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
-        asked: sent.asked.as_ref().map(wire::asked).transpose()?,
+        asked: sent
+            .questions
+            .iter()
+            .map(wire::asked)
+            .collect::<Result<_, _>>()?,
         replies: sent.replies,
         latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
         designer: given(&sent.designer, |raw| plume("designer", raw))?,

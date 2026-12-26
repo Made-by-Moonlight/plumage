@@ -53,7 +53,7 @@ pub struct WorkDto {
     pub id: String,
     pub label: String,
     pub archived: bool,
-    pub waiting: Option<WaitingDto>,
+    pub waiting: Vec<WaitingDto>,
     pub replies: u32,
     pub latest_reply: Option<LatestReplyDto>,
     pub designer: Option<String>,
@@ -68,6 +68,7 @@ pub struct LatestReplyDto {
 
 pub struct WaitingDto {
     pub question_id: String,
+    pub item_title: String,
     pub statement: StatementDto,
 }
 
@@ -120,10 +121,15 @@ fn work_dto(open: &OpenWork, now: UnixMillis) -> WorkDto {
         id: open.work.id.to_string(),
         label: open.work.label.as_str().to_owned(),
         archived: open.work.archived,
-        waiting: open.asked.as_ref().map(|asked| WaitingDto {
-            question_id: asked.question.id.to_string(),
-            statement: statement_dto(asked.question.statement()),
-        }),
+        waiting: open
+            .asked
+            .iter()
+            .map(|asked| WaitingDto {
+                question_id: asked.question.id.to_string(),
+                item_title: asked.title.as_str().to_owned(),
+                statement: statement_dto(asked.question.statement()),
+            })
+            .collect(),
         replies: open.replies,
         latest_reply: open.latest_reply.as_ref().map(|reply| LatestReplyDto {
             by: reply.by.to_string(),

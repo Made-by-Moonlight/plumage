@@ -91,14 +91,16 @@ message ChatMessage {
 
 message OpenWork {
   Work work = 1;
-  // Not set unless a plume waits on a person for this work.
-  plumage.board.v1.AskedQuestion asked = 2;
+  reserved 2;
+  reserved "asked";
   // Messages of the thread after the one that started it.
   uint32 replies = 3;
   // The last of the replies. Not set while there are none.
   ChatMessage latest_reply = 4;
   // The designer holding this work to write a reply now. Empty if none does.
   string designer = 5;
+  // The questions of plumes that wait on a person for this work, oldest first.
+  repeated plumage.board.v1.AskedQuestion questions = 6;
 }
 
 message ReadProjectRequest {

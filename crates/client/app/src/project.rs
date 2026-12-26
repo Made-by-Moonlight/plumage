@@ -12,7 +12,7 @@ use plumage_kernel::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenWork {
     pub work: Work,
-    pub asked: Option<AskedQuestion>,
+    pub asked: Vec<AskedQuestion>,
     /// The messages of the thread after the one that started it.
     pub replies: u32,
     /// The last of the replies; not set while there are none.
