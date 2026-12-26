@@ -2144,8 +2144,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   CardDto dco_decode_card_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 16)
-      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
+    if (arr.length != 18)
+      throw Exception('unexpected arr length: expect 18 but see ${arr.length}');
     return CardDto(
       name: dco_decode_String(arr[0]),
       title: dco_decode_String(arr[1]),
@@ -2159,10 +2159,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       when: dco_decode_String(arr[9]),
       tags: dco_decode_list_String(arr[10]),
       questionId: dco_decode_opt_String(arr[11]),
-      withdrawn: dco_decode_bool(arr[12]),
-      linkLines: dco_decode_list_String(arr[13]),
-      waitsSummary: dco_decode_opt_String(arr[14]),
-      chain: dco_decode_list_String(arr[15]),
+      mergeWhy: dco_decode_opt_String(arr[12]),
+      mergePullRequest: dco_decode_opt_String(arr[13]),
+      withdrawn: dco_decode_bool(arr[14]),
+      linkLines: dco_decode_list_String(arr[15]),
+      waitsSummary: dco_decode_opt_String(arr[16]),
+      chain: dco_decode_list_String(arr[17]),
     );
   }
 
@@ -3569,6 +3571,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_when = sse_decode_String(deserializer);
     var var_tags = sse_decode_list_String(deserializer);
     var var_questionId = sse_decode_opt_String(deserializer);
+    var var_mergeWhy = sse_decode_opt_String(deserializer);
+    var var_mergePullRequest = sse_decode_opt_String(deserializer);
     var var_withdrawn = sse_decode_bool(deserializer);
     var var_linkLines = sse_decode_list_String(deserializer);
     var var_waitsSummary = sse_decode_opt_String(deserializer);
@@ -3586,6 +3590,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       when: var_when,
       tags: var_tags,
       questionId: var_questionId,
+      mergeWhy: var_mergeWhy,
+      mergePullRequest: var_mergePullRequest,
       withdrawn: var_withdrawn,
       linkLines: var_linkLines,
       waitsSummary: var_waitsSummary,
@@ -5278,6 +5284,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.when, serializer);
     sse_encode_list_String(self.tags, serializer);
     sse_encode_opt_String(self.questionId, serializer);
+    sse_encode_opt_String(self.mergeWhy, serializer);
+    sse_encode_opt_String(self.mergePullRequest, serializer);
     sse_encode_bool(self.withdrawn, serializer);
     sse_encode_list_String(self.linkLines, serializer);
     sse_encode_opt_String(self.waitsSummary, serializer);
