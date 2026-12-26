@@ -53,6 +53,26 @@ pub struct Known<P> {
     pub set_aside: BTreeMap<String, SetAside>,
 }
 
+/// A plume's place among those taking work. It is given up when this is dropped, whether the plume
+/// found work or not, or was halted on the way.
+pub struct Slot<P> {
+    known: Arc<Mutex<Known<P>>>,
+    plume: PlumeName,
+}
+
+impl<P> Slot<P> {
+    pub fn new(known: Arc<Mutex<Known<P>>>, plume: PlumeName) -> Self {
+        Self { known, plume }
+    }
+}
+
+impl<P> Drop for Slot<P> {
+    fn drop(&mut self) {
+        let mut known = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        known.asking.remove(&self.plume);
+    }
+}
+
 /// The plumes of this machine.
 pub struct Roost<P: RoostPorts> {
     ports: Arc<P>,
@@ -61,10 +81,11 @@ pub struct Roost<P: RoostPorts> {
 }
 
 impl<P: RoostPorts> Known<P> {
-    /// Reserves a place for the plume to take work in, unless as many plumes hold work or are
-    /// taking it as the limit allows, which is returned.
+    /// Notes that the plume is taking work, so a limit set meanwhile counts it. Unless as many
+    /// plumes hold work or are taking it as the limit allows, which is returned.
     pub fn take_slot(&mut self, plume: &PlumeName) -> Result<(), NonZeroU32> {
         let Some(limit) = self.work_limit else {
+            self.asking.insert(plume.clone());
             return Ok(());
         };
         let busy = self
@@ -80,6 +101,19 @@ impl<P: RoostPorts> Known<P> {
         }
         self.asking.insert(plume.clone());
         Ok(())
+    }
+
+    /// Lets plumes that wait for a free place look again, because the plume that held work let go
+    /// of it.
+    pub fn wake_others_waiting_for_place(&self, plume: &PlumeName) {
+        if self.work_limit.is_none() {
+            return;
+        }
+        for (name, ledger) in &self.plumes {
+            if name != plume {
+                ledger.asks.try_again();
+            }
+        }
     }
 
     pub fn cut_off_from(&mut self, remote: RemoteAddress) {
@@ -666,6 +700,7 @@ impl<P: RoostPorts> Roost<P> {
                     | Doing::Checking { .. }
                     | Doing::Paused { .. }
                     | Doing::WaitingForUpdate
+                    | Doing::WaitingForPlace { .. }
                     | Doing::Held { .. }
                     | Doing::Faulty { .. }
                     | Doing::Stopped => None,

@@ -48,6 +48,10 @@ pub enum Doing {
     /// A new release waits to be installed. The plume finished what it held and takes nothing
     /// new until that is done.
     WaitingForUpdate,
+    /// As many plumes hold work as the roost allows, so this one takes none until a place is free.
+    WaitingForPlace {
+        limit: NonZeroU32,
+    },
     /// Something outside the plume is in the way. It tries again by itself.
     Held {
         why: String,
@@ -70,6 +74,14 @@ pub enum Doing {
 pub const REMOTE_CUT_OFF: &str = "GitHub can't be reached, so work is held up and the designer \
      answers from the last copy it has, or from the board alone; unlocking your SSH keys may be \
      needed.";
+
+/// "1 plume" or "3 plumes".
+pub fn plumes_words(count: NonZeroU32) -> String {
+    format!(
+        "{count} {}",
+        if count.get() == 1 { "plume" } else { "plumes" }
+    )
+}
 
 impl Doing {
     /// For a person, in one line.
@@ -100,6 +112,10 @@ impl Doing {
                 )
             }
             Self::WaitingForUpdate => "waiting for an update to be installed".to_owned(),
+            Self::WaitingForPlace { limit } => format!(
+                "waiting for a free place, at most {} at work at once",
+                plumes_words(*limit)
+            ),
             Self::Held { why, until } => {
                 format!("waiting, next try in {}: {why}", age_label(*until, now))
             }
@@ -133,6 +149,7 @@ impl Doing {
             | Self::Answering { .. }
             | Self::AwaitingCheck { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => self.words(now),
         }
@@ -151,6 +168,7 @@ impl Doing {
             | Self::Idle
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Held { .. }
             | Self::Faulty { .. }
             | Self::Removing { .. }
@@ -172,6 +190,7 @@ impl Doing {
             | Self::Checking { .. }
             | Self::Paused { .. }
             | Self::WaitingForUpdate
+            | Self::WaitingForPlace { .. }
             | Self::Removing { waiting: None }
             | Self::Stopped => false,
         }

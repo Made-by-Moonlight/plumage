@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use plumage_client_app::{
     BoardActions, BoardApi, BoardView, Doing, GitIdentity, IdentityError, NO_IDENTITY, PlumeSetup,
     RemoteAddress, Removed, RepoSource, Role, RoostControl, RoostControlError, RoostStatus,
-    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason, total_text,
+    Toolchain, ToolchainError, ToolchainVariable, UnsavedWork, age_label, full_reason,
+    plumes_words, total_text,
 };
 
 use crate::watching::Following;
@@ -361,7 +362,7 @@ async fn set_toolchain(
 
 fn limit_words(limit: Option<NonZeroU32>) -> String {
     match limit {
-        Some(limit) => format!("at most {limit} plumes are at work at once"),
+        Some(limit) => format!("at most {} at work at once", plumes_words(limit)),
         None => "no limit on how many plumes are at work at once".to_owned(),
     }
 }
@@ -376,10 +377,17 @@ async fn set_limit(
         return Ok(limit_words(status.work_limit) + "\n");
     }
     roost.set_work_limit(count).await.map_err(Refused::Roost)?;
-    Ok(format!(
-        "{}; plumes that are at work keep their items, and the others wait for a free place\n",
-        limit_words(count)
-    ))
+    Ok(limit_changed_words(count))
+}
+
+fn limit_changed_words(count: Option<NonZeroU32>) -> String {
+    match count {
+        Some(_) => format!(
+            "{}; plumes that are at work keep their items, and the others wait for a free place\n",
+            limit_words(count)
+        ),
+        None => format!("{}; every plume takes work\n", limit_words(count)),
+    }
 }
 
 async fn act(
@@ -529,10 +537,11 @@ mod tests {
     use plumage_kernel::{ItemCost, ItemKind, ItemName, Micros, RepoName, Title, UnixMillis};
 
     use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
 
     use super::{
-        given_back, identity_text, local_midnight_in, plumes_text, reachable_from_anywhere,
-        removed_text, repos_text,
+        given_back, identity_text, limit_changed_words, limit_words, local_midnight_in,
+        plumes_text, reachable_from_anywhere, removed_text, repos_text,
     };
 
     fn chosen(name: &str, email: &str, source: IdentitySource) -> ChosenIdentity {
@@ -564,6 +573,7 @@ mod tests {
             | Doing::Answering { .. }
             | Doing::Paused { .. }
             | Doing::WaitingForUpdate
+            | Doing::WaitingForPlace { .. }
             | Doing::Stopped => Some("plumage".parse().unwrap()),
         }
     }
@@ -718,6 +728,52 @@ mod tests {
         wren           claude       -                idle, skipping 2 items it gave back
             commits as: nobody yet; `plumage identity` says how to set one
         ");
+    }
+
+    #[test]
+    fn says_the_limit_in_words_that_fit_its_size() {
+        let limit = |count| NonZeroU32::new(count);
+        assert_eq!(limit_words(limit(1)), "at most 1 plume at work at once");
+        assert_eq!(limit_words(limit(3)), "at most 3 plumes at work at once");
+        assert_eq!(
+            limit_words(None),
+            "no limit on how many plumes are at work at once"
+        );
+        assert_eq!(
+            limit_changed_words(limit(2)),
+            "at most 2 plumes at work at once; plumes that are at work keep their items, and the others wait for a free place\n"
+        );
+        assert_eq!(
+            limit_changed_words(None),
+            "no limit on how many plumes are at work at once; every plume takes work\n"
+        );
+    }
+
+    #[test]
+    fn shows_the_limit_with_the_plumes_only_when_there_is_one() {
+        let roost = |work_limit| RoostStatus {
+            paused: None,
+            plumes: Vec::new(),
+            advice: Vec::new(),
+            toolchain: Toolchain::default(),
+            work_limit,
+            identity: None,
+            repos: Vec::new(),
+        };
+        let shown = |work_limit| {
+            plumes_text(
+                &roost(work_limit),
+                &BTreeMap::new(),
+                &[],
+                None,
+                UnixMillis::new(1_000),
+            )
+        };
+        assert!(
+            shown(NonZeroU32::new(1))
+                .contains("at most 1 plume at work at once; change it with `plumage limit`")
+        );
+        assert!(!shown(None).contains("plumage limit"));
     }
 
     #[test]

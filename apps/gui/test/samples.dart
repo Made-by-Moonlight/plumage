@@ -11,6 +11,7 @@ import 'package:plumage_gui/project_screen.dart';
 import 'package:plumage_gui/failures.dart';
 import 'package:plumage_gui/item_sheet.dart';
 import 'package:plumage_gui/main.dart';
+import 'package:plumage_gui/plumes_screen.dart';
 import 'package:plumage_gui/settings_screen.dart';
 import 'package:plumage_gui/updates.dart';
 
@@ -184,6 +185,7 @@ PlumageApp app({
   BoardDesk? boardDesk,
   AtlasDesk? atlasDesk,
   PricesDesk? pricesDesk,
+  PlumeLimitDesk? limitDesk,
   BrainDesk? brainDesk,
   UpdatesDesk? updatesDesk,
   PlumageColors colors = PlumageColors.night,
@@ -211,6 +213,7 @@ PlumageApp app({
     boardDesk: boardDesk ?? FakeBoardDesk(),
     atlasDesk: atlasDesk ?? FakeAtlasDesk(),
     pricesDesk: pricesDesk ?? FakePricesDesk(),
+    limitDesk: limitDesk ?? FakePlumeLimitDesk(),
     brainDesk: brainDesk ?? FakeBrainDesk(),
     updatesDesk: updatesDesk,
     offer: StartOffer(
@@ -1026,6 +1029,19 @@ const boardFocus = FocusDto(
   neighbours: [],
   links: [],
 );
+
+class FakePlumeLimitDesk implements PlumeLimitDesk {
+  FakePlumeLimitDesk({this.failure});
+
+  final LimitFailure? failure;
+  final List<int?> sent = [];
+
+  @override
+  Future<LimitFailure?> setLimit(int? limit) async {
+    sent.add(limit);
+    return failure;
+  }
+}
 
 class FakePricesDesk implements PricesDesk {
   FakePricesDesk({List<PriceDto>? prices, this.failure})

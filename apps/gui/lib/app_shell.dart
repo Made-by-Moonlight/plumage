@@ -34,6 +34,7 @@ class AppShell extends StatefulWidget {
     required this.boardDesk,
     required this.atlasDesk,
     required this.pricesDesk,
+    required this.limitDesk,
     required this.brainDesk,
     required this.offer,
     this.opensOnQuestions = false,
@@ -57,6 +58,7 @@ class AppShell extends StatefulWidget {
   final BoardDesk boardDesk;
   final AtlasDesk atlasDesk;
   final PricesDesk pricesDesk;
+  final PlumeLimitDesk limitDesk;
   final BrainDesk brainDesk;
   final StartOffer offer;
   final bool opensOnQuestions;
@@ -232,6 +234,7 @@ class _AppShellState extends State<AppShell> {
                               plumes: widget.plumes,
                               failure: widget.plumesFailure,
                               offer: widget.offer,
+                              limitDesk: widget.limitDesk,
                             )
                           : SettingsScreen(
                               desk: widget.pricesDesk,

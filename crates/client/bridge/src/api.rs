@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -17,8 +18,8 @@ use plumage_client_app::{
     DecisionGroup, DeleteItemsError, ItemChanges, ItemDetail, LineageGraph, ListPlumesError,
     ListQuestionsError, LoadBoardError, LoadClustersError, LoadFocusError, LoadLineageError,
     LocalServices, Machine, ModelPrice, PlumeActivity, PlumeRow, PlumesActions, PlumesView,
-    PriceChange, QuestionsView, RequestContextError, ServiceState, age_label, date_label,
-    full_reason, price_dollars, span_label, total_text,
+    PriceChange, QuestionsView, RequestContextError, RoostControl as _, ServiceState, age_label,
+    date_label, full_reason, price_dollars, span_label, total_text,
 };
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_client_systemd::SystemdUnits;
@@ -1564,6 +1565,12 @@ pub struct PlumeRowDto {
 pub struct PlumesDto {
     pub paused: Option<String>,
     pub plumes: Vec<PlumeRowDto>,
+    pub here: bool,
+    pub limit: Option<u32>,
+}
+
+pub struct LimitFailure {
+    pub reason: String,
 }
 
 fn plume_row_dto(row: &PlumeRow) -> PlumeRowDto {
@@ -1587,6 +1594,8 @@ fn plumes_dto(view: &PlumesView) -> PlumesDto {
             .paused_since
             .map(|since| format!("Paused since {} ago", age_label(view.now, since))),
         plumes: view.plumes.iter().map(plume_row_dto).collect(),
+        here: view.roost_here,
+        limit: view.work_limit.map(NonZeroU32::get),
     }
 }
 
@@ -1606,6 +1615,33 @@ impl BoardClient {
                 ListPlumesError::ServerMisbehaved(_) => BoardFailure::ServerMisbehaved,
             })?;
         Ok(plumes_dto(&view))
+    }
+}
+
+impl BoardClient {
+    pub fn set_plume_limit(&self, limit: Option<u32>) -> Result<(), LimitFailure> {
+        let Some(roost) = self.roost.as_ref() else {
+            return Err(LimitFailure {
+                reason: "no roost runs on this computer".to_owned(),
+            });
+        };
+        let limit = match limit.map(NonZeroU32::new) {
+            Some(None) => {
+                return Err(LimitFailure {
+                    reason: "at least one plume has to be allowed to work".to_owned(),
+                });
+            }
+            Some(Some(count)) => Some(count),
+            None => None,
+        };
+        runtime()
+            .map_err(|_unstartable| LimitFailure {
+                reason: "the app has no async runtime".to_owned(),
+            })?
+            .block_on(roost.set_work_limit(limit))
+            .map_err(|error| LimitFailure {
+                reason: full_reason(&error),
+            })
     }
 }
 

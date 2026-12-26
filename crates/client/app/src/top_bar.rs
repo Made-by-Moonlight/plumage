@@ -7,7 +7,7 @@ use plumage_kernel::{ItemName, Title, UnixMillis};
 use crate::{
     BoardActions, BoardApi, Clock, Doing, LoadBoardError, LocalServices, Machine, PlumeStatus,
     QuitPlumageError, RoostControl, RoostControlError, RoostStatus, ServiceManager, UpdateWatch,
-    age_label, full_reason,
+    age_label, full_reason, plumes_words,
 };
 
 const LONGEST_LINE: usize = 72;
@@ -591,6 +591,7 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
             | Doing::AwaitingCheck { .. }
             | Doing::Checking { .. }
             | Doing::WaitingForUpdate
+            | Doing::WaitingForPlace { .. }
             | Doing::Held { .. }
             | Doing::Faulty { .. }
             | Doing::Removing { .. }
@@ -609,6 +610,9 @@ fn plume_line(plume: &PlumeStatus, is_paused: bool, now: UnixMillis, seen: &Seen
         Doing::LookingForWork => "Looking for work".to_owned(),
         Doing::Idle => idle_line(&seen.waiting),
         Doing::WaitingForUpdate => "An update is waiting to be installed".to_owned(),
+        Doing::WaitingForPlace { limit } => {
+            format!("Waiting for a free place, {} at most", plumes_words(*limit))
+        }
         Doing::Held { until, .. } => {
             format!("Nothing started, next try in {}", age_label(*until, now))
         }
