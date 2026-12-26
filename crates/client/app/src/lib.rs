@@ -7,6 +7,7 @@ mod board;
 mod brain;
 mod check;
 mod crossing;
+mod folds;
 mod forge;
 mod harness;
 mod machine;
@@ -45,6 +46,7 @@ pub use brain::{
 };
 pub use check::{CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError};
 pub use crossing::{Crossing, crossings};
+pub use folds::{ThreadFolds, ThreadFoldsError};
 pub use forge::{
     CiState, FailedCheck, Forge, MergeError, MergeMethod, OpenPullRequestError, PullRequest,
     ReadCiError,
@@ -87,9 +89,9 @@ pub use roost::{
     AdmitError, Admittance, AgentDoor, ChosenIdentity, Clock, Conversation, DiskPlan, Doing, Duty,
     GitIdentity, Heard, IdentityError, IdentitySource, Keeper, LoadRecordError, Moment,
     NO_IDENTITY, Offered, OfferedFolder, Pace, PlumeRecord, PlumeRecords, PlumeSetup, PlumeStatus,
-    Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts, RoostStatus,
-    SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError, ToolchainVariable,
-    Transcript, shim_folders,
+    REMOTE_CUT_OFF, Removal, Removed, Role, Roost, RoostControl, RoostControlError, RoostPorts,
+    RoostStatus, SHIM_FOLDERS, SaveRecordError, ShimFolder, Tally, Toolchain, ToolchainError,
+    ToolchainVariable, Transcript, Watcher, chat_notice, shim_folders,
 };
 pub use sandbox::{Limit, Sandbox, SandboxError, SandboxPolicy};
 pub use top_bar::{Choice, Entry, Face, Look, Next, Panel, TopBar, Window};
@@ -99,10 +101,10 @@ pub use update::{
     UpdateNotesError, UpdateOutcome, UpdateWatch, Updater, UpdatesView,
 };
 pub use workspace::{
-    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Leftovers,
-    Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared, PublishError,
-    Published, Reach, ReachError, ReadOrder, ReadingOrder, RemoteAddress, ReplayError, ReplayOrder,
-    Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError, ReviewOrder, SaveError, Saved,
-    SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed, UnsavedWork, WorkOrder,
-    Workspaces,
+    Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
+    Leftovers, Mergeability, MergeabilityError, Needed, Opening, Place, PrepareError, Prepared,
+    PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder, RemoteAddress,
+    ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review, ReviewError,
+    ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom, Submitted, Trimmed,
+    UnsavedWork, WorkOrder, Workspaces,
 };

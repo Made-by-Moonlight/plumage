@@ -17,6 +17,8 @@ pub struct OpenWork {
     pub replies: u32,
     /// The last of the replies; not set while there are none.
     pub latest_reply: Option<ChatMessage>,
+    /// The designer holding this work to write a reply now; not set when none does.
+    pub designer: Option<PlumeName>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -171,6 +173,15 @@ pub trait ProjectApi: Send + Sync {
         work: &[WorkId],
         anyway: bool,
     ) -> impl Future<Output = Result<Archival, ProjectApiError>> + Send;
+
+    /// Joins the thread `from` into the thread `into`: all of its messages, decisions, proposals
+    /// and items move over in time order, and `from` is gone.
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send;
 
     /// Brings archived work back, all or none, as it was.
     fn restore_work(

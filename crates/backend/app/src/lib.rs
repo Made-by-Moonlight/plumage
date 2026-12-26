@@ -15,6 +15,7 @@ mod chat_ideas;
 mod claim_item;
 mod curate_item;
 mod get_item;
+mod join_work;
 mod keep_chat_reply;
 mod linked_issues;
 mod list_board;
@@ -71,6 +72,7 @@ pub use curate_item::{
 pub use get_item::{
     GetItem, GetItemError, ItemView, PricedDesign, PricedSession, RepoWanted, SharedDesign,
 };
+pub use join_work::{JoinWork, JoinWorkError};
 pub use keep_chat_reply::{KeepChatReply, KeepChatReplyError};
 pub use linked_issues::{LinkedIssue, ReadLinkedIssues, ReadLinkedIssuesError};
 pub use list_board::{Board, ListBoard, ListBoardError};

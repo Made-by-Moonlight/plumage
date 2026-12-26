@@ -428,6 +428,17 @@ enum ProjectCommand {
         work: Vec<WorkId>,
     },
     #[command(
+        about = "Join two threads that are really one: every message, decision, proposal and item \
+                 of the first moves into the second in time order, and the first is gone."
+    )]
+    JoinWork {
+        project: ProjectId,
+        #[arg(help = "The thread that goes away")]
+        from: WorkId,
+        #[arg(help = "The thread that keeps everything")]
+        into: WorkId,
+    },
+    #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
     )]
     RemoveWork { project: ProjectId, work: WorkId },
@@ -722,7 +733,11 @@ fn start(mut args: Args) -> Result<ExitCode, StartError> {
         Some(Command::Board(command)) => Some(command),
         Some(Command::Project(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(project::run(&api, command)));
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(project::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

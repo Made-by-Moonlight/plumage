@@ -218,6 +218,7 @@ class _HomePageState extends State<HomePage> {
       pricesDesk: ClientPricesDesk(client: () => client),
       brainDesk: ClientBrainDesk(client: () => client),
       brainRefresh: brainRefresh,
+      projectRefresh: brainRefresh,
       updatesDesk: const ClientUpdatesDesk(),
       offer: StartOffer(
         server: serverHere,
@@ -252,6 +253,28 @@ class ClientProjectDesk implements ProjectDesk {
     }
     unawaited(reload());
     return null;
+  }
+
+  @override
+  Future<Set<String>> folded(String project) async {
+    try {
+      return (await foldedThreads(project: project)).toSet();
+    } on FoldsFailure {
+      return {};
+    }
+  }
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    try {
+      await foldThread(project: project, work: work, folded: isFolded);
+    } on FoldsFailure {
+      return;
+    }
   }
 
   @override
