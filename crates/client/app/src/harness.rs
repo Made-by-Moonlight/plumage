@@ -3,7 +3,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Fault, TokenUsage, UnixMillis};
+use plumage_kernel::{Fault, PlumeName, TokenUsage, UnixMillis};
 
 use crate::{GitIdentity, SandboxError, SaveRecordError, Toolchain};
 
@@ -189,6 +189,55 @@ pub struct SessionLaunch {
     pub builds: bool,
     /// What the harness's commits carry, as `GIT_AUTHOR_*` and `GIT_COMMITTER_*`.
     pub identity: GitIdentity,
+    /// Lets the session run the `plumage` command against its own roost. `None` for a session
+    /// that only works through its tools.
+    pub command: Option<CommandAccess>,
+}
+
+/// Where a roost's own `plumage` command is, and the server and home it runs against.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlumageCommand {
+    /// The folder that holds the `plumage` program, put first on a session's `PATH`.
+    pub folder: PathBuf,
+    pub server: String,
+    pub home: PathBuf,
+}
+
+/// The variable that names the plume a `plumage` command acts as, in a designer's session.
+pub const DESIGNER_VARIABLE: &str = "PLUMAGE_DESIGNER";
+/// The variable that names the person a designer's `plumage` command acts for.
+pub const ASKED_BY_VARIABLE: &str = "PLUMAGE_ASKED_BY";
+/// The variable that names the roost's server for the `plumage` command.
+pub const SERVER_VARIABLE: &str = "PLUMAGE_SERVER";
+/// The variable that names the roost's folder for the `plumage` command.
+pub const HOME_VARIABLE: &str = "PLUMAGE_HOME";
+
+/// What a designer's session gets to run `plumage` as itself, for the person it answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandAccess {
+    pub command: PlumageCommand,
+    /// Whose name the command records the changes under.
+    pub designer: PlumeName,
+    /// The person whose message the session answers. `None` if no person wrote.
+    pub asked_by: Option<PlumeName>,
+}
+
+impl CommandAccess {
+    /// The variables the session gets, besides the folder in front of `PATH`.
+    pub fn variables(&self) -> Vec<(&'static str, String)> {
+        let mut variables = vec![
+            (SERVER_VARIABLE, self.command.server.clone()),
+            (
+                HOME_VARIABLE,
+                self.command.home.to_string_lossy().into_owned(),
+            ),
+            (DESIGNER_VARIABLE, self.designer.as_str().to_owned()),
+        ];
+        if let Some(person) = &self.asked_by {
+            variables.push((ASKED_BY_VARIABLE, person.as_str().to_owned()));
+        }
+        variables
+    }
 }
 
 /// What to answer when a harness asks before using a tool that is not always allowed.

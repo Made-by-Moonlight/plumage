@@ -38,6 +38,7 @@ class AppShell extends StatefulWidget {
     required this.offer,
     this.opensOnQuestions = false,
     this.brainRefresh,
+    this.projectRefresh,
     this.updatesDesk,
     this.updatesRefresh = const Duration(minutes: 5),
   });
@@ -60,6 +61,7 @@ class AppShell extends StatefulWidget {
   final StartOffer offer;
   final bool opensOnQuestions;
   final Duration? brainRefresh;
+  final Duration? projectRefresh;
   final UpdatesDesk? updatesDesk;
   final Duration updatesRefresh;
 
@@ -222,6 +224,7 @@ class _AppShellState extends State<AppShell> {
                       desk: widget.projectDesk,
                       revision: widget.revision,
                       failure: widget.designFailure,
+                      refresh: widget.projectRefresh,
                     ),
                     Section.settings =>
                       showsPlumes

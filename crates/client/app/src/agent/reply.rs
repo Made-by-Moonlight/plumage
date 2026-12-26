@@ -1,9 +1,7 @@
-use std::path::PathBuf;
-
 use plumage_kernel::{MOST_REPLY, Prose, RepoName};
 
 use super::session::{AgentSession, Stage};
-use crate::{CheckoutError, ReadOrder, Workspaces};
+use crate::{CheckoutError, ReadOrder, Reading, Workspaces};
 
 /// A designer's answer was not kept for its chat.
 #[derive(Debug, thiserror::Error)]
@@ -15,11 +13,11 @@ pub enum WriteReplyError {
     /// A person reads it at a glance, so it has to be said shorter, with the detail offered.
     #[error("the answer is over {max} characters")]
     TooLong { max: usize },
-    /// A message written without naming work has to be filed under the work it is about.
-    #[error("say which work the message goes under")]
+    /// A thread started in the main chat has to be given its title.
+    #[error("give the thread a title")]
     Unfiled,
-    /// Only a message written without naming work is filed by the designer.
-    #[error("this work's messages are filed already")]
+    /// Only a thread without a title is given one.
+    #[error("this thread has its title already")]
     Filed,
     /// An answer that says nothing is no answer.
     #[error("the answer says nothing")]
@@ -47,9 +45,9 @@ pub enum ReadRepoError {
 
 impl<B: crate::BoardApi, W: Workspaces> AgentSession<B, W> {
     /// Checks out one of the roost's repos, read-only, for the designer to read, and returns its
-    /// folder. The repo its own folder holds is not checked out again. Nothing written there is
+    /// folder and how current it is. The repo its own folder holds is not checked out again. Nothing written there is
     /// kept.
-    pub async fn read_repo(&mut self, repo: &RepoName) -> Result<PathBuf, ReadRepoError> {
+    pub async fn read_repo(&mut self, repo: &RepoName) -> Result<Reading, ReadRepoError> {
         if self.chatting.is_none() {
             return Err(ReadRepoError::NotADesigner);
         }
@@ -57,7 +55,10 @@ impl<B: crate::BoardApi, W: Workspaces> AgentSession<B, W> {
             return Err(ReadRepoError::SessionOver);
         }
         if *repo == self.seat.repo.name {
-            return Ok(self.folder().to_owned());
+            return Ok(Reading {
+                path: self.folder().to_owned(),
+                freshness: self.freshness.clone(),
+            });
         }
         let source = self.seat.repos.iter().find(|held| held.name == *repo);
         let source = source.ok_or_else(|| ReadRepoError::NotHeld(repo.clone()))?;
@@ -66,7 +67,7 @@ impl<B: crate::BoardApi, W: Workspaces> AgentSession<B, W> {
             beside: self.seat.repo.name.clone(),
             repo: source.clone(),
         };
-        let opened = self.workspaces.open_read(&order).await;
+        let opened = self.workspaces.open_reading_beside(&order).await;
         opened.map_err(|source| ReadRepoError::NotReadable {
             repo: repo.clone(),
             source,

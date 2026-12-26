@@ -22,10 +22,14 @@ fn failed(reason: String) -> UpdatesFailure {
     UpdatesFailure { reason }
 }
 
-fn notes() -> Result<UpdateFile, UpdatesFailure> {
+pub(super) fn plumage_home() -> Option<PathBuf> {
     let variable = |name: &str| std::env::var_os(name).map(PathBuf::from);
-    let home = variable("PLUMAGE_HOME").or_else(|| default_home(variable));
-    let home = home.ok_or_else(|| failed("there is no home folder for Plumage".to_owned()))?;
+    variable("PLUMAGE_HOME").or_else(|| default_home(variable))
+}
+
+fn notes() -> Result<UpdateFile, UpdatesFailure> {
+    let home =
+        plumage_home().ok_or_else(|| failed("there is no home folder for Plumage".to_owned()))?;
     Ok(UpdateFile::in_home(&home))
 }
 

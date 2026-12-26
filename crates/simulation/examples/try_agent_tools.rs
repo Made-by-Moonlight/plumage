@@ -138,6 +138,7 @@ async fn run(name: &str, relay: &str, home: &Path, model: Option<String>) -> Res
             name: "Test".to_owned(),
             email: "test@localhost".to_owned(),
         },
+        command: None,
     };
     let running = AcpHarnesses::default()
         .start(&launch, Arc::new(()))

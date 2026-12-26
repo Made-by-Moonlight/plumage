@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_domain::{chain_for, first_usable};
@@ -20,8 +20,8 @@ use crate::{
     BoardApiError, CardState, CheckRun, ClaimAction, ClaimItemError, Clock as _, Conversation,
     Doing, Duty, FilesKept, GiveBackError, HarnessDefinition, HarnessMissing, HarnessSession,
     Harnesses, ItemChanges, ItemDetail, Leftovers, Offered, Place, PlumeRecord, PlumeSetup,
-    RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch, Standing,
-    StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
+    RemoteAddress, RepoSource, Role, RoostPorts, RunReport, Seat, SessionId, SessionLaunch,
+    Standing, StartSessionError, Tally, Toolchain, Workspaces as _, full_reason,
 };
 use crate::{Crossing, crossing, crossings};
 use crate::{GitIdentity, NO_IDENTITY};
@@ -155,6 +155,27 @@ impl<P: RoostPorts> Keeper<P> {
         known.repos.clone()
     }
 
+    pub(super) fn known(&self) -> MutexGuard<'_, Known<P>> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The remote this plume was last in trouble with: the one it failed to open, else that of the
+    /// repo it holds, else the roost's first.
+    fn remote_in_trouble(&self) -> Option<RemoteAddress> {
+        if let Some(failed) = &self.remote_failed {
+            return Some(failed.remote.clone());
+        }
+        let repos = self.repos();
+        let holding = self
+            .ledger
+            .record()
+            .duty
+            .holding()
+            .map(|(_, repo)| repo.clone());
+        let found = holding.and_then(|name| repos.iter().find(|one| one.name == name));
+        found.or(repos.first()).map(|one| one.remote.clone())
+    }
+
     /// Where the roost reaches the repo, if it has it.
     pub(super) fn source(&self, repo: &RepoName) -> Result<RepoSource, Trouble> {
         let found = self.repos().into_iter().find(|one| one.name == *repo);
@@ -267,7 +288,11 @@ impl<P: RoostPorts> Keeper<P> {
                 Err(unrecorded) => self.hold_off(&unrecorded),
             };
         }
-        if !matches!(trouble, Trouble::Remote(_)) {
+        if matches!(trouble, Trouble::Remote(_)) {
+            if let Some(remote) = self.remote_in_trouble() {
+                self.known().cut_off_from(remote);
+            }
+        } else {
             self.remote_failed = None;
         }
         let stepped = self.retry.step();
@@ -927,6 +952,7 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds,
             identity: self.identity()?,
+            command: None,
         };
         let ledger = Arc::clone(&self.ledger);
         ledger.show(Doing::Starting { item: item.clone() });

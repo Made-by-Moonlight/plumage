@@ -295,15 +295,12 @@ mod chat_ideas {
             )
         };
         let new = ChatFiling::New(Title::parse("Dark mode").unwrap());
-        let into = ChatFiling::Into(work());
-        for filing in [&new, &into] {
-            assert!(matches!(
-                answer(filing),
-                Err(AnswerInChatError::BadProposal(
-                    ProposeError::UnknownDecision(_)
-                ))
-            ));
-        }
+        assert!(matches!(
+            answer(&new),
+            Err(AnswerInChatError::BadProposal(
+                ProposeError::UnknownDecision(_)
+            ))
+        ));
         let ids: Vec<WorkId> = block_on(store.project_work(&project()))
             .unwrap()
             .into_iter()

@@ -136,22 +136,56 @@ class ChatSentDto {
           work == other.work;
 }
 
+class LatestReplyDto {
+  final String by;
+  final bool isMe;
+  final String ago;
+  final String text;
+
+  const LatestReplyDto({
+    required this.by,
+    required this.isMe,
+    required this.ago,
+    required this.text,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^ isMe.hashCode ^ ago.hashCode ^ text.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LatestReplyDto &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          isMe == other.isMe &&
+          ago == other.ago &&
+          text == other.text;
+}
+
 class ProjectDto {
   final String id;
   final String title;
   final List<WorkDto> open;
   final List<ChatMessageDto> messages;
+  final String? notice;
 
   const ProjectDto({
     required this.id,
     required this.title,
     required this.open,
     required this.messages,
+    this.notice,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ title.hashCode ^ open.hashCode ^ messages.hashCode;
+      id.hashCode ^
+      title.hashCode ^
+      open.hashCode ^
+      messages.hashCode ^
+      notice.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -161,7 +195,8 @@ class ProjectDto {
           id == other.id &&
           title == other.title &&
           open == other.open &&
-          messages == other.messages;
+          messages == other.messages &&
+          notice == other.notice;
 }
 
 class ProjectFailure implements FrbException {
@@ -241,17 +276,29 @@ class WorkDto {
   final String label;
   final bool archived;
   final WaitingDto? waiting;
+  final int replies;
+  final LatestReplyDto? latestReply;
+  final String? designer;
 
   const WorkDto({
     required this.id,
     required this.label,
     required this.archived,
     this.waiting,
+    required this.replies,
+    this.latestReply,
+    this.designer,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ label.hashCode ^ archived.hashCode ^ waiting.hashCode;
+      id.hashCode ^
+      label.hashCode ^
+      archived.hashCode ^
+      waiting.hashCode ^
+      replies.hashCode ^
+      latestReply.hashCode ^
+      designer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -261,5 +308,8 @@ class WorkDto {
           id == other.id &&
           label == other.label &&
           archived == other.archived &&
-          waiting == other.waiting;
+          waiting == other.waiting &&
+          replies == other.replies &&
+          latestReply == other.latestReply &&
+          designer == other.designer;
 }

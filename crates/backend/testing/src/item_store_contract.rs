@@ -157,7 +157,7 @@ fn checked() -> Result<Checked, Breach> {
     })
 }
 
-fn item(raw_name: &str, task: Task, at: UnixMillis) -> Result<Item, Breach> {
+pub(crate) fn item(raw_name: &str, task: Task, at: UnixMillis) -> Result<Item, Breach> {
     let tags = ["auth", "sessions"]
         .into_iter()
         .map(Tag::parse)

@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use plumage_client_app::{
     Accepted, Archival, AskedQuestion, OpenWork, ProjectApi, ProjectApiError, ProjectList,
-    ProjectView, age_label,
+    ProjectView, RoostControl, age_label, chat_notice,
 };
 use plumage_kernel::{
     ChatMessage, ChatProposal, PlumeName, ProjectId, ProposalId, SentItem, Title, UnixMillis,
@@ -169,7 +169,7 @@ fn label_of(view: &ProjectView, message: &ChatMessage) -> String {
         )
 }
 
-fn view_text(view: &ProjectView, more: bool) -> String {
+fn view_text(view: &ProjectView, notice: Option<&str>, more: bool) -> String {
     let mut text = format!("{} ({})\n", view.project.title.as_str(), view.project.id);
     text.push_str("\nopen work\n");
     if view.open.is_empty() {
@@ -179,6 +179,11 @@ fn view_text(view: &ProjectView, more: bool) -> String {
         text.push_str(&open_text(open, view.now, more));
     }
     text.push_str("\nchat\n");
+    if let Some(notice) = notice {
+        text.push_str("  ");
+        text.push_str(notice);
+        text.push('\n');
+    }
     if view.messages.is_empty() {
         text.push_str("  nothing said yet\n");
     }
@@ -222,7 +227,33 @@ async fn discard<A: ProjectApi>(
     say(discarded.map(|()| format!("put aside {proposal} in {project}")))
 }
 
-pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
+async fn archive<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: &[WorkId],
+    anyway: bool,
+) -> ExitCode {
+    match api.archive_work(project, work, anyway).await {
+        Ok(Archival::Done) => {
+            say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(work))))
+        }
+        Ok(Archival::Waiting(waiting)) => {
+            eprintln!(
+                "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
+                 archive again with --anyway.",
+                names(&waiting)
+            );
+            ExitCode::FAILURE
+        }
+        Err(error) => say(Err::<String, _>(error)),
+    }
+}
+
+pub async fn run<A: ProjectApi, R: RoostControl>(
+    api: &A,
+    roost: Option<&R>,
+    command: ProjectCommand,
+) -> ExitCode {
     match command {
         ProjectCommand::Projects { more, archived } => print(
             api.list_projects(archived)
@@ -244,11 +275,14 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             work,
             more,
             archived,
-        } => print(
-            api.read_project(&project, work.as_ref(), archived)
-                .await
-                .map(|view| view_text(&view, more)),
-        ),
+        } => {
+            let view = api.read_project(&project, work.as_ref(), archived).await;
+            let notice = match &view {
+                Ok(_) => chat_notice(roost).await,
+                Err(_failed) => None,
+            };
+            print(view.map(|view| view_text(&view, notice, more)))
+        }
         ProjectCommand::SayInProject {
             project,
             work,
@@ -268,9 +302,8 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             let said = api
                 .say_in_project(&project, None, &named(person), &text)
                 .await;
-            say(said.map(|_| {
-                format!("said in {project}; the designer files it under the work it is about")
-            }))
+            say(said
+                .map(|_| format!("said in {project}, in a new thread; the designer answers there")))
         }
         ProjectCommand::AcceptProposal {
             project,
@@ -291,23 +324,18 @@ pub async fn run<A: ProjectApi>(api: &A, command: ProjectCommand) -> ExitCode {
             project,
             work,
             anyway,
-        } => match api.archive_work(&project, &work, anyway).await {
-            Ok(Archival::Done) => {
-                say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(&work))))
-            }
-            Ok(Archival::Waiting(waiting)) => {
-                eprintln!(
-                    "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
-                     archive again with --anyway.",
-                    names(&waiting)
-                );
-                ExitCode::FAILURE
-            }
-            Err(error) => say(Err::<String, _>(error)),
-        },
+        } => archive(api, &project, &work, anyway).await,
         ProjectCommand::RestoreWork { project, work } => {
             let restored = api.restore_work(&project, &work).await;
             say(restored.map(|()| format!("brought back {} in {project}", names(&work))))
+        }
+        ProjectCommand::JoinWork {
+            project,
+            from,
+            into,
+        } => {
+            let joined = api.join_work(&project, &from, &into).await;
+            say(joined.map(|()| format!("joined {from} into {into} in {project}")))
         }
         ProjectCommand::RemoveWork { project, work } => {
             let removed = api.remove_work(&project, &work).await;
@@ -351,6 +379,9 @@ mod tests {
                 awaited: None,
             },
             asked,
+            replies: 0,
+            latest_reply: None,
+            designer: None,
         }
     }
 
@@ -385,7 +416,7 @@ mod tests {
 
     #[test]
     fn labels_each_message_with_its_work_and_shows_a_question_in_one_line() {
-        let text = view_text(&view(), false);
+        let text = view_text(&view(), None, false);
         assert!(text.contains("heron on Token rotation, "));
         assert!(text.contains("heron on Side rail"));
         assert!(text.contains(
@@ -432,7 +463,7 @@ mod tests {
         });
         let mut view = view();
         view.ideas = vec![ideas];
-        let text = view_text(&view, false);
+        let text = view_text(&view, None, false);
         assert!(text.contains("decision: Rotate at midnight"));
         assert!(text.contains("not taken: A day after"));
         assert!(text.contains("draft rotate-tokens: Rotate at midnight"));
@@ -461,7 +492,7 @@ mod tests {
             said("tokens", "ana", "Thanks, and the rail?"),
         ];
         view.ideas = vec![ideas];
-        let text = view_text(&view, false);
+        let text = view_text(&view, None, false);
         let proposal = text.find("tokens-p1").unwrap();
         assert!(text.find("Rotating at midnight.").unwrap() < proposal);
         assert!(proposal < text.find("Thanks, and the rail?").unwrap());
@@ -484,13 +515,25 @@ mod tests {
         });
         let mut view = view();
         view.ideas = vec![ideas];
-        assert!(!view_text(&view, false).contains("tokens-p1"));
+        assert!(!view_text(&view, None, false).contains("tokens-p1"));
     }
 
     #[test]
     fn shows_the_details_of_a_question_on_request() {
-        let text = view_text(&view(), true);
+        let text = view_text(&view(), None, true);
         assert!(text.contains("choices"));
         assert!(text.contains("At midnight, which leads to: everyone is signed out at once"));
+    }
+
+    #[test]
+    fn the_chat_says_when_github_cannot_be_reached() {
+        let text = view_text(
+            &view(),
+            Some("GitHub can't be reached; unlock your keys."),
+            false,
+        );
+        let (_, chat) = text.split_once("\nchat\n").unwrap();
+        assert!(chat.starts_with("  GitHub can't be reached"), "{chat}");
+        assert!(!view_text(&view(), None, false).contains("GitHub"));
     }
 }

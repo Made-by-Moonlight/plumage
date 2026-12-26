@@ -1,16 +1,16 @@
-use std::path::PathBuf;
 use std::sync::Arc;
 
-use plumage_kernel::{Line, ProjectId, RepoName, WorkId};
+use plumage_kernel::{Line, PlumeName, ProjectId, RepoName, WorkId};
 
 use super::keeper::{Keeper, Rest, Session, run_report};
 use super::session::{Ending, PROMPT, permissions};
 use super::signal::{First, race};
 use super::trouble::Trouble;
 use crate::{
-    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, Doing,
-    HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, ReadingOrder,
-    RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief, Workspaces as _, full_reason,
+    Admittance as _, AgentDoor as _, AgentSession, Assignee, Clock as _, CommandAccess, Doing,
+    Freshness, HarnessSession as _, Place, ProjectApi as _, ProjectApiError, Proposing, Reading,
+    ReadingOrder, RepoSource, RoostPorts, Seat, SessionLaunch, Standing, WorkBrief,
+    Workspaces as _, full_reason,
 };
 
 impl<P: RoostPorts> Keeper<P> {
@@ -40,8 +40,8 @@ impl<P: RoostPorts> Keeper<P> {
             return Ok(Rest::No);
         };
         let Some(brief) = taken? else {
-            self.retry.reset();
             ledger.show(Doing::Idle);
+            self.retry.reset();
             return Ok(Rest::For(self.ask.step()));
         };
         self.ask.reset();
@@ -56,7 +56,7 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let opened = self.ports.workspaces().open_reading(&order).await;
         let replied = match opened {
-            Ok(folder) => self.write_reply(&brief, folder, repo).await,
+            Ok(reading) => self.write_reply(&brief, reading, repo).await,
             Err(error) => Err(error.into()),
         };
         let closed = self.ports.workspaces().close_checkout(&place).await;
@@ -101,9 +101,13 @@ impl<P: RoostPorts> Keeper<P> {
     async fn write_reply(
         &mut self,
         brief: &WorkBrief,
-        folder: PathBuf,
+        reading: Reading,
         repo: RepoSource,
     ) -> Result<Rest, Trouble> {
+        let Reading {
+            path: folder,
+            freshness,
+        } = reading;
         let setup = self.ledger.record().setup;
         let mut definitions = self.ports.definitions().iter();
         let Some(harness) = definitions.find(|known| known.name == setup.harness) else {
@@ -116,15 +120,16 @@ impl<P: RoostPorts> Keeper<P> {
         };
         let seat = Seat {
             craft: setup.craft(),
-            plume: setup.plume,
+            plume: setup.plume.clone(),
             tags: setup.tags,
-            repo,
+            repo: repo.clone(),
             repos: self.repos(),
             model,
         };
         let (board, workspaces) = (self.ports.board().clone(), self.ports.workspaces().clone());
         let session =
-            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone());
+            AgentSession::chatting(board, workspaces, seat, folder.clone(), brief.clone())
+                .reading(freshness.clone());
         let admitted = self.ports.door().admit(session)?;
         let launch = SessionLaunch {
             harness: harness.clone(),
@@ -138,8 +143,16 @@ impl<P: RoostPorts> Keeper<P> {
             toolchain: self.toolchain(),
             builds: false,
             identity: self.identity()?,
+            command: self.ports.command().map(|command| CommandAccess {
+                command: command.clone(),
+                designer: setup.plume.clone(),
+                asked_by: asker(brief, &setup.plume),
+            }),
         };
         let ledger = Arc::clone(&self.ledger);
+        if freshness != Freshness::Latest {
+            self.known().cut_off_from(repo.remote.clone());
+        }
         ledger.show(Doing::Answering {
             work: brief.work.id.clone(),
         });
@@ -263,6 +276,11 @@ impl<P: RoostPorts> Keeper<P> {
         self.ledger.change(|record| record.tally.unfinished = 0)?;
         Ok(Rest::No)
     }
+}
+
+fn asker(brief: &WorkBrief, designer: &PlumeName) -> Option<PlumeName> {
+    let last = brief.messages.last()?;
+    (last.by != *designer).then(|| last.by.clone())
 }
 
 fn unwritten_because(ending: &Ending) -> String {

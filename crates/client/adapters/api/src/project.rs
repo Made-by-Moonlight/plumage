@@ -115,6 +115,9 @@ fn open_work(sent: &pb::OpenWork) -> Result<OpenWork, WireError> {
     Ok(OpenWork {
         work: work(sent.work.as_ref().ok_or(WireError::MissingWork)?)?,
         asked: sent.asked.as_ref().map(wire::asked).transpose()?,
+        replies: sent.replies,
+        latest_reply: sent.latest_reply.as_ref().map(message).transpose()?,
+        designer: given(&sent.designer, |raw| plume("designer", raw))?,
     })
 }
 
@@ -362,6 +365,24 @@ impl ProjectApi for GrpcBoardApi {
             .map_err(unreadable)
     }
 
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        self.project
+            .clone()
+            .join_work(pb::JoinWorkRequest {
+                project: project.to_string(),
+                from: from.to_string(),
+                into: into.to_string(),
+            })
+            .await
+            .map_err(into_project_error)?;
+        Ok(())
+    }
+
     async fn restore_work(
         &self,
         project: &ProjectId,
@@ -456,9 +477,6 @@ impl ProjectApi for GrpcBoardApi {
     ) -> Result<ChatMessage, ProjectApiError> {
         let carries_ruling = proposing.ruling.is_some();
         let file_under = filing.map(|filing| match filing {
-            ChatFiling::Into(work) => {
-                pb::answer_chat_reply_request::FileUnder::Into(work.to_string())
-            }
             ChatFiling::New(label) => {
                 pb::answer_chat_reply_request::FileUnder::NewWork(label.as_str().to_owned())
             }

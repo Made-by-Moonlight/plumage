@@ -83,9 +83,7 @@ pub(crate) enum CallProblem {
          `carries_out`"
     )]
     NoDecision(String),
-    #[error(
-        "`file_under` names either the `work` it goes under or the `title` of new work, not both"
-    )]
+    #[error("`file_under` needs the `title` of the thread")]
     FileUnder,
 }
 
@@ -187,7 +185,6 @@ struct ReplyArguments {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileUnderArgument {
-    work: Option<String>,
     title: Option<String>,
 }
 
@@ -391,12 +388,11 @@ fn reply(arguments: ReplyArguments) -> Result<Reply, CallProblem> {
 }
 
 fn chat_filing(file_under: FileUnderArgument) -> Result<ChatFiling, CallProblem> {
-    match (file_under.work, file_under.title) {
-        (Some(work), None) => Ok(ChatFiling::Into(name("work", WorkId::parse(&work))?)),
-        (None, Some(title)) => Ok(ChatFiling::New(
+    match file_under.title {
+        Some(title) => Ok(ChatFiling::New(
             Title::parse(&title).map_err(CallProblem::Title)?,
         )),
-        (Some(_), Some(_)) | (None, None) => Err(CallProblem::FileUnder),
+        None => Err(CallProblem::FileUnder),
     }
 }
 
@@ -970,9 +966,8 @@ fn reply_tool() -> Tool {
             ),
             (
                 FILE_UNDER,
-                "Only when your brief says the message is not filed yet: \
-                 where it goes, and your answer with it. Either `work`, the id of the open work \
-                 it is about, or `title`, a short label for new work when it is about none.",
+                "Only when your brief says the message starts a thread: \
+                 its `title`, a short label, and your answer with it.",
             ),
         ],
     )
@@ -1067,7 +1062,6 @@ fn field_schema(field: &str, meaning: &str) -> Value {
         FILE_UNDER => json!({
             "type": "object",
             "properties": {
-                "work": {"type": "string"},
                 "title": {"type": "string"},
             },
             "additionalProperties": false,
@@ -1105,7 +1099,7 @@ fn tool(
 mod tests {
     use super::{CallProblem, definitions, parse};
     use plumage_client_app::AgentCall;
-    use plumage_kernel::{ChatFiling, Phase, Title, Verdict, WorkId};
+    use plumage_kernel::{ChatFiling, Phase, Title, Verdict};
     use serde_json::{Map, Value, json};
 
     fn object(value: Value) -> Map<String, Value> {
@@ -1256,14 +1250,6 @@ mod tests {
             panic!("not a reply");
         };
         assert_eq!(reply.drafts[0].decision.to_string(), "tokens-d2");
-        let into_work = json!({"text": "Filed.", "file_under": {"work": "chat-store"}});
-        let AgentCall::Reply(reply) = parse("reply", object(into_work)).unwrap() else {
-            panic!("not a reply");
-        };
-        assert_eq!(
-            reply.filing,
-            Some(ChatFiling::Into(WorkId::parse("chat-store").unwrap()))
-        );
         let named = json!({"text": "New.", "file_under": {"title": "Dark mode"}});
         let AgentCall::Reply(reply) = parse("reply", object(named)).unwrap() else {
             panic!("not a reply");
@@ -1272,15 +1258,17 @@ mod tests {
             reply.filing,
             Some(ChatFiling::New(Title::parse("Dark mode").unwrap()))
         );
-        for both in [
-            json!({"text": "x", "file_under": {"work": "a", "title": "A"}}),
-            json!({"text": "x", "file_under": {}}),
-        ] {
-            assert!(matches!(
-                parse("reply", object(both)),
-                Err(CallProblem::FileUnder)
-            ));
-        }
+        assert!(matches!(
+            parse("reply", object(json!({"text": "x", "file_under": {}}))),
+            Err(CallProblem::FileUnder)
+        ));
+        assert!(matches!(
+            parse(
+                "reply",
+                object(json!({"text": "x", "file_under": {"work": "store"}}))
+            ),
+            Err(CallProblem::Arguments(_))
+        ));
         for (bad, problem) in [
             (
                 json!({"text": "x", "drafts": [{"name": "Bad Name", "title": "t", "outcome": "o", "carries_out": "a-d1"}]}),

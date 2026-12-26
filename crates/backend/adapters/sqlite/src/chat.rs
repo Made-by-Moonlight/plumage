@@ -397,7 +397,6 @@ impl ChatStore for SqliteItemStore {
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
-        expected: Option<&Awaited>,
     ) -> Result<(), ChatWriteError> {
         let mut transaction = self
             .pool
@@ -407,19 +406,10 @@ impl ChatStore for SqliteItemStore {
         if into.project != *project || !has_work(&mut transaction, project, from).await? {
             return Err(ChatWriteError::UnknownWork);
         }
-        if !has_work(&mut transaction, project, &into.id).await? {
-            insert_work(&mut transaction, into).await?;
-        } else if !swap_awaited_on(
-            &mut transaction,
-            project,
-            &into.id,
-            expected,
-            into.awaited.as_ref(),
-        )
-        .await?
-        {
+        if has_work(&mut transaction, project, &into.id).await? {
             return Err(ChatWriteError::Changed);
         }
+        insert_work(&mut transaction, into).await?;
         sqlx::query("UPDATE chat_messages SET work = ?3 WHERE project = ?1 AND work = ?2")
             .bind(project.as_str())
             .bind(from.as_str())
@@ -433,6 +423,101 @@ impl ChatStore for SqliteItemStore {
             .execute(&mut *transaction)
             .await
             .map_err(unwritable_chat)?;
+        transaction.commit().await.map_err(unwritable_chat)
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        let mut transaction = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(unwritable_chat)?;
+        if !has_work(&mut transaction, project, from).await?
+            || !has_work(&mut transaction, project, into).await?
+        {
+            return Err(ChatWriteError::UnknownWork);
+        }
+        let project_id = project.as_str();
+        let (from, into) = (from.as_str(), into.as_str());
+        let decisions = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(number), 0) FROM chat_decisions WHERE project = ?1 AND work = ?2",
+            project_id,
+            into,
+        )
+        .await?;
+        let proposals = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(number), 0) FROM chat_proposals WHERE project = ?1 AND work = ?2",
+            project_id,
+            into,
+        )
+        .await?;
+        let sent = after(
+            &mut transaction,
+            "SELECT COALESCE(MAX(sent_position), 0) FROM chat_drafts WHERE project = ?1 AND work = ?2",
+            project_id,
+            into,
+        )
+        .await?;
+        for sql in [
+            "UPDATE chat_work SET \
+                 waiting = COALESCE(waiting, (SELECT waiting FROM chat_work WHERE project = ?1 AND id = ?2)), \
+                 awaited_at = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT awaited_at FROM chat_work WHERE project = ?1 AND id = ?2) ELSE awaited_at END, \
+                 held_by = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_by FROM chat_work WHERE project = ?1 AND id = ?2) ELSE held_by END, \
+                 held_since = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_since FROM chat_work WHERE project = ?1 AND id = ?2) ELSE held_since END, \
+                 held_until = CASE WHEN awaited_at IS NULL THEN \
+                     (SELECT held_until FROM chat_work WHERE project = ?1 AND id = ?2) ELSE held_until END \
+             WHERE project = ?1 AND id = ?3",
+            "UPDATE chat_messages SET work = ?3 WHERE project = ?1 AND work = ?2",
+            "UPDATE design_usage SET work = ?3 WHERE work = ?2",
+            "UPDATE items SET decided_in = ?3 || '-d' || (CAST(substr(decided_in, length(?2) + 3) AS INTEGER) + ?4), \
+                 revision = revision + 1 \
+             WHERE substr(decided_in, 1, length(?2) + 2) = ?2 || '-d' \
+                 AND substr(decided_in, length(?2) + 3) <> '' \
+                 AND substr(decided_in, length(?2) + 3) NOT GLOB '*[^0-9]*'",
+            "INSERT INTO chat_decisions (project, work, number, by_name, at, decided, why, considered, answers) \
+             SELECT project, ?3, number + ?4, by_name, at, decided, why, considered, answers \
+             FROM chat_decisions WHERE project = ?1 AND work = ?2",
+            "INSERT INTO chat_decision_edits (project, work, decision, number, by_name, at, decided, why, considered) \
+             SELECT project, ?3, decision + ?4, number, by_name, at, decided, why, considered \
+             FROM chat_decision_edits WHERE project = ?1 AND work = ?2",
+            "INSERT INTO chat_proposals (project, work, number, by_name, at, decided, why, considered, \
+                 handled_by, handled_at, accepted) \
+             SELECT project, ?3, number + ?5, by_name, at, decided, why, considered, handled_by, handled_at, accepted \
+             FROM chat_proposals WHERE project = ?1 AND work = ?2",
+            "INSERT INTO chat_drafts (project, work, proposal, name, position, title, decision, tags, outcome, \
+                 why, repo, checks, paths, out_of_scope, needs, reads, issues, priority, sent_by, sent_at, \
+                 sent_position) \
+             SELECT project, ?3, proposal + ?5, name, position, title, decision + ?4, tags, outcome, why, repo, \
+                 checks, paths, out_of_scope, needs, reads, issues, priority, sent_by, sent_at, \
+                 CASE WHEN sent_position IS NULL THEN NULL ELSE sent_position + ?6 END \
+             FROM chat_drafts WHERE project = ?1 AND work = ?2",
+            "DELETE FROM chat_drafts WHERE project = ?1 AND work = ?2",
+            "DELETE FROM chat_proposals WHERE project = ?1 AND work = ?2",
+            "DELETE FROM chat_decision_edits WHERE project = ?1 AND work = ?2",
+            "DELETE FROM chat_decisions WHERE project = ?1 AND work = ?2",
+            "DELETE FROM chat_work WHERE project = ?1 AND id = ?2",
+        ] {
+            sqlx::query(sql)
+                .bind(project_id)
+                .bind(from)
+                .bind(into)
+                .bind(decisions)
+                .bind(proposals)
+                .bind(sent)
+                .execute(&mut *transaction)
+                .await
+                .map_err(unwritable_chat)?;
+        }
         transaction.commit().await.map_err(unwritable_chat)
     }
 
@@ -514,4 +599,18 @@ impl ChatStore for SqliteItemStore {
             .map_err(unwritable_chat)?;
         transaction.commit().await.map_err(unwritable_chat)
     }
+}
+
+async fn after(
+    connection: &mut SqliteConnection,
+    sql: &'static str,
+    project: &str,
+    work: &str,
+) -> Result<i64, ChatWriteError> {
+    sqlx::query_scalar(sql)
+        .bind(project)
+        .bind(work)
+        .fetch_one(connection)
+        .await
+        .map_err(unwritable_chat)
 }

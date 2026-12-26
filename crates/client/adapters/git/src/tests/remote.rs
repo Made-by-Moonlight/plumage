@@ -4,7 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, Instant};
 
 use plumage_client_app::{
-    DeleteBranchError, PrepareError, PublishError, RemoteAddress, SaveError, Saved, Workspaces,
+    CheckoutError, DeleteBranchError, Freshness, PrepareError, PublishError, ReadOrder, Reading,
+    ReadingOrder, RemoteAddress, SaveError, Saved, Workspaces,
 };
 use plumage_client_testing::workspace_contract::Hands;
 
@@ -178,4 +179,126 @@ async fn git_still_running_in_a_workspace_blocks_it() {
     running.kill().unwrap();
     running.wait().unwrap();
     bench.prepare("second").await;
+}
+
+fn lose_the_remote(bench: &Bench) {
+    fs::rename(bench.remote(), bench.folder.path().join("away.git")).unwrap();
+}
+
+async fn reading(bench: &Bench) -> Reading {
+    Workspaces::open_reading(
+        &bench.workspaces,
+        &ReadingOrder {
+            plume: plume("barn"),
+            repo: bench.repo(),
+        },
+    )
+    .await
+    .unwrap()
+}
+
+fn read_order(bench: &Bench) -> ReadOrder {
+    ReadOrder {
+        plume: plume("barn"),
+        beside: bench.repo().name,
+        repo: bench.repo(),
+    }
+}
+
+#[tokio::test]
+async fn a_designer_reads_the_last_copy_when_the_remote_cannot_be_reached() {
+    let bench = Bench::new();
+    bench.prepare("first").await;
+    bench.land("newer", "later");
+    lose_the_remote(&bench);
+
+    let read = reading(&bench).await;
+
+    assert!(
+        matches!(read.freshness, Freshness::Behind { .. }),
+        "{read:?}"
+    );
+    assert_eq!(bench.read(&read.path, "readme").as_deref(), Some("hello"));
+    assert_eq!(bench.read(&read.path, "newer"), None);
+}
+
+#[tokio::test]
+async fn a_designer_with_no_copy_reads_an_empty_folder_when_the_remote_cannot_be_reached() {
+    let bench = Bench::new();
+    lose_the_remote(&bench);
+
+    let read = reading(&bench).await;
+
+    assert!(
+        matches!(read.freshness, Freshness::Missing { .. }),
+        "{read:?}"
+    );
+    assert!(read.path.is_dir());
+    assert_eq!(fs::read_dir(&read.path).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_designer_reads_the_latest_when_the_remote_answers() {
+    let bench = Bench::new();
+    bench.prepare("first").await;
+    bench.land("newer", "later");
+
+    let read = reading(&bench).await;
+
+    assert_eq!(read.freshness, Freshness::Latest);
+    assert_eq!(bench.read(&read.path, "newer").as_deref(), Some("later"));
+}
+
+#[tokio::test]
+async fn a_designer_reads_another_repo_from_the_last_copy_when_the_remote_cannot_be_reached() {
+    let bench = Bench::new();
+    bench.prepare("first").await;
+    bench.land("newer", "later");
+    lose_the_remote(&bench);
+
+    let read = Workspaces::open_reading_beside(&bench.workspaces, &read_order(&bench))
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(read.freshness, Freshness::Behind { .. }),
+        "{read:?}"
+    );
+    assert_eq!(bench.read(&read.path, "readme").as_deref(), Some("hello"));
+    assert_eq!(bench.read(&read.path, "newer"), None);
+}
+
+#[tokio::test]
+async fn a_designer_reads_nothing_of_another_repo_it_has_no_copy_of_when_the_remote_is_lost() {
+    let bench = Bench::new();
+    lose_the_remote(&bench);
+
+    let read = Workspaces::open_reading_beside(&bench.workspaces, &read_order(&bench))
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(read.freshness, Freshness::Missing { .. }),
+        "{read:?}"
+    );
+    assert_eq!(fs::read_dir(&read.path).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn a_builder_never_starts_from_an_old_copy_when_the_remote_cannot_be_reached() {
+    let bench = Bench::new();
+    bench.prepare("first").await;
+    lose_the_remote(&bench);
+
+    let prepared = bench.try_prepare("second").await;
+    let read = Workspaces::open_read(&bench.workspaces, &read_order(&bench)).await;
+
+    assert!(
+        matches!(prepared, Err(PrepareError::RemoteUnreachable(_))),
+        "{prepared:?}"
+    );
+    assert!(
+        matches!(read, Err(CheckoutError::RemoteUnreachable(_))),
+        "{read:?}"
+    );
 }

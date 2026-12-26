@@ -1,19 +1,26 @@
 use std::collections::BTreeMap;
 
-use plumage_backend_domain::Item;
+use plumage_backend_domain::{Item, writing_designer};
 use plumage_kernel::{
-    ChatMessage, Fault, ItemName, Project, ProjectId, UnixMillis, Work, WorkId, WorkIdeas,
-    WorkState,
+    ChatMessage, Fault, ItemName, PlumeName, Project, ProjectId, UnixMillis, Work, WorkId,
+    WorkIdeas, WorkState,
 };
 
 use crate::list_questions::asked_about;
 use crate::{AskedQuestion, ChatStore, Clock, ItemStore, ItemStoreError};
 
 /// A piece of work that is open, or archived when archived work was asked for, with the question of a plume that waits on a person for it.
+/// Its chat is a thread: the first message starts it and every later one is a reply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenWork {
     pub work: Work,
     pub asked: Option<AskedQuestion>,
+    /// The messages of the thread after the one that started it.
+    pub replies: u32,
+    /// The last of the replies; not set while there are none.
+    pub latest_reply: Option<ChatMessage>,
+    /// The designer that holds this work to write a reply now; not set when none does.
+    pub designer: Option<PlumeName>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.
@@ -98,7 +105,7 @@ impl<S: ChatStore + ItemStore, C: Clock> ReadProject<'_, S, C> {
                 }
             })
             .collect();
-        let open = open_work(self.store, all_work, now, archived).await?;
+        let open = open_work(self.store, project, all_work, now, archived).await?;
         Ok(ProjectView {
             now,
             project: found,
@@ -117,6 +124,7 @@ fn unavailable(error: ItemStoreError) -> ReadProjectError {
 
 pub(crate) async fn open_work<S: ChatStore + ItemStore>(
     store: &S,
+    project: &ProjectId,
     all_work: Vec<Work>,
     now: UnixMillis,
     archived: bool,
@@ -139,7 +147,20 @@ pub(crate) async fn open_work<S: ChatStore + ItemStore>(
             let question = store.question(id).await.map_err(unavailable)?;
             asked = question.and_then(|question| asked_about(question, &items, now));
         }
-        open.push(OpenWork { work, asked });
+        let thread = store
+            .chat_messages(project, Some(&work.id))
+            .await
+            .map_err(unavailable)?;
+        let replies = thread.len().saturating_sub(1);
+        let latest_reply = thread.last().filter(|_| replies > 0).cloned();
+        let designer = writing_designer(&work, now).cloned();
+        open.push(OpenWork {
+            work,
+            asked,
+            replies: u32::try_from(replies).unwrap_or(u32::MAX),
+            latest_reply,
+            designer,
+        });
     }
     Ok(open)
 }

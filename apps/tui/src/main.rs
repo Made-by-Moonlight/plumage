@@ -1,4 +1,5 @@
 mod commands;
+mod designer;
 mod detail;
 mod interactive;
 mod markdown;
@@ -13,8 +14,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args as ClapArgs, Parser, Subcommand, ValueEnum};
+use designer::Designer;
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::parse_dollars;
+use plumage_client_app::{ASKED_BY_VARIABLE, DESIGNER_VARIABLE, parse_dollars};
 use plumage_client_control::{RoostSocket, default_home};
 use plumage_kernel::{
     AnswerText, CheckCommand, CommitId, ItemLevel, ItemName, Line, Micros, Outcome, PlumeName,
@@ -43,6 +45,23 @@ struct Args {
         help = "The folder of this machine's roost; the one in your data folder if left out"
     )]
     home: Option<PathBuf>,
+    #[arg(
+        long = "acting-designer",
+        id = "acting_designer",
+        env = DESIGNER_VARIABLE,
+        global = true,
+        hide = true
+    )]
+    acting_designer: Option<PlumeName>,
+    #[arg(
+        long = "acting-for",
+        id = "acting_for",
+        env = ASKED_BY_VARIABLE,
+        global = true,
+        hide = true,
+        requires = "acting_designer"
+    )]
+    acting_for: Option<PlumeName>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -356,9 +375,8 @@ enum ProjectCommand {
         archived: bool,
     },
     #[command(
-        about = "Say something in a project's chat without naming work, as a new idea or about \
-                 open work. It is kept at once, and the designer files it under the work it is \
-                 about, or under new work it names, and answers there."
+        about = "Say something in a project's chat without naming a thread. It starts a new \
+                 thread, and the designer answers there and gives it a title."
     )]
     Say {
         project: ProjectId,
@@ -366,7 +384,7 @@ enum ProjectCommand {
         #[arg(long = "as", help = AS_PERSON)]
         person: Option<PlumeName>,
     },
-    #[command(about = "Say something in a project's chat, filed under one piece of its work.")]
+    #[command(about = "Say something in a thread of a project's chat.")]
     SayInProject {
         project: ProjectId,
         work: WorkId,
@@ -408,6 +426,17 @@ enum ProjectCommand {
         project: ProjectId,
         #[arg(required = true)]
         work: Vec<WorkId>,
+    },
+    #[command(
+        about = "Join two threads that are really one: every message, decision, proposal and item \
+                 of the first moves into the second in time order, and the first is gone."
+    )]
+    JoinWork {
+        project: ProjectId,
+        #[arg(help = "The thread that goes away")]
+        from: WorkId,
+        #[arg(help = "The thread that keeps everything")]
+        into: WorkId,
     },
     #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
@@ -683,7 +712,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn start(args: Args) -> Result<ExitCode, StartError> {
+fn start(mut args: Args) -> Result<ExitCode, StartError> {
+    if let (Some(plume), Some(command)) = (args.acting_designer.take(), args.command.as_mut()) {
+        let designer = Designer {
+            plume,
+            asked_by: args.acting_for.take(),
+        };
+        if let Err(refusal) = designer.prepare(command) {
+            eprintln!("plumage: {refusal}");
+            return Ok(ExitCode::FAILURE);
+        }
+    }
     let runtime = tokio::runtime::Runtime::new().map_err(StartError::Runtime)?;
     let _inside_runtime = runtime.enter();
     let board = match args.command {
@@ -691,7 +730,11 @@ fn start(args: Args) -> Result<ExitCode, StartError> {
         Some(Command::Board(command)) => Some(command),
         Some(Command::Project(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;
-            return Ok(runtime.block_on(project::run(&api, command)));
+            let home = args
+                .home
+                .or_else(|| default_home(|name| std::env::var_os(name).map(PathBuf::from)));
+            let roost = home.map(|home| RoostSocket::of(&home));
+            return Ok(runtime.block_on(project::run(&api, roost.as_ref(), command)));
         }
         Some(Command::Curate(command)) => {
             let api = GrpcBoardApi::new(&args.server).map_err(StartError::Server)?;

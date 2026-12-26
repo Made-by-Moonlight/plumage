@@ -24,10 +24,8 @@ pub enum AnswerInChatError {
     NotHeld,
     #[error("{by} answers in this work")]
     HeldByOther { by: PlumeName },
-    #[error("only a message written without naming work is filed by the designer")]
+    #[error("only a thread without a title is given one")]
     AlreadyFiled,
-    #[error("the project has no open work {work} to file the message under")]
-    NotOpen { work: WorkId },
     #[error("the proposal cannot be kept: {0}")]
     BadProposal(ProposeError),
     #[error("others kept writing in this work; try again")]
@@ -38,9 +36,9 @@ pub enum AnswerInChatError {
 
 /// The designer that holds a piece of work answers in its chat, which clears the mark that the
 /// work waits for the designer. If a person wrote in it since the designer took it, the mark stays,
-/// free for the next take. Work that keeps a message written without naming work is first filed,
-/// in one step, under the open work it is about or under new work, and the answer goes there. The
-/// answer may propose a decision and drafts for the work, which count once a person accepts them.
+/// free for the next take. A thread that a person started in the main chat is first given its title
+/// by the designer, in one step, and the answer goes there; the designer never moves a message to
+/// other work. The answer may propose a decision and drafts for the work, which count once a person accepts them.
 pub struct AnswerInChat<'a, S, C> {
     pub store: &'a S,
     pub clock: &'a C,
@@ -58,9 +56,8 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
     ) -> Result<ChatMessage, AnswerInChatError> {
         let stored = self.find(project, work).await?;
         own_hold(&stored, plume).map_err(answer_refused)?;
-        if let (Some(filing), Some(proposed)) = (filing, proposed) {
-            self.check_proposal(plume, project, work, filing, proposed)
-                .await?;
+        if let (Some(_), Some(proposed)) = (filing, proposed) {
+            self.check_proposal(plume, work, proposed).await?;
         }
         let work = &match filing {
             Some(filing) => self.file(plume, project, work, filing).await?,
@@ -102,17 +99,10 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
     async fn check_proposal(
         &self,
         plume: &PlumeName,
-        project: &ProjectId,
         unfiled: &WorkId,
-        filing: &ChatFiling,
         proposed: &ChatProposed,
     ) -> Result<(), AnswerInChatError> {
-        let ideas = match filing {
-            ChatFiling::Into(target) => work_ideas(self.store, project, target)
-                .await
-                .map_err(unreadable)?,
-            ChatFiling::New(_) => WorkIdeas::none(unfiled),
-        };
+        let ideas = WorkIdeas::none(unfiled);
         let board = on_board(self.store).await.map_err(unreadable)?;
         propose(&ideas, plume, self.clock.now(), proposed, &board)
             .map_err(AnswerInChatError::BadProposal)?;
@@ -165,17 +155,8 @@ impl<S: ChatStore + ItemStore, C: Clock> AnswerInChat<'_, S, C> {
             own_hold(current, plume).map_err(answer_refused)?;
             let into = filed_under(&all, current, filing).map_err(|error| match error {
                 FilingError::AlreadyFiled => AnswerInChatError::AlreadyFiled,
-                FilingError::NotOpen(work) => AnswerInChatError::NotOpen { work },
             })?;
-            let expected = all
-                .iter()
-                .find(|found| found.id == into.id)
-                .and_then(|found| found.awaited.as_ref());
-            match self
-                .store
-                .refile_work(project, unfiled, &into, expected)
-                .await
-            {
+            match self.store.refile_work(project, unfiled, &into).await {
                 Ok(()) => return Ok(into.id),
                 Err(ChatWriteError::Changed) => {}
                 Err(error) => return Err(written(error)),

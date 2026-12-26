@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, KeepChatReply, ListProjects, OpenWork, OtherWork,
+    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, ListProjects, OpenWork, OtherWork,
     PresenceStore, ProjectOpen, ProjectView, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork,
     RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
 };
@@ -81,6 +81,9 @@ fn open_work(open: &OpenWork) -> pb::OpenWork {
     pb::OpenWork {
         work: Some(work(&open.work)),
         asked: open.asked.as_ref().map(wire::asked),
+        replies: open.replies,
+        latest_reply: open.latest_reply.as_ref().map(message),
+        designer: wire::text(open.designer.as_ref()),
     }
 }
 
@@ -346,6 +349,27 @@ where
         Ok(Response::new(pb::ArchiveWorkResponse { waiting }))
     }
 
+    async fn join_work(
+        &self,
+        request: Request<pb::JoinWorkRequest>,
+    ) -> Result<Response<pb::JoinWorkResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let project = reader.one("project", ProjectId::parse(&request.project));
+        let from = reader.one("from", WorkId::parse(&request.from));
+        let into = reader.one("into", WorkId::parse(&request.into));
+        let (Some(project), Some(from), Some(into)) = (project, from, into) else {
+            return Err(invalid(&reader));
+        };
+        JoinWork {
+            store: &*self.store,
+        }
+        .run(&project, &from, &into)
+        .await
+        .map_err(|error| status::join_work(&error))?;
+        Ok(Response::new(pb::JoinWorkResponse {}))
+    }
+
     async fn restore_work(
         &self,
         request: Request<pb::RestoreWorkRequest>,
@@ -481,9 +505,6 @@ where
         let plume = reader.one("plume", PlumeName::parse(&request.plume));
         let text = reader.one("text", Prose::parse(&request.text));
         let filing = match &request.file_under {
-            Some(pb::answer_chat_reply_request::FileUnder::Into(into)) => reader
-                .one("into", WorkId::parse(into))
-                .map(ChatFiling::Into),
             Some(pb::answer_chat_reply_request::FileUnder::NewWork(label)) => reader
                 .one("new_work", Title::parse(label))
                 .map(ChatFiling::New),

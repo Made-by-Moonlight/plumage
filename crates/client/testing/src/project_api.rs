@@ -48,26 +48,24 @@ impl State {
         filing: &ChatFiling,
     ) -> Result<WorkId, ProjectApiError> {
         let moved = self.work_mut(project, unfiled)?.awaited.clone();
-        let into = match filing {
-            ChatFiling::Into(id) => {
-                let target = self.work_mut(project, id)?;
-                target.awaited.clone_from(&moved);
-                id.clone()
-            }
-            ChatFiling::New(label) => {
-                let id = WorkId::from_title(label.as_str(), 1);
-                self.work.push(Work {
-                    id: id.clone(),
-                    project: project.clone(),
-                    label: label.clone(),
-                    state: WorkState::Open,
-                    waiting: None,
-                    archived: false,
-                    awaited: moved,
-                });
-                id
-            }
-        };
+        let ChatFiling::New(label) = filing;
+        let into = (1..=u32::MAX)
+            .map(|number| WorkId::from_title(label.as_str(), number))
+            .find(|id| {
+                self.work
+                    .iter()
+                    .all(|found| &found.project != project || &found.id != id)
+            })
+            .ok_or_else(|| ProjectApiError::InvalidFields(vec!["file_under".to_owned()]))?;
+        self.work.push(Work {
+            id: into.clone(),
+            project: project.clone(),
+            label: label.clone(),
+            state: WorkState::Open,
+            waiting: None,
+            archived: false,
+            awaited: moved,
+        });
         for (owner, message) in &mut self.messages {
             if owner == project && &message.work == unfiled {
                 message.work = into.clone();
@@ -118,7 +116,12 @@ impl State {
         Ok((work, ideas, proposal))
     }
 
-    fn open_of(&self, project: &ProjectId, archived: bool) -> Vec<OpenWork> {
+    fn open_of(
+        &self,
+        project: &ProjectId,
+        archived: bool,
+        now: plumage_kernel::UnixMillis,
+    ) -> Vec<OpenWork> {
         self.work
             .iter()
             .filter(|work| {
@@ -126,9 +129,26 @@ impl State {
                     && work.state == WorkState::Open
                     && (archived || !work.archived)
             })
-            .map(|work| OpenWork {
-                work: work.clone(),
-                asked: None,
+            .map(|work| {
+                let thread: Vec<&ChatMessage> = self
+                    .messages
+                    .iter()
+                    .filter(|(owner, message)| owner == project && message.work == work.id)
+                    .map(|(_, message)| message)
+                    .collect();
+                let replies = thread.len().saturating_sub(1);
+                OpenWork {
+                    work: work.clone(),
+                    asked: None,
+                    replies: u32::try_from(replies).unwrap_or(u32::MAX),
+                    latest_reply: thread.last().filter(|_| replies > 0).copied().cloned(),
+                    designer: work
+                        .awaited
+                        .as_ref()
+                        .and_then(|awaited| awaited.hold.as_ref())
+                        .filter(|hold| now < hold.until)
+                        .map(|hold| hold.by.clone()),
+                }
             })
             .collect()
     }
@@ -237,7 +257,7 @@ impl FakeProjectApi {
         let found = state.project(project)?.clone();
         if let Some(id) = only
             && state
-                .open_of(project, true)
+                .open_of(project, true, state.clock.now())
                 .iter()
                 .all(|open| &open.work.id != id)
         {
@@ -246,7 +266,7 @@ impl FakeProjectApi {
         Ok(ProjectView {
             now: state.clock.now(),
             project: found,
-            open: state.open_of(project, archived),
+            open: state.open_of(project, archived, state.clock.now()),
             messages: state
                 .messages
                 .iter()
@@ -319,7 +339,7 @@ impl FakeProjectApi {
             .iter()
             .map(|project| ProjectOpen {
                 project: project.clone(),
-                open: state.open_of(&project.id, archived),
+                open: state.open_of(&project.id, archived, state.clock.now()),
             })
             .collect();
         projects.sort_by(|a, b| a.project.id.cmp(&b.project.id));
@@ -381,6 +401,49 @@ impl FakeProjectApi {
         state
             .messages
             .retain(|(owner, message)| !(owner == project && &message.work == work));
+        Ok(())
+    }
+
+    fn join_work_now(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ProjectApiError> {
+        let mut state = self.state();
+        state.work_mut(project, from)?;
+        state.work_mut(project, into)?;
+        if from == into {
+            return Err(ProjectApiError::InvalidFields(vec!["into".to_owned()]));
+        }
+        state
+            .work
+            .retain(|found| !(&found.project == project && &found.id == from));
+        for (owner, message) in &mut state.messages {
+            if owner == project && &message.work == from {
+                message.work.clone_from(into);
+            }
+        }
+        let moved = state
+            .ideas
+            .iter()
+            .position(|(owner, ideas)| owner == project && &ideas.work == from)
+            .map(|index| state.ideas.remove(index).1);
+        if let Some(moved) = moved {
+            match state
+                .ideas
+                .iter_mut()
+                .find(|(owner, ideas)| owner == project && &ideas.work == into)
+            {
+                Some((_, kept)) => {
+                    let own = std::mem::replace(kept, WorkIdeas::none(into));
+                    *kept = own.joined(moved);
+                }
+                None => state
+                    .ideas
+                    .push((project.clone(), WorkIdeas::none(into).joined(moved))),
+            }
+        }
         Ok(())
     }
 
@@ -695,6 +758,15 @@ impl ProjectApi for FakeProjectApi {
         work: &WorkId,
     ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
         std::future::ready(self.remove_work_now(project, work))
+    }
+
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ProjectApiError>> + Send {
+        std::future::ready(self.join_work_now(project, from, into))
     }
 
     fn remove_project(

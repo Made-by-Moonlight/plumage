@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use plumage_client_acp::{AcpHarnesses, ShellChecks};
 use plumage_client_api::GrpcBoardApi;
-use plumage_client_app::{Clock, Forge, HarnessDefinition, Pace, RoostPorts};
+use plumage_client_app::{Clock, Forge, HarnessDefinition, Pace, PlumageCommand, RoostPorts};
 use plumage_client_git::GitWorkspaces;
 use plumage_client_mcp::Door;
 use plumage_client_records::RecordFiles;
@@ -35,6 +35,7 @@ pub struct Outside<F> {
     pub clock: SystemClock,
     pub definitions: Vec<HarnessDefinition>,
     pub pace: Pace,
+    pub command: Option<PlumageCommand>,
 }
 
 impl<F: Forge + 'static> RoostPorts for Outside<F> {
@@ -90,5 +91,9 @@ impl<F: Forge + 'static> RoostPorts for Outside<F> {
 
     fn pace(&self) -> &Pace {
         &self.pace
+    }
+
+    fn command(&self) -> Option<&PlumageCommand> {
+        self.command.as_ref()
     }
 }

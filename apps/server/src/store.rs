@@ -320,11 +320,22 @@ impl ChatStore for AnyStore {
         project: &ProjectId,
         from: &WorkId,
         into: &Work,
-        expected: Option<&Awaited>,
     ) -> Result<(), ChatWriteError> {
         match self {
-            AnyStore::Sqlite(store) => store.refile_work(project, from, into, expected).await,
-            AnyStore::Postgres(store) => store.refile_work(project, from, into, expected).await,
+            AnyStore::Sqlite(store) => store.refile_work(project, from, into).await,
+            AnyStore::Postgres(store) => store.refile_work(project, from, into).await,
+        }
+    }
+
+    async fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.join_work(project, from, into).await,
+            AnyStore::Postgres(store) => store.join_work(project, from, into).await,
         }
     }
 

@@ -4,8 +4,8 @@ mod designer_chat {
 
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AnswerInChat, AnswerInChatError, ChatStore, SayInProject, TakeWork, TakeWorkError,
-        WorkBrief,
+        AnswerInChat, AnswerInChatError, ChatStore, ReadProject, SayInProject, TakeWork,
+        TakeWorkError, WorkBrief,
     };
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
@@ -200,6 +200,43 @@ mod designer_chat {
         ));
     }
 
+    fn writing(store: &InMemoryItemStore, at: i64) -> Option<PlumeName> {
+        block_on(
+            ReadProject {
+                store,
+                clock: &FixedClock::at(UnixMillis::new(at)),
+            }
+            .run(&project(), None, false),
+        )
+        .unwrap()
+        .open
+        .into_iter()
+        .find(|open| open.work.id == work_id("store"))
+        .unwrap()
+        .designer
+    }
+
+    #[test]
+    fn a_designer_is_shown_writing_from_taking_the_work_until_answering() {
+        let store = stocked();
+        assert_eq!(writing(&store, 4), None);
+        say(&store, 5, "store", "hello");
+        assert_eq!(writing(&store, 6), None);
+        take(&store, 10, "wren").unwrap();
+        assert_eq!(writing(&store, 11), Some(plume("wren")));
+        answer(&store, 12, "wren", "store").unwrap();
+        assert_eq!(writing(&store, 13), None);
+    }
+
+    #[test]
+    fn a_designer_whose_hold_lapsed_is_no_longer_shown_writing() {
+        let store = stocked();
+        say(&store, 5, "store", "hello");
+        take(&store, 10, "wren").unwrap();
+        assert_eq!(writing(&store, 109), Some(plume("wren")));
+        assert_eq!(writing(&store, 110), None);
+    }
+
     #[test]
     fn a_person_writing_meanwhile_keeps_the_work_waiting() {
         let store = stocked();
@@ -367,27 +404,47 @@ mod designer_chat {
     }
 
     #[test]
-    fn the_designer_files_an_unfiled_message_under_open_work_it_is_about() {
+    fn a_reply_in_a_thread_and_the_designers_answer_stay_in_it() {
         let store = stocked();
-        let unfiled = say_unfiled(&store, 5, "about the tui");
+        let thread = say_unfiled(&store, 5, "about the tui");
+        let other = say_unfiled(&store, 8, "about the gui");
+        say(&store, 7, thread.as_str(), "and more");
         take(&store, 10, "wren").unwrap();
-        assert!(matches!(
-            file(&store, &unfiled, &ChatFiling::Into(work_id("old"))),
-            Err(AnswerInChatError::NotOpen { work }) if work == work_id("old")
-        ));
-        let said = file(&store, &unfiled, &ChatFiling::Into(work_id("tui"))).unwrap();
-        assert_eq!(said.work, work_id("tui"));
-        assert_eq!(work_ids(&store), ["store", "tui", "gui", "old"]);
-        assert_eq!(awaited(&store, "tui"), None);
-        assert!(matches!(
-            file(&store, &work_id("tui"), &ChatFiling::Into(work_id("gui"))),
-            Err(AnswerInChatError::NotAwaited)
-        ));
+        let said = file(
+            &store,
+            &thread,
+            &ChatFiling::New(Title::parse("Tui talk").unwrap()),
+        )
+        .unwrap();
+        assert_eq!(said.work, work_id("tui-talk"));
+        let texts = |work: &WorkId| -> Vec<String> {
+            block_on(store.chat_messages(&project(), Some(work)))
+                .unwrap()
+                .iter()
+                .map(|message| message.text.to_string())
+                .collect()
+        };
+        assert_eq!(
+            texts(&said.work),
+            ["about the tui", "and more", "Filed it."]
+        );
+        assert_eq!(texts(&other), ["about the gui"]);
+        assert_eq!(texts(&work_id("tui")), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_designer_titles_a_thread_once_and_cannot_file_under_other_work() {
+        let store = stocked();
         say(&store, 40, "tui", "more");
         take(&store, 41, "wren").unwrap();
         assert!(matches!(
-            file(&store, &work_id("tui"), &ChatFiling::Into(work_id("gui"))),
+            file(
+                &store,
+                &work_id("tui"),
+                &ChatFiling::New(Title::parse("Gui").unwrap())
+            ),
             Err(AnswerInChatError::AlreadyFiled)
         ));
+        assert_eq!(work_ids(&store), ["store", "tui", "gui", "old"]);
     }
 }

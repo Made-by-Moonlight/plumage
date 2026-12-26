@@ -192,9 +192,12 @@ PlumageApp app({
   String? startFailure,
   void Function()? onStart,
   bool opensOnQuestions = false,
+  Duration? projectRefresh,
+  int revision = 0,
 }) => PlumageApp(
   colors: colors,
   home: AppShell(
+    revision: revision,
     server: 'http://127.0.0.1:7457',
     board: board ?? boardWith(const []),
     boardFailure: boardFailure,
@@ -217,6 +220,7 @@ PlumageApp app({
       onStart: onStart ?? () {},
     ),
     opensOnQuestions: opensOnQuestions,
+    projectRefresh: projectRefresh,
   ),
 );
 
@@ -230,6 +234,7 @@ const workSample = WorkDto(
   id: 'plume-status',
   label: 'plume status',
   archived: false,
+  replies: 0,
   waiting: WaitingDto(
     questionId: 'plume-status-q1',
     statement: StatementDto(
@@ -245,6 +250,7 @@ const quietWork = WorkDto(
   id: 'tray-on-mac',
   label: 'tray on Mac',
   archived: false,
+  replies: 0,
 );
 
 const summarySample = ProjectSummaryDto(
@@ -258,6 +264,15 @@ const chatSample = ProjectDto(
   title: 'Plumage',
   open: [workSample, quietWork],
   messages: [
+    ChatMessageDto(
+      work: 'plume-status',
+      by: 'ana',
+      isMe: true,
+      ago: '3 h ago',
+      text: 'What should a plume with no status show?',
+      proposals: [],
+      sent: [],
+    ),
     ChatMessageDto(
       work: 'tray-on-mac',
       by: 'ana',
@@ -311,13 +326,102 @@ class FakeProjectDesk implements ProjectDesk {
   ProjectFailure? failure;
   final List<String> calls = [];
   final Set<String> archivedWork = {};
+  final Map<String, Set<String>> kept = {};
 
-  WorkDto marked(WorkDto work) => WorkDto(
-    id: work.id,
-    label: work.label,
-    archived: archivedWork.contains(work.id),
-    waiting: work.waiting,
-  );
+  @override
+  Future<Set<String>> folded(String project) async => {...?kept[project]};
+
+  @override
+  Future<void> fold(
+    String project,
+    String work, {
+    required bool isFolded,
+  }) async {
+    final now = kept.putIfAbsent(project, () => {});
+    if (isFolded) {
+      now.add(work);
+    } else {
+      now.remove(work);
+    }
+  }
+
+  WorkDto marked(WorkDto work) {
+    final thread = [
+      for (final message in chat.messages)
+        if (message.work == work.id) message,
+    ];
+    final latest = thread.length > 1 ? thread.last : null;
+    return WorkDto(
+      id: work.id,
+      label: work.label,
+      archived: archivedWork.contains(work.id),
+      waiting: work.waiting,
+      designer: work.designer,
+      replies: thread.isEmpty ? 0 : thread.length - 1,
+      latestReply: latest == null
+          ? null
+          : LatestReplyDto(
+              by: latest.by,
+              isMe: latest.isMe,
+              ago: latest.ago,
+              text: latest.text,
+            ),
+    );
+  }
+
+  void arrives(String work, String text, {bool proposing = false}) {
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: chat.open,
+      messages: [
+        ...chat.messages,
+        ChatMessageDto(
+          work: work,
+          by: 'heron',
+          isMe: false,
+          ago: 'just now',
+          text: text,
+          proposals: [
+            if (proposing)
+              const ChatProposalDto(
+                id: 'late-proposal',
+                considered: [],
+                drafts: [],
+                decided: 'Keep it as it is',
+              ),
+          ],
+          sent: [],
+        ),
+      ],
+    );
+  }
+
+  void titles(String from, String to, String label, String answer) {
+    arrives(from, answer);
+    chat = ProjectDto(
+      id: chat.id,
+      title: chat.title,
+      open: [
+        ...chat.open,
+        WorkDto(id: to, label: label, archived: false, replies: 0),
+      ],
+      messages: [
+        for (final message in chat.messages)
+          message.work == from
+              ? ChatMessageDto(
+                  work: to,
+                  by: message.by,
+                  isMe: message.isMe,
+                  ago: message.ago,
+                  text: message.text,
+                  proposals: message.proposals,
+                  sent: message.sent,
+                )
+              : message,
+      ],
+    );
+  }
 
   List<WorkDto> shown(List<WorkDto> all, bool archived) => [
     for (final work in all)
@@ -371,6 +475,7 @@ class FakeProjectDesk implements ProjectDesk {
         title: chat.title,
         open: shown(chat.open, archived || only != null),
         messages: kept,
+        notice: chat.notice,
       ),
       failure: null,
     );
@@ -388,8 +493,29 @@ class FakeProjectDesk implements ProjectDesk {
   }
 
   @override
-  Future<ProjectFailure?> say(String project, String? work, String text) =>
-      did('say $project ${work ?? 'unnamed'} $text');
+  Future<ProjectFailure?> say(String project, String? work, String text) async {
+    final refused = await did('say $project ${work ?? 'unnamed'} $text');
+    if (refused == null && work != null) {
+      chat = ProjectDto(
+        id: chat.id,
+        title: chat.title,
+        open: chat.open,
+        messages: [
+          ...chat.messages,
+          ChatMessageDto(
+            work: work,
+            by: 'ana',
+            isMe: true,
+            ago: 'just now',
+            text: text,
+            proposals: const [],
+            sent: const [],
+          ),
+        ],
+      );
+    }
+    return refused;
+  }
 
   @override
   Future<ProjectArchived> archive(

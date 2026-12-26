@@ -47,12 +47,11 @@ pub struct ChatMessage {
     pub text: Prose,
 }
 
-/// Where the designer files a message that a person wrote without naming work.
+/// What the designer does with a thread a person started in the project's main chat: it gives it
+/// a title. It never moves a message to another thread.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatFiling {
-    /// Under open work of the project that it is about.
-    Into(WorkId),
-    /// Under new work with this label, named from it.
+    /// The thread is titled with this label.
     New(Title),
 }
 
@@ -119,6 +118,33 @@ impl WorkIdeas {
             .or_else(|| by_author().next_back())
             .or_else(|| of_work().next_back())
             .map(|(index, _)| index)
+    }
+
+    /// These ideas with all of `other`'s added after them: its decisions and proposals are
+    /// numbered after this work's, and everything that names one of them follows.
+    #[must_use]
+    pub fn joined(mut self, other: Self) -> Self {
+        let decisions = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
+        let proposals = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
+        let work = self.work.clone();
+        let renumbered =
+            |id: &DecisionId| DecisionId::of(&work, id.number().saturating_add(decisions));
+        for mut decision in other.decisions {
+            decision.id = renumbered(&decision.id);
+            self.decisions.push(decision);
+        }
+        for mut proposal in other.proposals {
+            proposal.id = ProposalId::of(&work, proposal.id.number().saturating_add(proposals));
+            for draft in &mut proposal.drafts {
+                draft.decision = renumbered(&draft.decision);
+            }
+            self.proposals.push(proposal);
+        }
+        for mut sent in other.sent {
+            sent.draft.decision = renumbered(&sent.draft.decision);
+            self.sent.push(sent);
+        }
+        self
     }
 
     /// The id the next proposal gets.

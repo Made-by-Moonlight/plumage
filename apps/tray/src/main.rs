@@ -145,6 +145,15 @@ fn start(args: Args) -> Result<(), StartError> {
         return runtime.block_on(start_plumage(&roost, &board, &services));
     }
     let homebrew = Homebrew::of_running_program();
+    let bar = TopBar::new(
+        roost,
+        board.clone(),
+        SystemClock,
+        server,
+        services.clone(),
+        env!("CARGO_PKG_VERSION"),
+    );
+    let watch = bar.update_watch();
     let updates = services
         .clone()
         .zip(homebrew)
@@ -154,16 +163,10 @@ fn start(args: Args) -> Result<(), StartError> {
             services,
             homebrew,
             notes: UpdateFile::in_home(&home),
+            watch,
         });
     let ready = Ready {
-        bar: TopBar::new(
-            roost,
-            board,
-            SystemClock,
-            server,
-            services,
-            env!("CARGO_PKG_VERSION"),
-        ),
+        bar,
         surroundings,
         icons: Icons::load().map_err(StartError::Icons)?,
         updates,
