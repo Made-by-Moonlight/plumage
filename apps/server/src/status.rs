@@ -1,6 +1,6 @@
 use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
-    KeepChatReplyError, ListProjectsError, ReadProjectError, ReadWorkBriefError,
+    JoinWorkError, KeepChatReplyError, ListProjectsError, ReadProjectError, ReadWorkBriefError,
     RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
@@ -858,6 +858,23 @@ pub fn archive_work(error: &ArchiveWorkError) -> Status {
         ArchiveWorkError::UnknownProject => no_project(message),
         ArchiveWorkError::UnknownWork => no_work(message),
         ArchiveWorkError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn join_work(error: &JoinWorkError) -> Status {
+    let message = error.to_string();
+    match error {
+        JoinWorkError::UnknownProject => no_project(message),
+        JoinWorkError::UnknownWork => no_work(message),
+        JoinWorkError::SameWork => invalid(&[FieldViolation {
+            field: "into",
+            problem: message,
+        }]),
+        JoinWorkError::BothWaiting => invalid(&[FieldViolation {
+            field: "from",
+            problem: message,
+        }]),
+        JoinWorkError::Unavailable(fault) => unavailable(fault),
     }
 }
 

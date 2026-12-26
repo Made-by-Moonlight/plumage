@@ -90,6 +90,7 @@ impl Designer {
                 | ProjectCommand::Project { .. }
                 | ProjectCommand::ArchiveWork { .. }
                 | ProjectCommand::RestoreWork { .. }
+                | ProjectCommand::JoinWork { .. }
                 | ProjectCommand::RemoveWork { .. }
                 | ProjectCommand::RemoveProject { .. } => Ok(()),
             },

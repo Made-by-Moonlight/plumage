@@ -227,6 +227,28 @@ async fn discard<A: ProjectApi>(
     say(discarded.map(|()| format!("put aside {proposal} in {project}")))
 }
 
+async fn archive<A: ProjectApi>(
+    api: &A,
+    project: &ProjectId,
+    work: &[WorkId],
+    anyway: bool,
+) -> ExitCode {
+    match api.archive_work(project, work, anyway).await {
+        Ok(Archival::Done) => {
+            say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(work))))
+        }
+        Ok(Archival::Waiting(waiting)) => {
+            eprintln!(
+                "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
+                 archive again with --anyway.",
+                names(&waiting)
+            );
+            ExitCode::FAILURE
+        }
+        Err(error) => say(Err::<String, _>(error)),
+    }
+}
+
 pub async fn run<A: ProjectApi, R: RoostControl>(
     api: &A,
     roost: Option<&R>,
@@ -302,23 +324,18 @@ pub async fn run<A: ProjectApi, R: RoostControl>(
             project,
             work,
             anyway,
-        } => match api.archive_work(&project, &work, anyway).await {
-            Ok(Archival::Done) => {
-                say::<ProjectApiError>(Ok(format!("archived {} in {project}", names(&work))))
-            }
-            Ok(Archival::Waiting(waiting)) => {
-                eprintln!(
-                    "plumage: a plume waits on you for {}; nothing was archived. Answer it, or \
-                     archive again with --anyway.",
-                    names(&waiting)
-                );
-                ExitCode::FAILURE
-            }
-            Err(error) => say(Err::<String, _>(error)),
-        },
+        } => archive(api, &project, &work, anyway).await,
         ProjectCommand::RestoreWork { project, work } => {
             let restored = api.restore_work(&project, &work).await;
             say(restored.map(|()| format!("brought back {} in {project}", names(&work))))
+        }
+        ProjectCommand::JoinWork {
+            project,
+            from,
+            into,
+        } => {
+            let joined = api.join_work(&project, &from, &into).await;
+            say(joined.map(|()| format!("joined {from} into {into} in {project}")))
         }
         ProjectCommand::RemoveWork { project, work } => {
             let removed = api.remove_work(&project, &work).await;

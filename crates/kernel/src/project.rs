@@ -120,6 +120,33 @@ impl WorkIdeas {
             .map(|(index, _)| index)
     }
 
+    /// These ideas with all of `other`'s added after them: its decisions and proposals are
+    /// numbered after this work's, and everything that names one of them follows.
+    #[must_use]
+    pub fn joined(mut self, other: Self) -> Self {
+        let decisions = u32::try_from(self.decisions.len()).unwrap_or(u32::MAX);
+        let proposals = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
+        let work = self.work.clone();
+        let renumbered =
+            |id: &DecisionId| DecisionId::of(&work, id.number().saturating_add(decisions));
+        for mut decision in other.decisions {
+            decision.id = renumbered(&decision.id);
+            self.decisions.push(decision);
+        }
+        for mut proposal in other.proposals {
+            proposal.id = ProposalId::of(&work, proposal.id.number().saturating_add(proposals));
+            for draft in &mut proposal.drafts {
+                draft.decision = renumbered(&draft.decision);
+            }
+            self.proposals.push(proposal);
+        }
+        for mut sent in other.sent {
+            sent.draft.decision = renumbered(&sent.draft.decision);
+            self.sent.push(sent);
+        }
+        self
+    }
+
     /// The id the next proposal gets.
     pub fn next_proposal(&self) -> ProposalId {
         let count = u32::try_from(self.proposals.len()).unwrap_or(u32::MAX);
