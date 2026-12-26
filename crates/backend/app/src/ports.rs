@@ -342,6 +342,18 @@ pub trait ChatStore: Send + Sync {
         into: &Work,
     ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
 
+    /// Moves everything of the work `from` into the existing work `into` and deletes `from`, in
+    /// one transaction: its messages, which keep their place in time order, and its decisions,
+    /// proposals and sent items, which are numbered after the ones `into` has, so that every
+    /// item's link to its decision follows. A question or designer wait that `from` held goes to
+    /// `into` unless `into` has its own. Fails with `UnknownWork` if the project lacks either.
+    fn join_work(
+        &self,
+        project: &ProjectId,
+        from: &WorkId,
+        into: &WorkId,
+    ) -> impl Future<Output = Result<(), ChatWriteError>> + Send;
+
     /// Makes one step in the work's decisions and proposals, and every change to items with it, or
     /// none of them if any cannot be made, in one transaction. Fails with `Changed` and stores
     /// nothing if the work's proposals are not as the step expects, or an item's name is taken.

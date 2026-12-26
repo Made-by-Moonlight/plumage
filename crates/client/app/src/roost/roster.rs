@@ -33,6 +33,7 @@ pub struct Known<P> {
     paused: Option<UnixMillis>,
     design_paused: bool,
     intake_closed: bool,
+    design_closed: bool,
     pub toolchain: Toolchain,
     /// What plumes without an identity of their own commit with, in place of the machine's.
     pub identity: Option<GitIdentity>,
@@ -167,6 +168,7 @@ impl<P: RoostPorts> Roost<P> {
             paused,
             design_paused: false,
             intake_closed: false,
+            design_closed: false,
             toolchain,
             identity,
             machine,
@@ -247,6 +249,7 @@ impl<P: RoostPorts> Roost<P> {
             self.note_repo(&mut known.repos, repo)?;
         }
         let intake_closed = known.intake_closed;
+        let design_closed = known.design_closed;
         let plumes = &mut known.plumes;
         let record = PlumeRecord::new(setup.clone());
         self.ports
@@ -258,6 +261,7 @@ impl<P: RoostPorts> Roost<P> {
             ledger.asks.pause();
         }
         ledger.asks.set_intake_closed(intake_closed);
+        ledger.asks.set_design_closed(design_closed);
         plumes.insert(setup.plume.clone(), Arc::clone(&ledger));
         Ok(Keeper::new(
             Arc::clone(&self.ports),
@@ -612,6 +616,16 @@ impl<P: RoostPorts> Roost<P> {
         known.intake_closed = closed;
         for ledger in known.plumes.values() {
             ledger.asks.set_intake_closed(closed);
+        }
+    }
+
+    /// Has every designer finish the answer it writes and start no other, or answer again. A
+    /// person's pause is not touched.
+    pub fn set_design_closed(&self, closed: bool) {
+        let mut known = self.known();
+        known.design_closed = closed;
+        for ledger in known.plumes.values() {
+            ledger.asks.set_design_closed(closed);
         }
     }
 

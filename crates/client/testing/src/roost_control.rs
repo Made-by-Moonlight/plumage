@@ -34,6 +34,7 @@ struct State {
     presence: Presence,
     paused: Option<UnixMillis>,
     intake_closed: bool,
+    design_closed: bool,
     looks_until_idle: Option<usize>,
     cut_off: bool,
     plumes: Vec<PlumeStatus>,
@@ -101,6 +102,10 @@ impl FakeRoostControl {
 
     pub fn is_intake_closed(&self) -> bool {
         self.state().intake_closed
+    }
+
+    pub fn is_design_closed(&self) -> bool {
+        self.state().design_closed
     }
 
     pub fn orders(&self) -> Vec<&'static str> {
@@ -278,6 +283,23 @@ impl RoostControl for FakeRoostControl {
             },
             |state| {
                 state.intake_closed = closed;
+                Ok(())
+            },
+        )
+    }
+
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.order(
+            if closed {
+                "close_design"
+            } else {
+                "open_design"
+            },
+            |state| {
+                state.design_closed = closed;
                 Ok(())
             },
         )

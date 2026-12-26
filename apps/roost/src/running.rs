@@ -170,6 +170,14 @@ impl<F: Forge + 'static> RoostControl for Running<F> {
         ready(Ok(()))
     }
 
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.roost.set_design_closed(closed);
+        ready(Ok(()))
+    }
+
     fn resume(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(self.roost.resume())
     }

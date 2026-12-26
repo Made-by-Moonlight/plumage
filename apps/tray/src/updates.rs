@@ -46,6 +46,7 @@ impl Updates {
             running: env!("CARGO_PKG_VERSION"),
         };
         drop(updater.machine.roost.set_intake_closed(false).await);
+        drop(updater.machine.roost.set_design_closed(false).await);
         clock.sleep(FIRST_LOOK).await;
         loop {
             match updater.look().await {

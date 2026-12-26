@@ -1,5 +1,6 @@
 use plumage_client_app::{
-    GitIdentity, LocalServices, Machine, Release, RoostControl, RoostStatus, Transcript, Updater,
+    GitIdentity, LocalServices, Machine, ProjectApi as _, Release, Reply, RoostControl,
+    RoostStatus, Transcript, Updater,
 };
 use plumage_client_testing::{
     FakeBoardApi, FakeBoardBackup, FakePackages, FakeRoostControl, FakeServices, FakeUpdateNotes,
@@ -7,7 +8,7 @@ use plumage_client_testing::{
 use std::future::{Future, ready};
 use std::num::NonZeroU32;
 
-use plumage_kernel::CheckCommand;
+use plumage_kernel::{CheckCommand, Project, ProjectId, UnixMillis, Work, WorkId, WorkState};
 
 use super::*;
 
@@ -136,6 +137,14 @@ impl RoostControl for InThisRoost<'_> {
         ready(Ok(()))
     }
 
+    fn set_design_closed(
+        &self,
+        closed: bool,
+    ) -> impl Future<Output = Result<(), RoostControlError>> {
+        self.running.set_design_closed(closed);
+        ready(Ok(()))
+    }
+
     fn pause(&self) -> impl Future<Output = Result<(), RoostControlError>> {
         ready(Err(unreachable_here()))
     }
@@ -241,5 +250,153 @@ fn an_update_goes_in_while_work_is_queued_and_no_session_or_check_is_cut_off() {
         world.wait(HOUR).await;
         assert!(world.is_done("c"));
         assert_eq!(world.sessions(), 3);
+    });
+}
+
+fn chat_world() -> World {
+    let world = World::with_item("a");
+    let (roost, _) = block_on(Roost::open(world.0.clone())).unwrap();
+    let designer = PlumeSetup {
+        role: Role::Designer,
+        ..setup("owl")
+    };
+    roost.add(&designer, Some(&source())).unwrap();
+    let project = ProjectId::parse("plumage").unwrap();
+    let created = Project {
+        id: project.clone(),
+        title: Title::parse("Plumage").unwrap(),
+        created_at: UnixMillis::new(1),
+    };
+    let work = Work {
+        id: WorkId::parse("store").unwrap(),
+        project,
+        label: Title::parse("The store").unwrap(),
+        state: WorkState::Open,
+        waiting: None,
+        archived: false,
+        awaited: None,
+    };
+    drop(
+        world
+            .0
+            .projects
+            .clone()
+            .with_project(created)
+            .with_work(work),
+    );
+    world
+}
+
+fn say_in_chat(world: &World) {
+    let project = ProjectId::parse("plumage").unwrap();
+    let work = WorkId::parse("store").unwrap();
+    block_on(world.0.projects.say_in_project(
+        &project,
+        Some(&work),
+        &plume("sam"),
+        &prose("What now?"),
+    ))
+    .unwrap();
+}
+
+fn is_answered(world: &World) -> bool {
+    let project = ProjectId::parse("plumage").unwrap();
+    let work = WorkId::parse("store").unwrap();
+    world
+        .0
+        .projects
+        .work(&project, &work)
+        .is_some_and(|work| work.awaited.is_none())
+}
+
+fn chat_answer() -> FakeAgent {
+    agent([
+        WHOAMI,
+        FakeStep::Call(AgentCall::Reply(Reply {
+            text: "Start with the store.".parse().unwrap(),
+            ruling: None,
+            drafts: Vec::new(),
+            filing: None,
+        })),
+    ])
+}
+
+#[test]
+fn a_designer_answers_while_an_update_waits_for_a_builder_and_the_install_waits_for_the_answer() {
+    let world = chat_world();
+    world.0.harnesses.next_agent(slow_builder());
+    world.0.harnesses.next_agent(chat_answer());
+    world.0.harnesses.next_agent(chat_answer());
+    let (service, service_board) = (FakeRoostControl::default(), FakeBoardApi::default());
+    let manager = FakeServices::running(&service, &service_board);
+    let packages = FakePackages::at("0.8.2", &manager);
+    packages.offer("0.9.0");
+    let services = LocalServices {
+        manager,
+        server_is_here: true,
+    };
+    let (backup, notes) = (FakeBoardBackup::with(&["a"]), FakeUpdateNotes::default());
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        assert!(world.is_held("a", "tawny"));
+        let control = InThisRoost {
+            running: roost,
+            service: &service,
+        };
+        let updater = Updater {
+            machine: Machine {
+                roost: &control,
+                board: &service_board,
+                services: &services,
+            },
+            packages: &packages,
+            backup: &backup,
+            notes: &notes,
+            clock: &world.0.clock,
+            running: "0.8.2",
+        };
+        let release = Release {
+            version: "0.9.0".to_owned(),
+        };
+        let installing = updater.install_in_turn(&release);
+        let chatting = async {
+            world.wait(MINUTE).await;
+            assert!(!world.is_done("a"), "the builder still runs");
+            assert_eq!(packages.version(), "0.8.2");
+            say_in_chat(&world);
+            world.wait(MINUTE).await;
+            assert!(is_answered(&world), "answered while the update waits");
+            assert!(!world.is_done("a"));
+            assert_eq!(packages.version(), "0.8.2");
+
+            say_in_chat(&world);
+            world.wait(HOUR).await;
+            assert!(world.is_done("a"));
+            assert_eq!(packages.version(), "0.9.0");
+        };
+        let (installed, ()) = both(installing, chatting).await;
+        installed.unwrap().unwrap();
+        assert!(
+            is_answered(&world),
+            "the message that came last is answered too"
+        );
+    });
+}
+
+#[test]
+fn a_message_sent_while_designers_are_closed_is_answered_once_they_open_again() {
+    let world = chat_world();
+    world.0.harnesses.every_agent(chat_answer());
+    world.0.board.answer_after(Duration::ZERO);
+    world.while_running(async |roost| {
+        world.wait(MINUTE).await;
+        roost.set_design_closed(true);
+        say_in_chat(&world);
+        world.wait(HOUR).await;
+        assert!(!is_answered(&world));
+
+        roost.set_design_closed(false);
+        world.wait(MINUTE).await;
+        assert!(is_answered(&world));
     });
 }

@@ -444,6 +444,17 @@ enum ProjectCommand {
         work: Vec<WorkId>,
     },
     #[command(
+        about = "Join two threads that are really one: every message, decision, proposal and item \
+                 of the first moves into the second in time order, and the first is gone."
+    )]
+    JoinWork {
+        project: ProjectId,
+        #[arg(help = "The thread that goes away")]
+        from: WorkId,
+        #[arg(help = "The thread that keeps everything")]
+        into: WorkId,
+    },
+    #[command(
         about = "Remove a piece of work with its messages; a summary of it goes to the brain first."
     )]
     RemoveWork { project: ProjectId, work: WorkId },
