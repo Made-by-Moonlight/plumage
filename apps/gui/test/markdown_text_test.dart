@@ -156,6 +156,7 @@ void main() {
                   isMe: false,
                   ago: 'just now',
                   text: '**Folding #158 in.** Keep `token.rs`.',
+                  images: [],
                   proposals: [],
                   sent: [],
                 ),

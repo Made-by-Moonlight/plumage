@@ -232,6 +232,7 @@ mod waiting_questions {
                 Some(&work(on)),
                 &plume("ana"),
                 &Prose::parse(text).unwrap(),
+                Vec::new(),
             ),
         )
     }
@@ -359,6 +360,7 @@ mod waiting_questions {
                 Some(&work("other-questions")),
                 &plume("ana"),
                 &Prose::parse("Yes.").unwrap(),
+                Vec::new(),
                 Some(&newer),
             ),
         )
@@ -393,6 +395,7 @@ mod waiting_questions {
                 Some(&work("other-questions")),
                 &plume("ana"),
                 &Prose::parse("Late.").unwrap(),
+                Vec::new(),
                 Some(&gone),
             ),
         )

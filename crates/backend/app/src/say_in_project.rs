@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use plumage_backend_domain::ask_designer;
 use plumage_kernel::{
-    AnswerText, ChatMessage, Fault, PlumeName, ProjectId, Prose, QuestionId, TextError, Title,
-    UnixMillis, Work, WorkId, WorkState,
+    AnswerText, ChatImage, ChatMessage, Fault, PlumeName, ProjectId, Prose, QuestionId, TextError,
+    Title, UnixMillis, Work, WorkId, WorkState,
 };
 
 use crate::waiting_questions::Placed;
@@ -47,8 +47,10 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: Vec<ChatImage>,
     ) -> Result<ChatMessage, SayInProjectError> {
-        self.run_answering(project, work, by, text, None).await
+        self.run_answering(project, work, by, text, images, None)
+            .await
     }
 
     /// Like `run`, but the message answers `question` when that one still waits in the thread, and
@@ -59,6 +61,7 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: Vec<ChatImage>,
         question: Option<&QuestionId>,
     ) -> Result<ChatMessage, SayInProjectError> {
         let at = self.clock.now();
@@ -107,6 +110,7 @@ impl<S: ChatStore + ItemStore, C: Clock> SayInProject<'_, S, C> {
             by: by.clone(),
             at,
             text: text.clone(),
+            images,
         };
         self.store
             .file_message(project, &message)

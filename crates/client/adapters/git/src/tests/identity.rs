@@ -149,6 +149,7 @@ async fn every_workspace_created_holds_the_configured_identity_in_local_config()
         &ReadingOrder {
             plume: plume("barn"),
             repo: bench.repo(),
+            pictures: Vec::new(),
         },
     )
     .await
