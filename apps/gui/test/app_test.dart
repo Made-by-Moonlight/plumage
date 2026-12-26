@@ -1111,6 +1111,40 @@ void main() {
       expect(find.textContaining('No, it stays.'), findsNWidgets(2));
     });
 
+    testWidgets('a picture-only message shows its picture in the thread card', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: const [quietWork],
+          messages: [
+            ChatMessageDto(
+              work: 'old-design',
+              by: 'ana',
+              isMe: true,
+              ago: '1 m ago',
+              text: picturesOnly,
+              images: [ImageDto(name: 'mockup.png', bytes: pixel)],
+              proposals: const [],
+              sent: const [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(
+        find.byKey(const Key('thread-picture-old-design-0')),
+        findsOneWidget,
+      );
+      expect(find.text(picturesOnly), findsNothing);
+    });
+
     testWidgets(
       'a picked picture shows as a preview and goes with the message',
       (tester) async {

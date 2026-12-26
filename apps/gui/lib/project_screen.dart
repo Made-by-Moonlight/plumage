@@ -1127,10 +1127,31 @@ class ThreadCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            MarkdownText(
-              message.text,
-              style: TextStyle(color: colors.text2, fontSize: 15, height: 1.5),
-            ),
+            if (message.images.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (var i = 0; i < message.images.length; i++)
+                      PictureView(
+                        key: Key('thread-picture-$id-$i'),
+                        image: message.images[i],
+                        size: 200,
+                      ),
+                  ],
+                ),
+              ),
+            if (message.text != picturesOnly)
+              MarkdownText(
+                message.text,
+                style: TextStyle(
+                  color: colors.text2,
+                  fontSize: 15,
+                  height: 1.5,
+                ),
+              ),
             const SizedBox(height: 8),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,

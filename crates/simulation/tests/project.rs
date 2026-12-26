@@ -190,6 +190,28 @@ mod project {
     }
 
     #[tokio::test]
+    async fn pictures_past_four_mebibytes_travel_whole() {
+        let api = served().await;
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(ChatImage::MAX_BYTES, 7);
+        let pictures: Vec<ChatImage> = (0..2)
+            .map(|n| ChatImage::parse(&format!("big{n}.png"), bytes.clone()).unwrap())
+            .collect();
+        api.say_in_project(
+            &project(),
+            Some(&work("store")),
+            &wren(),
+            &prose("big ones"),
+            &pictures,
+        )
+        .await
+        .unwrap();
+
+        let read = api.read_project(&project(), None, false).await.unwrap();
+        assert_eq!(read.messages[0].images, pictures);
+    }
+
+    #[tokio::test]
     async fn unknown_projects_and_work_are_named() {
         let api = served().await;
         let other = ProjectId::parse("other").unwrap();
