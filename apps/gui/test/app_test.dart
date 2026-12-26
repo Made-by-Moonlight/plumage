@@ -1382,6 +1382,7 @@ void main() {
           isMe: true,
           ago: '2 d ago',
           text: 'Should the tray hide?',
+          images: [],
           proposals: [],
           sent: [],
         ),
@@ -1391,6 +1392,7 @@ void main() {
           isMe: false,
           ago: '2 d ago',
           text: 'No, it stays.',
+          images: [],
           proposals: [],
           sent: [],
         ),
@@ -1414,6 +1416,200 @@ void main() {
       expect(find.textContaining('No, it stays.'), findsNWidgets(2));
     });
 
+    testWidgets('a picture-only message shows its picture in the thread card', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk(
+        chat: ProjectDto(
+          id: 'plumage',
+          title: 'Plumage',
+          open: const [quietWork],
+          messages: [
+            ChatMessageDto(
+              work: 'old-design',
+              by: 'ana',
+              isMe: true,
+              ago: '1 m ago',
+              text: picturesOnly,
+              images: [ImageDto(name: 'mockup.png', bytes: pixel)],
+              proposals: const [],
+              sent: const [],
+            ),
+          ],
+        ),
+      );
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(
+        find.byKey(const Key('thread-picture-old-design-0')),
+        findsOneWidget,
+      );
+      expect(find.text(picturesOnly), findsNothing);
+    });
+
+    testWidgets(
+      'a picked picture shows as a preview and goes with the message',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 1600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final desk = FakeProjectDesk();
+        final sources = FakeImageSources(
+          picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+        );
+        await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+        await openDesign(tester);
+
+        await tester.tap(find.byKey(const Key('project-attach')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('project-send')));
+        await tester.pumpAndSettle();
+        expect(
+          desk.calls.any((call) => call.endsWith('with mockup.png')),
+          isTrue,
+        );
+        expect(find.byKey(const Key('attachment-0')), findsNothing);
+      },
+    );
+
+    testWidgets('a pasted picture can be taken off before sending', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      final sources = FakeImageSources(
+        pasted: [ImageDto(name: 'pasted.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-message')));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('attachment-remove-0')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+    });
+
+    testWidgets('a file that is not a picture is refused with a message', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'notes.txt', bytes: Uint8List(4))],
+      );
+      await tester.pumpWidget(app(imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+      expect(
+        find.text('Only PNG, JPEG, GIF and WebP pictures can be attached.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a picture stays in the thread it was attached in', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('thread-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-plume-status')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
+    testWidgets('a picture stays in the project it was attached in', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk(
+        projects: [
+          summarySample,
+          const ProjectSummaryDto(id: 'other', title: 'Other', open: []),
+        ],
+      );
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('project-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('project-other')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('project-plumage')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
+    testWidgets('a picture follows its thread when it gets its title', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      desk.arrives('unfiled-10', 'A question without a title.');
+      final sources = FakeImageSources(
+        picked: [ImageDto(name: 'mockup.png', bytes: pixel)],
+      );
+      await tester.pumpWidget(app(projectDesk: desk, imageSources: sources));
+      await openDesign(tester);
+
+      await tester.tap(find.byKey(const Key('reply-unfiled-10')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('thread-attach')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+
+      desk.titles('unfiled-10', 'cache-it', 'Cache it', 'Cache it is.');
+      await tester.pumpWidget(
+        app(projectDesk: desk, imageSources: sources, revision: 1),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane')), findsOneWidget);
+      expect(find.byKey(const Key('attachment-0')), findsOneWidget);
+    });
+
     testWidgets('a proposal under the designer answer is sent in one step', (
       tester,
     ) async {
@@ -1427,7 +1623,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Decision: Keep two status lines per item'), findsOne);
       expect(find.byKey(const Key('draft-two-status-lines')), findsOne);
-      expect(find.byKey(const Key('judge-two-status-lines')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-0')), findsOne);
+      expect(find.byKey(const Key('judge-two-status-lines-1')), findsOne);
+      expect(find.text('Judge: The second line stays short.'), findsOne);
       expect(find.textContaining('status-earlier'), findsOne);
       await tester.tap(find.byKey(const Key('sent-work-status-earlier')));
       await tester.pumpAndSettle();

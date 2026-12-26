@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use plumage_client_app::{
     Changes, CheckoutError, CheckoutOrder, CleanError, DeleteBranchError, DiscardError, Freshness,
-    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Place, PrepareError,
+    GitIdentity, Leftovers, Mergeability, MergeabilityError, Opening, Picture, Place, PrepareError,
     Prepared, PublishError, Published, Reach, ReachError, ReadOrder, Reading, ReadingOrder,
     RemoteAddress, ReplayError, ReplayOrder, Replayed, RepoSource, ResumeError, Resumed, Review,
     ReviewError, ReviewOrder, SaveError, Saved, SavedKind, SavedWork, SharedCopy, StartFrom,
@@ -89,6 +89,7 @@ struct World {
     replay_failures: VecDeque<ReplayError>,
     review_failures: VecDeque<ReviewError>,
     checkouts: HashMap<PathBuf, Files>,
+    pictures: HashMap<PathBuf, Vec<Picture>>,
     checkout_failures: VecDeque<CheckoutError>,
     refused_repos: BTreeSet<RepoName>,
     pack_failures: VecDeque<SaveError>,
@@ -662,6 +663,14 @@ impl FakeWorkspaces {
         world.files(tip).get(file).cloned()
     }
 
+    pub fn pictures(&self, place: &Place) -> Vec<Picture> {
+        self.world()
+            .pictures
+            .get(&checks_of(&place.plume, &place.repo))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn file_in(&self, folder: &Path, file: &str) -> Option<String> {
         self.world().checkouts.get(folder)?.get(file).cloned()
     }
@@ -1213,6 +1222,7 @@ impl FakeWorkspaces {
                     .as_ref()
                     .map_or_else(Default::default, |tip| world.files(tip));
                 world.checkouts.insert(path.clone(), files);
+                world.pictures.insert(path.clone(), order.pictures.clone());
                 let freshness = match copy {
                     Some(_) => Freshness::Behind { why },
                     None => Freshness::Missing { why },
@@ -1228,6 +1238,7 @@ impl FakeWorkspaces {
             .cloned();
         let files = tip.map_or_else(Default::default, |tip| world.files(&tip));
         world.checkouts.insert(path.clone(), files);
+        world.pictures.insert(path.clone(), order.pictures.clone());
         Ok(Reading { path, freshness })
     }
 

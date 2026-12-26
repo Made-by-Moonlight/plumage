@@ -2,7 +2,8 @@ use std::time::Duration;
 
 use plumage_backend_domain::ask_designer;
 use plumage_kernel::{
-    ChatMessage, Fault, PlumeName, ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
+    ChatImage, ChatMessage, Fault, PlumeName, ProjectId, Prose, Title, UnixMillis, Work, WorkId,
+    WorkState,
 };
 
 use crate::{ChatStore, ChatWriteError, Clock, ItemStoreError, MAX_ATTEMPTS};
@@ -36,6 +37,7 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
         work: Option<&WorkId>,
         by: &PlumeName,
         text: &Prose,
+        images: Vec<ChatImage>,
     ) -> Result<ChatMessage, SayInProjectError> {
         let at = self.clock.now();
         let projects = self.store.projects().await.map_err(|error| match error {
@@ -69,6 +71,7 @@ impl<S: ChatStore, C: Clock> SayInProject<'_, S, C> {
             by: by.clone(),
             at,
             text: text.clone(),
+            images,
         };
         self.store
             .file_message(project, &message)

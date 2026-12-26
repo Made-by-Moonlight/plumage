@@ -1,12 +1,14 @@
+use std::collections::HashMap;
+
 use plumage_backend_app::{Change, ChatStore, ChatWriteError, IdeasWrite, ItemStoreError};
 use plumage_kernel::{
-    Awaited, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold, Title,
-    UnixMillis, Work, WorkId, WorkIdeas, WorkState,
+    Awaited, ChatImage, ChatMessage, PlumeName, Project, ProjectId, Prose, QuestionId, ReplyHold,
+    Title, UnixMillis, Work, WorkId, WorkIdeas, WorkState,
 };
 use sqlx::SqliteConnection;
 
 use crate::ideas;
-use crate::row::{CorruptRow, bad_name, bad_text};
+use crate::row::{CorruptRow, bad_image, bad_name, bad_text};
 use crate::{SqliteItemStore, corrupt, fault, unreadable};
 
 #[derive(Debug, sqlx::FromRow)]
@@ -31,8 +33,16 @@ struct WorkRow {
 }
 
 #[derive(Debug, sqlx::FromRow)]
+struct ImageRow {
+    number: i64,
+    name: String,
+    data: Vec<u8>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
 struct MessageRow {
     project: String,
+    number: i64,
     work: String,
     by_name: String,
     at: i64,
@@ -108,13 +118,14 @@ impl WorkRow {
 }
 
 impl MessageRow {
-    fn into_message(self) -> Result<ChatMessage, CorruptRow> {
+    fn into_message(self, images: Vec<ChatImage>) -> Result<ChatMessage, CorruptRow> {
         let row = format!("{}/{}", self.project, self.work);
         Ok(ChatMessage {
             work: WorkId::parse(&self.work).map_err(bad_name(&row, "work"))?,
             by: PlumeName::parse(&self.by_name).map_err(bad_name(&row, "by_name"))?,
             at: UnixMillis::new(self.at),
             text: Prose::parse(&self.body).map_err(bad_text(&row, "body"))?,
+            images,
         })
     }
 }
@@ -262,7 +273,7 @@ impl ChatStore for SqliteItemStore {
         only: Option<&WorkId>,
     ) -> Result<Vec<ChatMessage>, ItemStoreError> {
         let rows: Vec<MessageRow> = sqlx::query_as(
-            "SELECT project, work, by_name, at, body FROM chat_messages \
+            "SELECT project, number, work, by_name, at, body FROM chat_messages \
              WHERE project = ?1 AND (?2 IS NULL OR work = ?2) ORDER BY number",
         )
         .bind(project.as_str())
@@ -270,8 +281,30 @@ impl ChatStore for SqliteItemStore {
         .fetch_all(&self.pool)
         .await
         .map_err(unreadable)?;
+        let pictures: Vec<ImageRow> = sqlx::query_as(
+            "SELECT i.number, i.name, i.data FROM chat_images i \
+             JOIN chat_messages m ON m.project = i.project AND m.number = i.number \
+             WHERE i.project = ?1 AND (?2 IS NULL OR m.work = ?2) \
+             ORDER BY i.number, i.position",
+        )
+        .bind(project.as_str())
+        .bind(only.map(WorkId::as_str))
+        .fetch_all(&self.pool)
+        .await
+        .map_err(unreadable)?;
+        let mut kept: HashMap<i64, Vec<ChatImage>> = HashMap::new();
+        for picture in pictures {
+            let row = format!("{project}/{}", picture.number);
+            let image = ChatImage::parse(&picture.name, picture.data)
+                .map_err(bad_image(&row))
+                .map_err(corrupt)?;
+            kept.entry(picture.number).or_default().push(image);
+        }
         rows.into_iter()
-            .map(MessageRow::into_message)
+            .map(|row| {
+                let images = kept.remove(&row.number).unwrap_or_default();
+                row.into_message(images)
+            })
             .collect::<Result<_, _>>()
             .map_err(corrupt)
     }
@@ -376,19 +409,34 @@ impl ChatStore for SqliteItemStore {
         if !has_work(&mut transaction, project, &message.work).await? {
             return Err(ChatWriteError::UnknownWork);
         }
-        sqlx::query(
+        let number: i64 = sqlx::query_scalar(
             "INSERT INTO chat_messages (project, number, work, by_name, at, body) \
              VALUES (?1, (SELECT COALESCE(MAX(number), 0) + 1 FROM chat_messages WHERE project = ?1), \
-                 ?2, ?3, ?4, ?5)",
+                 ?2, ?3, ?4, ?5) RETURNING number",
         )
         .bind(project.as_str())
         .bind(message.work.as_str())
         .bind(message.by.as_str())
         .bind(message.at.get())
         .bind(message.text.as_str())
-        .execute(&mut *transaction)
+        .fetch_one(&mut *transaction)
         .await
         .map_err(unwritable_chat)?;
+        for (position, image) in (0_i64..).zip(&message.images) {
+            sqlx::query(
+                "INSERT INTO chat_images (project, number, position, name, media_type, data) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )
+            .bind(project.as_str())
+            .bind(number)
+            .bind(position)
+            .bind(image.name.as_str())
+            .bind(image.kind.media_type())
+            .bind(image.bytes.as_slice())
+            .execute(&mut *transaction)
+            .await
+            .map_err(unwritable_chat)?;
+        }
         transaction.commit().await.map_err(unwritable_chat)
     }
 

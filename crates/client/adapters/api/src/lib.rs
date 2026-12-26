@@ -33,6 +33,7 @@ pub use wire::WireError;
 
 const TO_CONNECT: Duration = Duration::from_secs(5);
 const TO_ANSWER: Duration = Duration::from_secs(10);
+const MAX_MESSAGE_BYTES: usize = 128 * 1024 * 1024;
 const BEFORE_RECONNECTING: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
@@ -72,7 +73,8 @@ impl GrpcBoardApi {
         Ok(Self {
             client: BoardServiceClient::new(channel.clone()),
             brain: BrainServiceClient::new(channel.clone()),
-            project: ProjectServiceClient::new(channel),
+            project: ProjectServiceClient::new(channel)
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
         })
     }
 }
