@@ -109,6 +109,7 @@ fn chat_draft(draft: &DraftItem) -> pb::ChatDraft {
         checks: wire::texts(&draft.checks),
         paths: wire::texts(&draft.paths),
         out_of_scope: wire::texts(&draft.out_of_scope),
+        judge: wire::texts(&draft.judge),
         needs: wire::texts(&draft.needs),
         reads: wire::texts(&draft.reads),
         issues: wire::texts(&draft.issues),
@@ -167,6 +168,7 @@ fn proposed_draft(
     let checks = reader.many("drafts.checks", &raw.checks, CheckCommand::parse);
     let paths = reader.many("drafts.paths", &raw.paths, Line::parse);
     let out_of_scope = reader.many("drafts.out_of_scope", &raw.out_of_scope, Line::parse);
+    let judge = reader.many("drafts.judge", &raw.judge, Line::parse);
     let needs = reader.many("drafts.needs", &raw.needs, ItemName::parse);
     let reads = reader.many("drafts.reads", &raw.reads, RepoName::parse);
     let issues = reader.many("drafts.issues", &raw.issues, IssueRef::parse);
@@ -181,6 +183,7 @@ fn proposed_draft(
         checks,
         paths,
         out_of_scope,
+        judge,
         reads,
         needs,
         issues,

@@ -251,6 +251,7 @@ struct DraftArgument {
     checks: Option<Vec<String>>,
     paths: Option<Vec<String>>,
     out_of_scope: Option<Vec<String>>,
+    judge: Option<Vec<String>>,
     reads: Option<Vec<String>>,
     needs: Option<Vec<String>>,
     priority: Option<bool>,
@@ -306,6 +307,7 @@ fn proposed_draft(draft: DraftArgument, proposes: bool) -> Result<DraftItem, Cal
         checks: lines("checks", draft.checks, CheckCommand::parse)?,
         paths: lines("paths", draft.paths, Line::parse)?,
         out_of_scope: lines("out_of_scope", draft.out_of_scope, Line::parse)?,
+        judge: lines("judge", draft.judge, Line::parse)?,
         reads: lines("reads", draft.reads, RepoName::parse)?
             .into_iter()
             .collect(),
@@ -956,7 +958,9 @@ fn reply_tool() -> Tool {
             (
                 DRAFTS,
                 "Work items to propose. Each has a `name` (lowercase-with-dashes), a `title`, \
-                 an `outcome` that can be checked, and may have `why`, `checks` (commands), \
+                 an `outcome` that can be checked, and may have `why`, `checks` (commands only: \
+                 the repo's own checks always run too), `judge` (what the verifier must judge \
+                 by reading, which no command can check; a sentence in `checks` is refused), \
                  `paths`, `out_of_scope`, `needs` (names of other items) and `tags`. Each names \
                  in `repo` the one repo it changes, and in `reads` other repos to read beside \
                  it. Set `priority` to true only when the person asked for the work to be \
@@ -1050,6 +1054,7 @@ fn field_schema(field: &str, meaning: &str) -> Value {
                     "checks": lines,
                     "paths": lines,
                     "out_of_scope": lines,
+                    "judge": lines,
                     "reads": lines,
                     "needs": lines,
                     "priority": {"type": "boolean"},
@@ -1226,13 +1231,16 @@ mod tests {
             "text": "Two ways; I would take the first.",
             "decision": {"decided": "Tokens live a day.", "why": "Leaks.", "considered": ["A week"]},
             "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "No token lives longer.",
-                        "checks": ["just test"], "needs": ["clock"]}],
+                        "checks": ["mise exec -- just test"], "judge": ["Reads well."],
+                        "needs": ["clock"]}],
         });
         let AgentCall::Reply(reply) = parse("reply", object(arguments)).unwrap() else {
             panic!("not a reply");
         };
         assert_eq!(reply.ruling.unwrap().considered.len(), 1);
         assert_eq!(reply.drafts[0].needs.len(), 1);
+        assert_eq!(reply.drafts[0].judge[0].as_str(), "Reads well.");
+        assert_eq!(reply.drafts[0].checks.len(), 1);
         let without = json!({
             "text": "Here.",
             "drafts": [{"name": "rotate", "title": "Rotate daily", "outcome": "Done."}],

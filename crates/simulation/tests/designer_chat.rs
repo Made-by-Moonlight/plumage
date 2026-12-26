@@ -514,6 +514,7 @@ mod designer_chat {
                 checks: Vec::new(),
                 paths: Vec::new(),
                 out_of_scope: Vec::new(),
+                judge: Vec::new(),
                 reads: std::collections::BTreeSet::new(),
                 needs: std::collections::BTreeSet::new(),
                 issues: std::collections::BTreeSet::new(),

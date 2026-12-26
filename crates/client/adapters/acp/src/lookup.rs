@@ -2,7 +2,7 @@ use std::env::{split_paths, var_os};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use plumage_client_app::{HarnessDefinition, HarnessMissing, Toolchain};
+use plumage_client_app::{HarnessDefinition, HarnessMissing, ProgramFinder, Toolchain};
 use rustix::fs::{Access, access};
 
 const PRIVATE_FOLDER: &str = "libexec";
@@ -67,6 +67,25 @@ fn on_path(harness: &HarnessDefinition, path: &OsStr) -> Option<Program> {
         command: PathBuf::from(&harness.command),
         login: harness.login.clone(),
     })
+}
+
+#[derive(Debug)]
+pub struct ProgramsOnPath {
+    path: std::ffi::OsString,
+}
+
+impl ProgramsOnPath {
+    pub fn with(toolchain: &Toolchain) -> Self {
+        Self {
+            path: toolchain.path_before(&var_os("PATH").unwrap_or_default()),
+        }
+    }
+}
+
+impl ProgramFinder for ProgramsOnPath {
+    fn finds(&self, program: &str) -> bool {
+        split_paths(&self.path).any(|folder| is_program(&folder.join(program)))
+    }
 }
 
 pub fn is_program(file: &Path) -> bool {

@@ -1,7 +1,7 @@
 use plumage_kernel::{MOST_REPLY, Prose, RepoName};
 
 use super::session::{AgentSession, Stage};
-use crate::{CheckoutError, ReadOrder, Reading, Workspaces};
+use crate::{CheckoutError, ProgramFinder, ReadOrder, Reading, Workspaces};
 
 /// A designer's answer was not kept for its chat.
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +22,9 @@ pub enum WriteReplyError {
     /// An answer that says nothing is no answer.
     #[error("the answer says nothing")]
     Placeholder,
+    /// A sentence run as a command fails, and finished work could then never pass.
+    #[error("check `{check}` is a sentence, not a command")]
+    NotACommand { check: String },
 }
 
 /// A repo the designer asked to read was not checked out.
@@ -81,6 +84,32 @@ pub(super) fn says_something(text: &Prose) -> Result<(), WriteReplyError> {
     } else {
         Ok(())
     }
+}
+
+const SHELL_WORDS: [&str; 14] = [
+    "cd", "test", "[", "export", "source", ".", "set", "echo", "true", "false", "eval", "exec",
+    "exit", "!",
+];
+
+/// The first command word of a check, past any leading `NAME=VALUE` assignments.
+fn command_word(command: &str) -> Option<&str> {
+    command.split_whitespace().find(|word| {
+        let assigned = word.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        });
+        !assigned
+    })
+}
+
+/// Whether a check names something a shell could start, rather than being a sentence.
+pub(super) fn names_a_program(command: &str, programs: &dyn ProgramFinder) -> bool {
+    let Some(word) = command_word(command) else {
+        return false;
+    };
+    word.contains('/')
+        || word.starts_with(['$', '(', '.'])
+        || SHELL_WORDS.contains(&word)
+        || programs.finds(word)
 }
 
 pub(super) fn reply_fits(text: &Prose) -> Result<(), WriteReplyError> {

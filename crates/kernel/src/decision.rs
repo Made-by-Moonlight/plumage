@@ -104,6 +104,8 @@ pub struct DraftItem {
     pub checks: Vec<CheckCommand>,
     pub paths: Vec<Line>,
     pub out_of_scope: Vec<Line>,
+    /// Points for the verifier to judge, which no command can check.
+    pub judge: Vec<Line>,
     /// Other repos to read beside the item's own, checked out apart from its work.
     pub reads: BTreeSet<RepoName>,
     /// Items, or other drafts of the same proposal, to finish first.

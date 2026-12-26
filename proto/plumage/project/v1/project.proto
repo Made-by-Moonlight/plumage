@@ -146,6 +146,8 @@ message ChatDraft {
   repeated string issues = 13;
   // True when the item is taken before others once it is sent.
   bool priority = 14;
+  // Points for the verifier to judge, apart from the commands in `checks`.
+  repeated string judge = 15;
 }
 
 message SentDraft {

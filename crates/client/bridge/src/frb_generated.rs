@@ -2618,10 +2618,12 @@ impl SseDecode for crate::api::project::ChatDraftDto {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_title = <String>::sse_decode(deserializer);
         let mut var_outcome = <String>::sse_decode(deserializer);
+        let mut var_judge = <Vec<String>>::sse_decode(deserializer);
         return crate::api::project::ChatDraftDto {
             name: var_name,
             title: var_title,
             outcome: var_outcome,
+            judge: var_judge,
         };
     }
 }
@@ -4691,6 +4693,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::project::ChatDraftDto {
             self.name.into_into_dart().into_dart(),
             self.title.into_into_dart().into_dart(),
             self.outcome.into_into_dart().into_dart(),
+            self.judge.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6201,6 +6204,7 @@ impl SseEncode for crate::api::project::ChatDraftDto {
         <String>::sse_encode(self.name, serializer);
         <String>::sse_encode(self.title, serializer);
         <String>::sse_encode(self.outcome, serializer);
+        <Vec<String>>::sse_encode(self.judge, serializer);
     }
 }
 

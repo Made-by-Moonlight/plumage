@@ -3,7 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, Clock as _, RunCheckError, SessionWitness,
+    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, Clock as _, ProgramFinder, RunCheckError,
+    SessionWitness, Toolchain,
 };
 
 use crate::workspace_contract::Hands as _;
@@ -65,7 +66,22 @@ fn outcome(end: CheckEnd, printed: &[u8]) -> CheckOutcome {
     }
 }
 
+const PROGRAMS: [&str; 4] = ["just", "cargo", "mise", "flutter"];
+
+#[derive(Debug)]
+struct FakePrograms;
+
+impl ProgramFinder for FakePrograms {
+    fn finds(&self, program: &str) -> bool {
+        PROGRAMS.contains(&program)
+    }
+}
+
 impl CheckRunner for FakeChecks {
+    fn programs(&self, _toolchain: &Toolchain) -> Arc<dyn ProgramFinder> {
+        Arc::new(FakePrograms)
+    }
+
     async fn run(
         &self,
         order: &CheckOrder,

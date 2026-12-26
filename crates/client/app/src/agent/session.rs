@@ -20,11 +20,11 @@ use crate::{
     ActOnClaimError, AddItemError, AskQuestionError, Asking, AssignItemError, Assignee,
     BoardActions, BoardApi, BrainApi, BrainApiError, BrainBriefQuery, BriefBrain, CheckoutError,
     ClaimAction, Clock, Draft, Freshness, JudgeItemError, Judgement, Leftovers, LoadBoardError,
-    Needed, Opening, Place, PrepareError, Prepared, ProgressNote, Proposing, ReachError, ReadOrder,
-    RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder, SaveError,
-    SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting, StartFrom,
-    StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief, WorkOrder,
-    Workspaces, full_reason,
+    Needed, Opening, Place, PrepareError, Prepared, ProgramFinder, ProgressNote, Proposing,
+    ReachError, ReadOrder, RepoSource, ReportStatusError, ResumeError, ReviewError, ReviewOrder,
+    SaveError, SaveProgressError, SavedKind, SavedWork, ShowItemError, SplitItemError, Splitting,
+    StartFrom, StatusSaid, Submission, SubmitItemError, WithdrawQuestionError, WorkBrief,
+    WorkOrder, Workspaces, full_reason,
 };
 
 /// The plume a session is for, the repo it works in, and every repo its roost has.
@@ -493,6 +493,8 @@ pub struct AgentSession<B, W> {
     pub(super) chatting: Option<Box<WorkBrief>>,
     /// How current the folder a designer reads is.
     pub(super) freshness: Freshness,
+    /// Tells a command a designer proposes as a check from a sentence. Unset, nothing is refused.
+    pub(super) programs: Option<Arc<dyn ProgramFinder>>,
     pub(super) watch: Option<StatusWatch>,
     /// Brain entries shown to or written by this session, kept as bases for later edits.
     pub(super) seen_entries: BTreeMap<EntryName, BrainEntry>,
@@ -532,6 +534,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             chatting: None,
             freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         })
@@ -555,6 +558,7 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
             unrecorded: Vec::new(),
             chatting: Some(Box::new(brief)),
             freshness: Freshness::Latest,
+            programs: None,
             watch: None,
             seen_entries: BTreeMap::new(),
         }
@@ -564,6 +568,13 @@ impl<B: BoardApi, W: Workspaces> AgentSession<B, W> {
     #[must_use]
     pub fn reading(mut self, freshness: Freshness) -> Self {
         self.freshness = freshness;
+        self
+    }
+
+    /// Has a designer's proposed checks refused when they name no program these find.
+    #[must_use]
+    pub fn checking_with(mut self, programs: Arc<dyn ProgramFinder>) -> Self {
+        self.programs = Some(programs);
         self
     }
 

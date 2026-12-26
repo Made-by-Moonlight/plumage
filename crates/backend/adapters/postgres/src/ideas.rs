@@ -214,8 +214,8 @@ async fn insert_proposal(
         let c = DraftColumns::of(draft);
         sqlx::query(
             "INSERT INTO chat_drafts (project, work, proposal, name, position, title, decision, tags, \
-             outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues, priority) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+             outcome, why, repo, checks, paths, out_of_scope, needs, reads, issues, priority, judge) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)",
         )
         .bind(project.as_str())
         .bind(work.as_str())
@@ -235,6 +235,7 @@ async fn insert_proposal(
         .bind(c.reads)
         .bind(c.issues)
         .bind(c.priority)
+        .bind(c.judge)
         .execute(&mut *connection)
         .await
         .map_err(unwritable_chat)?;
@@ -406,7 +407,7 @@ pub async fn read(
     .map_err(unreadable)?;
     let drafts: Vec<IdeaDraftRow> = sqlx::query_as(
         "SELECT work, proposal, sent_position, name, title, decision, tags, outcome, why, repo, checks, \
-         paths, out_of_scope, reads, issues, priority, needs, sent_by, sent_at FROM chat_drafts \
+         paths, out_of_scope, reads, issues, priority, judge, needs, sent_by, sent_at FROM chat_drafts \
          WHERE project = $1 ORDER BY proposal, position",
     )
     .bind(project.as_str())

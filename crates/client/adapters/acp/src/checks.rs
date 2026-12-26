@@ -8,7 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plumage_client_app::{
-    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, RunCheckError, SaveRecordError, SessionWitness,
+    CheckEnd, CheckOrder, CheckOutcome, CheckRunner, ProgramFinder, RunCheckError, SaveRecordError,
+    SessionWitness, Toolchain,
 };
 use plumage_kernel::Fault;
 use tokio::net::unix::pipe::Receiver;
@@ -17,6 +18,7 @@ use tokio::task::JoinSet;
 use tokio::time::sleep;
 
 use crate::leash::{LaunchError, Leash, Tail, with_toolchain};
+use crate::lookup::ProgramsOnPath;
 
 const OWN_VARIABLES: &str = "PLUMAGE_";
 const KEPT_BYTES: usize = 1 << 20;
@@ -98,6 +100,10 @@ fn command_for(order: &CheckOrder) -> io::Result<(Command, Receiver)> {
 }
 
 impl CheckRunner for ShellChecks {
+    fn programs(&self, toolchain: &Toolchain) -> Arc<dyn ProgramFinder> {
+        Arc::new(ProgramsOnPath::with(toolchain))
+    }
+
     async fn run(
         &self,
         order: &CheckOrder,
