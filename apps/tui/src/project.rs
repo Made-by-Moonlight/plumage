@@ -104,10 +104,19 @@ fn proposal_text(proposal: &ChatProposal, project: &ProjectId) -> String {
             .chain(considered)
             .collect::<Vec<_>>()
     });
-    let drafts = proposal
-        .drafts
-        .iter()
-        .map(|draft| format!("      draft {}: {}\n", draft.name, draft.title.as_str()));
+    let drafts = proposal.drafts.iter().flat_map(|draft| {
+        let judge = draft
+            .judge
+            .iter()
+            .map(|point| format!("        judge: {point}\n"));
+        std::iter::once(format!(
+            "      draft {}: {}\n",
+            draft.name,
+            draft.title.as_str()
+        ))
+        .chain(judge)
+        .collect::<Vec<_>>()
+    });
     let id = &proposal.id;
     std::iter::once(format!("    {} proposes ({id})\n", proposal.by))
         .chain(ruling)
@@ -438,6 +447,7 @@ mod tests {
             checks: Vec::new(),
             paths: Vec::new(),
             out_of_scope: Vec::new(),
+            judge: vec!["Tokens rotate at midnight".parse().unwrap()],
             reads: BTreeSet::new(),
             needs: BTreeSet::new(),
             issues: BTreeSet::new(),
@@ -467,6 +477,7 @@ mod tests {
         assert!(text.contains("decision: Rotate at midnight"));
         assert!(text.contains("not taken: A day after"));
         assert!(text.contains("draft rotate-tokens: Rotate at midnight"));
+        assert!(text.contains("judge: Tokens rotate at midnight"));
         assert!(text.contains("plumage accept-proposal plumage tokens-p1"));
         assert!(text.contains("plumage discard-proposal plumage tokens-p1"));
         assert!(text.contains("sent earlier-item: Rotate at midnight"));
