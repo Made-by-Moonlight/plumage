@@ -39,7 +39,9 @@ pub use cost::{
     item_cost, plume_costs,
 };
 pub use curation::{CurateError, DeleteError, ItemChanges, TakenError, deletable};
-pub use designer_wait::{AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work};
+pub use designer_wait::{
+    AnswerError, answered_wait, ask_designer, kept_wait, own_hold, take_work, writing_designer,
+};
 pub use filing::{FilingError, filed_under};
 pub use finishing::{CheckError, JudgeError, Judgement, Reviewed, SubmitError, Tested};
 pub use history::{

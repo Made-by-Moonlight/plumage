@@ -93,6 +93,8 @@ message OpenWork {
   uint32 replies = 3;
   // The last of the replies. Not set while there are none.
   ChatMessage latest_reply = 4;
+  // The designer holding this work to write a reply now. Empty if none does.
+  string designer = 5;
 }
 
 message ReadProjectRequest {

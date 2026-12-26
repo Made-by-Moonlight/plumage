@@ -17,6 +17,8 @@ pub struct OpenWork {
     pub replies: u32,
     /// The last of the replies; not set while there are none.
     pub latest_reply: Option<ChatMessage>,
+    /// The designer holding this work to write a reply now; not set when none does.
+    pub designer: Option<PlumeName>,
 }
 
 /// What a person sees of a project: its open work with the questions waiting, and its chat.

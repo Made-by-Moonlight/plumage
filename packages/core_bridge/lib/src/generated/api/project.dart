@@ -278,6 +278,7 @@ class WorkDto {
   final WaitingDto? waiting;
   final int replies;
   final LatestReplyDto? latestReply;
+  final String? designer;
 
   const WorkDto({
     required this.id,
@@ -286,6 +287,7 @@ class WorkDto {
     this.waiting,
     required this.replies,
     this.latestReply,
+    this.designer,
   });
 
   @override
@@ -295,7 +297,8 @@ class WorkDto {
       archived.hashCode ^
       waiting.hashCode ^
       replies.hashCode ^
-      latestReply.hashCode;
+      latestReply.hashCode ^
+      designer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -307,5 +310,6 @@ class WorkDto {
           archived == other.archived &&
           waiting == other.waiting &&
           replies == other.replies &&
-          latestReply == other.latestReply;
+          latestReply == other.latestReply &&
+          designer == other.designer;
 }

@@ -995,6 +995,59 @@ void main() {
       );
     });
 
+    testWidgets('a thread names the designer writing in it only meanwhile', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1440, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final desk = FakeProjectDesk();
+      void designerIs(String? name) {
+        desk.chat = ProjectDto(
+          id: desk.chat.id,
+          title: desk.chat.title,
+          open: [
+            for (final work in desk.chat.open)
+              WorkDto(
+                id: work.id,
+                label: work.label,
+                archived: work.archived,
+                waiting: work.waiting,
+                replies: work.replies,
+                latestReply: work.latestReply,
+                designer: work.id == 'tray-on-mac' ? name : null,
+              ),
+          ],
+          messages: desk.chat.messages,
+        );
+      }
+
+      await tester.pumpWidget(app(projectDesk: desk));
+      await openDesign(tester);
+      expect(find.textContaining('is typing'), findsNothing);
+
+      designerIs('wren');
+      await tester.pumpWidget(app(projectDesk: desk, revision: 1));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('thread-typing-tray-on-mac')),
+          matching: find.text('wren is typing…'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('is typing'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('reply-tray-on-mac')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('thread-pane-typing')), findsOneWidget);
+
+      designerIs(null);
+      await tester.pumpWidget(app(projectDesk: desk, revision: 2));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('is typing'), findsNothing);
+    });
+
     testWidgets('a draft stays in the thread it was typed in', (tester) async {
       tester.view.physicalSize = const Size(1440, 1600);
       tester.view.devicePixelRatio = 1;
