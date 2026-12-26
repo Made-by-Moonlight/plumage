@@ -9,17 +9,17 @@ mod designer {
     use futures_executor::block_on;
     use plumage_client_app::{
         AgentAnswer, AgentCall, AgentSession, Assignee, BrainCallError, CheckoutError, Clock as _,
-        CommandAccess, Freshness, Keeper, Place, PlumageCommand, PlumeSetup, ProjectApi as _,
-        REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply, RepoSource, Role, Roost,
-        Seat, Standing, Workspaces, WriteReplyError,
+        CommandAccess, DrawError, Freshness, Keeper, Place, PlumageCommand, PlumeSetup,
+        ProjectApi as _, REMOTE_CUT_OFF, ReadRepoError, ReadingOrder, RemoteAddress, Reply,
+        RepoSource, Role, Roost, Seat, Standing, Workspaces, WriteReplyError,
     };
     use plumage_client_testing::workspace_contract::{DEFAULT_BRANCH, Hands as _};
     use plumage_client_testing::{
         FakeAgent, FakeBoardApi, FakeClock, FakeEnding, FakeRoostPorts, FakeStep, FakeWorkspaces,
     };
     use plumage_kernel::{
-        ChatFiling, ChatImage, DecisionId, DraftItem, ItemName, PlumeName, Project, ProjectId,
-        Prose, RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
+        ChatFiling, ChatImage, DecisionId, DraftItem, ItemName, PlumeName, Preview, Project,
+        ProjectId, Prose, RepoName, Ruling, Title, TokenUsage, UnixMillis, Work, WorkId, WorkState,
     };
 
     const HOUR: Duration = Duration::from_hours(1);
@@ -1033,5 +1033,117 @@ mod designer {
 
         assert!(matches!(missing.freshness, Freshness::Missing { .. }));
         assert_eq!(world.file_in(&missing.path, "readme"), None);
+    }
+
+    fn login() -> plumage_kernel::Line {
+        plumage_kernel::Line::parse("login").unwrap()
+    }
+
+    #[test]
+    fn a_designer_roost_draws_a_picture_of_each_design_version_that_has_none() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>two</p>", &owl());
+
+        run_roost(&ports);
+
+        assert_eq!(ports.pictures.drawn(), ["<p>one</p>", "<p>two</p>"]);
+        let kept = ports.projects.previews(&project());
+        assert_eq!(kept.len(), 2);
+        assert!(
+            kept.iter()
+                .all(|made| matches!(made.preview, Preview::Picture(_)))
+        );
+        assert_eq!(
+            kept.iter().map(|made| made.version).collect::<Vec<_>>(),
+            [1, 2]
+        );
+    }
+
+    #[test]
+    fn a_version_that_has_a_preview_is_not_drawn_again() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        run_roost(&ports);
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>two</p>", &owl());
+
+        run_roost(&ports);
+
+        assert_eq!(ports.pictures.drawn(), ["<p>one</p>", "<p>two</p>"]);
+    }
+
+    #[test]
+    fn without_a_browser_the_failure_names_the_reason_and_links_the_full_page() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.refuse_with(DrawError::NoBrowser {
+            why: "download refused".to_owned(),
+        });
+
+        run_roost(&ports);
+
+        let kept = ports.projects.previews(&project());
+        let Preview::Failed(failure) = &kept[0].preview else {
+            panic!("expected a failure, got {kept:?}");
+        };
+        assert_eq!(kept[0].name, login());
+        assert_eq!(
+            failure.reason.as_str(),
+            "no browser was found on this machine and none could be fetched: download refused"
+        );
+        assert_eq!(failure.link.as_str(), "plumage:design/plumage/1/login");
+    }
+
+    #[test]
+    fn a_browser_that_refuses_the_page_says_which_and_why() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.refuse_with(DrawError::Refused {
+            browser: "chromium".to_owned(),
+            why: "it crashed".to_owned(),
+        });
+
+        run_roost(&ports);
+
+        let Preview::Failed(failure) = &ports.projects.previews(&project())[0].preview else {
+            panic!("expected a failure");
+        };
+        assert_eq!(
+            failure.reason.as_str(),
+            "chromium could not draw the page: it crashed"
+        );
+    }
+
+    #[test]
+    fn something_that_is_not_a_picture_shows_as_a_failure() {
+        let ports = chat_ports();
+        ports
+            .projects
+            .add_design(&project(), &login(), "<p>one</p>", &owl());
+        ports.pictures.draw_bytes(b"not a picture".to_vec());
+
+        run_roost(&ports);
+
+        let Preview::Failed(failure) = &ports.projects.previews(&project())[0].preview else {
+            panic!("expected a failure");
+        };
+        assert!(
+            failure
+                .reason
+                .as_str()
+                .starts_with("the browser's picture cannot be kept")
+        );
     }
 }

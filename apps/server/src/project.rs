@@ -2,23 +2,24 @@ use std::sync::Arc;
 
 use plumage_backend_app::{
     AcceptChatProposal, AnswerInChat, ArchiveWork, Archived, BrainStore, ChatStore, Clock,
-    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, ListDesigns, ListProjects, OpenWork,
-    OtherWork, PresenceStore, ProjectOpen, ProjectView, ReadDesign, ReadProject, ReadWorkBrief,
-    RemoveProject, RemoveWork, Reply, RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
+    DiscardChatProposal, ItemStore, JoinWork, KeepChatReply, KeepPreview, ListDesigns,
+    ListPreviewed, ListProjects, OpenWork, OtherWork, PresenceStore, ProjectOpen, ProjectView,
+    ReadDesign, ReadPreview, ReadProject, ReadWorkBrief, RemoveProject, RemoveWork, Reply,
+    RestoreWork, SayInProject, StartProject, TakeWork, WorkBrief,
 };
 use plumage_backend_domain::{Assignee, ChatProposed, DefaultChecks, Lease};
 use plumage_kernel::{
     ChatFiling, ChatImage, ChatMessage, ChatProposal, CheckCommand, DecisionId, Design,
-    DesignError, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome, PICTURES_ONLY,
-    PlumeName, Project, ProjectId, ProposalId, Prose, QuestionId, RepoName, SentItem, Tag,
-    TextError, Title, Work, WorkId, WorkIdeas, WorkState,
+    DesignError, DesignPreview, DesignVersion, DraftItem, IssueRef, ItemName, Line, Outcome,
+    PICTURES_ONLY, PlumeName, Preview, PreviewFailure, Project, ProjectId, ProposalId, Prose,
+    QuestionId, RepoName, SentItem, Tag, TextError, Title, Work, WorkId, WorkIdeas, WorkState,
 };
 use plumage_protocol::project::v1 as pb;
 use plumage_protocol::project::v1::project_service_server::ProjectService;
 use tonic::{Request, Response, Status};
 
 use crate::status;
-use crate::wire::{self, Reader};
+use crate::wire::{self, FieldViolation, Reader};
 
 pub struct ProjectHandler<S, C, B> {
     store: Arc<S>,
@@ -113,6 +114,62 @@ fn designs(raw: &[pb::Design]) -> Result<Vec<Design>, DesignRefused> {
         })
         .collect::<Result<Vec<_>, _>>()?;
     Design::all(kept).map_err(DesignRefused::Many)
+}
+
+fn missing(field: &'static str) -> FieldViolation {
+    FieldViolation {
+        field,
+        problem: "it is required".to_owned(),
+    }
+}
+
+fn design_preview(preview: &DesignPreview) -> pb::DesignPreview {
+    pb::DesignPreview {
+        name: preview.name.as_str().to_owned(),
+        version: preview.version,
+        preview: Some(match &preview.preview {
+            Preview::Picture(picture) => pb::design_preview::Preview::Picture(image(picture)),
+            Preview::Failed(failure) => {
+                pb::design_preview::Preview::Failure(pb::DesignPreviewFailure {
+                    reason: failure.reason.as_str().to_owned(),
+                    link: failure.link.as_str().to_owned(),
+                })
+            }
+        }),
+    }
+}
+
+fn read_preview(reader: &mut Reader, sent: Option<&pb::DesignPreview>) -> Option<DesignPreview> {
+    let Some(sent) = sent else {
+        reader.violations.push(missing("preview"));
+        return None;
+    };
+    let name = reader.one("preview.name", Line::parse(&sent.name));
+    let preview = match &sent.preview {
+        Some(pb::design_preview::Preview::Picture(picture)) => reader
+            .one(
+                "preview.picture",
+                ChatImage::parse(&picture.name, picture.data.clone()),
+            )
+            .map(Preview::Picture),
+        Some(pb::design_preview::Preview::Failure(failure)) => {
+            let reason = reader.one("preview.failure.reason", Prose::parse(&failure.reason));
+            let link = reader.one("preview.failure.link", Prose::parse(&failure.link));
+            Some(Preview::Failed(PreviewFailure {
+                reason: reason?,
+                link: link?,
+            }))
+        }
+        None => {
+            reader.violations.push(missing("preview.picture"));
+            None
+        }
+    };
+    Some(DesignPreview {
+        name: name?,
+        version: sent.version,
+        preview: preview?,
+    })
 }
 
 fn design_version(version: &DesignVersion) -> pb::DesignVersion {
@@ -656,6 +713,76 @@ where
         Ok(Response::new(pb::ReadDesignResponse {
             design: Some(design_version(&kept.version)),
             html: kept.html,
+        }))
+    }
+
+    async fn keep_design_preview(
+        &self,
+        request: Request<pb::KeepDesignPreviewRequest>,
+    ) -> Result<Response<pb::KeepDesignPreviewResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let preview = read_preview(&mut reader, request.preview.as_ref());
+        let (Some(id), Some(preview)) = (id, preview) else {
+            return Err(invalid(&reader));
+        };
+        KeepPreview {
+            store: &*self.store,
+        }
+        .run(&id, &preview)
+        .await
+        .map_err(|error| status::keep_preview(&error))?;
+        Ok(Response::new(pb::KeepDesignPreviewResponse {}))
+    }
+
+    async fn list_previewed_designs(
+        &self,
+        request: Request<pb::ListPreviewedDesignsRequest>,
+    ) -> Result<Response<pb::ListPreviewedDesignsResponse>, Status> {
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.get_ref().project));
+        let Some(id) = id else {
+            return Err(invalid(&reader));
+        };
+        let listed = ListPreviewed {
+            store: &*self.store,
+        }
+        .run(&id)
+        .await
+        .map_err(|error| status::list_previewed(&error))?;
+        Ok(Response::new(pb::ListPreviewedDesignsResponse {
+            designs: listed
+                .iter()
+                .map(|previewed| pb::DesignVersion {
+                    name: previewed.name.as_str().to_owned(),
+                    version: previewed.version,
+                    by: String::new(),
+                    at_ms: 0,
+                })
+                .collect(),
+        }))
+    }
+
+    async fn read_design_preview(
+        &self,
+        request: Request<pb::ReadDesignPreviewRequest>,
+    ) -> Result<Response<pb::ReadDesignPreviewResponse>, Status> {
+        let request = request.get_ref();
+        let mut reader = Reader::default();
+        let id = reader.one("project", ProjectId::parse(&request.project));
+        let name = reader.one("name", Line::parse(&request.name));
+        let (Some(id), Some(name)) = (id, name) else {
+            return Err(invalid(&reader));
+        };
+        let kept = ReadPreview {
+            store: &*self.store,
+        }
+        .run(&id, &name, request.version)
+        .await
+        .map_err(|error| status::read_preview(&error))?;
+        Ok(Response::new(pb::ReadDesignPreviewResponse {
+            preview: Some(design_preview(&kept)),
         }))
     }
 

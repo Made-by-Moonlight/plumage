@@ -2,14 +2,15 @@
 mod designs {
     use futures_executor::block_on;
     use plumage_backend_app::{
-        AnswerInChat, AnswerInChatError, ChatStore, ListDesigns, ListDesignsError, ReadDesign,
-        ReadDesignError, Reply, SayInProject, TakeWork,
+        AnswerInChat, AnswerInChatError, ChatStore, KeepPreview, KeepPreviewError, ListDesigns,
+        ListDesignsError, ListPreviewed, ListPreviewedError, ReadDesign, ReadDesignError,
+        ReadPreview, ReadPreviewError, Reply, SayInProject, TakeWork,
     };
     use plumage_backend_domain::{Assignee, Lease};
     use plumage_backend_testing::{FixedClock, InMemoryItemStore};
     use plumage_kernel::{
-        Design, DesignVersion, Line, PlumeName, Project, ProjectId, Prose, Title, UnixMillis, Work,
-        WorkId, WorkState,
+        Design, DesignPreview, DesignVersion, Line, PlumeName, Preview, PreviewFailure, Project,
+        ProjectId, Prose, Title, UnixMillis, Work, WorkId, WorkState,
     };
 
     const LEASE: Lease = Lease {
@@ -190,6 +191,80 @@ mod designs {
         assert!(matches!(
             block_on(ListDesigns { store: &store }.run(&project())),
             Err(ListDesignsError::Unavailable(_))
+        ));
+    }
+
+    fn failed(version: u32) -> DesignPreview {
+        DesignPreview {
+            name: name("login"),
+            version,
+            preview: Preview::Failed(PreviewFailure::new(
+                &project(),
+                &name("login"),
+                version,
+                "no browser",
+            )),
+        }
+    }
+
+    fn keep(store: &InMemoryItemStore, preview: &DesignPreview) -> Result<(), KeepPreviewError> {
+        block_on(KeepPreview { store }.run(&project(), preview))
+    }
+
+    #[test]
+    fn keeps_a_preview_of_a_version_and_lists_and_reads_it() {
+        let store = stocked();
+        answer(&store, 10, vec![page("login", "<p>one</p>")]).unwrap();
+        keep(&store, &failed(1)).unwrap();
+        let listed = block_on(ListPreviewed { store: &store }.run(&project())).unwrap();
+        assert_eq!(listed.len(), 1);
+        let read =
+            block_on(ReadPreview { store: &store }.run(&project(), &name("login"), 1)).unwrap();
+        assert_eq!(read, failed(1));
+    }
+
+    #[test]
+    fn refuses_a_preview_of_a_version_that_is_not_there() {
+        let store = stocked();
+        answer(&store, 10, vec![page("login", "<p>one</p>")]).unwrap();
+        assert!(matches!(
+            keep(&store, &failed(2)),
+            Err(KeepPreviewError::UnknownDesign)
+        ));
+        let elsewhere = ProjectId::parse("elsewhere").unwrap();
+        assert!(matches!(
+            block_on(KeepPreview { store: &store }.run(&elsewhere, &failed(1))),
+            Err(KeepPreviewError::UnknownProject)
+        ));
+        assert!(matches!(
+            block_on(ListPreviewed { store: &store }.run(&elsewhere)),
+            Err(ListPreviewedError::UnknownProject)
+        ));
+        assert!(matches!(
+            block_on(ReadPreview { store: &store }.run(&elsewhere, &name("login"), 1)),
+            Err(ReadPreviewError::UnknownProject)
+        ));
+        assert!(matches!(
+            block_on(ReadPreview { store: &store }.run(&project(), &name("login"), 1)),
+            Err(ReadPreviewError::NoPreview)
+        ));
+    }
+
+    #[test]
+    fn says_so_when_the_store_is_unavailable_for_previews() {
+        let store = stocked();
+        store.set_unavailable(true);
+        assert!(matches!(
+            keep(&store, &failed(1)),
+            Err(KeepPreviewError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(ListPreviewed { store: &store }.run(&project())),
+            Err(ListPreviewedError::Unavailable(_))
+        ));
+        assert!(matches!(
+            block_on(ReadPreview { store: &store }.run(&project(), &name("login"), 1)),
+            Err(ReadPreviewError::Unavailable(_))
         ));
     }
 }

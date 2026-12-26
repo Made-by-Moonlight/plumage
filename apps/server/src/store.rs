@@ -6,8 +6,9 @@ use plumage_backend_domain::{DesignUsage, Item, ModelPrice, Question, SessionUsa
 use plumage_backend_postgres::PgItemStore;
 use plumage_backend_sqlite::SqliteItemStore;
 use plumage_kernel::{
-    Awaited, ChatMessage, Design, DesignVersion, ItemName, KeptDesign, Line, PlumeName,
-    PlumePresence, Project, ProjectId, QuestionId, UnixMillis, Work, WorkId, WorkIdeas,
+    Awaited, ChatMessage, Design, DesignPreview, DesignVersion, ItemName, KeptDesign, Line,
+    PlumeName, PlumePresence, Previewed, Project, ProjectId, QuestionId, UnixMillis, Work, WorkId,
+    WorkIdeas,
 };
 
 pub enum AnyStore {
@@ -345,6 +346,36 @@ impl ChatStore for AnyStore {
         match self {
             AnyStore::Sqlite(store) => store.design(project, name, version).await,
             AnyStore::Postgres(store) => store.design(project, name, version).await,
+        }
+    }
+
+    async fn keep_preview(
+        &self,
+        project: &ProjectId,
+        preview: &DesignPreview,
+    ) -> Result<(), ChatWriteError> {
+        match self {
+            AnyStore::Sqlite(store) => store.keep_preview(project, preview).await,
+            AnyStore::Postgres(store) => store.keep_preview(project, preview).await,
+        }
+    }
+
+    async fn previewed(&self, project: &ProjectId) -> Result<Vec<Previewed>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.previewed(project).await,
+            AnyStore::Postgres(store) => store.previewed(project).await,
+        }
+    }
+
+    async fn preview(
+        &self,
+        project: &ProjectId,
+        name: &Line,
+        version: u32,
+    ) -> Result<Option<DesignPreview>, ItemStoreError> {
+        match self {
+            AnyStore::Sqlite(store) => store.preview(project, name, version).await,
+            AnyStore::Postgres(store) => store.preview(project, name, version).await,
         }
     }
 

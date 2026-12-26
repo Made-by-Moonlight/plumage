@@ -138,6 +138,30 @@ text_type!(
     10_000
 );
 
+impl Prose {
+    /// Text made to fit: control characters other than line breaks and tabs become spaces, and
+    /// what is too long is cut. Nothing becomes a note that there was nothing to say.
+    pub fn lossy(raw: &str) -> Self {
+        let cleaned: String = raw
+            .chars()
+            .map(|c| {
+                if c.is_control() && !matches!(c, '\n' | '\t') {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .take(10_000)
+            .collect();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            Self("(nothing was said)".to_owned())
+        } else {
+            Self(trimmed.to_owned())
+        }
+    }
+}
+
 /// What a plume asks a person. One sentence of at most 150 characters, without a commit hash or
 /// an item id, because a person reads it at a glance and has no use for either.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

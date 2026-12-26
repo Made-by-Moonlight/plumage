@@ -1,8 +1,8 @@
 use plumage_backend_app::{
     AcceptChatProposalError, AnswerInChatError, ArchiveWorkError, DiscardChatProposalError,
-    JoinWorkError, KeepChatReplyError, ListDesignsError, ListProjectsError, ReadDesignError,
-    ReadProjectError, ReadWorkBriefError, RemoveProjectError, RestoreWorkError, SayInProjectError,
-    StartProjectError, TakeWorkError,
+    JoinWorkError, KeepChatReplyError, KeepPreviewError, ListDesignsError, ListPreviewedError,
+    ListProjectsError, ReadDesignError, ReadPreviewError, ReadProjectError, ReadWorkBriefError,
+    RemoveProjectError, RestoreWorkError, SayInProjectError, StartProjectError, TakeWorkError,
 };
 use plumage_backend_app::{
     ActOnClaimError, AddItemError, AllowItemError, AnswerQuestionError, AskQuestionError,
@@ -875,6 +875,38 @@ pub fn read_design(error: &ReadDesignError) -> Status {
             problem: message,
         }]),
         ReadDesignError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn keep_preview(error: &KeepPreviewError) -> Status {
+    let message = error.to_string();
+    match error {
+        KeepPreviewError::UnknownProject => no_project(message),
+        KeepPreviewError::UnknownDesign => invalid(&[FieldViolation {
+            field: "preview",
+            problem: message,
+        }]),
+        KeepPreviewError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn list_previewed(error: &ListPreviewedError) -> Status {
+    let message = error.to_string();
+    match error {
+        ListPreviewedError::UnknownProject => no_project(message),
+        ListPreviewedError::Unavailable(fault) => unavailable(fault),
+    }
+}
+
+pub fn read_preview(error: &ReadPreviewError) -> Status {
+    let message = error.to_string();
+    match error {
+        ReadPreviewError::UnknownProject => no_project(message),
+        ReadPreviewError::NoPreview => invalid(&[FieldViolation {
+            field: "name",
+            problem: message,
+        }]),
+        ReadPreviewError::Unavailable(fault) => unavailable(fault),
     }
 }
 

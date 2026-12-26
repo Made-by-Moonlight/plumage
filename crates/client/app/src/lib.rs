@@ -11,6 +11,7 @@ mod folds;
 mod forge;
 mod harness;
 mod machine;
+mod pictures;
 mod plumes;
 mod port;
 mod project;
@@ -62,6 +63,7 @@ pub use machine::{
     LocalServices, Machine, Program, QuitPlumageError, ServiceError, ServiceManager, ServiceState,
     StartPlumageError,
 };
+pub use pictures::{DesignPictures, DrawError};
 pub use plumage_client_domain::{
     Area, AreaGraph, AreaLink, AskedQuestion, BoardView, BrainEntry, BrainView, Brief, BrokenPage,
     Card, CardLinks, CardState, CheckRun, Checked, ClusterBy, Column, ColumnKind, DEFAULT_HOPS,
